@@ -88,6 +88,20 @@ create table if not exists home_sends (
 create index if not exists home_sends_dedupe_idx on home_sends (location_id, contact_id, section, created_at desc);
 create index if not exists home_sends_batch_idx on home_sends (batch_id);
 
+-- Campaigns: user-defined queue sections (generalizes the old fixed
+-- Quotes/Reviews/Win-back/Offers). doc: { name, subtitle, queueTag,
+-- templateId, message, rowPreset, display{fields,sortBy,badge}, batch,
+-- note, seedKey, order }.
+create table if not exists campaigns (
+  id           uuid primary key,
+  location_id  text not null,
+  name         text not null,
+  doc          jsonb not null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists campaigns_location_idx on campaigns (location_id);
+
 -- Journeys: multi-step card+text lifecycles. v1 has NO scheduler — steps are
 -- fired manually from the UI; waits are planning labels. Timestamps exist so
 -- automation can be added later without remodeling.

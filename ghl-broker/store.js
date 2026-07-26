@@ -103,6 +103,37 @@ const pgStore = {
     return id;
   },
 
+  /* ---- campaigns ---- */
+  async listCampaigns(locationId) {
+    const { rows } = await query(`select doc from campaigns where location_id = $1`, [locationId]);
+    return rows.map((r) => r.doc).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  },
+  async getCampaign(id) {
+    const { rows } = await query(`select doc from campaigns where id = $1`, [id]);
+    return rows[0]?.doc || null;
+  },
+  async createCampaign(doc) {
+    const id = uuid();
+    const ts = nowIso();
+    const full = { ...doc, id, createdAt: ts, updatedAt: ts };
+    await query(`insert into campaigns (id, location_id, name, doc, created_at, updated_at) values ($1,$2,$3,$4,$5,$6)`,
+      [id, full.locationId, full.name, full, ts, ts]);
+    return full;
+  },
+  async updateCampaign(id, doc) {
+    const { rows } = await query(`select doc from campaigns where id = $1`, [id]);
+    const prev = rows[0]?.doc;
+    if (!prev) return null;
+    const ts = nowIso();
+    const full = { ...doc, id, locationId: prev.locationId, createdAt: prev.createdAt || ts, updatedAt: ts };
+    await query(`update campaigns set name=$2, doc=$3, updated_at=$4 where id=$1`, [id, full.name, full, ts]);
+    return full;
+  },
+  async deleteCampaign(id) {
+    const { rowCount } = await query(`delete from campaigns where id = $1`, [id]);
+    return rowCount > 0;
+  },
+
   /* ---- journeys ---- */
   async listJourneys(locationId) {
     const { rows } = await query(`select doc from journeys where location_id = $1 order by updated_at desc`, [locationId]);
@@ -322,7 +353,7 @@ function loadFile() {
   try {
     return JSON.parse(fs.readFileSync(STORE_FILE, "utf8"));
   } catch {
-    return { templates: {}, versions: {}, renders: [], assets: [], connections: {}, tests: [], homeSends: [], journeys: {}, enrollments: [] };
+    return { templates: {}, versions: {}, renders: [], assets: [], connections: {}, tests: [], homeSends: [], journeys: {}, enrollments: [], campaigns: {} };
   }
 }
 
@@ -407,6 +438,41 @@ const fileStore = (() => {
       data.renders = data.renders.slice(-500);
       persist();
       return id;
+    },
+
+    async listCampaigns(locationId) {
+      ensure();
+      return Object.values(data.campaigns || {})
+        .filter((c) => c.locationId === locationId)
+        .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    },
+    async getCampaign(id) { ensure(); return (data.campaigns || {})[id] || null; },
+    async createCampaign(doc) {
+      ensure();
+      data.campaigns = data.campaigns || {};
+      const id = uuid();
+      const ts = nowIso();
+      const full = { ...doc, id, createdAt: ts, updatedAt: ts };
+      data.campaigns[id] = full;
+      persist();
+      return full;
+    },
+    async updateCampaign(id, doc) {
+      ensure();
+      const prev = (data.campaigns || {})[id];
+      if (!prev) return null;
+      const ts = nowIso();
+      const full = { ...doc, id, locationId: prev.locationId, createdAt: prev.createdAt || ts, updatedAt: ts };
+      data.campaigns[id] = full;
+      persist();
+      return full;
+    },
+    async deleteCampaign(id) {
+      ensure();
+      if (!(data.campaigns || {})[id]) return false;
+      delete data.campaigns[id];
+      persist();
+      return true;
     },
 
     async listJourneys(locationId) {

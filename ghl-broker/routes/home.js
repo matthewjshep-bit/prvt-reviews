@@ -129,6 +129,120 @@ async function resolveTemplate(locationId, section, cfg, cvByName) {
 function bustCaches(locationId) {
   cache.delete(`cv:${locationId}`);
   cache.delete(`tpl:${locationId}`);
+  cache.delete(`camp:${locationId}`);
+}
+
+/* ------------------------------------------------------------------ *
+ * Campaigns — user-defined queue sections. The old fixed sections are
+ * seeded as four editable campaigns (rowPreset preserves their rich row
+ * rendering); new campaigns use the generic configurable display.
+ * ------------------------------------------------------------------ */
+
+const PRESET_NOTES = {
+  quotes: "Sends as MMS through your quote follow-up workflow",
+  reviews: "Sends 24h after the job is marked complete",
+  winback: "Reply STOP to opt out · sends 1/day per customer max",
+  offers: "Terms pulled per contact from data.tier",
+};
+
+// Normalize a campaign doc from the client.
+function cleanCampaign(body, locationId) {
+  const d = body.display || {};
+  const fmt = (v) => (["money", "date", "number", "text"].includes(v) ? v : "text");
+  return {
+    locationId,
+    name: String(body.name || "").trim().slice(0, 80) || "Untitled campaign",
+    subtitle: String(body.subtitle || "").slice(0, 140),
+    queueTag: String(body.queueTag || "").trim().slice(0, 80),
+    templateId: body.templateId || "",
+    message: typeof body.message === "string" ? body.message.slice(0, 1000) : "",
+    rowPreset: SECTIONS[body.rowPreset] ? body.rowPreset : "",
+    display: {
+      fields: (Array.isArray(d.fields) ? d.fields : []).slice(0, 3)
+        .map((f) => ({ key: String(f.key || "").slice(0, 60), format: fmt(f.format) }))
+        .filter((f) => f.key),
+      sortBy: d.sortBy?.key ? { key: String(d.sortBy.key).slice(0, 60), format: fmt(d.sortBy.format), dir: d.sortBy.dir === "asc" ? "asc" : "desc" } : null,
+      badge: d.badge?.key ? { key: String(d.badge.key).slice(0, 60), format: fmt(d.badge.format) } : null,
+    },
+    batch: body.batch !== false,
+    note: String(body.note || "").slice(0, 140),
+    seedKey: body.seedKey && SECTIONS[body.seedKey] ? body.seedKey : "",
+    order: Number.isFinite(body.order) ? body.order : 99,
+  };
+}
+
+// First load: create the four classic campaigns from the current config so
+// nothing regresses (template assignment + message pulled from live CVs).
+async function ensureCampaigns(locationId, cvByName) {
+  return cached(`camp:${locationId}`, 60_000, async () => {
+    let list = await store.listCampaigns(locationId);
+    if (list.length) return list;
+    let order = 0;
+    for (const key of SECTION_KEYS) {
+      const cfg = effectiveSection(key, cvByName);
+      const resolved = await resolveTemplate(locationId, key, cfg, cvByName);
+      await store.createCampaign({
+        locationId,
+        name: cfg.label,
+        subtitle: cfg.subtitle,
+        queueTag: cfg.tags.queue,
+        templateId: resolved.templateId || "",
+        message: cfg.message,
+        rowPreset: key,
+        display: { fields: [], sortBy: null, badge: null },
+        batch: cfg.batch,
+        note: PRESET_NOTES[key] || "",
+        seedKey: key,
+        order: order++,
+      });
+    }
+    list = await store.listCampaigns(locationId);
+    return list;
+  });
+}
+
+// Resolve a campaign by id OR legacy section key (quotes/reviews/…).
+async function campaignFor(locationId, idOrKey, cvByName) {
+  const list = await ensureCampaigns(locationId, cvByName);
+  if (SECTIONS[idOrKey]) return list.find((c) => c.seedKey === idOrKey) || null;
+  return list.find((c) => c.id === idOrKey) || null;
+}
+
+const fmtField = (v, format) => {
+  if (v == null || v === "") return "";
+  if (format === "money") return money(v);
+  if (format === "date") { const d = parseDate(v); return d ? shortDate(d) : String(v); }
+  return String(v);
+};
+const sortVal = (v, format) => {
+  if (format === "money" || format === "number") return num(v);
+  if (format === "date") { const d = parseDate(v); return d ? d.getTime() : 0; }
+  return String(v ?? "").toLowerCase();
+};
+
+// Generic row for campaigns without a preset: subtitle from display fields,
+// optional field badge, sort by the configured key.
+function buildGenericRow(campaign, contact, rec) {
+  const d = campaign.display || {};
+  const parts = (d.fields || []).map((f) => fmtField(rec[f.key], f.format)).filter(Boolean);
+  const badgeVal = d.badge ? fmtField(rec[d.badge.key], d.badge.format) : "";
+  const base = {
+    id: idOf(contact),
+    firstName: firstNameOf(contact),
+    lastName: contact.lastName || "",
+    name: [firstNameOf(contact), contact.lastName].filter(Boolean).join(" ") || contact.phone || "Contact",
+    phone: contact.phone || "",
+    dnd: isDnd(contact),
+    warnings: [],
+    subtitle: parts.join(" · ") || contact.phone || "",
+    status: badgeVal ? { kind: "neutral", label: badgeVal } : null,
+  };
+  let sort = [0];
+  if (d.sortBy?.key) {
+    const v = sortVal(rec[d.sortBy.key], d.sortBy.format);
+    sort = [d.sortBy.dir === "asc" ? v : typeof v === "number" ? -v : v];
+  }
+  return { row: base, sort };
 }
 
 // Hydrate contacts so each carries a customFields array. Advanced search usually
@@ -274,10 +388,11 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
   }
 
   // Build outgoing message text for a contact against a render context.
-  function renderMessage(section, cfg, context, cvByName) {
+  // Campaign message wins; else the card's saved message.
+  function renderCampaignMessage(campaign, tpl, context, cvByName) {
     const link = cvByName["rh_review_link"] || "";
-    const withLink = String(cfg.message || "").replace(/\[Review Link\]/g, link);
-    return resolveBindings(withLink, context).value;
+    const raw = campaign.message || tpl?.message || "";
+    return resolveBindings(String(raw).replace(/\[Review Link\]/g, link), context).value;
   }
 
   /* ---------- GET /api/home/config ---------- */
@@ -291,27 +406,34 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
       let existing = new Set();
       try { existing = new Set((await listTags(client, locationId)).map((t) => t.name.toLowerCase())); } catch { /* non-fatal */ }
 
+      // Campaigns are the source of truth now. `assignments` keeps BOTH
+      // campaign-id and legacy seed-key entries so older studio code paths
+      // keep working; `sections` mirrors seeded campaigns for compat.
+      const campaigns = await ensureCampaigns(locationId, cvByName);
       const sections = {};
       const assignments = {};
-      for (const key of SECTION_KEYS) {
-        const cfg = effectiveSection(key, cvByName);
-        const resolved = await resolveTemplate(locationId, key, cfg, cvByName);
-        if (resolved.templateId) assignments[key] = resolved.templateId;
-        const errors = [];
-        if (!existing.size) errors.push("could not read tag library");
-        else if (!existing.has(cfg.tags.queue.toLowerCase())) errors.push(`queue tag "${cfg.tags.queue}" not found`);
-        if (!resolved.templateId) errors.push(`no card assigned — pick a template or use the preset`);
-        sections[key] = {
-          view: cfg.view, label: cfg.label, subtitle: cfg.subtitle, batch: cfg.batch,
-          templateName: resolved.templateName, templateId: resolved.templateId,
-          templateSource: resolved.templateSource, message: cfg.message,
-          tags: cfg.tags, fields: cfg.fields, errors,
-        };
+      for (const c of campaigns) {
+        if (c.templateId) {
+          assignments[c.id] = c.templateId;
+          if (c.seedKey) assignments[c.seedKey] = c.templateId;
+        }
+        if (c.seedKey) {
+          const errors = [];
+          if (!existing.size) errors.push("could not read tag library");
+          else if (c.queueTag && !existing.has(c.queueTag.toLowerCase())) errors.push(`queue tag "${c.queueTag}" not found`);
+          if (!c.templateId) errors.push("no card assigned — pick a template or use the preset");
+          sections[c.seedKey] = {
+            label: c.name, subtitle: c.subtitle, batch: c.batch !== false,
+            templateId: c.templateId || null, message: c.message,
+            tags: { queue: c.queueTag }, errors,
+          };
+        }
       }
       res.json({
-        ok: true, sections, assignments, templates: await templateOptions(locationId),
+        ok: true,
+        campaigns: campaigns.map((c) => ({ id: c.id, name: c.name, templateId: c.templateId || null, seedKey: c.seedKey || "", queueTag: c.queueTag, message: c.message })),
+        sections, assignments, templates: await templateOptions(locationId),
         tiers, sendsEnabled: CARD_SENDS_ENABLED, cap: batchCap(cvByName),
-        views: SECTION_KEYS,
       });
     } catch (err) { fail(res, err); }
   });
@@ -507,71 +629,151 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
   });
 
   /* ---------- GET /api/home/:section ---------- */
-  router.get("/:section", async (req, res) => {
-    try {
-      const section = req.params.section;
-      if (!SECTIONS[section]) return res.status(400).json({ error: `unknown section "${section}"` });
-      const { locationId, client } = resolveLocation(req);
-      const cvByName = await cvMap(client, locationId);
-      const cfg = effectiveSection(section, cvByName);
-      const tiers = effectiveTiers(cvByName);
-      const cap = batchCap(cvByName);
+  // Build the full queue payload for one campaign (preset OR generic rows).
+  async function queuePayload(client, locationId, campaign, cvByName) {
+    const tiers = effectiveTiers(cvByName);
+    const cap = batchCap(cvByName);
+    const templates = await templateOptions(locationId);
+    const tpl = campaign.templateId ? ((await templateList(locationId)) || []).find((t) => t.id === campaign.templateId) : null;
+    const preset = campaign.rowPreset && SECTIONS[campaign.rowPreset] ? campaign.rowPreset : null;
 
-      const resolved = await resolveTemplate(locationId, section, cfg, cvByName);
-      const templates = await templateOptions(locationId);
-      const common = {
-        ok: true, section, view: cfg.view, label: cfg.label, subtitle: cfg.subtitle,
-        batch: cfg.batch, templateId: resolved.templateId, templateName: resolved.templateName,
-        templateSource: resolved.templateSource, assignedTemplateId: resolved.templateSource === "assigned" ? resolved.templateId : null,
-        templates, message: cfg.message,
-        queueTag: cfg.tags.queue, trigger: cfg.tags.trigger,
-        sendsEnabled: CARD_SENDS_ENABLED, cap,
-      };
+    const common = {
+      ok: true,
+      section: campaign.id, // the send/queue key the frontend passes back
+      campaign,             // full doc — drives the settings modal
+      label: campaign.name,
+      subtitle: campaign.subtitle || "",
+      batch: campaign.batch !== false,
+      templateId: tpl ? tpl.id : null,
+      templateName: tpl ? tpl.name : "",
+      templates,
+      message: campaign.message || tpl?.message || "",
+      queueTag: campaign.queueTag || "",
+      note: campaign.note || "",
+      sendsEnabled: CARD_SENDS_ENABLED,
+      cap,
+    };
+    const empty = (configError) => ({ ...common, rows: [], summary: { count: 0, headline: "0 in queue" }, configError });
 
-      // If the queue tag doesn't exist in the tag library yet, this is a setup
-      // problem — say so and skip the contact query entirely.
-      const library = await tagLibrary(client, locationId);
-      if (library && !library.has(cfg.tags.queue.toLowerCase())) {
-        return res.json({
-          ...common,
-          rows: [], summary: summarize(section, [], cap),
-          configError: `queue tag "${cfg.tags.queue}" doesn't exist yet — create it in GHL (Settings → Tags) and add it to contacts`,
-        });
-      }
+    if (!campaign.queueTag) return empty("no audience tag set — open this campaign's settings (⋯) and pick a tag");
+    const library = await tagLibrary(client, locationId);
+    if (library && !library.has(campaign.queueTag.toLowerCase())) {
+      return empty(`queue tag "${campaign.queueTag}" doesn't exist yet — create it in GHL (Settings → Tags) and add it to contacts`);
+    }
 
-      const { contacts } = await searchContactsByTag(client, locationId, cfg.tags.queue, { max: cap });
-      const idKeyMap = await cfKeyMap(client, locationId);
-      const hydrated = await hydrate(client, contacts, cap);
+    const { contacts } = await searchContactsByTag(client, locationId, campaign.queueTag, { max: cap });
+    const idKeyMap = await cfKeyMap(client, locationId);
+    const hydrated = await hydrate(client, contacts, cap);
 
-      const built = hydrated.map((c) => {
-        const { rec, warnings } = recordFor(section, c, idKeyMap);
-        const b = buildRow(section, c, rec, warnings);
-        if (section === "offers") {
+    const built = hydrated.map((c) => {
+      if (preset) {
+        const { rec, warnings } = recordFor(preset, c, idKeyMap);
+        const b = buildRow(preset, c, rec, warnings);
+        if (preset === "offers") {
           const { tier } = tierDataFor(rec, tiers);
           b.row.tier = { id: tier.id, label: tier.label, terms: tier.terms };
-          // Sort offers by tier rank (higher minDeals first), then volume desc.
           const rank = tiers.findIndex((t) => t.id === tier.id);
           b.sort = [rank, -b.row.volume];
         }
         return b;
-      });
-      built.sort((a, b) => {
-        for (let i = 0; i < Math.max(a.sort.length, b.sort.length); i++) {
-          const d = (a.sort[i] ?? 0) - (b.sort[i] ?? 0);
-          if (d) return d;
-        }
-        return 0;
-      });
-      const rows = built.map((b) => b.row);
+      }
+      return buildGenericRow(campaign, c, contactCustomRecord(c, idKeyMap));
+    });
+    built.sort((a, b) => {
+      for (let i = 0; i < Math.max(a.sort.length, b.sort.length); i++) {
+        const av = a.sort[i] ?? 0;
+        const bv = b.sort[i] ?? 0;
+        if (av < bv) return -1;
+        if (av > bv) return 1;
+      }
+      return 0;
+    });
+    const rows = built.map((b) => b.row);
 
-      // Section-level summary for the header + batch strip.
-      const summary = summarize(section, rows, cap);
-      res.json({
-        ...common,
-        ...(section === "offers" ? { tiers } : {}),
-        rows, summary,
-        configError: !resolved.templateId ? "no card assigned to this section yet" : null,
-      });
+    let summary;
+    if (preset) summary = summarize(preset, rows, cap);
+    else {
+      const moneyField = (campaign.display?.fields || []).find((f) => f.format === "money")?.key
+        || (campaign.display?.sortBy?.format === "money" ? campaign.display.sortBy.key : null);
+      let headline = `${rows.length} in queue`;
+      if (moneyField) {
+        // Re-sum from raw records isn't available here; approximate from rows'
+        // subtitle isn't reliable — recompute cheaply:
+        const idKeyMap2 = idKeyMap;
+        const total = hydrated.reduce((s, c) => s + num(contactCustomRecord(c, idKeyMap2)[moneyField]), 0);
+        headline += ` · ${money(total)}`;
+      }
+      summary = { count: rows.length, headline };
+    }
+
+    return {
+      ...common,
+      ...(preset === "offers" ? { tiers } : {}),
+      rows,
+      summary,
+      configError: !common.templateId ? "no card assigned to this campaign yet" : null,
+    };
+  }
+
+  /* ---------- campaigns CRUD (registered before /:section) ---------- */
+  router.get("/campaigns", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const cvByName = await cvMap(client, locationId);
+      const campaigns = await ensureCampaigns(locationId, cvByName);
+      res.json({ ok: true, campaigns, templates: await templateOptions(locationId), sendsEnabled: CARD_SENDS_ENABLED, cap: batchCap(cvByName) });
+    } catch (err) { fail(res, err); }
+  });
+
+  router.post("/campaigns", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const cvByName = await cvMap(client, locationId);
+      const existing = await ensureCampaigns(locationId, cvByName);
+      const doc = cleanCampaign(req.body || {}, locationId);
+      doc.order = existing.length;
+      const campaign = await store.createCampaign(doc);
+      bustCaches(locationId);
+      res.status(201).json({ ok: true, campaign });
+    } catch (err) { fail(res, err); }
+  });
+
+  router.put("/campaigns/:id", async (req, res) => {
+    try {
+      const { locationId } = resolveLocation(req);
+      const prev = await store.getCampaign(req.params.id);
+      if (!prev || prev.locationId !== locationId) return res.status(404).json({ error: "campaign not found" });
+      // Merge over the previous doc so partial updates (templateId/message
+      // from the studio) don't wipe display settings.
+      const doc = cleanCampaign({ ...prev, ...req.body }, locationId);
+      doc.seedKey = prev.seedKey || "";       // seed identity is immutable
+      doc.rowPreset = SECTIONS[req.body.rowPreset] ? req.body.rowPreset : prev.rowPreset || "";
+      doc.order = Number.isFinite(req.body.order) ? req.body.order : prev.order ?? 99;
+      const campaign = await store.updateCampaign(req.params.id, doc);
+      bustCaches(locationId);
+      res.json({ ok: true, campaign });
+    } catch (err) { fail(res, err); }
+  });
+
+  router.delete("/campaigns/:id", async (req, res) => {
+    try {
+      const { locationId } = resolveLocation(req);
+      const prev = await store.getCampaign(req.params.id);
+      if (!prev || prev.locationId !== locationId) return res.status(404).json({ error: "campaign not found" });
+      await store.deleteCampaign(req.params.id);
+      bustCaches(locationId);
+      res.json({ ok: true });
+    } catch (err) { fail(res, err); }
+  });
+
+  /* ---------- GET /api/home/:section — campaign id or legacy key ---------- */
+  router.get("/:section", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const cvByName = await cvMap(client, locationId);
+      const campaign = await campaignFor(locationId, req.params.section, cvByName);
+      if (!campaign) return res.status(404).json({ error: `no campaign "${req.params.section}"` });
+      res.json(await queuePayload(client, locationId, campaign, cvByName));
     } catch (err) { fail(res, err); }
   });
 
@@ -579,68 +781,66 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
   router.post("/preview", async (req, res) => {
     try {
       const { section, contactId } = req.body || {};
-      if (!SECTIONS[section]) return res.status(400).json({ error: "unknown section" });
       if (!contactId) return res.status(400).json({ error: "contactId required" });
       const { locationId, client } = resolveLocation(req);
       const cvByName = await cvMap(client, locationId);
-      const cfg = effectiveSection(section, cvByName);
-      const { templateId } = await resolveTemplate(locationId, section, cfg, cvByName);
-      if (!templateId) return res.status(422).json({ error: "no card assigned to this section — pick a template or use the preset" });
+      const campaign = await campaignFor(locationId, section, cvByName);
+      if (!campaign) return res.status(404).json({ error: "campaign not found" });
+      if (!campaign.templateId) return res.status(422).json({ error: "no card assigned to this campaign — pick a template or use the preset" });
 
-      const dataOverrides = await offersOverrides(section, client, locationId, contactId, cvByName);
-      const gen = await renderRouter.generate({ client, locationId, templateId, contactId, force: false, dataOverrides });
-      const message = renderMessage(section, cfg, gen.context, cvByName);
+      const dataOverrides = await offersOverrides(campaign.rowPreset, client, locationId, contactId, cvByName);
+      const gen = await renderRouter.generate({ client, locationId, templateId: campaign.templateId, contactId, force: false, dataOverrides });
+      const tpl = await store.getTemplate(campaign.templateId);
+      const message = renderCampaignMessage(campaign, tpl, gen.context, cvByName);
       res.json({ ok: true, url: gen.url, message, missingBindings: gen.missingBindings, cached: gen.cached });
     } catch (err) { fail(res, err); }
   });
 
   /* ---------- POST /api/home/section-config ---------- */
-  // Set a section's card template and/or outgoing message. Writes GHL custom
-  // values (rh_home_<section>_template_id / rh_home_<section>_message) so the
-  // binding is explicit, per-location, and survives template renames.
+  // Set a campaign's card template and/or outgoing message (by campaign id or
+  // legacy section key — the studio's "Used for…" and auto-assign use this).
   router.post("/section-config", async (req, res) => {
     try {
       const { section, templateId, message } = req.body || {};
-      if (!SECTIONS[section]) return res.status(400).json({ error: "unknown section" });
       if (templateId === undefined && message === undefined) {
         return res.status(400).json({ error: "templateId or message required" });
       }
       const { locationId, client } = resolveLocation(req);
+      const cvByName = await cvMap(client, locationId);
+      const campaign = await campaignFor(locationId, section, cvByName);
+      if (!campaign) return res.status(404).json({ error: "campaign not found" });
 
+      const patch = {};
       if (templateId !== undefined) {
         if (templateId) {
-          // Assign — the template must exist and belong to this location.
           const t = await store.getTemplate(templateId);
           if (!t || t.locationId !== locationId) return res.status(404).json({ error: "template not found" });
-          await setCustomValue(client, locationId, CV_OVERRIDES.templateId(section), templateId);
-        } else {
-          // Unassign (empty string clears the custom value).
-          await setCustomValue(client, locationId, CV_OVERRIDES.templateId(section), "");
         }
+        patch.templateId = templateId || "";
       }
-      if (message !== undefined) {
-        await setCustomValue(client, locationId, CV_OVERRIDES.message(section), String(message));
-      }
+      if (message !== undefined) patch.message = String(message);
 
+      const updated = await store.updateCampaign(campaign.id, { ...campaign, ...patch });
       bustCaches(locationId);
-      const cvByName = await cvMap(client, locationId);
-      const cfg = effectiveSection(section, cvByName);
-      const resolved = await resolveTemplate(locationId, section, cfg, cvByName);
-      res.json({ ok: true, section, ...resolved, message: cfg.message });
+      res.json({ ok: true, section: updated.id, templateId: updated.templateId || null, message: updated.message });
     } catch (err) { fail(res, err); }
   });
 
   /* ---------- POST /api/home/create-from-preset ---------- */
-  // One-click setup: create the section's preset template (or adopt an existing
-  // template already carrying the preset's name) and assign it to the section.
+  // One-click setup: create the campaign's preset template (or adopt an
+  // existing same-named one) and assign it. Preset comes from the campaign's
+  // rowPreset/seedKey; campaigns without one get the review-request starter.
   router.post("/create-from-preset", async (req, res) => {
     try {
       const { section } = req.body || {};
-      if (!SECTIONS[section]) return res.status(400).json({ error: "unknown section" });
       const { locationId, client } = resolveLocation(req);
+      const cvByName = await cvMap(client, locationId);
+      const campaign = await campaignFor(locationId, section, cvByName);
+      if (!campaign) return res.status(404).json({ error: "campaign not found" });
 
-      const build = starters[SECTION_STARTERS[section]];
-      if (typeof build !== "function") return res.status(500).json({ error: "no preset available for this section" });
+      const starterName = SECTION_STARTERS[campaign.seedKey || campaign.rowPreset] || "reviewRequestStarter";
+      const build = starters[starterName];
+      if (typeof build !== "function") return res.status(500).json({ error: "no preset available for this campaign" });
       const doc = build({ locationId });
 
       // Adopt an existing template with the preset's name instead of duplicating.
@@ -659,7 +859,7 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
         created = true;
       }
 
-      await setCustomValue(client, locationId, CV_OVERRIDES.templateId(section), template.id);
+      await store.updateCampaign(campaign.id, { ...campaign, templateId: template.id });
       bustCaches(locationId);
       res.json({ ok: true, template: { id: template.id, name: template.name }, created, assigned: true });
     } catch (err) { fail(res, err); }
@@ -669,38 +869,38 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
   router.post("/send", async (req, res) => {
     try {
       const { section, contactId, dryRun = true, mode: reqMode } = req.body || {};
-      if (!SECTIONS[section]) return res.status(400).json({ error: "unknown section" });
       if (!contactId) return res.status(400).json({ error: "contactId required" });
       const { locationId, client } = resolveLocation(req);
       const cvByName = await cvMap(client, locationId);
-      const cfg = effectiveSection(section, cvByName);
+      const campaign = await campaignFor(locationId, section, cvByName);
+      if (!campaign) return res.status(404).json({ error: "campaign not found" });
       // "direct" = broker sends the MMS itself; "tag" = fire the GHL workflow.
-      // Default direct until the location's workflows exist (rh_home_send_mode).
       const mode = reqMode || cvByName[CV_OVERRIDES.sendMode] || "direct";
+      const trigger = triggerTagFor(campaign);
 
       const contact = await getContact(client, contactId);
       if (isDnd(contact)) return res.json({ ok: true, skipped: "dnd", contactId }); // never overridable
-      // 24h per-queue dedupe. `force` (explicit, single-send only) overrides it —
-      // batches always dedupe.
+      // 24h per-campaign dedupe. `force` (explicit, single-send only) overrides
+      // it — batches always dedupe.
       const force = req.body?.force === true;
       if (!force) {
-        const recent = await store.recentHomeSendIds(locationId, section, DEDUPE_MS);
+        const recent = await store.recentHomeSendIds(locationId, campaign.id, DEDUPE_MS);
         if (recent.has(contactId)) return res.json({ ok: true, skipped: "recent", contactId, canForce: true });
       }
 
       const live = dryRun === false && CARD_SENDS_ENABLED;
       if (!live) {
         // Dry run: prove the card + message without sending.
-        const preview = await safePreview(section, client, locationId, contactId, cfg, cvByName);
+        const preview = await safePreview(campaign, client, locationId, contactId, cvByName);
         return res.json({
           ok: true, dryRun: true, sendsEnabled: CARD_SENDS_ENABLED,
           wouldSendTo: { id: contactId, firstName: firstNameOf(contact) },
-          mode, trigger: cfg.tags.trigger, ...preview,
+          mode, trigger, ...preview,
         });
       }
 
-      const result = await deliver({ section, client, locationId, contactId, cfg, cvByName, mode });
-      await store.logHomeSend({ locationId, section, contactId, triggerTag: cfg.tags.trigger, cardUrl: result.cardUrl });
+      const result = await deliver({ campaign, client, locationId, contactId, cvByName, mode });
+      await store.logHomeSend({ locationId, section: campaign.id, contactId, triggerTag: trigger, cardUrl: result.cardUrl });
       res.json({ ok: true, sent: true, contactId, mode, ...result });
     } catch (err) { fail(res, err); }
   });
@@ -709,16 +909,19 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
   router.post("/send-batch", async (req, res) => {
     try {
       const { section, contactIds = null, dryRun = true, mode: reqMode } = req.body || {};
-      if (!SECTIONS[section]) return res.status(400).json({ error: "unknown section" });
       const { locationId, client } = resolveLocation(req);
       const cvByName = await cvMap(client, locationId);
-      const cfg = effectiveSection(section, cvByName);
+      const campaign = await campaignFor(locationId, section, cvByName);
+      if (!campaign) return res.status(404).json({ error: "campaign not found" });
+      if (!campaign.queueTag) return res.status(422).json({ error: "no audience tag set on this campaign" });
       const mode = reqMode || cvByName[CV_OVERRIDES.sendMode] || "direct";
       const tiers = effectiveTiers(cvByName);
       const cap = batchCap(cvByName);
+      const trigger = triggerTagFor(campaign);
+      const preset = campaign.rowPreset;
 
       // Audience = queue-tag members, optionally intersected with an explicit pick.
-      const { contacts } = await searchContactsByTag(client, locationId, cfg.tags.queue, { max: cap });
+      const { contacts } = await searchContactsByTag(client, locationId, campaign.queueTag, { max: cap });
       const idKeyMap = await cfKeyMap(client, locationId);
       const hydrated = await hydrate(client, contacts, cap);
       let audience = hydrated;
@@ -730,37 +933,38 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
       const withId = audience.filter((c) => idOf(c));
       const eligible = withId.filter((c) => !isDnd(c));
       const skippedDnd = withId.length - eligible.length;
-      const recent = await store.recentHomeSendIds(locationId, section, DEDUPE_MS);
+      const recent = await store.recentHomeSendIds(locationId, campaign.id, DEDUPE_MS);
       const fresh = eligible.filter((c) => !recent.has(idOf(c)));
       const skippedRecent = eligible.length - fresh.length;
       const capped = fresh.slice(0, cap);
 
-      // Metrics for the batch strip (LTV total for winback, tier split for offers).
-      const totalLtv = section === "winback" ? withId.reduce((s, c) => s + num(contactCustomRecord(c, idKeyMap).lifetime_value), 0) : undefined;
-      const tierSplit = section === "offers"
+      // Metrics for the batch strip (LTV total for winback preset, tier split
+      // for offers preset).
+      const totalLtv = preset === "winback" ? withId.reduce((s, c) => s + num(contactCustomRecord(c, idKeyMap).lifetime_value), 0) : undefined;
+      const tierSplit = preset === "offers"
         ? capped.reduce((m, c) => { const t = tierDataFor(contactCustomRecord(c, idKeyMap), tiers).tier; m[t.id] = (m[t.id] || 0) + 1; return m; }, {})
         : undefined;
 
       const live = dryRun === false && CARD_SENDS_ENABLED;
       if (!live) {
         return res.json({
-          ok: true, dryRun: true, sendsEnabled: CARD_SENDS_ENABLED, section, mode,
+          ok: true, dryRun: true, sendsEnabled: CARD_SENDS_ENABLED, section: campaign.id, mode,
           matched: withId.length, eligible: eligible.length, skippedDnd, skippedRecent,
-          willSend: capped.length, cap, trigger: cfg.tags.trigger,
+          willSend: capped.length, cap, trigger,
           ...(totalLtv != null ? { totalLtv, totalLtvLabel: money(totalLtv) } : {}),
           ...(tierSplit ? { tierSplit } : {}),
           sample: capped.slice(0, 5).map((c) => ({ id: idOf(c), firstName: firstNameOf(c) })),
         });
       }
 
-      const batchId = `${section}-${Date.now()}`;
+      const batchId = `${campaign.id}-${Date.now()}`;
       let sent = 0, failed = 0;
       const errors = [];
       for (const c of capped) {
         const cid = idOf(c);
         try {
-          const result = await deliver({ section, client, locationId, contactId: cid, cfg, cvByName, mode, contact: c, idKeyMap, tiers });
-          await store.logHomeSend({ locationId, section, contactId: cid, triggerTag: cfg.tags.trigger, cardUrl: result.cardUrl, batchId });
+          const result = await deliver({ campaign, client, locationId, contactId: cid, cvByName, mode, contact: c, idKeyMap });
+          await store.logHomeSend({ locationId, section: campaign.id, contactId: cid, triggerTag: trigger, cardUrl: result.cardUrl, batchId });
           sent++;
         } catch (e) {
           failed++;
@@ -790,38 +994,45 @@ export default function createHomeRouter({ resolveLocation, renderRouter }) {
     return tierDataFor(rec, tiers).data;
   }
 
-  async function safePreview(section, client, locationId, contactId, cfg, cvByName) {
-    const { templateId } = await resolveTemplate(locationId, section, cfg, cvByName);
-    if (!templateId) return { cardUrl: null, message: null, configError: "no card assigned to this section" };
+  // Tag applied in tag-mode sends: seeded campaigns keep their classic trigger
+  // tags; custom campaigns get a stable slug from their name.
+  function triggerTagFor(campaign) {
+    if (campaign.seedKey && TAGS[campaign.seedKey]) return TAGS[campaign.seedKey].trigger;
+    const slug = String(campaign.name || "campaign").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    return `send-${slug || campaign.id.slice(0, 8)}`;
+  }
+
+  async function safePreview(campaign, client, locationId, contactId, cvByName) {
+    if (!campaign.templateId) return { cardUrl: null, message: null, configError: "no card assigned to this campaign" };
     try {
-      const dataOverrides = await offersOverrides(section, client, locationId, contactId, cvByName);
-      const gen = await renderRouter.generate({ client, locationId, templateId, contactId, force: false, dataOverrides });
-      return { cardUrl: gen.url, message: renderMessage(section, cfg, gen.context, cvByName) };
+      const dataOverrides = await offersOverrides(campaign.rowPreset, client, locationId, contactId, cvByName);
+      const gen = await renderRouter.generate({ client, locationId, templateId: campaign.templateId, contactId, force: false, dataOverrides });
+      const tpl = await store.getTemplate(campaign.templateId);
+      return { cardUrl: gen.url, message: renderCampaignMessage(campaign, tpl, gen.context, cvByName) };
     } catch (e) {
       return { cardUrl: null, message: null, renderError: e?.message || "render failed" };
     }
   }
 
-  // Deliver a send. Default mode "tag": pre-render the card, write its URL into
-  // the contact's card field, then apply the trigger tag so the GHL workflow
-  // sends the MMS + follow-ups (STOP handling rides along). Mode "direct":
-  // broker sends the MMS itself (useful before workflows exist / for testing).
-  async function deliver({ section, client, locationId, contactId, cfg, cvByName, mode, contact, idKeyMap, tiers }) {
-    const { templateId } = await resolveTemplate(locationId, section, cfg, cvByName);
-    if (!templateId) throw Object.assign(new Error("no card assigned to this section"), { http: 422 });
-    const dataOverrides = await offersOverrides(section, client, locationId, contactId, cvByName, contact, idKeyMap);
-    const gen = await renderRouter.generate({ client, locationId, templateId, contactId, force: false, dataOverrides });
-    const message = renderMessage(section, cfg, gen.context, cvByName);
+  // Deliver a send. Mode "direct": broker sends the MMS itself. Mode "tag":
+  // pre-render the card, write its URL into the contact's card field, then
+  // apply the campaign's trigger tag so a GHL workflow sends + follows up.
+  async function deliver({ campaign, client, locationId, contactId, cvByName, mode, contact, idKeyMap }) {
+    if (!campaign.templateId) throw Object.assign(new Error("no card assigned to this campaign"), { http: 422 });
+    const dataOverrides = await offersOverrides(campaign.rowPreset, client, locationId, contactId, cvByName, contact, idKeyMap);
+    const gen = await renderRouter.generate({ client, locationId, templateId: campaign.templateId, contactId, force: false, dataOverrides });
+    const tpl = await store.getTemplate(campaign.templateId);
+    const message = renderCampaignMessage(campaign, tpl, gen.context, cvByName);
 
     if (mode === "direct") {
       await sendSms(client, { contactId, message, attachments: [gen.url] });
       return { cardUrl: gen.url, message, delivered: "mms" };
     }
-    // tag mode: stage the card, then trigger the workflow.
+    const trigger = triggerTagFor(campaign);
     const fieldId = await findOrCreateCustomFieldByKey(client, locationId, CARD_FIELD_KEY, "Card Image URL");
     await updateContactCustomField(client, contactId, fieldId, gen.url);
-    await addContactTags(client, contactId, [cfg.tags.trigger]);
-    return { cardUrl: gen.url, message, delivered: "tag", trigger: cfg.tags.trigger };
+    await addContactTags(client, contactId, [trigger]);
+    return { cardUrl: gen.url, message, delivered: "tag", trigger };
   }
 
   return router;
