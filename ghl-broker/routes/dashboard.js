@@ -34,6 +34,7 @@ import {
 } from "../ghl.js";
 import { offerFunnel, counterSpread, passReasons, followUpPerformance } from "../shared/funnel.js";
 import { buildPipeline } from "../shared/pipeline.js";
+import { selfNames, selfContactIds, withoutSelf } from "../shared/self-contact.js";
 import { autopilotSummary, graduationReport, GRADUATION } from "../shared/graduation.js";
 import { buildFlow, FLOW_STAGES } from "../shared/flow.js";
 import { buildDigest } from "../shared/digest.js";
@@ -380,7 +381,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const now = Date.now();
       const since = new Date(now - PIPELINE_EVENT_DAYS * DAY_MS).toISOString();
       const gradSince = new Date(now - GRADUATION.windowDays * DAY_MS).toISOString();
-      const [offers, drafts, events, saved, investors, recentDrafts, feedbackEvents] = await Promise.all([
+      const [allOffers, allDrafts, allEvents, saved, investors, allRecentDrafts, feedbackEvents] = await Promise.all([
         store.listOffers(locationId, { limit: 2000, lean: true }),
         store.listReplyDrafts(locationId, { status: ["draft", "scheduled"], limit: 500 }),
         store.listContactEventsSince(locationId, since, { types: PIPELINE_EVENT_TYPES, limit: PIPELINE_EVENT_LIMIT }).catch(() => []),
@@ -394,6 +395,11 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         store.listContactEventsSince(locationId, new Date(now - ROW_FEEDBACK_DAYS * DAY_MS).toISOString(), { types: [ROW_FEEDBACK_EVENT], limit: 2000 }).catch(() => []),
       ]);
       const config = conversationConfig(saved || {});
+      // Your own contact (a test text to the line) is not work
+      // (shared/self-contact.js): its offers and drafts never reach the board.
+      const mine = selfNames({ company: saved?.company, persona: config.persona });
+      const selfIds = selfContactIds([...allOffers, ...allDrafts, ...allRecentDrafts, ...investors.map((i) => ({ contactId: i?.contactId, contactName: i?.name }))], mine);
+      const [offers, drafts, recentDrafts, events] = [allOffers, allDrafts, allRecentDrafts, allEvents].map((rows) => withoutSelf(rows, selfIds));
       const autopilot = autopilotFor({ saved, config, recentDrafts });
       const contactNames = {};
       for (const i of investors) if (i?.contactId && i.name) contactNames[i.contactId] = i.name;
@@ -410,7 +416,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const dayCursor = config.driver?.daytime?.enabled ? await store.getJobCursor?.(locationId, DAY_CURSOR_NAME).catch(() => null) : null;
       const dayLast = dayCursor?.doc?.last || null;
       const audit = auditCursor?.doc?.last || null;
-      const fromLastNight = auditActions(audit, { now }).filter((a) =>
+      const fromLastNight = withoutSelf(auditActions(audit, { now }), selfIds).filter((a) =>
         !out.actions.some((p) => (a.draftId && p.draftId === a.draftId) || (a.offerId && p.offerId === a.offerId && p.kind !== "draft_scheduled")))
         .map((a) => ({ ...a, group: "yours" }));
       out.counts.actions.byGroup.yours += fromLastNight.length;
