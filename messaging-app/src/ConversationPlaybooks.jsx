@@ -764,6 +764,23 @@ export function OptOutCard({ config, patch, version, workflows }) {
   );
 }
 
+export function DialerCard({ config, patch, workflows }) {
+  const g = config.dialer || { workflowId: "", workflowName: "" };
+  const pick = (id) => patch({ dialer: { workflowId: id, workflowName: workflows?.list?.find((w) => w.id === id)?.name || "" } });
+  return (
+    <Section title="Calls"
+      intro="Call on Today rings your phone through GHL, then connects you to them from the GHL number, so the call is recorded and lands in the thread. In GHL, make a workflow with no trigger, a single Call action, and re-entry allowed. Publish it, then pick it here.">
+      <Field label="Click-to-call workflow" hint="Blank means Call only offers your own phone and a link to GHL.">
+        {workflows?.list?.length ? (
+          <Select value={g.workflowId} onChange={pick} options={[["", "None"], ...workflows.list.map((w) => [w.id, w.name])]} />
+        ) : (
+          <Text value={g.workflowId} onChange={(v) => patch({ dialer: { workflowId: v, workflowName: "" } })} placeholder="workflow id" />
+        )}
+      </Field>
+    </Section>
+  );
+}
+
 export function MediaCard({ config, patch }) {
   return (
     <Section title="Photos and attachments"

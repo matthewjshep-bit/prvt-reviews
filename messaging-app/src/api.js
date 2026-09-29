@@ -109,6 +109,8 @@ export const saveContactFacts = (id, { party, add = [], remove = [] }) =>
   post(`/api/contacts/${encodeURIComponent(id)}/facts`, { party, add, remove });
 export const addContactEvent = (id, body) =>
   post(`/api/contacts/${encodeURIComponent(id)}/events`, body);
+// GHL rings your phone, then connects them (the click-to-call workflow) → { ok, live, workflowName }
+export const callThroughGhl = (id) => post(`/api/contacts/${encodeURIComponent(id)}/call`, {});
 // Read the email with them from Gmail onto their record → { found, recorded, already, bulk } | { skipped }
 export const checkContactGmail = (id) =>
   post(`/api/contacts/${encodeURIComponent(id)}/gmail`, {});

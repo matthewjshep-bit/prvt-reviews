@@ -3,6 +3,7 @@
 //   GET  /api/contacts/:id/record         everything the app knows about one person
 //   GET  /api/contacts/:id/thread         the latest texts/calls/emails with them, from GHL
 //   POST /api/contacts/:id/reply          a text typed on Today's work pane (no bot draft); dry-run unless CARD_SENDS_ENABLED
+//   POST /api/contacts/:id/call          ring you and connect them through the GHL click-to-call workflow; dry-run unless CARD_SENDS_ENABLED
 //   POST /api/contacts/:id/facts          an operator adds or removes facts; GHL is re-projected
 //   POST /api/contacts/:id/events         an operator adds a note or a call summary
 //   POST /api/contacts/:id/gmail          read the email with them from Gmail onto the record (read-only)
@@ -20,6 +21,8 @@ import { FACT_KEYS } from "../shared/contact-record.js";
 import { searchConversations, listConversationMessages, getContact } from "../ghl.js";
 import { syncContactGmail, contactEmails } from "../gmail-sync.js";
 import { sendHandReply } from "../hand-reply.js";
+import { dialThroughGhl } from "../ghl-dial.js";
+import { conversationConfig } from "../reply-agent.js";
 
 // The same switch every other send reads (routes/offers.js).
 const CARD_SENDS_ENABLED = process.env.CARD_SENDS_ENABLED === "true";
@@ -119,6 +122,15 @@ export default function createContactsRouter({ resolveLocation }) {
         offerId: str(req.body?.offerId, 64) || null, live: CARD_SENDS_ENABLED,
       });
       res.json(r);
+    } catch (err) { fail(res, err); }
+  });
+
+  // Call on Today: GHL rings you, then them (ghl-dial.js).
+  router.post("/:id/call", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const config = conversationConfig((await store.getOfferSettings(locationId)) || {});
+      res.json(await dialThroughGhl({ client, contactId: str(req.params.id, 64), dialer: config.dialer, live: CARD_SENDS_ENABLED }));
     } catch (err) { fail(res, err); }
   });
 

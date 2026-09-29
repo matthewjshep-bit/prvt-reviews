@@ -1,11 +1,14 @@
 // CallButton.jsx — "Call" in Today's work pane header.
 //
-// Two ways to ring them, and a box for afterwards:
-//   • Call from this device — a tel: link (the phone app, or FaceTime /
-//     iPhone on a Mac).
-//   • Call in GHL — their contact in GoHighLevel, whose dialer records and
-//     transcribes the call; the transcript reaches the thread on its own
+// Three ways to ring them, and a box for afterwards:
+//   • Call through GHL — GHL rings your phone, and when you pick up it
+//     connects you to them from the GHL number (POST /api/contacts/:id/call
+//     puts them in the click-to-call workflow, ghl-broker/ghl-dial.js). The
+//     call is recorded and its transcript reaches the thread on its own
 //     (POST /api/offers/automations/call).
+//   • Call from this device — a tel: link (the phone app, or FaceTime /
+//     iPhone on a Mac). Your own number shows, and nothing is recorded.
+//   • Open in GHL — their contact in GoHighLevel, to dial from there.
 //   • Log the call — a call made from your own phone is invisible to the
 //     machine, so say what was agreed. It is a call_summary on their record
 //     (POST /api/contacts/:id/events), which the audit and the thread's last
@@ -15,8 +18,8 @@
 // only shown on screen.
 
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, Loader2, Phone, X } from "lucide-react";
-import { addContactEvent, getContactProfile, ghlContactUrl } from "./api.js";
+import { ExternalLink, Loader2, Phone, PhoneCall, X } from "lucide-react";
+import { addContactEvent, callThroughGhl, getContactProfile, ghlContactUrl } from "./api.js";
 import { useLoad } from "./work-data.js";
 
 const ACT = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40";
@@ -39,6 +42,20 @@ export function CallPanel({ contactId, name = "", phone = "", loading = false, p
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);   // { tone, text }
   const tel = telHref(phone);
+  const [ringing, setRinging] = useState(false);
+  const [rang, setRang] = useState(null);   // { tone, text }
+  async function ring() {
+    if (ringing) return;
+    setRinging(true); setRang(null);
+    try {
+      const r = await callThroughGhl(contactId);
+      setRang(r.live
+        ? { tone: "green", text: `GHL is ringing your phone. Pick up and it connects you to ${name || "them"}.` }
+        : { tone: "amber", text: "Sends are off on the broker, so nothing rang." });
+    } catch (e) {
+      setRang({ tone: "red", text: e.message || "GHL didn't take it." });
+    } finally { setRinging(false); }
+  }
   async function log() {
     if (!text.trim() || busy) return;
     setBusy(true); setNote(null);
@@ -58,11 +75,15 @@ export function CallPanel({ contactId, name = "", phone = "", loading = false, p
           : "No phone on their record."}
       </div>
       <div className="grid gap-1">
-        {tel && <a href={tel} className={`${LINK} text-blue-700`}><Phone size={14} /> Call from this device</a>}
-        <a href={ghlContactUrl(contactId)} target="_blank" rel="noreferrer" className={`${LINK} text-slate-700`}
-          title="GHL's dialer records the call, and the transcript reaches the thread">
-          <ExternalLink size={14} className="shrink-0" />
-          <span>Call in GHL<span className="block text-xs font-normal text-slate-500">Recorded and transcribed into the thread</span></span>
+        <button type="button" onClick={ring} disabled={ringing} className={`${LINK} text-left text-blue-700 disabled:opacity-50`}
+          title="GHL calls your phone first, then connects you to them from the GHL number">
+          {ringing ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <PhoneCall size={14} className="shrink-0" />}
+          <span>Call through GHL<span className="block text-xs font-normal text-slate-500">Rings your phone, then them. Recorded into the thread</span></span>
+        </button>
+        {rang && <div className={`px-2.5 text-xs ${rang.tone === "red" ? "text-red-700" : rang.tone === "amber" ? "text-amber-700" : "text-emerald-700"}`}>{rang.text}</div>}
+        {tel && <a href={tel} className={`${LINK} text-slate-700`}><Phone size={14} /> Call from this device</a>}
+        <a href={ghlContactUrl(contactId)} target="_blank" rel="noreferrer" className={`${LINK} text-slate-700`}>
+          <ExternalLink size={14} className="shrink-0" /> Open in GHL
         </a>
       </div>
       <div className="border-t border-slate-100 pt-2">

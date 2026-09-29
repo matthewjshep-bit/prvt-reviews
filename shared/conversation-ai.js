@@ -593,6 +593,11 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // GMAIL_* env on the broker. Off until switched on.
   gmail: { enabled: false, lookbackDays: 60 },
   optOut: { enabled: true, keywords: DEFAULT_OPT_OUT_KEYWORDS, tags: ["dnc"], removeTags: [], workflowId: "" },
+  // Call on Today rings you through GHL: the contact is put in this workflow,
+  // whose Call action dials your phone and connects you to them from the GHL
+  // number (recorded, transcribed, into the thread by call intake). Blank
+  // until a workflow is picked; the button then says where to pick one.
+  dialer: { workflowId: "", workflowName: "" },
   media: { reply: "Thanks for the images, taking a look!" },
   // Intents that get a heads-up instead of a reply. These can never
   // auto-send (see NEVER_AUTO), so a draft for one is a text nobody will
@@ -1021,6 +1026,10 @@ export function normalizeConversationAi(doc, seed = {}) {
       removeTags: list(optOut.removeTags, { max: 10, each: 80, lower: true }),
       workflowId: str(optOut.workflowId, 80),
     },
+    dialer: (() => {
+      const g = d.dialer && typeof d.dialer === "object" ? d.dialer : {};
+      return { workflowId: str(g.workflowId, 80), workflowName: str(g.workflowName, 120) };
+    })(),
     media: { reply: str(media.reply, 300) || D.media.reply },
     notifyOnly: "notifyOnly" in d
       ? list(d.notifyOnly, { max: 20, each: 40, lower: true })
