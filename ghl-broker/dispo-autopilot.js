@@ -122,7 +122,8 @@ export function blastChannel(inv = {}, da = normalizeDispoAutopilot({})) {
  * askInBlast: a blast ends on the walkthrough question (the window when the
  * deal has one) instead of "want the details?". Copy, not a send, so on.
  * askAgentOnPromote: the moment a deal is minted, text the listing agent for
- * a walkthrough window. A send nobody pressed, so off until Matt turns it on.
+ * a walkthrough window. A send nobody pressed: off by default, on at Normal
+ * and Full on the dial (shared/autonomy.js) once the mode is pressed.
  */
 export function normalizeShowings(v = {}) {
   const o = v && typeof v === "object" ? v : {};

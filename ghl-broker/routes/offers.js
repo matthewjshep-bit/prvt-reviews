@@ -3211,13 +3211,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const da = normalizeDispoAutopilot(saved.dispoAutopilot);
       // The walkthrough window, asked for the moment the deal exists — the
       // blast below invites buyers to it once the agent answers. Its own
-      // switch, off unless Matt turns it on.
+      // switch, on at Normal and Full on the dial (shared/autonomy.js), off below.
       if (da.showings.askAgentOnPromote && !offer.deal?.showing?.agentAsk?.at) {
         await queueShowingAsk({ locationId, offer, saved, send: true })
           .catch((e) => console.error(`showing ask on promote failed for ${offer.id}: ${e?.message}`));
       }
       // The buyer package, built before any wave so the blast's link has
-      // somewhere to go. Its own switch, off unless Matt turns it on.
+      // somewhere to go. Its own switch, on at Normal and Full on the dial.
       if (da.dataroomOnPromote) {
         const rooms = await store.listDatarooms(locationId, { offerId: offer.id, limit: 10 }).catch(() => null);
         if (rooms && !rooms.some(isDealRoom)) {

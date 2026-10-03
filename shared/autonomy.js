@@ -19,10 +19,14 @@
 //   cautious  — conversational replies send themselves; anything with a
 //               number, a nudge, or a first text is drafted for you.
 //   normal    — everything the gates allow sends itself: floats, nudges,
-//               first texts, re-quotes, blasts. The offer, counters, calls
-//               and invites still wait for you.
-//   full      — plus the offer after a clean underwrite, yes to counters
-//               under the ceiling, dataroom invites, and calendar booking.
+//               first texts, re-quotes, blasts; a new deal builds its buyer
+//               package and asks the listing agent for a walkthrough
+//               window. The offer, counters, calls and invites still wait
+//               for you.
+//   full      — plus the offer after a clean underwrite, yes when they
+//               accept our own number, dataroom invites, and calendar
+//               booking. A counter above our number is always yours
+//               (never-above-what-we-sent, 2026-10-02).
 //
 // Pure. No I/O. The broker's env flags (CARD_SENDS_ENABLED and friends) are
 // a separate veto this module cannot see; the switchboard shows those.
@@ -43,8 +47,8 @@ export const AUTONOMY_LABEL = {
 export const AUTONOMY_GLOSS = {
   off: "Nothing sends itself. No drafts, no nudges, no first texts.",
   cautious: "Plain conversation sends itself. Anything with a number, a nudge or a first text is drafted for you.",
-  normal: "Everything the gates allow sends itself — floats, nudges, first texts, re-quotes, blasts. The offer, counters, calls and invites still wait for you.",
-  full: "Normal, plus the offer after a clean underwrite, yes to counters under the ceiling, dataroom invites, and booking calls on the calendar.",
+  normal: "Everything the gates allow sends itself — floats, nudges, first texts, re-quotes, blasts; a new deal builds its buyer package and asks for a walkthrough window. The offer, counters, calls and invites still wait for you.",
+  full: "Normal, plus the offer after a clean underwrite, yes when they accept our number, dataroom invites, and booking calls on the calendar. A counter above our number is always yours.",
   custom: "Switches were set by hand and match no mode. Picking a mode replaces them.",
 };
 
@@ -66,6 +70,7 @@ export const AUTONOMY_DOES = {
     "Follow-up ladders run and send: offer, outreach, blast, dataroom",
     "Outreach sweep imports and texts new agents daily; re-quotes on their numbers",
     "Deal blasts go out on promote; the assignment drafts on commit",
+    "A new deal builds its buyer package and texts the listing agent for a walkthrough window",
     "A number we promised goes out when it is ready; a held underwrite asks for their numbers and re-runs on them",
     "The audit's fixes run every two hours in the working day too, not only at 7pm",
     "A priced offer nobody floated is floated after four hours; a thread gone quiet is marked no response; a failed underwrite is retried once",
@@ -74,7 +79,7 @@ export const AUTONOMY_DOES = {
   full: [
     "Everything in Normal",
     "The offer sends itself after a clean underwrite, and when they say the number works",
-    "Yes to a counter at or under the ceiling, and to an acceptance",
+    "Yes when they accept our own number — a counter above it is always yours",
     "Yes to a buyer's own number, never under contract plus the minimum fee, once per deal",
     "Dataroom invites go to evaluating buyers whose buy box fits",
     "Calls are booked on the calendar when one is picked in Settings",
@@ -134,7 +139,10 @@ export function autonomyPlan(mode, { hasCalendar = false } = {}) {
     }])),
     booking: full && hasCalendar,
     outreachAutopilot: normal,
-    dispoAutopilot: { autoBlastOnPromote: normal, paperworkOnCommit: normal, autoInvite: full },
+    // A new deal builds its buyer package and asks the listing agent for a
+    // walkthrough window (2026-10-02: every deal otherwise sat on a
+    // deal_no_dataroom and a showing_no_window row until someone did both).
+    dispoAutopilot: { autoBlastOnPromote: normal, paperworkOnCommit: normal, autoInvite: full, dataroomOnPromote: normal, showings: { askAgentOnPromote: normal } },
     // What the machine does by itself instead of putting a row on Today.
     driver: { promises: normal, daytime: normal, timers: normal },
   };
@@ -210,7 +218,10 @@ export function applyAutonomy(saved = {}, mode) {
   }
 
   const outreachAutopilot = { ...(s.outreachAutopilot && typeof s.outreachAutopilot === "object" ? s.outreachAutopilot : {}), enabled: plan.outreachAutopilot };
-  const dispoAutopilot = { ...(s.dispoAutopilot && typeof s.dispoAutopilot === "object" ? s.dispoAutopilot : {}), ...plan.dispoAutopilot };
+  const da0 = s.dispoAutopilot && typeof s.dispoAutopilot === "object" ? s.dispoAutopilot : {};
+  // showings holds more than the dial's one switch (askInBlast, the
+  // walkthrough reminders): merged, never replaced.
+  const dispoAutopilot = { ...da0, ...plan.dispoAutopilot, showings: { ...(da0.showings && typeof da0.showings === "object" ? da0.showings : {}), ...plan.dispoAutopilot.showings } };
 
   return { ...s, conversationAi: normalizeConversationAi(cfg), outreachAutopilot, dispoAutopilot };
 }
@@ -258,7 +269,8 @@ export function autonomyFingerprint(saved = {}) {
     parties,
     booking: Boolean(cfg.booking?.enabled),
     outreachAutopilot: oa.enabled === true,
-    dispoAutopilot: { autoBlastOnPromote: da.autoBlastOnPromote === true, paperworkOnCommit: da.paperworkOnCommit === true, autoInvite: da.autoInvite === true },
+    dispoAutopilot: { autoBlastOnPromote: da.autoBlastOnPromote === true, paperworkOnCommit: da.paperworkOnCommit === true, autoInvite: da.autoInvite === true,
+      dataroomOnPromote: da.dataroomOnPromote === true, showings: { askAgentOnPromote: da.showings?.askAgentOnPromote === true } },
     driver: { promises: Boolean(cfg.driver?.promises?.enabled), daytime: Boolean(cfg.driver?.daytime?.enabled), timers: Boolean(cfg.driver?.timers?.enabled) },
   };
 }

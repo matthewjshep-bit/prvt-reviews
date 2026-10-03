@@ -2090,6 +2090,21 @@ list shrunk to a rail (J/K, Esc). Loads on open and on Refresh — no poll.
 This is the daily walk through GHL's Tier 1 stage and the Offers tab, done
 from the app's own record.
 
+### A new deal builds itself at Normal (2026-10-02)
+
+`dispoAutopilot.dataroomOnPromote` (build the buyer package) and
+`dispoAutopilot.showings.askAgentOnPromote` (text the listing agent for a
+walkthrough window) joined the dial at **Normal** (`shared/autonomy.js`): before,
+every new deal sat on "no buyer package" and "no walkthrough window yet" rows
+until someone did both by hand. `applyAutonomy` merges `showings` (askInBlast
+and the walkthrough reminders are kept). **Rollout:** a location saved at
+Normal or Full reads **Custom** after this deploys, and nothing new runs until
+the mode is pressed again — the dial's confirm lists the two switches. The
+walkthrough ask is a text nobody pressed, so this merges on Matt's word only.
+The dial's Full copy no longer promises "yes to counters under the ceiling"
+(never-above-what-we-sent made that false): Full says yes when they accept
+our own number; a counter above it is always yours.
+
 ### "It's signed" → Promote, one tap (2026-10-02)
 
 An agent's "we're mutual!" used to change nothing: the offer stayed "sent"

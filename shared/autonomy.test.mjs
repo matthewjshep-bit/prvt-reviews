@@ -238,3 +238,23 @@ test("a reply the dial pulled back can go back on its clock, but only one the di
   assert.match(no({}, applyAutonomy(starter(), "cautious")), /not on the agent auto-send list/, "Cautious drafts nudges; an undo never outruns the dial");
   assert.match(no({}, applyAutonomy(starter(), "off")), /off/);
 });
+
+// 2026-10-02: every new deal sat on "no buyer package" and "no walkthrough
+// window yet" until someone did both by hand. At Normal they happen on
+// promote. A location set to Normal before this shipped reads Custom until
+// the mode is pressed again — nothing turns on without that press.
+test("Normal builds the buyer package and asks for the walkthrough on promote; a location set before reads Custom", async () => {
+  const { applyAutonomy, detectAutonomy, autonomyPlan } = await import("./autonomy.js");
+  assert.equal(autonomyPlan("normal").dispoAutopilot.dataroomOnPromote, true);
+  assert.equal(autonomyPlan("normal").dispoAutopilot.showings.askAgentOnPromote, true);
+  assert.equal(autonomyPlan("cautious").dispoAutopilot.dataroomOnPromote, false);
+  const before = { conversationAi: { version: 2 }, dispoAutopilot: { showings: { askInBlast: false, remindDayBefore: true } } };
+  const normal = applyAutonomy(before, "normal");
+  assert.equal(normal.dispoAutopilot.dataroomOnPromote, true);
+  assert.deepEqual(normal.dispoAutopilot.showings, { askInBlast: false, remindDayBefore: true, askAgentOnPromote: true }, "the walkthrough's other settings are kept");
+  assert.equal(detectAutonomy(normal), "normal");
+  // Saved at Normal by the dial as it was: the new switches are off, so it's Custom.
+  const old = { ...normal, dispoAutopilot: { ...normal.dispoAutopilot, dataroomOnPromote: undefined, showings: { askInBlast: false } } };
+  assert.equal(detectAutonomy(old), "custom");
+  assert.equal(applyAutonomy(old, "off").dispoAutopilot.showings.askAgentOnPromote, false, "Off turns it off");
+});
