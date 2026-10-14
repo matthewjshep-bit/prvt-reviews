@@ -17,6 +17,7 @@ import { store as defaultStore } from "./store.js";
 import { normalizeOpener } from "./shared/outreach-opener.js";
 import { isRuralLot } from "./shared/asset-type.js";
 import { isOldHouse } from "./outreach-score.js";
+import { REGIONS, citySlug } from "./shared/dispo-regions.js";
 
 export const CURSOR_NAME = "outreach";
 export const MIN_GAP_MS = 20 * 3600 * 1000;
@@ -329,6 +330,118 @@ export function weave(main = [], side = [], share = 0) {
   return out;
 }
 
+/* ---------- the hand-made batches (2026-10-14) ---------- */
+
+// Before the autopilot had its own "Autopilot · King, WA" batches, pulls were
+// made by hand into "King County, WA · Aug 6" and friends. 548 agents with a
+// phone, never texted and not in GHL, sat only there: the pick read the
+// autopilot batch alone. They are read after the counties' own batches, with
+// the same rules — and only when the listing the first text would name is
+// still a current one: a pull rewrote the row in the last 30 days, and no
+// later pull has the agent in another batch (see splitCurrent).
+export const OLD_BATCH_FRESH_DAYS = 30;
+
+// "Autopilot · King, WA" → { county, state, autopilot }; "King County, WA ·
+// Aug 6" → { county, state }; "Seattle, WA · Aug 5" → { city, state };
+// "Earlier pulls" / "New batch · Aug 5" → null (no market in the name).
+export function batchMarket(name) {
+  const s = String(name || "").trim();
+  const auto = s.match(/^Autopilot · (.+?), ([A-Z]{2})$/);
+  if (auto) return { county: auto[1].replace(/\s+county$/i, "").trim(), state: auto[2], autopilot: true };
+  const head = s.split(" · ")[0];
+  const county = head.match(/^(.+?) County, ([A-Z]{2})$/);
+  if (county) return { county: county[1].trim(), state: county[2] };
+  const city = head.match(/^([A-Za-z .'-]+), ([A-Z]{2})$/);
+  if (city && s.includes(" · ")) return { city: city[1].trim(), state: city[2] };
+  return null;
+}
+
+// Washington towns to their county, from the buyer regions. Towns that sit
+// in two counties (Bothell, Milton) or belong to another one (Camano Island
+// is Island County) are left out: no county beats the wrong one, since the
+// first text names it.
+const REGION_COUNTY = { seattle: "King", "north-king": "King", eastside: "King", "south-king": "King", snohomish: "Snohomish", pierce: "Pierce", thurston: "Thurston" };
+const SPLIT_CITIES = new Set(["bothell", "milton", "camano-island"]);
+const CITY_COUNTY = new Map();
+for (const [key, county] of Object.entries(REGION_COUNTY)) {
+  for (const c of REGIONS[key]?.cities || []) if (!SPLIT_CITIES.has(citySlug(c))) CITY_COUNTY.set(citySlug(c), county);
+}
+export const cityCounty = (city, state = "WA") =>
+  String(state || "").trim().toUpperCase() === "WA" ? CITY_COUNTY.get(citySlug(city)) || null : null;
+
+// The county a row's hook listing is in: RentCast's own label, else the town
+// in the address ("123 Main St, Kent, WA 98032"). Null when unknown.
+export function rowCounty(row) {
+  const h = row?.doc?.hook || {};
+  if (String(h.county || "").trim()) return String(h.county).replace(/\s+county$/i, "").trim();
+  const parts = String(h.address || "").split(",").map((p) => p.trim());
+  const city = h.city || (parts.length >= 3 ? parts[parts.length - 2] : "");
+  const state = (parts.length >= 3 ? parts[parts.length - 1].split(/\s+/)[0] : "") || "WA";
+  return cityCounty(city, state);
+}
+
+const sameCounty = (a, b) => Boolean(a) && String(a).trim().toLowerCase() === String(b || "").trim().toLowerCase();
+
+// The non-autopilot batches worth reading for a county, newest first (so an
+// agent in two of them is read from the fresher one first): those named for
+// the county, for a town in it, or for no market at all (read row by row). A
+// batch named for another county — "Spokane County, WA · Sep 3" — is never
+// read, whatever its rows say.
+export function oldBatchesFor(batches = [], { county, state }) {
+  return batches.filter((b) => {
+    const m = batchMarket(b.name);
+    if (!m) return true;
+    if (m.autopilot || m.state !== state) return false;
+    if (m.county) return sameCounty(m.county, county);
+    return sameCounty(cityCounty(m.city, m.state), county);
+  }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
+// Is this old row in the county? A county batch's rows are; a town's or an
+// unnamed batch's rows go by where their listing is.
+export function rowInCounty(row, batch, { county, state }) {
+  const m = batchMarket(batch?.name);
+  if (m?.county) return m.state === state && sameCounty(m.county, county);
+  return sameCounty(rowCounty(row), county);
+}
+
+const msOf = (v) => (v instanceof Date ? v.getTime() : Date.parse(v || ""));
+
+/**
+ * splitCurrent(rows, { batchId, now, elsewhere, freshDays }) → { current: [row], stale, newer }
+ *
+ * Which of an old batch's rows still name a current listing. A pull rewrites
+ * an agent's row — hook included, chosen from live listings — in the batch it
+ * files into, and bumps its lastSeen. So:
+ * - `newer`: the agent has a row in another batch (`elsewhere`, every row of
+ *   these agents: { agentKey, batchId, lastSeen }) a pull wrote after this
+ *   one. That row is what we know of them now; if it was pickable it was
+ *   picked, and if it wasn't, this older one doesn't get to stand in.
+ *   (A hook listing "still listed" is this case: a pull that saw it wrote the
+ *   agent's row in its own batch.)
+ * - `stale`: no pull has touched the row in `freshDays`. Its listing is from
+ *   the hand pull; many of those have sold, and the first text names it.
+ * - `current`: the rest.
+ */
+export function splitCurrent(rows = [], { batchId = null, now = Date.now(), elsewhere = [], freshDays = OLD_BATCH_FRESH_DAYS } = {}) {
+  const since = now - freshDays * DAY_MS;
+  const latest = new Map();
+  for (const e of elsewhere) {
+    if (e.batchId === batchId) continue;
+    const t = msOf(e.lastSeen);
+    if (t > (latest.get(e.agentKey) ?? -Infinity)) latest.set(e.agentKey, t);
+  }
+  const current = [];
+  let stale = 0, newer = 0;
+  for (const r of rows) {
+    const t = msOf(r?.lastSeen);
+    if (latest.get(r.agentKey) > t) newer++;
+    else if (t >= since) current.push(r);
+    else stale++;
+  }
+  return { current, stale, newer };
+}
+
 /* ---------- the RentCast meter ---------- */
 
 // The month's requests: the plan in Settings, else the old top-level
@@ -408,6 +521,7 @@ export function startOutreachSweep({ locationId, client, saved = {}, store = def
     skippedExisting: job.skippedExisting || 0, requestsUsed: job.pull?.requestsUsed ?? null, error: job.error, warning: job.warnings[0] || "",
     // Which counties this run read before it found somebody (or gave up).
     tried: (job.tried || []).slice(0, 12),
+    oldBatches: job.oldBatches || null,
   });
   // A long run (many counties, hundreds of one-at-a-time imports) says it's
   // still alive after every pull and import, so the tick doesn't take it for
@@ -633,6 +747,14 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
     }
     if (!county) break;
   }
+  // 2b. The hand-made Aug/Sep batches, for what the counties' own batches
+  // left of the day. No pull, no request: rows we already hold.
+  if (oa.counties.length && pickedTotal < wanted) {
+    await pickOld({ oa, job, store, locationId, now, wanted, groups, seenAgents, seenPhones,
+      total: () => pickedTotal, add: (k) => { pickedTotal += k; job.picked = pickedTotal; } })
+      .catch((e) => job.warnings.push(`old batches: ${String(e?.message || e).slice(0, 120)}`));
+  }
+
   job.county = groups.map((g) => g.key).filter(Boolean).join(" · ") || job.county;
   const picked = groups.flatMap((g) => g.picked);
   job.results = picked.map((r) => ({ agentKey: r.agentKey, name: r.doc?.name || "", hook: r.doc?.hook?.address || "", distressed: r.doc?.distressedCount || 0 }));
@@ -690,6 +812,59 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
   });
 
   job.status = "done"; job.phase = ""; job.finishedAt = new Date().toISOString();
+}
+
+/**
+ * pickOld(...) — the old batches, county by county in the listed order, newest
+ * batch first, until the day's number is found. Same rules as the counties'
+ * own batches, after splitCurrent. Each batch's picks import into that batch,
+ * under the county they were read for (which the first text names when the
+ * row has no county of its own).
+ */
+async function pickOld({ oa, job, store, locationId, now, wanted, groups, seenAgents, seenPhones, total, add }) {
+  if (typeof store.listOutreachBatches !== "function") return;
+  job.phase = "picking";
+  const batches = await store.listOutreachBatches(locationId);
+  const cache = new Map();   // an unnamed batch is read once, not once per county
+  const rowsOf = async (batchId) => {
+    if (!cache.has(batchId)) {
+      cache.set(batchId, typeof store.listOutreachPickable === "function"
+        ? await store.listOutreachPickable(locationId, { batchId, limit: 1000 })
+        : await store.listOutreachAgents(locationId, { batchId, status: "new", limit: 1000 }));
+    }
+    return cache.get(batchId);
+  };
+  const tally = { batches: 0, candidates: 0, stale: 0, newer: 0, picked: 0 };
+  job.oldBatches = tally;
+  for (const c of oa.counties) {
+    if (total() >= wanted) break;
+    const key = `${c.county}, ${c.state}`;
+    const t = { county: key, old: true, batches: 0, candidates: 0, stale: 0, newer: 0, picked: 0 };
+    for (const b of oldBatchesFor(batches, c)) {
+      if (total() >= wanted) break;
+      const rows = (await rowsOf(b.id)).filter((r) => rowInCounty(r, b, c)
+        && !seenAgents.has(r.agentKey) && !seenPhones.has(String(r.doc?.phone)));
+      if (!rows.length) continue;
+      t.batches++; t.candidates += rows.length;
+      // Without the store's answer a row can't be shown to be the agent's
+      // newest, so none is taken.
+      if (typeof store.listOutreachAgentsSeen !== "function") { t.stale += rows.length; continue; }
+      const elsewhere = await store.listOutreachAgentsSeen(locationId, { agentKeys: rows.map((r) => r.agentKey) });
+      const { current, stale, newer } = splitCurrent(rows, { batchId: b.id, now, elsewhere });
+      t.stale += stale; t.newer += newer;
+      const fresh = pickAgentsToImport(current, { cap: MAX_DAILY_CAP, requireDistress: oa.requireDistress,
+        maxPrice: oa.maxListPrice, distressRule: oa.requireDistress ? SWEEP_DISTRESS_RULE : null, propertyTypes: oa.propertyTypes,
+        maxYearBuilt: oa.maxYearBuilt, turnkeyShare: oa.turnkeyShare })
+        .filter((r) => !seenAgents.has(r.agentKey) && !seenPhones.has(String(r.doc?.phone)));
+      for (const r of fresh) { seenAgents.add(r.agentKey); seenPhones.add(String(r.doc?.phone)); }
+      if (fresh.length) groups.push({ key, batchId: b.id, picked: fresh, old: true });
+      t.picked += fresh.length;
+      add(fresh.length);
+    }
+    if (t.candidates) job.tried.push(t);
+    for (const k of Object.keys(tally)) tally[k] += t[k];
+  }
+  if (tally.stale) job.warnings.push(`old batches: ${tally.stale} agent(s) no pull has seen in ${OLD_BATCH_FRESH_DAYS} days were left alone — the first text would name a listing that may have sold`);
 }
 
 // How far back a resumed statewide lap starts: listings come and go

@@ -691,6 +691,18 @@ const pgStore = {
     );
     return rows;
   },
+  // Every batch's row for these agents and when a pull last wrote it — how
+  // the sweep tells an old hand-made batch's row from the agent's newest
+  // (outreach-sweep.js splitCurrent).
+  async listOutreachAgentsSeen(locationId, { agentKeys = [] } = {}) {
+    if (!agentKeys.length) return [];
+    const { rows } = await query(
+      `select agent_key as "agentKey", batch_id as "batchId", last_seen as "lastSeen"
+         from outreach_agents where location_id = $1 and agent_key = any($2::text[])`,
+      [locationId, agentKeys]
+    );
+    return rows.map((r) => ({ ...r, lastSeen: r.lastSeen instanceof Date ? r.lastSeen.toISOString() : r.lastSeen }));
+  },
   // Phones we already hold for agents a pull has none for: rows with the same
   // agent key, or the same name at the same office, whose phone came from a
   // listing (never one filled in from another row). Lower-cased name|office.
@@ -1917,6 +1929,13 @@ const fileStore = (() => {
           || num(b.doc?.hook?.score) - num(a.doc?.hook?.score)
           || (b.lastSeen || "").localeCompare(a.lastSeen || ""))
         .slice(0, limit);
+    },
+    async listOutreachAgentsSeen(locationId, { agentKeys = [] } = {}) {
+      ensure();
+      const keys = new Set(agentKeys);
+      return Object.values(data.outreachAgents)
+        .filter((a) => a.locationId === locationId && keys.has(a.agentKey))
+        .map((a) => ({ agentKey: a.agentKey, batchId: a.batchId, lastSeen: a.lastSeen }));
     },
     async findOutreachPhones(locationId, { agentKeys = [], nameOffices = [] } = {}) {
       ensure();

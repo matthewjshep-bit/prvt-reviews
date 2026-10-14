@@ -4308,6 +4308,43 @@ to read the newest 1,000 "new" rows, which agents already in GHL and agents
 with no phone (both stay "new" forever) could fill. One phone is one person:
 two rows with the same phone are picked once a run.
 
+**The hand-made batches (2026-10-14).** Before the autopilot had its own
+batches, pulls were made by hand into "King County, WA · Aug 6", "Pierce
+County, WA · Aug 28", "New batch · Aug 5-1133" and so on. About 550 agents
+with a phone, never texted and not in GHL, sat only there. When the
+counties' own batches leave the day short (fewer than 1.5 × the daily cap),
+the run now reads those batches too (`pickOld` in outreach-sweep.js). It
+costs no RentCast requests.
+- **Which batches.** For each county on the list, in order: batches named
+  for that county, or for a town in it ("Seattle, WA · …"), newest first.
+  Batches with no market in the name ("Earlier pulls", "New batch · …") are
+  read row by row, using the listing's own county or its town
+  (`rowCounty`). Towns in two counties are skipped. A batch named for
+  another county is never read, even when its rows are in King (the
+  Spokane batch got a King pull on 9/14).
+- **Only a current listing.** The first text names the hook listing, so an
+  old row goes only when a pull wrote it in the last 30 days
+  (`OLD_BATCH_FRESH_DAYS`, so its hook was chosen from live listings) and no
+  later pull has the agent in another batch (`store.listOutreachAgentsSeen`,
+  `splitCurrent`). If an autopilot batch has a newer row for the agent, that
+  row decides: it is picked there if it can be, and the old row is never
+  used in its place. A pull that sees a listing always writes the agent's
+  row in its own batch, so "the hook is still listed" means the same thing.
+- **The same rules** as the counties' own batches (`pickAgentsToImport`):
+  price cap, rural, type, year, distress rule, turnkey share. Nothing new
+  is switched on. The day's cap and the import are unchanged. Picks import
+  into the old batch (with its tag), under the county they were read for.
+  `last.oldBatches {batches, candidates, stale, newer, picked}` on the
+  cursor and a `tried` entry per county (`old: true`) show what happened.
+- **What it finds today: nothing.** Measured on 2026-10-14: 412 agents in
+  the live counties were candidates. 319 had not been seen since August or
+  early September, and 93 had a newer row in another batch. None was
+  current. None of these rows carries a distress label either, because
+  the old pulls didn't write `distressRule`, so the rules would turn them
+  all down anyway. This only picks someone after a hand Pull into one of
+  those batches. Reaching the rest needs a first text that doesn't name a
+  listing, and that is Matt's call.
+
 A pull fills a blank phone from what we already hold
 (`store.findOutreachPhones`): the same agent key in another pull, or the same
 name at the same office when no one else in the pull shares that name there.
