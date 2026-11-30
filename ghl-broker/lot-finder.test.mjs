@@ -46,7 +46,7 @@ const fetchStub = (phones) => async (url, init) => {
   }
   if (/trace\/lookup/.test(url)) {
     const hit = phones[body.address];
-    return { ok: true, status: 200, json: async () => (hit ? { hit: true, credits_deducted: 5, persons: [{ first_name: body.first_name || "Owner", litigator: false, phones: hit }] } : { hit: false, credits_deducted: 0, persons: [] }) };
+    return { ok: true, status: 200, json: async () => (hit ? { hit: true, credits_deducted: 5, persons: [{ first_name: body.first_name || "Owner", last_name: body.last_name || "", property_owner: true, litigator: false, phones: hit }] } : { hit: false, credits_deducted: 0, persons: [] }) };
   }
   throw new Error(`unexpected fetch ${url}`);
 };

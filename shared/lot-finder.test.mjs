@@ -238,3 +238,23 @@ test("a first text the carrier bounced doesn't start the follow-up clock; the re
   const retried = [...evs, { type: "lot_owner_sent", at: new Date(T0 + 8000000).toISOString(), data: { step: "open", draftId: "d2" } }];
   assert.equal(nextOwnerStep({ events: retried, now: T0 + 8000000 + 90000000 }).step, "follow");
 });
+
+// Clyde Hill, 2026-11-23: every wrong person ("I'm not George", "not my property")
+// was texted at a number ranked 2 to 4, or came from a result of 10+ phones.
+test("an owner is texted only at their own top-ranked cell; a landline on top, several matches or a crowded result means no text", async () => {
+  const { ownerPhone } = await import("./lot-finder.js");
+  const owner = { first: "Pat", last: "Example" };
+  const ph = (number, type, rank, dnc = false) => ({ number, type, rank, dnc });
+  const ok = ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550101", "Mobile", 1), ph("2065550102", "Mobile", 2)] }, { first_name: "Lee", last_name: "Other", phones: [ph("2065550199", "Mobile", 1)] }] }, owner);
+  assert.equal(ok.pick, "+12065550101");
+  const land = ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550100", "Landline", 1), ph("2065550101", "Mobile", 2)] }] }, owner);
+  assert.equal(land.pick, null, "never the rank-2 cell under a landline");
+  assert.match(land.why, /landline/);
+  assert.match(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550101", "Mobile", 1, true)] }] }, owner).why, /do-not-call/);
+  assert.equal(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", phones: [ph("2065550101", "Mobile", 1)] }, { first_name: "Lee", last_name: "Other", phones: [ph("2065550199", "Mobile", 1)] }] }, owner).pick, "+12065550101", "matched by name when nobody is flagged");
+  assert.match(ownerPhone({ persons: [{ first_name: "George", last_name: "Else", phones: [ph("2065550199", "Mobile", 1)] }] }, owner).why, /no one in the trace/);
+  assert.match(ownerPhone({ persons: [{ first_name: "Sam", last_name: "Example", phones: [ph("2065550101", "Mobile", 1)] }, { first_name: "Jo", last_name: "Example", phones: [ph("2065550102", "Mobile", 1)] }] }, owner).why, /more than one person/);
+  const many = Array.from({ length: 10 }, (_, i) => ph(`20655501${String(i).padStart(2, "0")}`, "Mobile", i + 1));
+  assert.match(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", phones: many }] }, owner).why, /matched 10 phones/);
+  assert.equal(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", deceased: true, property_owner: true, phones: [ph("2065550101", "Mobile", 1)] }] }, owner).why, "no match");
+});

@@ -220,6 +220,53 @@ export function phonesFromTrace(result = {}) {
 /** reachable(phones) → the cells we may text: mobile, not on a do-not-call list, not a litigator. */
 export const reachable = (phones = []) => phones.filter((p) => p.type === "mobile" && !p.dnc && !p.litigator);
 
+// A trace that matched this many phones matched several people: a guess, not an owner.
+export const AMBIGUOUS_PHONES = 9;
+const nameKey = (s) => clean(s).toLowerCase().replace(/[^a-z]/g, "");
+
+/**
+ * ownerPhone(result, owner) → { phones, pick, why }
+ *
+ * The one number worth texting: the owner's own top-ranked phone, or none.
+ * Clyde Hill, 2026-11-23: every owner who turned out to be the right person
+ * was texted at Tracerfy's rank-1 number out of a short list (2 to 7 phones);
+ * every wrong person ("I'm not George", "not my property") was texted at a
+ * number ranked 2 to 4 because the top one was a landline, or came from a
+ * result of 10 to 30 phones. 217 of 532 owners got a rank-2+ number.
+ *
+ *   - the person: the one Tracerfy marks as the property owner; failing that,
+ *     the one whose last (then first) name matches the owner of record;
+ *   - more than one candidate left, or a result of AMBIGUOUS_PHONES phones
+ *     with no owner flag: no text (a guess);
+ *   - their top-ranked phone only: texted if it's a clean cell (mobile, not
+ *     on a do-not-call list, not a litigator); a landline or a DNC on top
+ *     means no text, never a lower-ranked number.
+ *
+ * `phones` keeps that person's numbers (for the record); `pick` is the one to
+ * text, or null with `why`.
+ */
+export function ownerPhone(result = {}, owner = {}) {
+  const persons = (Array.isArray(result?.persons) ? result.persons : []).filter((p) => p && p.deceased !== true);
+  if (!persons.length) return { phones: [], pick: null, why: "no match" };
+  const last = nameKey(owner.last), first = nameKey(owner.first);
+  let who = persons.filter((p) => p.property_owner === true);
+  const flagged = who.length > 0;
+  if (!who.length && last) who = persons.filter((p) => nameKey(p.last_name) === last);
+  if (who.length > 1 && first) { const exact = who.filter((p) => nameKey(p.first_name) === first); if (exact.length) who = exact; }
+  if (!who.length) return { phones: [], pick: null, why: "no one in the trace is the owner of record" };
+  if (who.length > 1) return { phones: phonesFromTrace({ persons: who }), pick: null, why: "more than one person matched the owner" };
+  const all = persons.reduce((n, p) => n + (Array.isArray(p.phones) ? p.phones.length : 0), 0);
+  if (!flagged && all >= AMBIGUOUS_PHONES) return { phones: phonesFromTrace({ persons: who }), pick: null, why: `the trace matched ${all} phones: a guess, not the owner` };
+  const p = who[0];
+  const own = (Array.isArray(p.phones) ? p.phones : []).map((ph) => ({ number: e164(ph?.number), type: String(ph?.type || "").toLowerCase(), dnc: ph?.dnc === true || ph?.tcpa === true, litigator: p.litigator === true, rank: num(ph?.rank, 99) }))
+    .filter((ph) => ph.number).sort((a, b) => a.rank - b.rank);
+  const top = own[0];
+  if (!top) return { phones: [], pick: null, why: "the owner has no phone on file" };
+  if (top.type !== "mobile") return { phones: own, pick: null, why: "the owner's top number is a landline" };
+  if (top.dnc || top.litigator) return { phones: own, pick: null, why: top.litigator ? "a litigator" : "the owner's top number is on a do-not-call list" };
+  return { phones: own, pick: top.number, why: "" };
+}
+
 /* ---------- the words ---------- */
 
 // The method's first text, in eight shapes: a greeting, who we are, the
