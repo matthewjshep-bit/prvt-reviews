@@ -18,7 +18,7 @@ import { getLotFinder, getLotFinderJob, getLotOwners, getLotBuilders, setLotOwne
 import { BTN, BTN_PRIMARY, ErrorBar, Pill } from "./ui.jsx";
 
 const INPUT = "w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100";
-const STATUS_LABEL = { new: "Found", tracing: "Tracing", traced: "Has a cell", no_phone: "No cell", imported: "In GHL", skipped: "Skipped", do_not_contact: "Do not contact" };
+const STATUS_LABEL = { new: "Found", tracing: "Tracing", dnc_check: "Checking DNC", traced: "Has a cell", no_phone: "No cell", imported: "In GHL", skipped: "Skipped", do_not_contact: "Do not contact" };
 /**
  * lotRunMessage(r) → one line on a run, from the run's result or the saved
  * `last` (GET /api/lot-finder), which carry the same counts.

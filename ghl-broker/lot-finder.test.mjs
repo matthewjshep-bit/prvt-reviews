@@ -29,7 +29,9 @@ test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const T0 = Date.parse("2026-11-24T18:05:00Z");
 const pocket = { id: "clyde-hill", name: "Clyde Hill", address: "1 Lake Washington Blvd, Clyde Hill, WA", lat: 47.63, lng: -122.21, radiusMiles: 1, lotSqftMin: 30000, yearBuiltMax: 1980, yearsOwnedMin: 5, bandLo: 1900000, bandHi: 2300000, enabled: true };
 const ON = (over = {}) => ({ compsApiKey: "rapi-key", tracerfyApiKey: "trace-key", conversationAi: { enabled: true },
-  lotFinder: { enabled: true, dryRun: false, pockets: [pocket], ...over } });
+  // The one-at-a-time lookup for these tests (fetchStub answers it); the batch
+  // trace has its own test below.
+  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", pockets: [pocket], ...over } });
 
 const parcels = [
   { id: 1001, address: { street: "9 Lakeview Ln", city: "Clyde Hill", state: "WA", zip: "98004" }, owner1FirstName: "Pat", owner1LastName: "Example", yearBuilt: 1962, lotSquareFeet: 34000, squareFeet: 2300, lastSaleDate: "2009-05-01", lastSaleAmount: "900000" },
@@ -372,4 +374,60 @@ test("the weekly scan keeps the pocket's sold teardowns, and the analyzer can as
   assert.deepEqual(near.comps.map((c) => [c.label, c.price]), [["22 Summit Dr", 2350000], ["20 Summit Dr", 2100000]]);
   const far = await ask({ lat: "47.1", lng: "-122.9" });
   assert.deepEqual([far.pocket, far.comps], [null, []], "a house outside every pocket gets none");
+});
+
+// Matt, 2026-11-29: "it's really expensive and it's not giving the best results".
+test("the batch trace sends persons by name and trusts by address, keeps the owner's own top cell, and texts it only after a clean DNC scrub", async () => {
+  const calls = { submit: [], dnc: [] };
+  const tracerfy = {
+    submitTrace: async ({ rows, traceType }) => { calls.submit.push({ traceType, rows }); return { queueId: traceType === "normal" ? 501 : 502, rows: rows.length }; },
+    queueStates: async () => new Map([[501, { pending: false, credits: 3 }], [502, { pending: false, credits: 2 }]]),
+    queueRows: async ({ queueId }) => queueId === 501 ? [
+      // Pat: the owner, primary a cell → candidate.
+      { address: "9 Lakeview Ln", city: "Clyde Hill", state: "WA", first_name: "Pat", last_name: "Example", primary_phone: "2065550142", primary_phone_type: "Mobile", mobile_1: "2065550142", mobile_2: "2065550143" },
+      // Sam: top number a landline → no text, never the cell under it.
+      { address: "4 Ridge Rd", city: "Clyde Hill", state: "WA", first_name: "Sam", last_name: "Sample", primary_phone: "4255550100", primary_phone_type: "Landline", mobile_1: "4255550199" },
+    ] : [
+      // The LLC: someone at the address, cell on top → candidate, then DNC.
+      { address: "11 Lakeview Ln", city: "Clyde Hill", state: "WA", first_name: "Lee", last_name: "Holder", primary_phone: "2065550177", primary_phone_type: "Mobile" },
+    ],
+    submitDnc: async ({ phones }) => { calls.dnc.push(phones); return { queueId: 901 }; },
+    dncResult: async () => ({ pending: false, credits: 2, byPhone: new Map([["2065550142", { clean: true, dnc: false, litigator: false }], ["2065550177", { clean: false, dnc: true, litigator: false }]]) }),
+  };
+  const g = ghl();
+  const out = await runLotFinder({ client: {}, locationId: "LB1", saved: ON({ traceVia: "batch", dailyNew: 0 }), store, deps: { fetch: fetchStub(PHONES), tracerfy, sleep: async () => {}, batchPollMs: 0, ...g.deps }, now: T0 });
+  assert.deepEqual(calls.submit.map((c) => [c.traceType, c.rows.length]), [["normal", 2], ["advanced", 1]], "two people by name, the LLC by address");
+  assert.ok(calls.submit[0].rows.every((r) => r.first_name && r.last_name && r.mail_address), "a person goes with name and mailing address");
+  assert.deepEqual(calls.dnc, [["2065550142", "2065550177"]], "only the two candidates are scrubbed, not the landline owner's cell");
+  assert.equal(out.traced.looked, 3);
+  assert.equal(out.traced.reachable, 1);
+  assert.equal(out.traced.credits, 7, "3 + 2 for the traces, 2 for the scrub");
+  const rows = await store.listLotOwners("LB1");
+  const by = Object.fromEntries(rows.map((r) => [r.ownerKey, r]));
+  assert.equal(by["rapi:1001"].status, "traced");
+  assert.equal(by["rapi:1001"].doc.phones[0].number, "+12065550142");
+  assert.equal(by["rapi:1003"].status, "no_phone");
+  assert.match(by["rapi:1003"].doc.whyNoPhone, /landline/);
+  assert.equal(by["rapi:1002"].status, "no_phone");
+  assert.match(by["rapi:1002"].doc.whyNoPhone, /do-not-call/);
+});
+
+test("a batch that isn't back yet waits as tracing and is read on the next run", async () => {
+  let pending = true;
+  const tracerfy = {
+    submitTrace: async ({ rows, traceType }) => ({ queueId: traceType === "normal" ? 601 : 602, rows: rows.length }),
+    queueStates: async () => new Map([[601, { pending, credits: 2 }], [602, { pending, credits: 2 }]]),
+    queueRows: async () => [{ address: "9 Lakeview Ln", city: "Clyde Hill", last_name: "Example", primary_phone: "2065550142", primary_phone_type: "Mobile" }],
+    submitDnc: async () => ({ queueId: 902 }),
+    dncResult: async () => ({ pending: false, credits: 1, byPhone: new Map([["2065550142", { clean: true }]]) }),
+  };
+  const g = ghl();
+  const deps = { fetch: fetchStub(PHONES), tracerfy, sleep: async () => {}, batchPollMs: 0, batchWaitMs: 0, ...g.deps };
+  await runLotFinder({ client: {}, locationId: "LB2", saved: ON({ traceVia: "batch", dailyNew: 0 }), store, deps, now: T0 });
+  assert.equal((await store.listLotOwners("LB2", { status: "tracing" })).length, 3, "all three wait in Tracerfy's queue");
+  pending = false;
+  const next = await runLotFinder({ client: {}, locationId: "LB2", saved: ON({ traceVia: "batch", dailyNew: 0 }), store, deps, now: T0 + 86400000 });
+  assert.equal(next.traced.looked, 3);
+  assert.equal((await store.listLotOwners("LB2", { status: "traced" })).length, 1);
+  assert.equal((await store.listLotOwners("LB2", { status: "tracing" })).length, 0);
 });
