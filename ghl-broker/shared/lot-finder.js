@@ -364,7 +364,8 @@ export const OPEN_TEXTS = [
 export const FOLLOW_TEXTS = [
   "Hi {first}, Matt again about {street}. Any interest in talking, or should I leave it there?",
   "{first}, Matt here on {street}. Even a not now helps me, no pressure either way.",
-  "Hi {first}, Matt Shepherd. One more note on {street}, then I will leave you be. If it is a no, just say so.",
+  // Not "one more note on…": an owner read it as a note to look for (2026-11-30, "What is the note?").
+  "Hi {first}, Matt Shepherd again about {street}. This is my last text on it. If it's a no, just say so.",
 ];
 
 const kWords = (n) => {
