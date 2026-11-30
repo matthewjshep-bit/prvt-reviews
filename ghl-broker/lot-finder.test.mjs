@@ -510,3 +510,13 @@ test("a pocket outside King County is skipped with the reason, and a county that
   const down = await runLotFinder({ client: {}, locationId: "LC4", saved: COUNTY(), store, deps: { fetch: noTrace, pullCountyPockets: async () => { throw new Error("county file failed (503)"); } }, now: T0, dryRun: false });
   assert.match(down.pockets[0].error, /county parcels: county file failed \(503\)/);
 });
+
+test("only two pockets are read from the county a run, the ones waiting longest first, so a run can't swallow the broker or flood one number", async () => {
+  const ps = ["a", "b", "c", "d"].map((id, i) => ({ ...pocket, id, name: `Pocket ${id}`, lat: 47.6 + i / 100 }));
+  const read = [];
+  const pullCountyPockets = async ({ pockets }) => { read.push(pockets.map((p) => p.id)); return { lines: pockets.map((p) => ({ id: p.id, inKing: true, parcels: 0, owners: 0, why: {} })), rows: [] }; };
+  await store.setJobCursor?.("LC5", "lotFinderPulls", { doc: { pulls: { c: new Date(T0 - 30 * 86400000).toISOString(), d: new Date(T0 - 9 * 86400000).toISOString() } } });
+  const out = await runLotFinder({ client: {}, locationId: "LC5", saved: COUNTY({ pockets: ps }), store, deps: { fetch: noTrace, pullCountyPockets }, now: T0, dryRun: false });
+  assert.deepEqual(read, [["a", "b"]], "never-read pockets first");
+  assert.match(out.pockets.find((p) => p.id === "c").skipped, /waiting its turn/);
+});

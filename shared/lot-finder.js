@@ -80,6 +80,9 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
   // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
   parcelSource: "county",
+  // County pockets read a run (the files are big, and each pocket's owners
+  // become first texts from one number the same day).
+  countyPocketsPerRun: 2,
   followUpDays: 1,
   // Days the lot lane doesn't text (YYYY-MM-DD), on top of Conversation AI's own off days:
   // a new batch of pockets can start on a chosen day without pausing every lane.
@@ -130,6 +133,7 @@ export function normalizeLotFinder(raw) {
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
     parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
+    countyPocketsPerRun: int(r.countyPocketsPerRun, D.countyPocketsPerRun, 1, MAX_POCKETS),
     followUpDays: int(r.followUpDays, D.followUpDays, 0, 14),
     offDays: Array.isArray(r.offDays) ? [...new Set(r.offDays.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.trim())).map((x) => x.trim()))].sort().slice(-60) : [],
     bot: ["draft", "send", "off"].includes(r.bot) ? r.bot : D.bot,

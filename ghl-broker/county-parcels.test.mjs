@@ -8,7 +8,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
-import { scanZipCsv, kingParcelsInCircle, pullCountyPockets } from "./county-parcels.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { scanZipCsv, kingParcelsInCircle, pullCountyPockets, pullCountyPocketsIsolated, WORKER_PATH } from "./county-parcels.js";
 
 // A one-file zip the way the assessor ships them: local header, deflated data, no central directory needed to stream.
 function zipOf(name, text) {
@@ -86,18 +89,68 @@ test("no pocket in King County means no file is downloaded", async () => {
   assert.equal(fetched.length, 0);
 });
 
-test("the parcel map is asked whether the center is in King County before the circle is paged", async () => {
-  const bodies = [];
-  const mapFetch = async (url, init) => {
+/* ---------- 2026-11-30: a dry run on the live broker, and what it showed ---------- */
+
+// A map that answers like the real one: a count, the circle's IDs, parcels by
+// ID — and, the way it did on 2026-11-30, a blank or short answer now and then.
+function flakyMap({ parcels, blanks = 0, shortBatches = 0, inKing = true }) {
+  let blank = blanks, short = shortBatches;
+  const asked = [];
+  const ids = parcels.map((_, i) => i + 1);
+  const fn = async (url, init) => {
     const b = new URLSearchParams(init.body);
-    bodies.push({ distance: b.get("distance"), offset: b.get("resultOffset"), count: b.get("resultRecordCount") });
-    if (b.get("distance") === "0.05") return Response.json({ features: [{ attributes: PARCELS[0] }] });
-    return Response.json({ features: b.get("resultOffset") === "0" ? PARCELS.map((a) => ({ attributes: a })).concat([{ attributes: PARCELS[0] }]) : [] });
+    const kind = b.get("returnCountOnly") ? "count" : b.get("returnIdsOnly") ? "ids" : "byIds";
+    asked.push(kind);
+    if (!inKing) return Response.json(kind === "count" ? { count: 0 } : kind === "ids" ? { objectIds: [] } : { features: [] });
+    if (blank > 0) { blank--; return Response.json(kind === "count" ? { count: 0 } : kind === "ids" ? { objectIds: null } : { features: [] }); }
+    if (kind === "count") return Response.json({ count: 12 });
+    if (kind === "ids") return Response.json({ objectIds: ids });
+    const want = b.get("objectIds").split(",").map(Number);
+    let feats = want.map((id) => ({ attributes: parcels[id - 1] }));
+    if (short > 0) { short--; feats = feats.slice(1); }
+    return Response.json({ features: feats });
   };
-  const r = await kingParcelsInCircle({ lat: 47.64, lng: -122.21, miles: 1, fetchFn: mapFetch });
+  return { fn, asked };
+}
+const many = Array.from({ length: 2500 }, (_, i) => ({ ...PARCELS[0], PIN: String(1000000000 + i) }));
+
+test("a blank answer from the county map is asked again, not read as the pocket being outside King County", async () => {
+  const map = flakyMap({ parcels: many, blanks: 2 });
+  const r = await kingParcelsInCircle({ lat: 47.6, lng: -122.2, miles: 1, fetchFn: map.fn, pauseMs: 0 });
   assert.equal(r.inKing, true);
-  assert.equal(r.parcels.length, 4, "a parcel listed twice counts once");
-  assert.equal(bodies[0].distance, "0.05");
-  const out = await kingParcelsInCircle({ lat: 47.79, lng: -122.37, miles: 1, fetchFn: async () => Response.json({ features: [] }) });
-  assert.deepEqual(out, { inKing: false, parcels: [] });
+  assert.equal(r.parcels.length, 2500);
+});
+
+test("the circle is read by parcel ID, and a batch that comes back short is asked again; a map that stays short is an error, not a smaller pocket", async () => {
+  const once = flakyMap({ parcels: many, shortBatches: 1 });
+  assert.equal((await kingParcelsInCircle({ lat: 47.6, lng: -122.2, miles: 1, fetchFn: once.fn, pauseMs: 0 })).parcels.length, 2500);
+  assert.equal(once.asked.filter((a) => a === "byIds").length, 6, "five batches of 500, one asked twice");
+  const always = flakyMap({ parcels: many, shortBatches: 99 });
+  await assert.rejects(kingParcelsInCircle({ lat: 47.6, lng: -122.2, miles: 1, fetchFn: always.fn, pauseMs: 0 }), /came back short/);
+});
+
+test("a pocket really outside King County is still skipped after the map is asked a few times", async () => {
+  const map = flakyMap({ parcels: [], inKing: false });
+  const r = await kingParcelsInCircle({ lat: 47.78, lng: -122.38, miles: 1, fetchFn: map.fn, pauseMs: 0 });
+  assert.deepEqual(r, { inKing: false, parcels: [] });
+  assert.ok(map.asked.filter((a) => a === "count").length >= 3, "asked more than once before giving up");
+});
+
+test("the county files are read in a process of their own, so when that read crashes or runs out of room the broker carries on", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "county-worker-"));
+  const worker = (name, body) => { const f = path.join(dir, name); fs.writeFileSync(f, body); return f; };
+  const echo = worker("echo.mjs", 'let s="";for await (const c of process.stdin) s+=c;const {pockets}=JSON.parse(s);process.stdout.write(JSON.stringify({lines:pockets.map((p)=>({id:p.id})),rows:[]}));');
+  const crash = worker("crash.mjs", 'process.stderr.write("county file failed (503)\\n");process.exit(3);');
+  const hog = worker("hog.mjs", 'const keep=[];for(;;)keep.push(new Array(1e6).fill(Math.random()));');
+  const hang = worker("hang.mjs", "setInterval(()=>{},1000);");
+  try {
+    assert.deepEqual(await pullCountyPocketsIsolated({ pockets: [{ id: "yarrow" }], workerPath: echo }), { lines: [{ id: "yarrow" }], rows: [] });
+    await assert.rejects(pullCountyPocketsIsolated({ pockets: [], workerPath: crash }), /county read stopped \(exit 3\): county file failed \(503\)/);
+    await assert.rejects(pullCountyPocketsIsolated({ pockets: [], workerPath: hog, heapMb: 32 }), /county read stopped/);
+    await assert.rejects(pullCountyPocketsIsolated({ pockets: [], workerPath: hang, timeoutMs: 300 }), /took too long/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the real worker answers an empty list without touching the network", async () => {
+  assert.deepEqual(await pullCountyPocketsIsolated({ pockets: [], workerPath: WORKER_PATH }), { lines: [], rows: [] });
 });

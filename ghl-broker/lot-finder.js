@@ -40,7 +40,7 @@ import { carrierFlags } from "./shared/carrier-words.js";
 import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "./comps-zillow.js";
 import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
-import { pullCountyPockets } from "./county-parcels.js";
+import { pullCountyPocketsIsolated } from "./county-parcels.js";
 import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
@@ -370,10 +370,15 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   // one read of the files. An owner already in the lot finder — found by the
   // property-data API, or by an overlapping pocket — is left alone, so nobody
   // is traced or texted twice. A dry run reads (it's free) and writes nothing.
+  // A few pockets a run, the longest waiting first (never read, then oldest):
+  // one run reading every pocket is what took the broker down on 2026-11-30,
+  // and it would have put thousands of first texts on one number in a day.
+  const lineOf = (id) => out.pockets.find((x) => x.id === id);
+  countyDue.sort((a, b) => (Date.parse(pulls[a.id] || 0) || 0) - (Date.parse(pulls[b.id] || 0) || 0));
+  for (const p of countyDue.splice(f.countyPocketsPerRun)) lineOf(p.id).skipped = `waiting its turn (${f.countyPocketsPerRun} pocket${f.countyPocketsPerRun === 1 ? "" : "s"} a run)`;
   if (countyDue.length) {
-    const lineOf = (id) => out.pockets.find((x) => x.id === id);
     try {
-      const res = await (deps.pullCountyPockets || pullCountyPockets)({ pockets: countyDue, fetchFn, now, deps });
+      const res = await (deps.pullCountyPockets || pullCountyPocketsIsolated)({ pockets: countyDue, now });
       const have = new Set((await store.listLotOwners(locationId, { limit: 100000 })).map((r) => ownerStreetKey(r.doc?.house?.street)).filter(Boolean));
       for (const l of res.lines) {
         const line = lineOf(l.id);
