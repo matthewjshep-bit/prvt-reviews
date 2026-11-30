@@ -455,8 +455,16 @@ the numbers before switching a pocket on.
      built), Real Property Sales (every deed, buyer and seller by name) and
      Real Property Account (`EXTR_RPAcct_NoName`: the mailing address). Every
      due pocket shares one read of each file; the files are unzipped as they
-     download and only the pocket's parcel lines are parsed (the deeds file is
-     650 MB of text: nothing is held whole). **Owner** = the buyer on the newest
+     download (Node's https, not fetch) and only the pocket's parcel lines are
+     parsed (the deeds file is 650 MB of text: nothing is held whole). **The
+     read runs in its own process** (`county-parcels-worker.mjs`, heap capped
+     at 192 MB, lowest CPU priority, stopped after 25 min): on 2026-11-30 the
+     first dry run inside the broker was followed by 90 seconds of 502s. **At
+     most `countyPocketsPerRun` pockets a run (2)**, never-read first, then the
+     oldest; the rest show "waiting its turn". The circle is read by parcel ID
+     (its IDs, then 500 parcels a request), never by the map's paging, which
+     returned short and empty pages that day; an empty or short answer is
+     asked again (4 tries) and one that stays short is an error on the pocket. **Owner** = the buyer on the newest
      deed; **owned since** = the newest real purchase (a quit claim, executor's,
      personal rep's or fiduciary deed doesn't restart the clock); **traced
      name** = the owner, or for a trust/LLC the person who deeded it in (or who
