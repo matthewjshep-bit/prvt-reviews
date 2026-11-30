@@ -431,3 +431,18 @@ test("a batch that isn't back yet waits as tracing and is read on the next run",
   assert.equal((await store.listLotOwners("LB2", { status: "traced" })).length, 1);
   assert.equal((await store.listLotOwners("LB2", { status: "tracing" })).length, 0);
 });
+
+test("a day on the lot lane's own off days moves its first texts to the next working day and leaves the other lanes alone", async () => {
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  process.env.OWNER_SMS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const out = await runLotFinder({ client: {}, locationId: "L-off", saved: ON({ traceDailyCap: 5, autoSend: true, offDays: ["2026-11-24", "not a day"] }), store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+    assert.equal(out.texts.scheduled, 1);
+    const d = (await store.listReplyDrafts("L-off", { limit: 10 })).find((x) => x.outbound?.kind === "lot_owner_open");
+    assert.ok(Date.parse(d.sendAt) > Date.parse("2026-11-25T08:00:00Z"), `sent ${d.sendAt}, on the off day`);
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
+  const { normalizeLotFinder } = await import("./shared/lot-finder.js");
+  assert.deepEqual(normalizeLotFinder({ offDays: ["2026-12-01", "x", "2026-11-30", "2026-12-01"] }).offDays, ["2026-11-30", "2026-12-01"]);
+  assert.deepEqual(normalizeLotFinder({}).offDays, []);
+});

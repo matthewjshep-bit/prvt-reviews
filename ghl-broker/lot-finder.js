@@ -571,7 +571,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       // first ten were drafted, 2026-11-23).
       const hardNow = open ? voiceFlags({ text: open.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
       if (open && schedule && !hardNow.length && !(open.flags || []).length) {
-        const sendAt = spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: config.autoSend?.offDays || [] });
+        const sendAt = spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: [...(config.autoSend?.offDays || []), ...(f.offDays || [])] });
         await store.updateReplyDraft(open.id, { ...open, reply: fresh || open.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
         out.texts.scheduled++;
         out.rows.push({ ownerKey: row.ownerKey, step: "open", draftId: open.id, status: "scheduled", sendAt });
@@ -591,7 +591,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     // was blocked 15 times out of 16.
     const hard = [...voiceFlags({ text, channel: "sms", kind: STEP_KIND[next.step] }).filter((x) => x.level === "hard").map((x) => x.key), ...carrierFlags(text).map((w) => `carrier word: ${w}`)];
     const goes = schedule && !hard.length;
-    const sendAt = goes ? spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: config.autoSend?.offDays || [] }) : null;
+    const sendAt = goes ? spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: [...(config.autoSend?.offDays || []), ...(f.offDays || [])] }) : null;
     const record = await store.createReplyDraft({
       locationId, contactId: row.contactId, contactName: [d.first, d.last].filter(Boolean).join(" "), status: goes ? "scheduled" : "draft", channel: "sms", jobId: null,
       inbound: "", outbound: { kind: STEP_KIND[next.step], step: next.step, ownerKey: row.ownerKey, pocketId: row.pocketId, address: d.house?.street || "" },

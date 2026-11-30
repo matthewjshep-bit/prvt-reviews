@@ -72,6 +72,9 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // one-at-a-time instant lookup, 5 credits a hit).
   traceVia: "batch",
   followUpDays: 1,
+  // Days the lot lane doesn't text (YYYY-MM-DD), on top of Conversation AI's own off days:
+  // a new batch of pockets can start on a chosen day without pausing every lane.
+  offDays: [],
   // The bot's part once an owner writes back: "draft" writes the reply for Matt
   // to send; "send" lets the agent-side auto-send rules apply; "off" leaves
   // the thread to Matt with no draft at all.
@@ -115,6 +118,7 @@ export function normalizeLotFinder(raw) {
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
     followUpDays: int(r.followUpDays, D.followUpDays, 0, 14),
+    offDays: Array.isArray(r.offDays) ? [...new Set(r.offDays.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.trim())).map((x) => x.trim()))].sort().slice(-60) : [],
     bot: ["draft", "send", "off"].includes(r.bot) ? r.bot : D.bot,
     ownerPlaybook: String(r.ownerPlaybook || "").trim().slice(0, 4000),
     builderPlaybook: String(r.builderPlaybook || "").trim().slice(0, 4000),
