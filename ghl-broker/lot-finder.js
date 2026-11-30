@@ -4,8 +4,9 @@
 //
 // Once a weekday morning, when settings.lotFinder is on, for each pocket:
 //   1. pull the parcels — old single-family houses on big lots inside the
-//      circle, owned a while — from the property-data API (the comps key),
-//      once a week per pocket;
+//      circle, owned a while — from King County's free records
+//      (county-parcels.js, the default) or the paid property-data API (the
+//      comps key), once a week per pocket;
 //   2. look up the owners' cell numbers (Tracerfy, the day's cap), keeping
 //      only cells that aren't on a do-not-call list from people who aren't
 //      litigators;
@@ -39,6 +40,8 @@ import { carrierFlags } from "./shared/carrier-words.js";
 import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "./comps-zillow.js";
 import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
+import { pullCountyPockets } from "./county-parcels.js";
+import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
@@ -340,13 +343,19 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const tracesToday = cur.traces?.day === day ? Number(cur.traces.n) || 0 : 0;
 
   // 1. The parcels, once a week per pocket. A dry run only counts.
+  const countyDue = [];
   for (const p of f.pockets) {
-    const line = { id: p.id, ready: pocketReady(p), parcels: null, pulled: false, skipped: "" };
+    const line = { id: p.id, ready: pocketReady(p), parcels: null, pulled: false, skipped: "", source: f.parcelSource };
     out.pockets.push(line);
     if (!p.enabled) { line.skipped = "off"; continue; }
     if (!p.lat || !p.lng) { line.skipped = "no center yet"; continue; }
-    if (!propertyKey) { line.skipped = "no property-data key (Settings → comps API key)"; continue; }
     const due = !pulls[p.id] || now - Date.parse(pulls[p.id]) > PULL_EVERY_MS;
+    if (f.parcelSource === "county") {
+      if (!dryRun && !due) { line.skipped = `pulled ${Math.floor((now - Date.parse(pulls[p.id])) / 86400000)} days ago`; continue; }
+      countyDue.push(p);
+      continue;
+    }
+    if (!propertyKey) { line.skipped = "no property-data key (Settings → comps API key)"; continue; }
     try {
       if (dryRun) { line.parcels = (await pullPocket({ pocket: p, apiKey: propertyKey, fetchFn, countOnly: true })).count; continue; }
       if (!due) { line.skipped = `pulled ${Math.floor((now - Date.parse(pulls[p.id])) / 86400000)} days ago`; continue; }
@@ -355,6 +364,39 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       line.parcels = count; line.pulled = true; line.created = up.created; line.updated = up.updated;
       pulls[p.id] = iso(now);
     } catch (e) { line.error = String(e?.message || e).slice(0, 160); }
+  }
+
+  // 1a. The county's parcels (shared/county-parcels.js), every due pocket in
+  // one read of the files. An owner already in the lot finder — found by the
+  // property-data API, or by an overlapping pocket — is left alone, so nobody
+  // is traced or texted twice. A dry run reads (it's free) and writes nothing.
+  if (countyDue.length) {
+    const lineOf = (id) => out.pockets.find((x) => x.id === id);
+    try {
+      const res = await (deps.pullCountyPockets || pullCountyPockets)({ pockets: countyDue, fetchFn, now, deps });
+      const have = new Set((await store.listLotOwners(locationId, { limit: 100000 })).map((r) => ownerStreetKey(r.doc?.house?.street)).filter(Boolean));
+      for (const l of res.lines) {
+        const line = lineOf(l.id);
+        line.parcels = l.owners;
+        line.why = l.why;
+        if (!l.inKing) { line.skipped = "outside King County: no free parcel source there yet"; continue; }
+        const fresh = [];
+        for (const row of res.rows.filter((r) => r.pocketId === l.id)) {
+          const k = ownerStreetKey(row.doc?.house?.street);
+          if (!k || have.has(k)) continue;
+          have.add(k);
+          fresh.push(row);
+        }
+        line.alreadyHave = l.owners - fresh.length;
+        if (dryRun) { line.would = fresh.length; continue; }
+        const up = await store.upsertLotOwners(locationId, fresh);
+        line.pulled = true; line.created = up.created; line.updated = up.updated;
+        pulls[l.id] = iso(now);
+      }
+    } catch (e) {
+      const msg = `county parcels: ${String(e?.message || e).slice(0, 140)}`;
+      for (const p of countyDue) lineOf(p.id).error = msg;
+    }
   }
 
   const byPocket = new Map(f.pockets.map((p) => [p.id, p]));

@@ -97,6 +97,14 @@ function PocketCard({ p, onChange, onRemove, counts, canSuggest }) {
         <label className="text-xs font-semibold text-slate-600">Price band from, $<input type="number" className={INPUT} value={p.bandLo} onChange={(e) => set({ bandLo: Number(e.target.value) })} /></label>
         <label className="text-xs font-semibold text-slate-600">to, $<input type="number" className={INPUT} value={p.bandHi} onChange={(e) => set({ bandHi: Number(e.target.value) })} /></label>
       </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="text-xs font-semibold text-slate-600" title="The county assessor's land value. 0 keeps every lot in the circle.">Land value at least, $ (0 = no cut)
+          <input type="number" className={INPUT} value={p.landValueMin || 0} onChange={(e) => set({ landValueMin: Number(e.target.value) })} />
+        </label>
+        <label className="text-xs font-semibold text-slate-600" title="Comma-separated. Blank keeps every town the circle touches.">Only these towns (blank = all)
+          <input type="text" className={INPUT} placeholder="Yarrow Point, Hunts Point" value={(p.towns || []).join(",")} onChange={(e) => set({ towns: e.target.value.split(",") })} />
+        </label>
+      </div>
       <p className="text-xs text-slate-500">
         {p.lat && p.lng ? "On the map. " : "Not on the map yet: press Suggest, or save and the first run places it. "}
         {p.bandLo > 0 ? `Your price band: ${money(p.bandLo)} to ${money(p.bandHi)}, for your own pricing. The bot never quotes it, and the first text names the neighborhood, not a number.` : "No price band yet: Suggest sets one for your own pricing. The first text still goes (it names the neighborhood, not a number)."}
@@ -194,6 +202,12 @@ export default function LotsTab() {
           {check("autoSend", "Texts send themselves", `Off: every text waits in the outbox for your Send.${sw.ownerSms ? "" : " The broker also needs OWNER_SMS_ENABLED before any owner text goes on its own."}`)}
         </div>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <label className="text-xs font-semibold text-slate-600">Where the parcels come from
+            <select className={INPUT} value={f.parcelSource || "county"} onChange={(e) => set({ parcelSource: e.target.value })}>
+              <option value="county">King County records (free)</option>
+              <option value="realestateapi">RealEstateAPI (paid, the comps key)</option>
+            </select>
+          </label>
           <label className="text-xs font-semibold text-slate-600">When an owner writes back
             <select className={INPUT} value={f.bot} onChange={(e) => set({ bot: e.target.value })}>
               <option value="draft">The bot drafts the reply, you send it</option>
@@ -218,7 +232,9 @@ export default function LotsTab() {
           {num("followUpDays", "Follow-up, days after the first text", 0, 14)}
         </div>
         <div className="mt-3 flex flex-wrap gap-2 text-xs">
-          <Pill tone={sw.propertyKey ? "ok" : "warn"}>{sw.propertyKey ? "Property data key set" : "No property-data key (Settings → comps API)"}</Pill>
+          {(f.parcelSource || "county") === "county"
+            ? <Pill tone="ok">Parcels from King County records (free; a pocket outside King is skipped)</Pill>
+            : <Pill tone={sw.propertyKey ? "ok" : "warn"}>{sw.propertyKey ? "Property data key set" : "No property-data key (Settings → comps API)"}</Pill>}
           <Pill tone={sw.traceKey ? "ok" : "warn"}>{sw.traceKey ? "Skip-trace key set" : "No skip-trace key (TRACERFY_API_KEY)"}</Pill>
           <Pill tone={sw.imports ? "ok" : "muted"}>{sw.imports ? "Imports live" : "Imports dry (OUTREACH_IMPORTS_ENABLED)"}</Pill>
           <Pill tone={sw.ownerSms && sw.sends ? "ok" : "muted"}>{sw.ownerSms && sw.sends ? "Owner texts may send" : "Owner texts wait for you (OWNER_SMS_ENABLED)"}</Pill>
