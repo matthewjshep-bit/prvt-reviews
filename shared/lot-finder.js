@@ -37,7 +37,8 @@ export const STOP_TYPES = [LOT_OWNER_EVENTS.replied, "call_summary", "call_booke
 // the first text going: the follow-up clock waits for the retry.
 export const SEND_FAILED_TYPE = "send_failed";
 export const SEQUENCE_EVENT_TYPES = ["import", LOT_OWNER_EVENTS.queued, LOT_OWNER_EVENTS.sent, SEND_FAILED_TYPE, ...STOP_TYPES];
-export const OWNER_STATUSES = ["new", "tracing", "traced", "no_phone", "imported", "skipped", "do_not_contact"];
+// "tracing": in a Tracerfy batch queue; "dnc_check": the owner's cell is in a DNC scrub (ghl-broker/tracerfy-batch.js).
+export const OWNER_STATUSES = ["new", "tracing", "dnc_check", "traced", "no_phone", "imported", "skipped", "do_not_contact"];
 export const MAX_POCKETS = 12;
 export const TEXT_MAX = 300;   // two segments is fine (the method's own texts run long)
 
@@ -66,6 +67,10 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   autoSend: false,               // off: every text waits in the outbox for Matt
   dailyNew: 0,                   // owners texted per day; 0 = no cap (Matt, 2026-11-23)
   traceDailyCap: 0,              // skip-trace lookups per day (money); 0 = no cap
+  // How owners are traced: "batch" (Tracerfy's batch trace + DNC scrub, ~4 credits an
+  // owner, the owner's own record by name; Matt, 2026-11-29) or "lookup" (the
+  // one-at-a-time instant lookup, 5 credits a hit).
+  traceVia: "batch",
   followUpDays: 1,
   // The bot's part once an owner writes back: "draft" writes the reply for Matt
   // to send; "send" lets the agent-side auto-send rules apply; "off" leaves
@@ -108,6 +113,7 @@ export function normalizeLotFinder(raw) {
     autoSend: r.autoSend === true,
     dailyNew: int(r.dailyNew, D.dailyNew, 0, 100000),
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
+    traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
     followUpDays: int(r.followUpDays, D.followUpDays, 0, 14),
     bot: ["draft", "send", "off"].includes(r.bot) ? r.bot : D.bot,
     ownerPlaybook: String(r.ownerPlaybook || "").trim().slice(0, 4000),
@@ -194,6 +200,51 @@ export function traceLookupBody(row) {
   const h = d.house || {};
   const base = { address: h.street, city: h.city, state: h.state, ...(h.zip ? { zip: h.zip } : {}) };
   return d.person ? { ...base, find_owner: false, first_name: d.first, last_name: d.last } : { ...base, find_owner: true };
+}
+
+/* ---------- the batch trace (ghl-broker/tracerfy-batch.js) ---------- */
+
+const tidy = (s) => clean(s).toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+/** batchKey(street, city) → the key a batch result row is matched back on. */
+export const batchKey = (street, city) => `${tidy(String(street || "").split(",")[0])}|${tidy(city)}`;
+
+/**
+ * batchRow(row) → { traceType, data } — one owner as a batch-trace row. A
+ * person goes "normal" (1 credit: name and mailing address, so the result is
+ * the person on title); a trust or an LLC goes "advanced" (2 credits: by
+ * address). A person with no mailing address on file uses the house's.
+ */
+export function batchRow(row = {}) {
+  const d = row.doc || {};
+  const h = d.house || {};
+  const m = d.mail?.street ? d.mail : h;
+  const data = { address: h.street || "", city: h.city || "", state: h.state || "WA", zip: h.zip || "",
+    mail_address: m.street || "", mail_city: m.city || "", mail_state: m.state || "WA", mail_zip: m.zip || "" };
+  if (d.person && d.first && d.last) return { traceType: "normal", data: { ...data, first_name: d.first, last_name: d.last } };
+  return { traceType: "advanced", data };
+}
+
+/**
+ * batchPick(item, owner) → { pick, phones, why }
+ *
+ * The owner's own top number from a batch result row, the same rule as
+ * ownerPhone: `primary_phone` is the best number Tracerfy has for the person;
+ * texted only if it's a cell. A landline on top means no text, never a lower
+ * cell. A "normal" row is matched on the owner's name, so a row whose last name
+ * isn't the owner's is a different person: no text. DNC is checked after
+ * (the scrub), so `pick` here is a candidate, not yet textable.
+ */
+export function batchPick(item = {}, owner = {}) {
+  if (!item) return { pick: null, phones: [], why: "no match" };
+  const last = String(owner.last || "").toLowerCase().replace(/[^a-z]/g, "");
+  const got = String(item.last_name || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (owner.person && last && got && got !== last) return { pick: null, phones: [], why: "the trace found someone other than the owner of record" };
+  const mobiles = [1, 2, 3, 4, 5].map((i) => e164(item[`mobile_${i}`])).filter(Boolean);
+  const phones = mobiles.map((number, i) => ({ number, type: "mobile", dnc: false, litigator: false, rank: i + 1 }));
+  const primary = e164(item.primary_phone);
+  if (!primary) return { pick: null, phones, why: "the owner has no phone on file" };
+  if (!/mobile|wireless|cell/i.test(String(item.primary_phone_type || ""))) return { pick: null, phones, why: "the owner's top number is a landline" };
+  return { pick: primary, phones, why: "" };
 }
 
 /**

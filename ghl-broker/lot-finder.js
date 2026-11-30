@@ -26,6 +26,7 @@ import { recordError, scrubMessage } from "./app-errors.js";
 import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
+import { submitTrace, queueStates, queueRows, submitDnc, dncResult } from "./tracerfy-batch.js";
 import { matchTagPatterns } from "./conversation-party.js";
 import { optOutTagsOf, optedOutReason } from "./shared/opt-out.js";
 import { optedOutFor } from "./opt-out.js";
@@ -39,7 +40,7 @@ import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "
 import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
 import {
-  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone,
+  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, batchRow, batchPick, batchKey,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
 } from "./shared/lot-finder.js";
@@ -173,6 +174,126 @@ export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
   return { phones: own.phones, pick: own.pick, why: own.why, hit: result.hit === true, credits: Number(result.credits_deducted) || 0 };
 }
 
+/* ---------- 2b. the batch trace (tracerfy-batch.js; Matt, 2026-11-29) ---------- */
+
+const TRACE_CHUNK = 2000;
+const DNC_CHUNK = 1000;
+export const BATCH_WAIT_MS = 12 * 60000;
+const BATCH_POLL_MS = 25000;
+const LOST_QUEUE_MS = 6 * 3600000;
+const ten = (n) => String(n || "").replace(/\D/g, "").slice(-10);
+
+/**
+ * traceBatch({ store, locationId, rows, apiKey, fetchFn, deps, now, out }) → void
+ *
+ * The owners in `rows` go to Tracerfy's batch trace (persons "normal",
+ * trusts and LLCs "advanced") and wait as `tracing`; every finished queue —
+ * this run's or an earlier one's — is read back by address, the owner's own
+ * top number kept as a candidate (`dnc_check`, batchPick); candidates go to
+ * the DNC scrub, and a clean cell makes the owner `traced`, ready for import.
+ * Whatever isn't back within BATCH_WAIT_MS stays where it is for the next run.
+ */
+export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn = fetch, deps = {}, now = Date.now(), out }) {
+  const tb = deps.tracerfy || { submitTrace, queueStates, queueRows, submitDnc, dncResult };
+  const wait = deps.batchWaitMs ?? BATCH_WAIT_MS;
+  const pollMs = deps.batchPollMs ?? BATCH_POLL_MS;
+  const nap = deps.sleep || sleep;
+  const deadline = Date.now() + wait;
+  out.traced.submitted = out.traced.submitted || 0;
+
+  // Submit the new ones, persons and entities apart.
+  const groups = { normal: [], advanced: [] };
+  for (const row of rows) { const b = batchRow(row); groups[b.traceType].push({ row, data: b.data }); }
+  for (const [traceType, list] of Object.entries(groups)) {
+    for (let i = 0; i < list.length; i += TRACE_CHUNK) {
+      const part = list.slice(i, i + TRACE_CHUNK);
+      try {
+        const q = await tb.submitTrace({ rows: part.map((x) => x.data), traceType, apiKey, fetchFn });
+        out.traced.submitted += part.length;
+        for (const x of part) {
+          await store.setLotOwner(locationId, x.row.ownerKey, { status: "tracing",
+            doc: { ...x.row.doc, trace: { queueId: q.queueId, type: traceType, at: iso(now), key: batchKey(x.data.address, x.data.city) } } });
+        }
+      } catch (e) {
+        out.rows.push({ error: `batch trace (${traceType}): ${String(e?.message || e).slice(0, 120)}` });
+        if (e?.credits) out.traced.stopped = "out of credits";
+        break;
+      }
+    }
+  }
+
+  // Read back every finished queue.
+  for (;;) {
+    const tracing = await store.listLotOwners(locationId, { status: "tracing", limit: 20000 });
+    const ids = [...new Set(tracing.map((r) => Number(r.doc?.trace?.queueId)).filter(Boolean))];
+    if (!ids.length) break;
+    const states = await tb.queueStates({ apiKey, fetchFn }).catch(() => new Map());
+    // A queue missing from the list (older than its pages) is read directly once it is 6 hours old.
+    const lost = (id) => !states.get(id) && tracing.some((r) => Number(r.doc?.trace?.queueId) === id && now - Date.parse(r.doc.trace.at || 0) > LOST_QUEUE_MS);
+    const done = ids.filter((id) => (states.get(id) && !states.get(id).pending) || lost(id));
+    for (const id of done) {
+      let items;
+      try { items = await tb.queueRows({ queueId: id, apiKey, fetchFn }); } catch (e) { out.rows.push({ error: `batch results ${id}: ${String(e?.message || e).slice(0, 120)}` }); continue; }
+      const byKey = new Map();
+      for (const it of items) { const k = batchKey(it.address, it.city); if (!byKey.has(k)) byKey.set(k, it); }
+      out.traced.credits += states.get(id)?.credits || 0;
+      for (const row of tracing.filter((r) => Number(r.doc?.trace?.queueId) === id)) {
+        const item = byKey.get(row.doc.trace.key) || null;
+        const p = batchPick(item, row.doc);
+        out.traced.looked++;
+        if (item) out.traced.hits++;
+        await store.setLotOwner(locationId, row.ownerKey, p.pick
+          ? { status: "dnc_check", doc: { ...row.doc, candidate: p.pick, ownerPhones: p.phones, tracedAt: iso(now) } }
+          : { status: "no_phone", doc: { ...row.doc, ownerPhones: p.phones, tracedAt: iso(now), whyNoPhone: p.why } });
+      }
+    }
+    if (done.length === ids.length || Date.now() >= deadline) break;
+    await nap(pollMs);
+  }
+
+  // The candidates to the DNC scrub, once each.
+  const waiting = await store.listLotOwners(locationId, { status: "dnc_check", limit: 20000 });
+  const unsent = waiting.filter((r) => r.doc?.candidate && !r.doc?.dnc?.queueId);
+  for (let i = 0; i < unsent.length; i += DNC_CHUNK) {
+    const part = unsent.slice(i, i + DNC_CHUNK);
+    try {
+      const q = await tb.submitDnc({ phones: [...new Set(part.map((r) => ten(r.doc.candidate)))], apiKey, fetchFn });
+      for (const r of part) await store.setLotOwner(locationId, r.ownerKey, { doc: { ...r.doc, dnc: { queueId: q.queueId, at: iso(now) } } });
+    } catch (e) {
+      out.rows.push({ error: `DNC scrub: ${String(e?.message || e).slice(0, 120)}` });
+      break;
+    }
+  }
+
+  // Read back every finished scrub: a clean cell is the one we text.
+  for (;;) {
+    const checking = (await store.listLotOwners(locationId, { status: "dnc_check", limit: 20000 })).filter((r) => r.doc?.dnc?.queueId);
+    const ids = [...new Set(checking.map((r) => Number(r.doc.dnc.queueId)))];
+    if (!ids.length) break;
+    let finished = 0;
+    for (const id of ids) {
+      let res;
+      try { res = await tb.dncResult({ queueId: id, apiKey, fetchFn }); } catch (e) { out.rows.push({ error: `DNC results ${id}: ${String(e?.message || e).slice(0, 120)}` }); continue; }
+      if (res.pending) continue;
+      finished++;
+      out.traced.credits += res.credits || 0;
+      for (const row of checking.filter((r) => Number(r.doc.dnc.queueId) === id)) {
+        const v = res.byPhone.get(ten(row.doc.candidate));
+        if (v?.clean) {
+          out.traced.reachable++;
+          await store.setLotOwner(locationId, row.ownerKey, { status: "traced",
+            doc: { ...row.doc, phones: [{ number: row.doc.candidate, type: "mobile", dnc: false, litigator: false, rank: 1 }], whyNoPhone: "" } });
+        } else {
+          await store.setLotOwner(locationId, row.ownerKey, { status: "no_phone",
+            doc: { ...row.doc, phones: [], whyNoPhone: !v ? "the DNC scrub didn't return the number" : v.litigator ? "a litigator" : "the owner's cell is on a do-not-call list" } });
+        }
+      }
+    }
+    if (finished === ids.length || Date.now() >= deadline) break;
+    await nap(pollMs);
+  }
+}
+
 /* ---------- the day ---------- */
 
 /**
@@ -293,7 +414,11 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const toTrace = pickToTrace(fresh, { cap: room });
   if (dryRun) out.traced.would = toTrace.length;
   else if (!traceKey) out.traced.stopped = toTrace.length ? "no skip-trace key (TRACERFY_API_KEY)" : "";
-  else {
+  else if (f.traceVia === "batch") {
+    // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
+    await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out });
+    await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracesToday + (out.traced.submitted || 0) } } }).catch(() => {});
+  } else {
     let n = tracesToday;
     for (const row of toTrace) {
       try {
@@ -315,7 +440,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     }
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n } } }).catch(() => {});
   }
-  if (!dryRun && out.traced.looked === 0) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns } }).catch(() => {});
+  if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns } }).catch(() => {});
 
   // 3. Into GHL, the day's reachable owners. Dry unless both gates are open.
   const config = conversationConfig(saved);
