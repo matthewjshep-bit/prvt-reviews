@@ -444,10 +444,40 @@ the numbers before switching a pocket on.
 **Each weekday at 10am** (`maybeRunLotFinder`, cursor `lotFinder`, stale retry,
 4 tries), for every pocket that's on:
 
-1. **Parcels** (weekly per pocket, cursor `lotFinderPulls`): the property-data
-   API's PropertySearch (the comps key, `compsApiKey`) with
-   `property_type SFR, year_built_max, lot_size_min, years_owned_min` inside
-   the circle → `lot_owners` rows (owner of record, mailing address, year
+1. **Parcels** (weekly per pocket, cursor `lotFinderPulls`), from
+   `lotFinder.parcelSource`:
+   - **`county` (default; Matt, 2026-11-30: RealEstateAPI "is too expensive,
+     $1,500 a month")** — King County's free data, `ghl-broker/county-parcels.js`
+     + `shared/county-parcels.js`. The parcel map
+     (`KingCo_PropertyInfo/MapServer/2`: address, `LOTSQFT`, `APPRLNDVAL`,
+     present use) inside the circle, then the assessor's weekly files at
+     `aqua.kingcounty.gov/extranet/assessor/`: Residential Building (year
+     built), Real Property Sales (every deed, buyer and seller by name) and
+     Real Property Account (`EXTR_RPAcct_NoName`: the mailing address). Every
+     due pocket shares one read of each file; the files are unzipped as they
+     download and only the pocket's parcel lines are parsed (the deeds file is
+     650 MB of text: nothing is held whole). **Owner** = the buyer on the newest
+     deed; **owned since** = the newest real purchase (a quit claim, executor's,
+     personal rep's or fiduciary deed doesn't restart the clock); **traced
+     name** = the owner, or for a trust/LLC the person who deeded it in (or who
+     bought it just before). City, county, school, club, church and association
+     owners are dropped. Two pocket cuts apply only here: `landValueMin` (the
+     assessor's land value; 0 = none) and `towns` (keep only these towns,
+     blank = all; "Woodway town only", "Mercer Island, not Renton"). **An owner
+     already in `lot_owners` — any pocket, either source — is matched by
+     street and left alone**, so overlapping circles and the earlier
+     RealEstateAPI pulls are never traced or texted twice. A pocket whose
+     center isn't in King County is skipped ("outside King County: no free
+     parcel source there yet"): Snohomish's parcel layer has owner and mailing
+     address but no year built, so Woodway waits. A dry run reads the county
+     (free) and reports `would`; it writes nothing. Checked 2026-11-30 against
+     RealEstateAPI's Medina pull: 317 of its 321 owners found, 101 more, owner
+     agreeing on 296 of 317 (half the rest were the API's typos).
+   - **`realestateapi`** — the paid PropertySearch (the comps key,
+     `compsApiKey`) with `property_type SFR, year_built_max, lot_size_min,
+     years_owned_min` inside the circle.
+
+   Either way → `lot_owners` rows (owner of record, mailing address, year
    built, lot, last sale). A re-pull never undoes a trace or an import.
 2. **Builders** (weekly, same pass, needs the Apify token): the new builds
    that sold → `lot_builders` rows: the exit price and date, the lot, the lot

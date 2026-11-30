@@ -31,7 +31,9 @@ const pocket = { id: "clyde-hill", name: "Clyde Hill", address: "1 Lake Washingt
 const ON = (over = {}) => ({ compsApiKey: "rapi-key", tracerfyApiKey: "trace-key", conversationAi: { enabled: true },
   // The one-at-a-time lookup for these tests (fetchStub answers it); the batch
   // trace has its own test below.
-  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", pockets: [pocket], ...over } });
+  // The paid PropertySearch for these tests (fetchStub answers it); the county
+  // source has its own tests below.
+  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", parcelSource: "realestateapi", pockets: [pocket], ...over } });
 
 const parcels = [
   { id: 1001, address: { street: "9 Lakeview Ln", city: "Clyde Hill", state: "WA", zip: "98004" }, owner1FirstName: "Pat", owner1LastName: "Example", yearBuilt: 1962, lotSquareFeet: 34000, squareFeet: 2300, lastSaleDate: "2009-05-01", lastSaleAmount: "900000" },
@@ -464,4 +466,47 @@ test("a first text already scheduled but not yet sent is rewritten too, and keep
     assert.equal(fresh.status, "scheduled");
     assert.equal(fresh.sendAt, d.sendAt);
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
+});
+
+/* ---------- the county source (shared/county-parcels.js; Matt, 2026-11-30) ---------- */
+
+const COUNTY = (over = {}) => ({ tracerfyApiKey: "trace-key", conversationAi: { enabled: true },
+  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", traceDailyCap: 0, parcelSource: "county", pockets: [pocket], ...over } });
+const kcRow = (pin, street, extra = {}) => ({ ownerKey: `kc:${pin}`, pocketId: "clyde-hill",
+  doc: { house: { street, city: "Clyde Hill", state: "WA", zip: "98004" }, mail: null, first: "Robin", last: "Example", company: "", person: true, yearBuilt: 1960, lotSqft: 32000, source: "king-county", pin, ...extra } });
+const noTrace = async (url) => { throw new Error(`no network in this test: ${url}`); };
+
+test("the county finds a pocket's owners with no property-data key, and an owner the paid API already found isn't added a second time", async () => {
+  await store.upsertLotOwners("LC1", [{ ownerKey: "rapi:1001", pocketId: "clyde-hill", doc: { house: { street: "9 Lakeview Ln", city: "Clyde Hill", state: "WA", zip: "98004" }, first: "Pat", last: "Example", person: true } }]);
+  let asked = null;
+  const pullCountyPockets = async ({ pockets }) => { asked = pockets.map((p) => p.id);
+    return { lines: [{ id: "clyde-hill", inKing: true, parcels: 40, owners: 2, why: { "built too late": 9 } }], rows: [kcRow("1111110010", "9 Lakeview Lane"), kcRow("1111110020", "15 Ridge Rd")] }; };
+  const out = await runLotFinder({ client: {}, locationId: "LC1", saved: COUNTY(), store, deps: { fetch: noTrace, pullCountyPockets, traceOwner: null, ...ghl().deps }, now: T0, dryRun: false });
+  assert.deepEqual(asked, ["clyde-hill"]);
+  const line = out.pockets[0];
+  assert.equal(line.source, "county");
+  assert.equal(line.pulled, true);
+  assert.equal(line.created, 1);
+  assert.equal(line.alreadyHave, 1);
+  const owners = await store.listLotOwners("LC1", {});
+  assert.deepEqual(owners.map((o) => o.ownerKey).sort(), ["kc:1111110020", "rapi:1001"]);
+  // Pulled today: tomorrow's run doesn't read the county again.
+  const again = await runLotFinder({ client: {}, locationId: "LC1", saved: COUNTY(), store, deps: { fetch: noTrace, pullCountyPockets: async () => { throw new Error("pulled twice in a week"); }, ...ghl().deps }, now: T0 + 86400000, dryRun: false });
+  assert.match(again.pockets[0].skipped, /pulled 1 days ago/);
+});
+
+test("a county dry run reads the parcels and says how many it would add, and writes nothing", async () => {
+  const pullCountyPockets = async () => ({ lines: [{ id: "clyde-hill", inKing: true, parcels: 12, owners: 1, why: {} }], rows: [kcRow("2222220010", "21 Hill Ct")] });
+  const out = await runLotFinder({ client: {}, locationId: "LC2", saved: COUNTY({ dryRun: true }), store, deps: { fetch: noTrace, pullCountyPockets }, now: T0, dryRun: null });
+  assert.equal(out.pockets[0].would, 1);
+  assert.equal(out.pockets[0].pulled, false);
+  assert.equal((await store.listLotOwners("LC2", {})).length, 0);
+});
+
+test("a pocket outside King County is skipped with the reason, and a county that won't answer is an error on the pocket", async () => {
+  const outside = async () => ({ lines: [{ id: "clyde-hill", inKing: false, parcels: 0, owners: 0, why: {} }], rows: [] });
+  const out = await runLotFinder({ client: {}, locationId: "LC3", saved: COUNTY(), store, deps: { fetch: noTrace, pullCountyPockets: outside }, now: T0, dryRun: false });
+  assert.match(out.pockets[0].skipped, /outside King County/);
+  const down = await runLotFinder({ client: {}, locationId: "LC4", saved: COUNTY(), store, deps: { fetch: noTrace, pullCountyPockets: async () => { throw new Error("county file failed (503)"); } }, now: T0, dryRun: false });
+  assert.match(down.pockets[0].error, /county parcels: county file failed \(503\)/);
 });

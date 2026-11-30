@@ -273,3 +273,13 @@ test("an owner whose house is in another town than the pocket is told their own 
   assert.match(t, /Kirkland/);
   assert.doesNotMatch(t, /Yarrow Point/);
 });
+
+test("an owner's follow-up never reads like there's a note waiting for them", async () => {
+  // 2026-11-30: "One more note on {street}…" drew "What is the note?" from an owner.
+  const { FOLLOW_TEXTS, lotOwnerText } = await import("./lot-finder.js");
+  for (let v = 0; v < FOLLOW_TEXTS.length; v++) {
+    const t = lotOwnerText({ step: "follow", variant: v, first: "Robin", street: "100 Example Ave NE" });
+    assert.doesNotMatch(t, /\bnote\b/i, t);
+    assert.match(t, /100 Example Ave NE/);
+  }
+});

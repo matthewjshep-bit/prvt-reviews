@@ -58,6 +58,11 @@ export const POCKET_DEFAULTS = Object.freeze({
   // builders bought here.
   lotSqftMin: 10000, yearBuiltMax: 1980, yearsOwnedMin: 5,
   bandLo: 0, bandHi: 0,          // the lot value band the first text names, in dollars
+  // County-source cuts (shared/county-parcels.js): the assessor's land value at
+  // least this (0 = no cut), and only these towns (empty = every town in the
+  // circle; "Woodway town only", "Mercer Island, not Renton").
+  landValueMin: 0,
+  towns: [],
   enabled: true,
 });
 
@@ -71,6 +76,10 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // owner, the owner's own record by name; Matt, 2026-11-29) or "lookup" (the
   // one-at-a-time instant lookup, 5 credits a hit).
   traceVia: "batch",
+  // Where the parcels come from: "county" (King County's free parcel map and
+  // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
+  // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
+  parcelSource: "county",
   followUpDays: 1,
   // Days the lot lane doesn't text (YYYY-MM-DD), on top of Conversation AI's own off days:
   // a new batch of pockets can start on a chosen day without pausing every lane.
@@ -99,6 +108,9 @@ export function normalizePocket(raw = {}, i = 0) {
     yearsOwnedMin: int(r.yearsOwnedMin, D.yearsOwnedMin, 0, 60),
     bandLo: Math.max(0, Math.round(num(r.bandLo))),
     bandHi: Math.max(0, Math.round(num(r.bandHi))),
+    landValueMin: Math.max(0, Math.round(num(r.landValueMin))),
+    towns: [...new Set((Array.isArray(r.towns) ? r.towns : String(r.towns || "").split(","))
+      .map((t) => clean(t).slice(0, 40)).filter(Boolean))].slice(0, 12),
     enabled: r.enabled !== false,
   };
 }
@@ -117,6 +129,7 @@ export function normalizeLotFinder(raw) {
     dailyNew: int(r.dailyNew, D.dailyNew, 0, 100000),
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
+    parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
     followUpDays: int(r.followUpDays, D.followUpDays, 0, 14),
     offDays: Array.isArray(r.offDays) ? [...new Set(r.offDays.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.trim())).map((x) => x.trim()))].sort().slice(-60) : [],
     bot: ["draft", "send", "off"].includes(r.bot) ? r.bot : D.bot,
@@ -348,7 +361,8 @@ export const OPEN_TEXTS = [
 export const FOLLOW_TEXTS = [
   "Hi {first}, Matt again about {street}. Any interest in talking, or should I leave it there?",
   "{first}, Matt here on {street}. Even a not now helps me, no pressure either way.",
-  "Hi {first}, Matt Shepherd. One more note on {street}, then I will leave you be. If it is a no, just say so.",
+  // Not "one more note on…": an owner read it as a note to look for (2026-11-30, "What is the note?").
+  "Hi {first}, Matt Shepherd again about {street}. This is my last text on it. If it's a no, just say so.",
 ];
 
 const kWords = (n) => {
