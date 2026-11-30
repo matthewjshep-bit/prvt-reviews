@@ -40,7 +40,7 @@ import { slackApi } from "./slack-notify.js";
 import { normalizeSlack, slackOn, streamOn, firstName } from "./shared/slack-notify.js";
 import { answersInbound } from "./shared/follow-up.js";
 import { dealIsOver, dealOutreachStopped } from "./shared/offer-status.js";
-import { normalizeLotFinder, lotOwnerText, LOT_OWNER_PARTY } from "./shared/lot-finder.js";
+import { normalizeLotFinder, lotOwnerText, placeName, LOT_OWNER_PARTY } from "./shared/lot-finder.js";
 import { carrierFlags } from "./shared/carrier-words.js";
 import { variantOf, OWNER_SMS_ENABLED } from "./lot-finder.js";
 import {
@@ -325,7 +325,7 @@ export async function queueLotOwnerRetry({ store = defaultStore, locationId, sav
   // The next variant along: the one that bounced is never sent again.
   let text = "";
   for (let i = 1; i <= 8 && !text; i++) {
-    const t = lotOwnerText({ step: "open", variant: variantOf(ownerKey) + i, first: docs.first, street: docs.house?.street, pocket: pocket.name });
+    const t = lotOwnerText({ step: "open", variant: variantOf(ownerKey) + i, first: docs.first, street: docs.house?.street, pocket: placeName(pocket, docs.house) });
     if (t && t !== (d.sentText || d.reply) && !carrierFlags(t).length) text = t;
   }
   if (!text) return { skipped: "no clean variant to send" };

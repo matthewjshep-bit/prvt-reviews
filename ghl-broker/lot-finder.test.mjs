@@ -446,3 +446,22 @@ test("a day on the lot lane's own off days moves its first texts to the next wor
   assert.deepEqual(normalizeLotFinder({ offDays: ["2026-12-01", "x", "2026-11-30", "2026-12-01"] }).offDays, ["2026-11-30", "2026-12-01"]);
   assert.deepEqual(normalizeLotFinder({}).offDays, []);
 });
+
+test("a first text already scheduled but not yet sent is rewritten too, and keeps its send time", async () => {
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  process.env.OWNER_SMS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const saved = ON({ traceDailyCap: 5, autoSend: true });
+    await runLotFinder({ client: {}, locationId: "L-sched", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+    const d = (await store.listReplyDrafts("L-sched", { limit: 10 })).find((x) => x.outbound?.kind === "lot_owner_open");
+    assert.equal(d.status, "scheduled");
+    await store.updateReplyDraft(d.id, { ...d, reply: "Hey, Matt here. I work with builders in Somewhere Else. Ever sell?" });
+    const again = await runLotFinder({ client: {}, locationId: "L-sched", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 600000 });
+    assert.equal(again.texts.refreshed, 1);
+    const fresh = (await store.listReplyDrafts("L-sched", { limit: 10 })).find((x) => x.id === d.id);
+    assert.doesNotMatch(fresh.reply, /Somewhere Else/);
+    assert.equal(fresh.status, "scheduled");
+    assert.equal(fresh.sendAt, d.sendAt);
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
+});

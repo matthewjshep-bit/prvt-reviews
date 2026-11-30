@@ -40,7 +40,7 @@ import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "
 import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
 import {
-  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, batchRow, batchPick, batchKey,
+  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
 } from "./shared/lot-finder.js";
@@ -560,8 +560,10 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     // changed after the first ten were drafted (Matt, 2026-11-23), and a draft
     // nobody has sent yet is still ours to rewrite.
     if (!next.step && /hasn't gone yet/.test(next.why || "") && !dryRun) {
-      const fresh = lotOwnerText({ step: "open", variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: pocket.name, bandLo: pocket.bandLo, bandHi: pocket.bandHi });
-      const open = (await store.listReplyDrafts(locationId, { contactId: row.contactId, status: "draft", limit: 10 }).catch(() => [])).find((x) => x.outbound?.kind === "lot_owner_open");
+      const fresh = lotOwnerText({ step: "open", variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi });
+      // Scheduled is still unsent too: its words are refreshed and its send time kept.
+      const openOf = (status) => store.listReplyDrafts(locationId, { contactId: row.contactId, status, limit: 10 }).catch(() => []);
+      const open = [...(await openOf("draft")), ...(await openOf("scheduled"))].find((x) => x.outbound?.kind === "lot_owner_open" && !x.outbound?.retryOf);
       if (fresh && open && open.reply !== fresh) {
         await store.updateReplyDraft(open.id, { ...open, reply: fresh, updatedAt: iso(now) });
         out.texts.refreshed++;
@@ -570,7 +572,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       // schedules itself too (Matt turned OWNER_SMS_ENABLED on after the
       // first ten were drafted, 2026-11-23).
       const hardNow = open ? voiceFlags({ text: open.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
-      if (open && schedule && !hardNow.length && !(open.flags || []).length) {
+      if (open && open.status === "draft" && schedule && !hardNow.length && !(open.flags || []).length) {
         const sendAt = spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: [...(config.autoSend?.offDays || []), ...(f.offDays || [])] });
         await store.updateReplyDraft(open.id, { ...open, reply: fresh || open.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
         out.texts.scheduled++;
@@ -578,7 +580,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       }
     }
     if (!next.step) { out.rows.push({ ownerKey: row.ownerKey, waiting: next.stop || next.why }); continue; }
-    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: pocket.name, bandLo: pocket.bandLo, bandHi: pocket.bandHi });
+    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi });
     if (!text) { out.texts.skipped++; out.rows.push({ ownerKey: row.ownerKey, skipped: "nothing to say: no street or no band" }); continue; }
     if (dryRun) { out.texts.would++; out.rows.push({ ownerKey: row.ownerKey, would: next.step }); continue; }
 
