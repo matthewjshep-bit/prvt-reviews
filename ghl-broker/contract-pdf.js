@@ -68,8 +68,12 @@ export async function renderContractPdf({ clauses = [], values = {}, meta = {}, 
     y, size: titleSize, font: bold, color: INK,
   });
   gap(14);
-  drawWrapped(CONTRACT_DISCLAIMER, { font: italic, size: 7.5, leading: 9.5, color: MUTED });
-  gap(10);
+  // The template disclaimer prints unless the layout turns it off (the
+  // assignment goes to the end buyer without it).
+  if (layout.disclaimer !== false) {
+    drawWrapped(CONTRACT_DISCLAIMER, { font: italic, size: 7.5, leading: 9.5, color: MUTED });
+    gap(10);
+  }
   drawLine(MARGIN, y, PAGE_W - MARGIN, y, RULE, 1);
   gap(12);
 

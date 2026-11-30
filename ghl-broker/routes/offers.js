@@ -3220,6 +3220,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         values,
         layout: {
           title: "ASSIGNMENT OF CONTRACT AGREEMENT",
+          disclaimer: false,
           preamble: ASSIGNMENT_PREAMBLE,
           tokens: ASSIGNMENT_TOKENS,
           specificRows: [
