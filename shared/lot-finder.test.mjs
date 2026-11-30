@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  placeName,
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody,
   phonesFromTrace, reachable, lotOwnerText, nextOwnerStep, lotOwnerTags, suggestPocket, OPEN_TEXTS, FOLLOW_TEXTS,
 } from "./lot-finder.js";
@@ -257,4 +258,18 @@ test("an owner is texted only at their own top-ranked cell; a landline on top, s
   const many = Array.from({ length: 10 }, (_, i) => ph(`20655501${String(i).padStart(2, "0")}`, "Mobile", i + 1));
   assert.match(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", phones: many }] }, owner).why, /matched 10 phones/);
   assert.equal(ownerPhone({ persons: [{ first_name: "Pat", last_name: "Example", deceased: true, property_owner: true, phones: [ph("2065550101", "Mobile", 1)] }] }, owner).why, "no match");
+});
+
+test("an owner whose house is in another town than the pocket is told their own town, never the pocket's", () => {
+  assert.equal(placeName({ name: "Yarrow Point" }, { city: "Kirkland" }), "Kirkland");
+  assert.equal(placeName({ name: "Yarrow Point" }, { city: "Hunts Point" }), "Hunts Point");
+  assert.equal(placeName({ name: "Yarrow Point" }, { city: "Yarrow Point" }), "Yarrow Point");
+  assert.equal(placeName({ name: "Enatai" }, { city: "Bellevue" }), "Enatai", "a Bellevue house in the Enatai pocket is in Enatai");
+  assert.equal(placeName({ name: "Enatai" }, { city: "Mercer Island" }), "Mercer Island");
+  assert.equal(placeName({ name: "Magnolia" }, { city: "SEATTLE" }), "Magnolia");
+  assert.equal(placeName({ name: "Mercer Island" }, { city: "RENTON" }), "Renton");
+  assert.equal(placeName({ name: "Medina" }, {}), "Medina");
+  const t = lotOwnerText({ step: "open", first: "Pat", street: "1 Lakeview Ln", pocket: placeName({ name: "Yarrow Point" }, { city: "Kirkland" }) });
+  assert.match(t, /Kirkland/);
+  assert.doesNotMatch(t, /Yarrow Point/);
 });

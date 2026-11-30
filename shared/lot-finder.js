@@ -362,7 +362,30 @@ const kWords = (n) => {
  * "" when a blank has nothing to fill it (no street, no band). A missing first
  * name drops the greeting rather than leaving a hole.
  */
-export function lotOwnerText({ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0 } = {}) {
+/**
+ * placeName(pocket, house) → the place an owner's first text names.
+ *
+ * The pocket's name, unless the house sits in another town: a circle drawn
+ * around Yarrow Point takes in Kirkland, and one around Enatai takes in
+ * Mercer Island, and an owner told we build "in Yarrow Point" about a
+ * Kirkland house knows we didn't look (Matt, 2026-11-29: "make sure these
+ * are the right high-end neighborhoods"). A pocket named for a neighborhood
+ * (Enatai, Laurelhurst, Magnolia) belongs to its city, so a house in that
+ * city keeps the neighborhood's name.
+ */
+const NEIGHBORHOOD_TOWN = { enatai: "bellevue", "beaux arts": "beaux arts", laurelhurst: "seattle", magnolia: "seattle", windermere: "seattle", houghton: "kirkland" };
+const townKey = (s) => clean(s).toLowerCase().replace(/\s+/g, " ");
+export function placeName(pocket = {}, house = {}) {
+  const name = clean(pocket?.name).replace(/\s+pocket$/i, "");
+  const city = clean(house?.city);
+  if (!name || !city) return name;
+  const pocketTown = NEIGHBORHOOD_TOWN[townKey(name)] || townKey(name);
+  if (townKey(city) === pocketTown) return name;
+  return city.toLowerCase() === city || city.toUpperCase() === city ? city.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase()) : city;
+}
+
+export function lotOwnerText(
+{ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0 } = {}) {
   const pool = step === "follow" ? FOLLOW_TEXTS : OPEN_TEXTS;
   const t = pool[Math.abs(Math.round(variant)) % pool.length];
   const st = clean(street).split(",")[0];
