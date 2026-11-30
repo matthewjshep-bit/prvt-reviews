@@ -180,6 +180,7 @@ const TRACE_CHUNK = 2000;
 const DNC_CHUNK = 1000;
 export const BATCH_WAIT_MS = 12 * 60000;
 const BATCH_POLL_MS = 25000;
+const LOST_QUEUE_MS = 6 * 3600000;
 const ten = (n) => String(n || "").replace(/\D/g, "").slice(-10);
 
 /**
@@ -227,13 +228,15 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
     const ids = [...new Set(tracing.map((r) => Number(r.doc?.trace?.queueId)).filter(Boolean))];
     if (!ids.length) break;
     const states = await tb.queueStates({ apiKey, fetchFn }).catch(() => new Map());
-    const done = ids.filter((id) => states.get(id) && !states.get(id).pending);
+    // A queue missing from the list (older than its pages) is read directly once it is 6 hours old.
+    const lost = (id) => !states.get(id) && tracing.some((r) => Number(r.doc?.trace?.queueId) === id && now - Date.parse(r.doc.trace.at || 0) > LOST_QUEUE_MS);
+    const done = ids.filter((id) => (states.get(id) && !states.get(id).pending) || lost(id));
     for (const id of done) {
       let items;
       try { items = await tb.queueRows({ queueId: id, apiKey, fetchFn }); } catch (e) { out.rows.push({ error: `batch results ${id}: ${String(e?.message || e).slice(0, 120)}` }); continue; }
       const byKey = new Map();
       for (const it of items) { const k = batchKey(it.address, it.city); if (!byKey.has(k)) byKey.set(k, it); }
-      out.traced.credits += states.get(id).credits || 0;
+      out.traced.credits += states.get(id)?.credits || 0;
       for (const row of tracing.filter((r) => Number(r.doc?.trace?.queueId) === id)) {
         const item = byKey.get(row.doc.trace.key) || null;
         const p = batchPick(item, row.doc);
