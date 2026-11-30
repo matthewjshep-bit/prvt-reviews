@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registryName, countyStreetPrefix, lniLookup, countyEntities, resolveBuilderContact, ENTITY_RX } from "./builder-contacts.js";
+import { registryName, countyStreetPrefix, lniLookup, countyEntities, resolveBuilderContact, ENTITY_RX, principalName } from "./builder-contacts.js";
 
 const stub = (routes) => async (url, init) => {
   for (const [rx, fn] of routes) if (rx.test(url)) { const body = fn(url, init); return { ok: true, status: 200, json: async () => body }; }
@@ -62,4 +62,11 @@ test("a named builder wins over the county entity", async () => {
   assert.equal(r.source, "lni");
   assert.equal(r.phone, "+14255550100");
   assert.equal(r.exit.price, 4600000);
+});
+
+test("a principal the registry writes last name first is kept first name first, so a text greets them by their first name", async () => {
+  const f = stub([lni([{ businessname: "MYSTERY HOMES LLC", phonenumber: "4255550100", primaryprincipalname: "SAMPLE, SAM Q", city: "BELLEVUE", contractorlicensestatus: "Active" }])]);
+  const r = await lniLookup("Mystery Homes LLC", f);
+  assert.equal(r.principal, "Sam Q Sample");
+  assert.equal(principalName("SAM SAMPLE"), "SAM SAMPLE");
 });
