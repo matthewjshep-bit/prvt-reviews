@@ -29,6 +29,10 @@ export const countyStreetPrefix = (address = "") => {
   return m ? m[0] : st;
 };
 const isEntity = (s) => ENTITY_RX.test(clean(s));
+// The registry writes a principal "LAST, FIRST MIDDLE"; a text greets them by
+// first name, so it is kept "FIRST MIDDLE LAST" (2026-11-29: the first builder
+// texts opened "Hey Lastname,,").
+export const principalName = (s) => { const t = clean(s); const i = t.indexOf(","); return i < 0 ? t : clean(`${t.slice(i + 1)} ${t.slice(0, i)}`); };
 
 /** lniLookup(name, fetchFn) → { entity, phone, principal, city } | null — the registry's best row for a company name. */
 export async function lniLookup(name, fetchFn = fetch) {
@@ -44,7 +48,7 @@ export async function lniLookup(name, fetchFn = fetch) {
     .sort((a, b) => b.score - a.score);
   const best = scored[0]?.x;
   if (!best) return null;
-  return { entity: titleCase(best.businessname), phone: e164(best.phonenumber), principal: titleCase(best.primaryprincipalname), city: titleCase(best.city), source: "lni" };
+  return { entity: titleCase(best.businessname), phone: e164(best.phonenumber), principal: titleCase(principalName(best.primaryprincipalname)), city: titleCase(best.city), source: "lni" };
 }
 
 /**
