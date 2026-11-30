@@ -39,7 +39,7 @@ import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "
 import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
 import {
-  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable,
+  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
 } from "./shared/lot-finder.js";
@@ -159,7 +159,7 @@ export async function scanPocketZillow({ lat, lng, radiusMiles = 1, apifyToken, 
 
 /* ---------- 2. the cell numbers ---------- */
 
-/** traceOwner({ row, apiKey, fetchFn }) → { phones, hit, credits } — one instant lookup. */
+/** traceOwner({ row, apiKey, fetchFn }) → { phones, pick, why, hit, credits } — one instant lookup, the owner's own top number (shared/lot-finder.js ownerPhone). */
 export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
   const r = await fetchFn(TRACE_URL, {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": "shep-flips-lot-finder" },
@@ -169,7 +169,8 @@ export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
   if (!r.ok) throw new Error(`skip trace failed (${r.status})`);
   const j = await r.json();
   const result = Array.isArray(j) ? j[0] || {} : j || {};
-  return { phones: phonesFromTrace(result), hit: result.hit === true, credits: Number(result.credits_deducted) || 0 };
+  const own = ownerPhone(result, row.doc || {});
+  return { phones: own.phones, pick: own.pick, why: own.why, hit: result.hit === true, credits: Number(result.credits_deducted) || 0 };
 }
 
 /* ---------- the day ---------- */
@@ -299,11 +300,13 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
         const t = await traceOwner({ row, apiKey: traceKey, fetchFn });
         out.traced.looked++; n++;
         out.traced.credits += t.credits;
-        const ok = reachable(t.phones);
         if (t.hit) out.traced.hits++;
-        if (ok.length) out.traced.reachable++;
-        await store.setLotOwner(locationId, row.ownerKey, { status: ok.length ? "traced" : "no_phone",
-          doc: { ...row.doc, phones: t.phones, tracedAt: iso(now), traceCredits: t.credits, whyNoPhone: ok.length ? "" : t.hit ? (t.phones.length ? "cells on a do-not-call list, or a litigator" : "no cell found") : "no match" } });
+        if (t.pick) out.traced.reachable++;
+        // Only the owner's own top number is kept as textable (ownerPhone): the
+        // import texts `reachable(phones)[0]`, so `phones` holds that one cell, or none.
+        const picked = t.pick ? t.phones.filter((p) => p.number === t.pick) : [];
+        await store.setLotOwner(locationId, row.ownerKey, { status: t.pick ? "traced" : "no_phone",
+          doc: { ...row.doc, phones: picked, ownerPhones: t.phones, tracedAt: iso(now), traceCredits: t.credits, whyNoPhone: t.pick ? "" : t.why || "no match" } });
         await sleep(250);
       } catch (e) {
         out.rows.push({ ownerKey: row.ownerKey, error: `trace: ${String(e?.message || e).slice(0, 120)}` });
