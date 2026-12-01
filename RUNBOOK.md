@@ -602,7 +602,79 @@ else to `builders`). While builders-only:
 - an owner who already answered is untouched: the reply still drafts for Matt
   under `lotFinder.bot`, the Slack ping and **Owners who answered** still work.
 The builder list itself (what each builder wants, where the list comes from)
-is the next piece of work; the research write-up from 2026-12-01 is the brief.
+is the next piece of work; the method is the next section.
+
+### Building the builder list — where it comes from (research, 2026-12-01)
+
+Ranked by cost and signal. Everything in the top three is free and already
+reachable from the broker.
+
+1. **King County's sales layer, joined to Parcels** (`KingCo_PropertyInfo/MapServer/3`:
+   `PIN, SaleDate, SalePrice, buyername, Sellername, Principal_Use`; layer 2:
+   `CTYNAME, LOTSQFT, KCA_ZONING, APPRLNDVAL, APPR_IMPR`; no key, 2,000 rows a
+   page, `groupByFieldsForStatistics=buyername` works; refreshed about weekly).
+   A **repeat buyer** = an entity that bought several big-lot houses in three
+   years; a **teardown buy** = `APPR_IMPR / APPRLNDVAL < 0.35`; a **spec sale**
+   = seller matching `LLC|HOMES|CONSTRUCTION|BUILD` on a house built in the
+   last two years. This is a stronger source than the Zillow new-build scan
+   the finder uses today (`scanPocketZillow`, Apify): it costs nothing and
+   catches the buy, not only the exit. A first pass (lots ≥ 9,000 sqft, sales
+   ≥ $1.5M, Eastside enclaves + west Bellevue + Kirkland + Seattle 98105/
+   98112/98115/98199) named the repeat buyers Murray Franklyn Homes, MN Custom
+   Homes, Everton Homes, DGR Development, Enfort Homes, JayMarc (Diamond/
+   Sapphire/Ruby/Emerald LLCs), Mirikeen Homes, Helix Design Build, TPG Infill;
+   repeat sellers of finished homes add Merit Homes, Design Built Homes, John
+   Buchan Homes, William E Buchan, Straight Arrow Homes, RKK Construction,
+   Seascape Homes, Seattle Residential Properties, SD Smith Custom Homes.
+   Inside the five enclaves alone most $3M+ teardowns are bought by
+   individuals or one-off LLCs, so entity resolution (3) is not optional.
+2. **The assessor's weekly files** the county source already downloads
+   (`Real Property Sales.zip`, `Residential Building.zip`,
+   `info.kingcounty.gov/assessor/DataDownload`): the ten-year repeat-buyer view
+   the three-year layer can't give, and year built for new-build sellers.
+3. **WA L&I contractor registry + Secretary of State** to turn a project LLC
+   into a company and a phone: `data.wa.gov` `m8qx-ubtq` (business, license,
+   UBI, principal, phone, address) and `4xk5-x9j6` (principals by UBI, with
+   start/end dates); CCFS (`ccfs.sos.wa.gov`) for governors and the registered
+   agent, web only (the bulk extract was retired in 2024).
+4. **NWMLS sold new construction** through an agent: the Builder field and
+   New Construction flag catch builders who sell under one-off LLCs.
+5. **Permits** confirm a pipeline but name few contractors: Seattle SDCI
+   `76t5-zqzr` (`contractorcompanyname` blank on most $1.5M+ new builds);
+   MyBuildingPermit.com covers Bellevue, Kirkland, Mercer Island (manual
+   search by contractor license, no API; Bellevue's jurisdiction covers the
+   enclaves for fire/utility only); Medina and Clyde Hill run their own
+   portals. Skip Dodge, ConstructConnect and BuildZoom (commercial, paid).
+
+**Directories:** MBAKS has no public searchable member list (Built Green's
+participating-builder list at `builtgreen.net` is the usable part); Houzz is
+the richest named directory (JayMarc, MN Custom, BDR Fine Homes, Steven D.
+Smith, American Classic Homes, Isola; Thomas James Homes markets Bellevue/
+Kirkland infill). Skip pure custom builders who build on the client's lot;
+the buyer is the spec/production builder.
+
+**Qualifying a builder (the buy-box call):** pockets and zips; lot size and
+width; what they pay for a lot and the finished price they aim at (brokers'
+rule of thumb: lot ≤ 35–40% of finished value); how fast they close; what
+they bought and what they passed on lately and why; and the local killers —
+Seattle's tree code (Ord. 126821, Tier 2 trees ≥ 24" DSH), Bellevue's 2024
+tree code and critical-areas overlay, Mercer Island's 30% large-tree
+retention, Medina's construction-activity permits. **A lot package** a
+builder expects: title, survey, zoning / buildable envelope, critical areas
+and tree status, utilities, geotech.
+
+**Reaching them, and the law:** RCW 19.190.060 bars a commercial text to any
+number assigned to a Washington resident, $500 a message, with no
+business-line carve-out in the text, and the TCPA's autodialer rules apply to
+any cell. So **no cold texts to builders through GHL**: call the L&I business
+line or email the company (their sites and LinkedIn name acquisitions
+people), and text only once they have replied. Cold-email benchmarks are
+vendor claims (1–6% reply, several touches over three weeks); naming the
+pocket and a real parcel is what gets an answer.
+
+**Unverified on 2026-12-01:** Seattle's permit-contacts dataset id; who issues
+building permits in Hunts Point and Yarrow Point; whether Medina's tree code
+change was adopted; any magazine best-builder list.
 
 **Switches, all off:** `lotFinder.enabled`, `lotFinder.dryRun` (true), `lotFinder.autoSend`,
 `OWNER_SMS_ENABLED`; and `lotFinder.focus` is `builders` (owners paused) until Matt picks `both`. **Washington:** RCW 19.190.060 limits unsolicited
