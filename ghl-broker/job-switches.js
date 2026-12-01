@@ -29,15 +29,15 @@ import { normalizeOutreachAutopilot } from "./outreach-sweep.js";
 import { normalizeKeyHealth } from "./shared/machine-health.js";
 
 // The follow-up sweep's own test (follow-up-sweep.js maybeStartFollowUpSweep):
-// a key, the Conversation AI on, and a ladder or one of the two emails to run.
+// a key, the Conversation AI on, and a ladder to run (the two agent emails
+// that also counted were retired 2026-11-30).
 function followUpOn(saved, ai, hasKey) {
   if (!hasKey || !ai.enabled) return false;
   const anyLadder = ["agent", "investor"].some((p) => {
     const fu = ai.parties?.[p]?.followUp;
     return fu?.enabled && (Object.values(fu.ladders || {}).some((l) => l.enabled && l.steps?.length) || fu.secondLook?.enabled);
   });
-  const oa = normalizeOutreachAutopilot(saved?.outreachAutopilot);
-  return Boolean(anyLadder || oa.introEmail.enabled || oa.checkInEmail.enabled);
+  return Boolean(anyLadder);
 }
 
 export function jobSwitches(saved = {}) {

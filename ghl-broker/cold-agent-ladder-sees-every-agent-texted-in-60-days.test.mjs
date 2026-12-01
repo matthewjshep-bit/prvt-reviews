@@ -80,7 +80,6 @@ async function sweep(loc, now, { storeFor = store, saved = SAVED } = {}) {
   const started = [];
   startFollowUpSweep({ client: {}, locationId: loc, saved, store: storeFor, sendsEnabled: true, now,
     deps: { paceMs: 0, startProactive: async (a) => { started.push({ contactId: a.contactId, step: a.subject?.step, subject: a.subject }); return { job: { id: `j${started.length}` } }; },
-      runIntroEmails: async () => ({ queued: 0, drafted: 0, rows: [] }), runCheckInEmails: async () => ({ queued: 0, drafted: 0, rows: [] }),
       ghlThread: async () => [{ direction: "outbound", dateAdded: iso(now - 40 * DAY), messageType: "TYPE_SMS" }] } });
   const until = Date.now() + 20000;
   while (getFollowUpJob(loc)?.status === "running" && Date.now() < until) await new Promise((r) => setTimeout(r, 5));

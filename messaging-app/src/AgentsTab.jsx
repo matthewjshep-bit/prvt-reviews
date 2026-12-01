@@ -2,8 +2,8 @@
 // listing agent, in order, editable in place; the agent list (what was
 // Agent Outreach) and its setup folded away below.
 //
-// The texts save through PATCH /settings (outreachAutopilot.opener, .pulse,
-// .introEmail and .checkInEmail only), the follow-up days and the check-in repeat through
+// The texts save through PATCH /settings (outreachAutopilot.opener and .pulse
+// only), the follow-up days and the check-in repeat through
 // the Conversation AI config (parties.agent.followUp.ladders.outreach_nudge
 // .steps and .repeatEvery), each re-read before it's written, so neither
 // carries an old copy of anything else.
@@ -13,11 +13,10 @@ import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { agentFlow } from "@shared/autopilot-flows.js";
 import { NUDGE_TEXTS } from "@shared/standard-texts.js";
 import { OPENER_MAX_EXAMPLES, homesFrom, homesText, normalizeOpener } from "@shared/outreach-opener.js";
-import { normalizeIntroEmail, normalizeCheckInEmail, CHECK_IN_EMAIL_MAX } from "@shared/outreach-email.js";
 import { MAX_REPEAT_DAYS } from "@shared/follow-up.js";
 import { getConversationAi, getDashboardAutopilot, getSettings, patchSettings, saveConversationAi } from "./api.js";
 import { BTN, BTN_DANGER, BTN_PRIMARY, ErrorBar, SkeletonRows } from "./ui.jsx";
-import FlowChart, { emailSampleOf, sampleOf, textWarnings } from "./FlowChart.jsx";
+import FlowChart, { sampleOf, textWarnings } from "./FlowChart.jsx";
 import AgentOutreach from "./AgentOutreach.jsx";
 import VoiceNote from "./VoiceNote.jsx";
 import SettingsView from "./SettingsView.jsx";
@@ -29,7 +28,7 @@ const MAX_FOLLOW_UPS = 6;
 
 // The voice check's kind for each text on the chart (shared/voice.js,
 // 2026-11-09): its length and question rules. Shown, never blocking.
-const VOICE_KIND = { examples: "outreach_open", checkIns: "cold_ladder", pulse: "agent_checkin", introEmail: "outreach_email", checkInEmail: "checkin_email" };
+const VOICE_KIND = { examples: "outreach_open", checkIns: "cold_ladder", pulse: "agent_checkin" };
 const voiceKindFor = (step) => (step.edit?.field === "followUp" ? (step.edit.index === 0 ? "day_two" : "outreach_nudge") : VOICE_KIND[step.edit?.field] ?? null);
 
 /** A text box with what it reads like filled in, and what would stop it. */
@@ -100,8 +99,6 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved }) {
     else if (f === "followUp") setDraft({ text: step.texts[0], day: step.day });
     else if (f === "pulse") setDraft({ enabled: settings?.outreachAutopilot?.pulse?.enabled === true, everyDays: Number(settings?.outreachAutopilot?.pulse?.everyDays) || 21 });
     else if (f === "checkIns") setDraft({ texts: [...step.texts], every: step.every });
-    else if (f === "introEmail") setDraft({ ...normalizeIntroEmail(settings?.outreachAutopilot?.introEmail), postalAddress: settings?.outreachAutopilot?.postalAddress || "" });
-    else if (f === "checkInEmail") setDraft({ ...normalizeCheckInEmail(settings?.outreachAutopilot?.checkInEmail) });
     setEditing(id);
   };
   const close = () => { setEditing(null); setDraft(null); };
@@ -235,96 +232,6 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved }) {
             }}>
             {texts.length < OPENER_MAX_EXAMPLES && (
               <button type="button" className={BTN} onClick={() => setDraft({ ...draft, texts: [...texts, ""] })}><Plus size={12} aria-hidden="true" /> Add a check-in</button>
-            )}
-          </EditorBar>
-        </div>
-      );
-    }
-    if (f === "introEmail") {
-      const day = Number(draft?.day);
-      const dayOk = Number.isInteger(day) && day >= 1 && day <= 30;
-      return (
-        <div className="space-y-3">
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={Boolean(draft?.enabled)} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
-            Send the intro email
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={Boolean(draft?.autoSend)} onChange={(e) => setDraft({ ...draft, autoSend: e.target.checked })} />
-            It sends itself
-            <span className="text-xs text-slate-500">otherwise each one waits in the outbox for your Send</span>
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            Send on day
-            <input type="number" className={NUM} min={1} max={30} value={draft?.day ?? ""} onChange={(e) => setDraft({ ...draft, day: e.target.value })} />
-            <span className="text-xs text-slate-500">after the first text, if they haven't replied, and never within 3 days of another text of ours</span>
-          </label>
-          <label className="block space-y-1 text-sm text-slate-700">
-            <span className="text-xs font-semibold text-slate-600">Subject</span>
-            <input type="text" className={AREA} value={draft?.subject || ""} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
-          </label>
-          <label className="block space-y-1 text-sm text-slate-700">
-            <span className="text-xs font-semibold text-slate-600">Email</span>
-            <textarea className={AREA} rows={12} value={draft?.body || ""} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
-          </label>
-          <p className="whitespace-pre-wrap text-xs text-slate-500">Reads: {emailSampleOf(draft?.body || "") || "—"}</p>
-          <VoiceNote text={draft?.body || ""} kind="outreach_email" email />
-          <p className="text-xs text-slate-500">{"{first}"} is their first name, {"{street}"} the street we texted them about, {"{town}"} its town (or its county), {"{area}"} the town "or the surrounding areas". A blank line starts a new paragraph. Left as it ships, each agent gets one of eight short ones; edit it and everyone gets yours.</p>
-          <label className="block space-y-1 text-sm text-slate-700">
-            <span className="text-xs font-semibold text-slate-600">Postal address under the emails</span>
-            <input type="text" className={AREA} value={draft?.postalAddress ?? ""} placeholder="PO Box or street, town, state and zip"
-              onChange={(e) => setDraft({ ...draft, postalAddress: e.target.value })} />
-            <span className="block text-xs text-slate-500">On its own line under "If you'd rather I didn't email, just reply and say so." on the intro and check-in emails. Empty: the opt-out line alone.</span>
-          </label>
-          <EditorBar busy={busy} onCancel={close}
-            onSave={() => {
-              if (!dayOk) { setError("The intro email goes out between day 1 and day 30."); return; }
-              run(() => patchSettings({ outreachAutopilot: { introEmail: { enabled: Boolean(draft.enabled), autoSend: Boolean(draft.autoSend), day,
-                subject: String(draft.subject || "").trim(), body: String(draft.body || "").trim() },
-              postalAddress: String(draft.postalAddress || "").trim() } }));
-            }} />
-        </div>
-      );
-    }
-    if (f === "checkInEmail") {
-      const emails = draft?.emails || [];
-      const set = (i, k, v) => setDraft({ ...draft, emails: emails.map((e, j) => (j === i ? { ...e, [k]: v } : e)) });
-      return (
-        <div className="space-y-3">
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={Boolean(draft?.enabled)} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
-            Send an email with each check-in
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={Boolean(draft?.autoSend)} onChange={(e) => setDraft({ ...draft, autoSend: e.target.checked })} />
-            It sends itself
-            <span className="text-xs text-slate-500">otherwise each one waits in the outbox for your Send</span>
-          </label>
-          <p className="text-xs text-slate-500">Each check-in sends the next of these. {"{first}"} is their first name, {"{area}"} the town of their listing (or its county) "or the surrounding areas". A blank line starts a new paragraph.</p>
-          {emails.map((e, i) => (
-            <div key={i} className="space-y-1 rounded-lg border border-slate-200 p-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-600">Email {i + 1}</span>
-                {emails.length > 1 && (
-                  <button type="button" className={`${BTN_DANGER} ml-auto`} onClick={() => setDraft({ ...draft, emails: emails.filter((_, j) => j !== i) })}>
-                    <Trash2 size={12} aria-hidden="true" /> Remove
-                  </button>
-                )}
-              </div>
-              <input type="text" className={AREA} placeholder="Subject" value={e.subject} onChange={(ev) => set(i, "subject", ev.target.value)} />
-              <textarea className={AREA} rows={7} value={e.body} onChange={(ev) => set(i, "body", ev.target.value)} />
-              <p className="whitespace-pre-wrap text-xs text-slate-500">Reads: {emailSampleOf(e.body) || "—"}</p>
-              <VoiceNote text={e.body} kind="checkin_email" email />
-            </div>
-          ))}
-          <EditorBar busy={busy} onCancel={close}
-            onSave={() => {
-              const clean = emails.map((e) => ({ subject: String(e.subject || "").trim(), body: String(e.body || "").trim() })).filter((e) => e.subject && e.body);
-              if (!clean.length) { setError("Write at least one email, with a subject."); return; }
-              run(() => patchSettings({ outreachAutopilot: { checkInEmail: { enabled: Boolean(draft.enabled), autoSend: Boolean(draft.autoSend), emails: clean } } }));
-            }}>
-            {emails.length < CHECK_IN_EMAIL_MAX && (
-              <button type="button" className={BTN} onClick={() => setDraft({ ...draft, emails: [...emails, { subject: "", body: "Hi {first},\n\n" }] })}><Plus size={12} aria-hidden="true" /> Add an email</button>
             )}
           </EditorBar>
         </div>

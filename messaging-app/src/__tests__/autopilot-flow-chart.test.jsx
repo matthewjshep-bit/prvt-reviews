@@ -17,15 +17,13 @@ const { switches } = autopilotSummary({ config, sendsEnabled: true, outreach: { 
 
 test("the agent chart shows the first text and each follow-up as an agent would read them, with what sends itself", () => {
   const html = renderToStaticMarkup(<FlowChart steps={agentFlow({ settings: { outreachAutopilot: { enabled: true } }, config, switches })} onEdit={() => {}} />);
-  for (const t of ["A new listing agent is found", "First text", "Wait until day 2", "Follow-up 1", "Intro email, day 2", "Then check in every 14 days", "They reply", "Check in every 21 days"]) expect(html).toContain(t);
+  for (const t of ["A new listing agent is found", "First text", "Wait until day 2", "Follow-up 1", "Then check in every 14 days", "They reply", "Check in every 21 days"]) expect(html).toContain(t);
   expect(html).toContain("Hi Brenda, saw your listing at 14820 SE 172nd St.");
   expect(html).toContain("Hey Brenda, circling back on 14820 SE 172nd St.");
   expect(html).toContain("Hi Brenda, any houses around Renton that need real work lately?");
-  // The email keeps its paragraphs and shows the website (2026-11-09: one
-  // short body, the website under the name, the opt-out line last).
-  expect(html).toContain("Hi Brenda,\n\nMatt Shepherd here, I texted you about SE 172nd St.");
-  expect(html).toContain("shepflips.com");
-  expect(html).toContain("If you&#x27;d rather I didn&#x27;t email, just reply and say so.");
+  // No email step on the agent chart since the agent emails were retired (2026-11-30).
+  expect(html).not.toContain("Intro email");
+  expect(html).not.toContain("Check-in email");
   expect(html).toContain("Sends itself");
   expect(html).toContain("Drafts for you");
   expect(html).not.toContain("{first}");

@@ -93,7 +93,8 @@ export const EVENT_TYPES = [
   // second one, and what a lost one is retried from.
   "outreach_open_queued",
   // The day-2 introduction email was queued for an agent who hadn't answered
-  // our first text (ghl-broker/outreach-email.js): the claim, one per agent, ever.
+  // our first text: the claim, one per agent, ever. The agent emails were
+  // retired 2026-11-30; the types stay so the emails already on a record read.
   "outreach_email_queued",
   // An email went with a 14-day check-in to a cold agent (the same file):
   // the claim, one per agent per check-in day.

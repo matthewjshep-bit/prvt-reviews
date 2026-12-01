@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_OPENER_EXAMPLES, DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_CHECK_IN_TEXTS, DEFAULT_HOME, DEFAULT_HOMES } from "./shared/outreach-opener.js";
-import { DEFAULT_INTRO_EMAIL_SUBJECT, DEFAULT_INTRO_EMAIL_BODY, DEFAULT_CHECK_IN_EMAILS } from "./shared/outreach-email.js";
 import {
   pickAgentsToImport, normalizeOutreachAutopilot, isWorkday, workHour, runsLeftInMonth, pullQuery, startOutreachSweep, maybeStartOutreachSweep, getOutreachJob, _resetJobs, CURSOR_NAME, PAGES_CURSOR, STALE_RUN_MS, RETRY_GAP_MS, RETRY_WINDOW_HOURS, MAX_DAILY_TRIES, DEFAULT_MARKETS,
 } from "./outreach-sweep.js";
@@ -14,17 +13,16 @@ const row = (k, doc = {}, extra = {}) => ({ agentKey: k, status: "new", contactI
 test("settings coerce to safe defaults", () => {
   assert.deepEqual(normalizeOutreachAutopilot(undefined), {
     enabled: false, dailyCap: 12, hour: 10, days: "mon_fri", weekdaysOnly: true, markets: DEFAULT_MARKETS, firstTouch: "app", opener: { examples: DEFAULT_OPENER_EXAMPLES, followUps: DEFAULT_FOLLOW_UP_TEXTS, checkIns: DEFAULT_CHECK_IN_TEXTS, mode: "template", home: DEFAULT_HOME, homes: DEFAULT_HOMES },
-    introEmail: { enabled: false, autoSend: false, day: 2, subject: DEFAULT_INTRO_EMAIL_SUBJECT, body: DEFAULT_INTRO_EMAIL_BODY },
-    checkInEmail: { enabled: false, autoSend: false, emails: DEFAULT_CHECK_IN_EMAILS }, requireDistress: true, turnkeyShare: 0,
+    requireDistress: true, turnkeyShare: 0,
     workflowId: "", counties: [], followUpEnabled: false, followUpWorkflowId: "", followUpDays: 14, nudgeGhlCohort: false,
     minDaysOnMarket: 45, propertyTypes: ["Single Family"], maxYearBuilt: 0, reserveRequests: 2,
     monthlyRequests: 0, cycleDay: 1, maxListPrice: 1500000, coverage: "counties",
     zillowLookup: { enabled: false, perRun: 25 }, neverTexted: { enabled: false }, expired: { enabled: false, share: 25 }, recentListers: { enabled: false, counties: [], withinDays: 90, share: 25 }, distressCheck: { enabled: false, perRun: 200, keepUnsaid: false },
     minNewAgentsPerDay: 10,
-    postalAddress: "",
   });
-  // The postal address the agent emails end on (2026-11-09): plain text, one line.
-  assert.equal(normalizeOutreachAutopilot({ postalAddress: "  PO Box 123,\n Kentwood, WA 98000 " }).postalAddress, "PO Box 123, Kentwood, WA 98000");
+  // The agent emails and their postal address were retired 2026-11-30: a saved copy is dropped on the next save.
+  assert.equal(normalizeOutreachAutopilot({ introEmail: { enabled: true }, checkInEmail: { enabled: true }, postalAddress: "PO Box 123" }).introEmail, undefined);
+  assert.equal(normalizeOutreachAutopilot({ postalAddress: "PO Box 123" }).postalAddress, undefined);
   assert.deepEqual(normalizeOutreachAutopilot({ expired: { enabled: true, share: "140" } }).expired, { enabled: true, share: 100 });
   assert.equal(normalizeOutreachAutopilot({ maxListPrice: 0 }).maxListPrice, 0, "0 = no cap");
   assert.equal(normalizeOutreachAutopilot({ maxListPrice: "900000" }).maxListPrice, 900000);

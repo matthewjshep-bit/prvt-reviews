@@ -8,7 +8,7 @@ import { Clock, GitBranch, Mail, MessageSquare, Pencil, Repeat, Zap } from "luci
 import { FLOW_STATUS_LABEL } from "@shared/autopilot-flows.js";
 import { carrierFlags } from "@shared/carrier-words.js";
 import { fillTemplate } from "@shared/standard-texts.js";
-import { fillParagraphs } from "@shared/outreach-email.js";
+import { fillParagraphs } from "@shared/standard-texts.js";
 import { BTN, Pill } from "./ui.jsx";
 import VoiceNote from "./VoiceNote.jsx";
 

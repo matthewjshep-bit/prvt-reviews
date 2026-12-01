@@ -23,12 +23,10 @@ const { recordEvent } = await import("./contact-record.js");
 const { evaluateReplyGates, sendReplyDraft, walkStandard, callAskFor, voiceKindOf, voiceGateFlags,
   COUNTER_PASS_REPLY, NOT_OUR_KIND_REPLY, closedHoldReply, sentToSellerReply, deskFirstReply } = await import("./reply-agent.js");
 const { buildUserContext, outboundOpening } = await import("./conversation-prompt.js");
-const { runCheckInEmails, lintEmail } = await import("./outreach-email.js");
 const { inviteMessage } = await import("./dataroom.js");
 const { standardText } = await import("./shared/standard-texts.js");
 const { VOICE_RULE, voiceFlags, hardVoiceKeys } = await import("./shared/voice.js");
 const { normalizeConversationAi } = await import("./shared/conversation-ai.js");
-const { DEFAULT_CHECK_IN_EMAILS, checkInEmailFor } = await import("./shared/outreach-email.js");
 await fileStore.init();
 
 const DAY = 86400000;
@@ -238,31 +236,3 @@ test("our first text's ask for other fixers, recorded or in the thread, means th
 const AI = normalizeConversationAi({ enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, steps: [2], repeatEvery: 14 } } } } } });
 const getContact = async (id) => ({ "c-email": { firstName: "Brenda", email: "brenda@example.com" } })[id] || null;
 
-test("a check-in email whose body matches the last one we sent isn't queued as is, and the queued draft carries its flags", async () => {
-  const loc = "loc-voice-email";
-  await recordEvent({ store: fileStore, locationId: loc, contactId: "c-email", party: "agent", type: "outreach_sent", at: ago(16), address: "14820 SE 172nd St, Renton, WA", source: "conversation", dedupeKey: "os:c-email" });
-  await recordEvent({ store: fileStore, locationId: loc, contactId: "c-email", party: "agent", type: "outreach_email_queued", at: ago(14), source: "conversation", dedupeKey: "oe:c-email" });
-  // What it would have picked, already sent to them last time.
-  const would = checkInEmailFor({ checkInEmail: {}, name: "Brenda", contactId: "c-email", n: 1, address: "14820 SE 172nd St, Renton, WA" });
-  const prior = [{ text: would.body, at: ago(30) }];
-  const saved = { aiApiKey: "k", conversationAi: AI, outreachAutopilot: { enabled: true, checkInEmail: { enabled: true, autoSend: true } } };
-  const r = await runCheckInEmails({ store: fileStore, locationId: loc, saved, sendsEnabled: true, now: NOW, deps: { getContact, priorEmails: async () => prior } });
-  assert.equal(r.queued, 1, JSON.stringify(r.rows));
-  const [draft] = await fileStore.listReplyDrafts(loc, { contactId: "c-email", limit: 5 });
-  assert.notEqual(draft.reply, would.body, "the next one along instead");
-  assert.notEqual(draft.outbound.emailIndex, would.index);
-  assert.deepEqual(draft.voiceFlags, []);
-  assert.equal(draft.voiceKind, "checkin_email");
-
-  // Nothing else to send instead: it waits for you, saying why.
-  const l = lintEmail({ email: would, kind: "checkin_email", prior, walk: () => would });
-  assert.ok(l.hard.some((k) => /repeats us/.test(k)));
-  // Only our last six count: an email sent seven or more back is fair again.
-  const six = DEFAULT_CHECK_IN_EMAILS.map((_, i) => ({ text: checkInEmailFor({ checkInEmail: {}, name: "Brenda", contactId: "c-email", n: 1, shift: i, address: "14820 SE 172nd St, Renton, WA" }).body, at: ago(30 + i) }));
-  const walked = lintEmail({ email: would, kind: "checkin_email", prior: six, walk: (k) => checkInEmailFor({ checkInEmail: {}, name: "Brenda", contactId: "c-email", n: 1, shift: k, address: "14820 SE 172nd St, Renton, WA" }) });
-  assert.deepEqual(walked.hard, []);
-  // Matt's own wording is flagged, never held.
-  const own = lintEmail({ email: would, kind: "checkin_email", prior, ours: false });
-  assert.deepEqual(own.hard, []);
-  assert.ok(own.flags.length > 0);
-});

@@ -34,8 +34,6 @@ const { store } = await import("./store.js");
 const { recordEvent } = await import("./contact-record.js");
 const { normalizeConversationAi } = await import("./shared/conversation-ai.js");
 const { dueStep, coldTouchGapDays } = await import("./shared/follow-up.js");
-const { checkInEmailDue, checkInEmailGapHours } = await import("./shared/outreach-email.js");
-const { runCheckInEmails } = await import("./outreach-email.js");
 const { startFollowUpSweep, getFollowUpJob, _resetJobs } = await import("./follow-up-sweep.js");
 await store.init();
 
@@ -102,52 +100,6 @@ test("a cold agent hears from us at most once a week after the day-2 follow-up",
   assert.equal(coldTouchGapDays(14), 7);
   assert.equal(coldTouchGapDays(21), 10.5);
   assert.equal(coldTouchGapDays(0), 0);
-  assert.equal(checkInEmailGapHours(AI), 7 * 24 - 12, "a week, counted in mornings");
-  assert.equal(checkInEmailGapHours(normalizeConversationAi({ enabled: true, parties: { agent: { followUp: { minHoursBetween: 200, ladders: { outreach_nudge: { enabled: true, steps: [2], repeatEvery: 14 } } } } } })), 200);
-});
-
-test("the check-in email goes a week after the check-in text, not three days", () => {
-  const checkInText = "2026-11-02T19:02:00Z";   // Mon 11/2 11:02am, the day-16 check-in she got
-  const events = [
-    { type: "outreach_sent", at: FIRST_TEXT, address: "14th Pl W, Lynnwood, WA" },
-    { type: "outreach_email_queued", at: INTRO_EMAIL },
-    { type: "follow_up_sent", at: DAY_TWO_TEXT, data: { kind: "outreach_nudge", step: 2 } },
-    { type: "follow_up_sent", at: checkInText, data: { kind: "outreach_nudge", step: 16 } },
-  ];
-  const due = (now) => checkInEmailDue({ events, ...LADDER, now, gapHours: checkInEmailGapHours(AI) });
-  const thursday = due(morning("2026-11-05"));
-  assert.equal(thursday.due, false, "three days after the text is what she would have had");
-  assert.equal(thursday.reason, "we texted them 2 days ago — an email waits 7 days after a text");
-  const r = due(MON_NOV_9);
-  assert.equal(r.due, true, r.reason);
-  assert.equal(r.step, 16);
-});
-
-test("the check-in email still goes when the check-in text went on its day in the afternoon", () => {
-  const start = Date.parse(FIRST_TEXT);
-  const events = [
-    { type: "outreach_sent", at: FIRST_TEXT, address: "1 Elm St" },
-    { type: "outreach_email_queued", at: new Date(start + 5 * DAY).toISOString() },
-    { type: "follow_up_sent", at: new Date(start + 16 * DAY + 4 * HOUR).toISOString(), data: { kind: "outreach_nudge", step: 16 } },
-  ];
-  const on = (day) => checkInEmailDue({ events, ...LADDER, now: start + day * DAY - 3 * HOUR, gapHours: checkInEmailGapHours(AI) });
-  assert.equal(on(22).due, false);
-  const r = on(23);
-  assert.equal(r.due, true, r.reason);
-  assert.equal(r.step, 16);
-});
-
-test("the email runner holds the check-in email a week after a text in their GHL thread", async () => {
-  const loc = "loc-spaced-runner";
-  const id = "c-terry";
-  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "outreach_sent", at: FIRST_TEXT, address: "14th Pl W, Lynnwood, WA", source: "conversation", dedupeKey: `outreach_sent:${id}` });
-  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "outreach_email_queued", at: INTRO_EMAIL, source: "conversation", dedupeKey: `oeq:${id}` });
-  const saved = { aiApiKey: "k", conversationAi: AI, outreachAutopilot: { enabled: true, checkInEmail: { enabled: true, autoSend: true } } };
-  const deps = (lastAt) => ({ getContact: async () => ({ firstName: "Terry", email: "t@example.com" }), ourTouches: async () => ({ lastAt, emailedAt: null }) });
-  const now = morning("2026-11-05");
-  const r = await runCheckInEmails({ store, locationId: loc, saved, sendsEnabled: true, now, deps: deps(Date.parse("2026-11-02T19:02:00Z")) });
-  assert.equal(r.rows[0]?.reason, "we reached them 2 days ago — an email waits 7 days after a text");
-  assert.equal(r.queued, 0);
 });
 
 /* ---------- the morning sweep ---------- */
@@ -164,7 +116,7 @@ async function sweep(loc, now) {
   const started = [];
   startFollowUpSweep({ client: {}, locationId: loc, saved: { aiApiKey: "k", conversationAi: AI, outreachAutopilot: { enabled: true } }, store, sendsEnabled: true, now,
     deps: { paceMs: 0, startProactive: async (a) => { started.push(a.contactId); return { job: { id: "j" } }; },
-      runIntroEmails: async () => ({ queued: 0, drafted: 0, rows: [] }), runCheckInEmails: async () => ({ queued: 0, drafted: 0, rows: [] }) } });
+    } });
   const until = Date.now() + 5000;
   while (getFollowUpJob(loc)?.status === "running" && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
   assert.equal(getFollowUpJob(loc).status, "done", getFollowUpJob(loc).error || "");
