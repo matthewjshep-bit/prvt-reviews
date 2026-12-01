@@ -19,6 +19,7 @@
 //   makeShutdown   SIGTERM: stop the timers, let the sends under way finish
 //                  (up to 25 seconds), then exit
 
+import fs from "node:fs";
 import { recordError } from "./app-errors.js";
 
 export const BOOT_CURSOR = "brokerBoot";
@@ -133,13 +134,38 @@ export async function reportSchema({ store, locationIds = [], result = null, now
 }
 
 /** rootText({ commit, backend, schema }) → GET /'s one line: the deploy check, the store, the schema. */
-export function rootText({ commit = "", backend = "file", schema = "none" } = {}) {
-  return `offer broker ok @ ${(String(commit || "") || "dev").slice(0, 7)} db=${backend} schema=${schema}`;
+export function rootText({ commit = "", backend = "file", schema = "none", mem = null } = {}) {
+  const m = mem && Number(mem.rssMb) > 0 ? ` mem=${mem.rssMb}${Number(mem.limitMb) > 0 ? `/${mem.limitMb}` : ""}MB` : "";
+  return `offer broker ok @ ${(String(commit || "") || "dev").slice(0, 7)} db=${backend} schema=${schema}${m}`;
+}
+
+// Where the container says how much memory it has: cgroup v2, then v1. On a
+// laptop neither is there, or v2 says "max".
+const MEMORY_LIMIT_FILES = ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"];
+
+/**
+ * containerMemory({ rss, readFile }) → { rssMb, limitMb }
+ *
+ * The broker's resident memory and the container's limit (null when there
+ * is none to read). 2026-12-01: the check-in plan's worker is sized from
+ * the room between the two (agent-pulse.js fitWorkerHeap), and the root line
+ * shows both, so a restart nobody deployed can be read against them.
+ */
+export function containerMemory({ rss = process.memoryUsage().rss, readFile = (p) => fs.readFileSync(p, "utf8") } = {}) {
+  let limitMb = null;
+  for (const p of MEMORY_LIMIT_FILES) {
+    try {
+      const v = String(readFile(p)).trim();
+      const n = Number(v);
+      if (v !== "max" && Number.isFinite(n) && n > 0 && n < 2 ** 50) { limitMb = Math.round(n / MB); break; }
+    } catch { /* not this one */ }
+  }
+  return { rssMb: Math.round(Number(rss) / MB), limitMb };
 }
 
 /** rootHandler({ commit, backend, schema }) → express handler; `schema` is db.js schemaState. */
 export function rootHandler({ commit = "", backend = "file", schema = () => ({ status: "none" }) } = {}) {
-  return (_req, res) => res.type("text/plain").send(rootText({ commit, backend, schema: schema()?.status || "none" }));
+  return (_req, res) => res.type("text/plain").send(rootText({ commit, backend, schema: schema()?.status || "none", mem: containerMemory() }));
 }
 
 /**

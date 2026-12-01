@@ -8716,6 +8716,30 @@ and garbage each fail the plan and leave the test process standing; the real
 worker plans the same picks as the in-process planner against the same seeded
 store; no cap survives the pipe).
 
+**The first deploy (12-01, 12:20 PT) took the broker down anyway.** Within
+five minutes the boot tick's daily run (the deploy landed inside the noon
+window), a Run now and a page open each started a worker, and three 320 MB
+children beside the broker did what one in-process plan had. Two more rules
+since:
+
+- One plan worker at a time, broker-wide (`planGate`). A second ask waits.
+- The worker's heap is sized from the room the container has
+  (`fitWorkerHeap`: the cgroup limit less the broker's resident memory less
+  64 MB headroom, no more than 320 MB). Under 128 MB the plan does not start
+  and the run fails with "not enough memory for the check-in plan: the broker
+  holds X MB of Y MB" on the cursor, where the Offers strip reads it. A
+  child the container kills takes the broker with it; a plan that can't fit
+  must say so instead.
+- The root line (`GET /`) now ends `mem=<rss>/<limit>MB` (`containerMemory`),
+  so the broker's memory can be read against the instance before and after
+  a run, and a restart nobody deployed read against it.
+
+If the line says the room is under 128 MB most of the day, the plan has to
+get smaller, not the worker bigger: the next cut is the event read
+(`loadPulseAgents`: every `text_summary` and the rest for 130 days, every
+party), which could take only agent and no-party events and drop the lot
+owners' and buyers' rows the planner throws away.
+
 ### How often they asked, and when to stop asking (2026-10-14)
 
 Reading 2,014 threads turned up agents who told us how often to check in,

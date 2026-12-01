@@ -22,7 +22,7 @@ const { store } = await import("./store.js");
 const { migrate, schemaState } = await import("./db.js");
 const { runSlackPings } = await import("./slack-notify.js");
 const { lineJobs } = await import("./shared/line.js");
-const { recordBoot, sampleMemory, reportSchema, rootHandler, rootText, guarded, makeShutdown, BOOT_CURSOR, RESTART_NOTE } = await import("./boot.js");
+const { recordBoot, sampleMemory, reportSchema, rootHandler, rootText, containerMemory, guarded, makeShutdown, BOOT_CURSOR, RESTART_NOTE } = await import("./boot.js");
 await store.init();
 const realFetch = globalThis.fetch;
 test.after(async () => { globalThis.fetch = realFetch; await new Promise((r) => setTimeout(r, 120)); fs.rmSync(DIR, { recursive: true, force: true }); });
@@ -115,7 +115,7 @@ test("a failed schema migration shows on the broker's root page", async () => {
     const broken = { query: async () => { throw new Error('column "made_up" of relation "offers" already exists'); } };
     const r = await migrate({ pool: broken, readSchema: async () => "alter table offers add column made_up text;" });
     assert.deepEqual(r, { ok: false, error: 'column "made_up" of relation "offers" already exists' });
-    assert.equal(await (await fetch(`${B}/`)).text(), "offer broker ok @ eee5555 db=pg schema=failed");
+    assert.match(await (await fetch(`${B}/`)).text(), /^offer broker ok @ eee5555 db=pg schema=failed mem=\d+MB$/, "the root line now carries the broker's memory");
     // Recorded where #machine hears it.
     assert.equal(await reportSchema({ store, locationIds: [LOC], result: r }), 1);
     const [row] = await store.listAppErrorsSince(LOC, new Date(Date.now() - HOUR).toISOString(), { limit: 10 });
@@ -124,7 +124,7 @@ test("a failed schema migration shows on the broker's root page", async () => {
 
     const fixed = await migrate({ pool: { query: async () => ({ rows: [] }) }, readSchema: async () => "select 1;" });
     assert.deepEqual(fixed, { ok: true, error: null });
-    assert.equal(await (await fetch(`${B}/`)).text(), "offer broker ok @ eee5555 db=pg schema=ok");
+    assert.match(await (await fetch(`${B}/`)).text(), /^offer broker ok @ eee5555 db=pg schema=ok mem=\d+MB$/, "the root line now carries the broker's memory");
     assert.equal(await reportSchema({ store, locationIds: [LOC], result: fixed }), 0);
   } finally { server.close(); }
   assert.equal(rootText({}), "offer broker ok @ dev db=file schema=none");
@@ -192,4 +192,15 @@ test("a deploy stops the timers, waits for the text going out, then exits", asyn
   const stuck = [];
   await makeShutdown({ idle: [() => new Promise(() => {})], timeoutMs: 20, log: () => {}, exit: (c) => stuck.push(c) })("SIGTERM");
   assert.deepEqual(stuck, [0]);
+});
+
+test("the root line shows the broker's memory against the container's limit, and nothing when there is no limit to read", () => {
+  assert.equal(rootText({ commit: "abc1234", backend: "pg", schema: "ok", mem: { rssMb: 310, limitMb: 512 } }), "offer broker ok @ abc1234 db=pg schema=ok mem=310/512MB");
+  assert.equal(rootText({ commit: "abc1234", backend: "pg", schema: "ok", mem: { rssMb: 310, limitMb: null } }), "offer broker ok @ abc1234 db=pg schema=ok mem=310MB");
+  const v2 = containerMemory({ rss: 200 * 1024 * 1024, readFile: (p) => { if (p.endsWith("memory.max")) return "536870912\n"; throw new Error("no"); } });
+  assert.deepEqual(v2, { rssMb: 200, limitMb: 512 });
+  const v1 = containerMemory({ rss: 200 * 1024 * 1024, readFile: (p) => { if (p.endsWith("limit_in_bytes")) return "2147483648"; throw new Error("no"); } });
+  assert.deepEqual(v1, { rssMb: 200, limitMb: 2048 });
+  const laptop = containerMemory({ rss: 200 * 1024 * 1024, readFile: (p) => { if (p.endsWith("memory.max")) return "max"; throw new Error("no"); } });
+  assert.deepEqual(laptop, { rssMb: 200, limitMb: null });
 });

@@ -11,7 +11,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pulse-worker
 
 const { store } = await import("./store.js");
 const { recordEvent } = await import("./contact-record.js");
-const { planAgentPulse, planAgentPulseIsolated, planAgentPulseFor, WORKER_PATH } = await import("./agent-pulse.js");
+const { planAgentPulse, planAgentPulseIsolated, planAgentPulseFor, fitWorkerHeap, WORKER_PATH } = await import("./agent-pulse.js");
 const { encodePlan, decodePlan } = await import("./agent-pulse-wire.js");
 const { normalizeConversationAi } = await import("./shared/conversation-ai.js");
 await store.init();
@@ -86,4 +86,31 @@ test("on the JSON store the plan stays in this process; the worker is for the pr
   await repliedAgent(loc, "ag-1", 40);
   const plan = await planAgentPulseFor({ locationId: loc, saved: savedWith(), store, now: Date.now() });
   assert.ok(plan.picks.some((p) => p.contactId === "ag-1"));
+});
+
+test("the worker's heap is cut to the room the container has, and a plan with no room doesn't start", () => {
+  assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 200, limitMb: null }), { heapMb: 320 }, "no limit to read: what it wants");
+  assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 300, limitMb: 2048 }), { heapMb: 320 }, "plenty of room: what it wants");
+  assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 250, limitMb: 512 }), { heapMb: 198 }, "512 less 250 less 64 headroom");
+  const none = fitWorkerHeap({ want: 320, rssMb: 380, limitMb: 512 });
+  assert.equal(none.heapMb, 0);
+  assert.match(none.why, /not enough memory for the check-in plan: the broker holds 380 MB of 512 MB/);
+});
+
+test("a plan the container has no room for fails on the cursor's terms, and no child is started", async () => {
+  await assert.rejects(planAgentPulseIsolated({ locationId: "loc-w", workerPath: WORKER_PATH, memory: () => ({ rssMb: 400, limitMb: 512 }) }),
+    /not enough memory for the check-in plan/);
+});
+
+test("two asks for a plan at once run one worker after the other, never two beside the broker", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pulse-worker-gate-"));
+  const slow = path.join(dir, "slow.mjs");
+  fs.writeFileSync(slow, 'const t=Date.now();let s="";for await (const c of process.stdin) s+=c;await new Promise((r)=>setTimeout(r,300));process.stdout.write(JSON.stringify({picks:[],seats:"all",startedAt:t}));');
+  try {
+    const [a, b] = await Promise.all([
+      planAgentPulseIsolated({ locationId: "loc-w", workerPath: slow, heapMb: 64 }),
+      planAgentPulseIsolated({ locationId: "loc-w", workerPath: slow, heapMb: 64 }),
+    ]);
+    assert.ok(Math.abs(b.startedAt - a.startedAt) >= 250, `the second started ${Math.abs(b.startedAt - a.startedAt)} ms after the first`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
