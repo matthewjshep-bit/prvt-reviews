@@ -22,6 +22,13 @@ test("a builder's row says why they're on the lot list and the box as a lot buye
   expect(html).not.toContain("won&#x27;t take a lot");
 });
 
+test("an agent on the whole-book view is marked as not a buyer, with why", () => {
+  const html = renderToStaticMarkup(<LuxuryBuyBoxCell inv={{ tags: ["lot-listing-agent", "investor-active"], buybox: { propertyTypes: ["land"] } }} />);
+  expect(html).toContain("an agent, not a buyer");
+  expect(html).toContain("the listing agent on a new build");
+  expect(renderToStaticMarkup(<LuxuryBuyBoxCell inv={{ tags: ["investor", "builder"] }} />)).not.toContain("an agent, not a buyer");
+});
+
 test("a buyer nobody has asked yet shows what to ask, and a mobile-only buyer is marked", () => {
   expect(renderToStaticMarkup(<LuxuryBuyBoxCell inv={{ tags: ["investor", "builder"] }} />)).toContain("no buy box yet: what lot, where, what band");
   const html = renderToStaticMarkup(<LuxuryBuyBoxCell inv={{ tags: ["investor", "builder"], buybox: { exclusions: "mobile homes only" } }} />);

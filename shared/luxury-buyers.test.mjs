@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { luxuryBuyerFit, luxuryBuyBox, builderExits, builtLine, buildersNotInBook, pocketsOf, LUXURY_WHY } from "./luxury-buyers.js";
+import { luxuryBuyerFit, luxuryBuyBox, builderExits, builtLine, buildersNotInBook, pocketsOf, agentNotBuyer, LUXURY_WHY, AGENT_NOT_BUYER } from "./luxury-buyers.js";
 
 const builderFromExits = {
   contactId: "b1", name: "Cedar Homes", tags: ["investor", "builder", "dispo-type-new-construction", "dispo-source-builder-exits", "lot-pocket-medina", "dispo-city-medina"],
@@ -23,7 +23,7 @@ test("a flipper with no word about land is not, and a buy box that says land is"
   assert.equal(luxuryBuyerFit(flipper).fits, false);
   assert.deepEqual(luxuryBuyerFit(flipper).why, []);
   const landBox = { ...flipper, buybox: { propertyTypes: ["sfr", "land"], lotMin: 8000 } };
-  assert.deepEqual(luxuryBuyerFit(landBox), { fits: true, why: ["land_box"], refuses: false });
+  assert.deepEqual(luxuryBuyerFit(landBox), { fits: true, why: ["land_box"], refuses: false, agent: "" });
 });
 
 test("their own words count: new construction, land, or being a builder", () => {
@@ -71,4 +71,31 @@ test("what a builder in the book has built and sold, off the finder's rows", () 
 
 test("the builders not in the book yet, newest sale first", () => {
   assert.deepEqual(buildersNotInBook(builders).map((r) => r.builderKey), ["3 fir st", "4 ash st"]);
+});
+
+test("an agent is never a luxury buyer, whatever the evidence: developers and builders only (Matt, 2026-12-01)", () => {
+  const land = { buybox: { propertyTypes: ["land"] } };
+  const listingAgent = { contactId: "a1", tags: ["lot-listing-agent", "dispo-city-medina", "investor-active"], ...land };
+  assert.equal(agentNotBuyer(listingAgent), "the listing agent on a new build");
+  assert.equal(luxuryBuyerFit(listingAgent).fits, false);
+  assert.deepEqual(luxuryBuyerFit(listingAgent).why, ["land_box"], "the evidence still reads; the agent mark overrides it");
+  assert.equal(luxuryBuyerFit({ tags: ["investor", "dispo-role-realtor", "builder"] }).fits, false);
+  assert.equal(agentNotBuyer({ tags: ["agent-outreach-king-county-wa-aug-6"] }), 'tagged "agent-outreach-king-county-wa-aug-6"');
+  assert.equal(agentNotBuyer({ tags: ["investor", "builder"], read: { fields: { role: "agent_investor" } } }), "told us they're an agent");
+  assert.equal(agentNotBuyer({ tags: ["investor"], email: "pat@windermere.com" }), "a brokerage email");
+  assert.equal(agentNotBuyer({ tags: ["investor"], email: "pat@jh1realty.com" }), "a brokerage email");
+  assert.equal(agentNotBuyer({ tags: ["investor"], read: { fields: { company: "Coldwell Banker Bain" } } }), "a brokerage");
+  assert.equal(AGENT_NOT_BUYER, "an agent, not a buyer");
+});
+
+test("a builder is not mistaken for an agent by their own company's email or name", () => {
+  for (const i of [
+    { tags: ["investor", "builder"], email: "sam@andersonfamilyconstruction.com", read: { fields: { role: "builder", company: "Anderson Family Construction" } } },
+    { tags: ["investor", "builder"], email: "sam@lombarddevelopers.com" },
+    { tags: ["investor", "builder"], email: "sam@gmail.com", read: { fields: { company: "Sage Homes NW" } } },
+    { tags: ["investor", "dispo-type-new-construction"], markets: { types: ["new-construction"] }, email: "sam@cbre.com" },
+  ]) {
+    assert.equal(agentNotBuyer(i), "", JSON.stringify(i.email || i.read));
+    assert.equal(luxuryBuyerFit(i).fits, true);
+  }
 });

@@ -632,7 +632,18 @@ row:
   read's strategy or role (`investor_reads` fields).
 Evidence is additive (a flipper who also builds stays); someone who said
 mobile homes only is marked *won't take a lot* and left off, as
-`buyerTypeFit` already leaves them off a lot deal. **Builders & lot buyers**
+`buyerTypeFit` already leaves them off a lot deal. **Agents are left off
+whatever the evidence** (Matt, 2026-12-01: "exclude the agents. We want only
+people who actually buy properties: developers, builders"): `agentNotBuyer`
+reads the lot finder's listing-agent reference (`lot-listing-agent`), the
+`dispo-role-realtor` tag, the agent outreach batch tags, a bare agent /
+realtor tag, a read whose role is agent-investor, or a brokerage name in the
+company or email domain (Windermere, Compass, John L. Scott, Keller Williams,
+Redfin, RE/MAX, Sotheby's, Coldwell Banker, eXp, Century 21, Berkshire
+Hathaway, "realty", "real estate", "brokerage"). A builder at their own
+construction company's domain is untouched. On the whole-book scope the row
+is marked *an agent, not a buyer* with the reason. On 2026-12-01 this took
+about ten of 348 off the list. **Builders & lot buyers**
 is the default scope; **Whole book** shows everyone. Nothing here changes
 who a lot deal is *sent* to: that stays `pickDealBuyers` with `land` (buys
 land or new construction, `buyerTypeFit`), and Rank for a deal on this page
