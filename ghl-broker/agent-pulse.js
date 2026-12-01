@@ -342,7 +342,12 @@ export async function planAgentPulse({ locationId, saved = {}, store = defaultSt
 export const WORKER_PATH = fileURLToPath(new URL("./agent-pulse-worker.mjs", import.meta.url));
 const WORKER_HEAP_MB = 320;
 const WORKER_MIN_HEAP_MB = 128;
-const WORKER_HEADROOM_MB = 64;
+// What a child holds beyond its heap (code, buffers, the pg pool: about 60
+// MB) plus what the broker grows by while the plan runs. 12-01, 12:38 PT: at
+// 64 MB on a 512 MB instance the child was sized to 310 MB, the container
+// went over and the broker was killed with it; the child must hit its own
+// heap limit first and die alone.
+const WORKER_HEADROOM_MB = 160;
 const WORKER_TIMEOUT_MS = 15 * 60000;
 // One plan worker at a time, broker-wide. 2026-12-01, first deploy: the boot
 // tick's daily run, a Run now and a page open each started a worker within

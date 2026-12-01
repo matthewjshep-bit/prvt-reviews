@@ -91,7 +91,8 @@ test("on the JSON store the plan stays in this process; the worker is for the pr
 test("the worker's heap is cut to the room the container has, and a plan with no room doesn't start", () => {
   assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 200, limitMb: null }), { heapMb: 320 }, "no limit to read: what it wants");
   assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 300, limitMb: 2048 }), { heapMb: 320 }, "plenty of room: what it wants");
-  assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 250, limitMb: 512 }), { heapMb: 198 }, "512 less 250 less 64 headroom");
+  assert.deepEqual(fitWorkerHeap({ want: 320, rssMb: 150, limitMb: 512 }), { heapMb: 202 }, "512 less 150 less 160 headroom: the child hits its own limit before the container does");
+  assert.equal(fitWorkerHeap({ want: 320, rssMb: 250, limitMb: 512 }).heapMb, 0, "250 MB of 512 leaves no room for a plan");
   const none = fitWorkerHeap({ want: 320, rssMb: 380, limitMb: 512 });
   assert.equal(none.heapMb, 0);
   assert.match(none.why, /not enough memory for the check-in plan: the broker holds 380 MB of 512 MB/);
