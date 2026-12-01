@@ -18,6 +18,9 @@ test("the finder ships off, dry, with texts waiting for Matt, and the settings c
   assert.equal(d.dailyNew, 0);
   assert.equal(d.dryRun, true);
   assert.equal(d.autoSend, false);
+  assert.equal(d.focus, "builders", "builders first (Matt, 2026-12-01): nothing to an owner until he says so");
+  assert.equal(normalizeLotFinder({ focus: "both" }).focus, "both");
+  assert.equal(normalizeLotFinder({ focus: "owners" }).focus, "builders");
   assert.deepEqual(d.pockets, []);
   const once = normalizeLotFinder({ enabled: true, dryRun: false, pockets: [{ name: "Clyde Hill", address: "1 Main St, Clyde Hill, WA", lat: "47.63", lng: "-122.21", lotSqftMin: "30000", bandLo: "1.9e6", bandHi: 2300000 }, { name: "Clyde Hill" }] });
   assert.equal(once.pockets.length, 1, "two pockets with the same name are one");
@@ -282,4 +285,15 @@ test("an owner's follow-up never reads like there's a note waiting for them", as
     assert.doesNotMatch(t, /\bnote\b/i, t);
     assert.match(t, /100 Example Ave NE/);
   }
+});
+
+test("builders first holds both owner text kinds with its own words; owners on holds nothing", async () => {
+  const { ownersPaused, ownerHolds, OWNERS_PAUSED_FLAG } = await import("./lot-finder.js");
+  assert.equal(ownersPaused({}), true);
+  assert.equal(ownersPaused({ focus: "both" }), false);
+  const h = ownerHolds({ focus: "builders" }, Date.parse("2026-12-01T18:00:00Z"));
+  assert.deepEqual([...h.keys()], ["lot_owner_open", "lot_owner_follow"]);
+  assert.equal(h.get("lot_owner_follow").flag, OWNERS_PAUSED_FLAG);
+  assert.equal(h.get("lot_owner_open").at, "2026-12-01T18:00:00.000Z");
+  assert.equal(ownerHolds({ focus: "both" }).size, 0);
 });

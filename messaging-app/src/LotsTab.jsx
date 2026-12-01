@@ -27,7 +27,7 @@ export function lotRunMessage(r = {}) {
   const parcels = (r.pockets || []).map((p) => `${p.id}: ${p.parcels ?? "?"} parcel${p.parcels === 1 ? "" : "s"}${p.skipped ? ` (${p.skipped})` : ""}${p.error ? ` (${p.error})` : ""}`).join("; ");
   return r.dryRun
     ? `Dry run — ${parcels || "no pockets"}. Would trace ${r.traced?.would || 0}, would import ${r.imported?.would || 0}, would text ${r.texts?.would || 0}.`
-    : `Ran — ${parcels || "no pockets"}. Traced ${r.traced?.looked || 0} (${r.traced?.reachable || 0} with a cell${r.traced?.credits ? `, ${r.traced.credits} credits` : ""}${r.traced?.stopped ? `; ${r.traced.stopped}` : ""}); owners imported ${r.imported?.created || 0}${r.imported?.dry ? ` (dry: ${r.imported.would} would)` : ""}; builders imported ${r.builders?.created || 0}${r.builders?.would ? ` (dry: ${r.builders.would} would)` : ""}; texts ${r.texts?.scheduled || 0} scheduled, ${r.texts?.drafted || 0} waiting for you.`;
+    : `Ran — ${parcels || "no pockets"}. Traced ${r.traced?.looked || 0} (${r.traced?.reachable || 0} with a cell${r.traced?.credits ? `, ${r.traced.credits} credits` : ""}${r.traced?.stopped ? `; ${r.traced.stopped}` : ""}); owners imported ${r.imported?.created || 0}${r.imported?.dry ? ` (dry: ${r.imported.would} would)` : ""}; builders imported ${r.builders?.created || 0}${r.builders?.would ? ` (dry: ${r.builders.would} would)` : ""}; texts ${r.texts?.scheduled || 0} scheduled, ${r.texts?.drafted || 0} waiting for you.${r.texts?.paused ? ` Owners paused: ${r.texts.paused} scheduled owner text${r.texts.paused === 1 ? "" : "s"} put back to waiting.` : ""}`;
 }
 
 /**
@@ -178,7 +178,8 @@ export default function LotsTab() {
   const last = info?.last;
   // A run already going (the 10am one, or a press from another tab): the buttons wait.
   const running = info?.job?.status === "running";
-  const state = !f.enabled ? "off" : f.dryRun ? "on, dry run" : f.autoSend && sw.ownerSms && sw.sends ? "on, texts send themselves" : "on, texts wait for you";
+  const buildersOnly = (f.focus || "builders") !== "both";
+  const state = !f.enabled ? "off" : buildersOnly ? `on, builders only${f.dryRun ? ", dry run" : ""}` : f.dryRun ? "on, dry run" : f.autoSend && sw.ownerSms && sw.sends ? "on, texts send themselves" : "on, texts wait for you";
 
   return (
     <div className="space-y-4 p-4">
@@ -192,7 +193,10 @@ export default function LotsTab() {
           </div>
         </div>
         <p className="max-w-3xl text-xs text-slate-600">
-          Each weekday at 10am: pull the old houses on big lots in each pocket (weekly), look up the owners' cell numbers up to the day's cap, put the day's new ones in GHL tagged <code>lot-owner</code>, and write each a first text that names their street and neighborhood, never a number, then one follow-up a day later. When an owner writes back you get a ping in Slack's #needs-matt and they show under Owners who answered on the Luxury page. The bot's reply (a draft for you, unless you pick otherwise below) never names a number: you price every lot. The same weekly pass reads the new builds that sold in the pocket and finds the builders behind them, by their own number: the contractor registry by name, the county's sale record for the company, a skip trace for a one-off LLC. Only the builder goes into the buyer book, never the listing agent.
+          <strong>Builders first</strong> (the default since 2026-12-01): the lane is reverse wholesaling. Each weekday it reads the new $3M+ builds that sold in each pocket, finds the builders behind them by their own number, and puts them in the buyer book; no owner is pulled, traced, imported or texted, and an owner text already scheduled goes back to waiting. Learn what the builders want first, then switch Focus to owners too.
+        </p>
+        <p className={`mt-2 max-w-3xl text-xs ${buildersOnly ? "text-slate-400" : "text-slate-600"}`}>
+          With owners on, each weekday at 10am: pull the old houses on big lots in each pocket (weekly), look up the owners' cell numbers up to the day's cap, put the day's new ones in GHL tagged <code>lot-owner</code>, and write each a first text that names their street and neighborhood, never a number, then one follow-up a day later. When an owner writes back you get a ping in Slack's #needs-matt and they show under Owners who answered on the Luxury page. The bot's reply (a draft for you, unless you pick otherwise below) never names a number: you price every lot. The same weekly pass reads the new builds that sold in the pocket and finds the builders behind them, by their own number: the contractor registry by name, the county's sale record for the company, a skip trace for a one-off LLC. Only the builder goes into the buyer book, never the listing agent.
         </p>
         {err && <ErrorBar>{err}</ErrorBar>}
         {msg && <p className="mt-2 text-sm text-blue-800" role="status">{msg}</p>}
@@ -202,6 +206,12 @@ export default function LotsTab() {
           {check("autoSend", "Texts send themselves", `Off: every text waits in the outbox for your Send.${sw.ownerSms ? "" : " The broker also needs OWNER_SMS_ENABLED before any owner text goes on its own."}`)}
         </div>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <label className="text-xs font-semibold text-slate-600">Focus
+            <select className={INPUT} value={f.focus || "builders"} onChange={(e) => set({ focus: e.target.value })}>
+              <option value="builders">Builders only: find the buyers, nothing to an owner</option>
+              <option value="both">Builders and owners: pull, trace and text owners too</option>
+            </select>
+          </label>
           <label className="text-xs font-semibold text-slate-600">Where the parcels come from
             <select className={INPUT} value={f.parcelSource || "county"} onChange={(e) => set({ parcelSource: e.target.value })}>
               <option value="county">King County records (free)</option>
@@ -237,7 +247,9 @@ export default function LotsTab() {
             : <Pill tone={sw.propertyKey ? "ok" : "warn"}>{sw.propertyKey ? "Property data key set" : "No property-data key (Settings → comps API)"}</Pill>}
           <Pill tone={sw.traceKey ? "ok" : "warn"}>{sw.traceKey ? "Skip-trace key set" : "No skip-trace key (TRACERFY_API_KEY)"}</Pill>
           <Pill tone={sw.imports ? "ok" : "muted"}>{sw.imports ? "Imports live" : "Imports dry (OUTREACH_IMPORTS_ENABLED)"}</Pill>
-          <Pill tone={sw.ownerSms && sw.sends ? "ok" : "muted"}>{sw.ownerSms && sw.sends ? "Owner texts may send" : "Owner texts wait for you (OWNER_SMS_ENABLED)"}</Pill>
+          {buildersOnly
+            ? <Pill tone="muted">Owners paused: builders only</Pill>
+            : <Pill tone={sw.ownerSms && sw.sends ? "ok" : "muted"}>{sw.ownerSms && sw.sends ? "Owner texts may send" : "Owner texts wait for you (OWNER_SMS_ENABLED)"}</Pill>}
         </div>
         {last && <p className="mt-2 text-xs text-slate-500">Last run {new Date(last.finishedAt || last.startedAt).toLocaleString()}: {last.dryRun ? "dry, " : ""}traced {last.traced?.looked ?? last.traced?.would ?? 0}, imported {last.imported?.created ?? 0}, texts {last.texts?.scheduled ?? 0} scheduled / {last.texts?.drafted ?? 0} waiting{last.error ? ` — ${last.error}` : ""}.</p>}
       </div>

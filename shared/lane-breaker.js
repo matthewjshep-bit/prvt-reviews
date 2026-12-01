@@ -221,12 +221,14 @@ export const isHoldFlag = (f) => String(f || "").startsWith(HOLD_PREFIX);
  */
 export function heldDraft(d = {}, kind, trip = {}, now = Date.now()) {
   const ts = new Date(now).toISOString();
-  const flag = holdFlag(kind, trip.why || "");
+  // A hold with its own words (the lot lane's owner pause, shared/lot-finder.js
+  // ownerHolds) wears them; the breaker's trips wear the breaker's flag.
+  const flag = trip.flag || holdFlag(kind, trip.why || "");
   return {
     ...d, status: "draft", sendAt: null, sendingAt: null, heldAt: ts,
     laneHold: { kind, at: trip.at || ts, rule: trip.rule || "" },
     autoSend: { ...(d.autoSend || {}), decided: false, reason: flag },
-    flags: [...(d.flags || []).filter((f) => !isHoldFlag(f)), flag],
+    flags: [...(d.flags || []).filter((f) => !isHoldFlag(f) && f !== flag), flag],
     updatedAt: ts,
   };
 }

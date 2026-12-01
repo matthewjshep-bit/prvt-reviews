@@ -59,3 +59,9 @@ test("a dry run's message says what it would do", () => {
   expect(lotRunMessage({ dryRun: true, pockets: [{ id: "hillcrest", parcels: 40 }], traced: { would: 10 }, imported: { would: 8 }, texts: { would: 8 } }))
     .toBe("Dry run — hillcrest: 40 parcels. Would trace 10, would import 8, would text 8.");
 });
+
+test("a builders-first run says how many scheduled owner texts went back to waiting", () => {
+  const r = { dryRun: false, focus: "builders", pockets: [{ id: "hillcrest", skipped: "owners paused: builders first" }], traced: { looked: 0, stopped: "owners paused: builders first" }, imported: { created: 0 }, builders: { created: 3 }, texts: { scheduled: 0, drafted: 0, paused: 2 } };
+  expect(lotRunMessage(r)).toBe("Ran — hillcrest: ? parcels (owners paused: builders first). Traced 0 (0 with a cell; owners paused: builders first); owners imported 0; builders imported 3; texts 0 scheduled, 0 waiting for you. Owners paused: 2 scheduled owner texts put back to waiting.");
+  expect(lotRunMessage({ ...r, texts: { scheduled: 0, drafted: 0, paused: 0 } })).not.toMatch(/Owners paused/);
+});

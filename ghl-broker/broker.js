@@ -16,7 +16,7 @@ import createOutreachRouter from "./routes/outreach.js";
 import createGatekeepersRouter from "./routes/gatekeepers.js";
 import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
 import createLotFinderRouter from "./routes/lot-finder.js";
-import { maybeRunLotFinder } from "./lot-finder.js";
+import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
 import createDispoRouter from "./routes/dispo.js";
 import createContactsRouter from "./routes/contacts.js";
@@ -619,8 +619,12 @@ const sendLoop = guarded(async () => {
       enabledFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).enabled,
       // What the machine started waits for its own hours (machineUntil, 5pm).
       windowFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).autoSend,
-      // A kind the lane breaker stopped waits as a draft (lane-breaker.js).
-      heldKindsFor: (locationId) => laneHoldsFor({ store, locationId }),
+      // A kind the lane breaker stopped waits as a draft (lane-breaker.js), and
+      // so does a lot owner's text while that lane is builders-only (lot-finder.js).
+      heldKindsFor: async (locationId) => {
+        const saved = (await store.getOfferSettings(locationId).catch(() => null)) || {};
+        return new Map([...(await laneHoldsFor({ store, locationId, saved })), ...ownerHoldsFor({ saved })]);
+      },
       stopping: () => shutdown.stopping(),
     });
     if (r.failed || r.recovered || r.returned) console.warn(`conversation scheduler: ${JSON.stringify(r)}`);

@@ -22,6 +22,13 @@
 // phones. The text step ships behind its own switch (OWNER_SMS_ENABLED) and
 // `autoSend`; until both are on, every text waits in the outbox for Matt.
 //
+// Builders first (Matt, 2026-12-01): the lane's bet is reverse wholesaling —
+// learn what the builders who buy in a pocket want, then go find the owners
+// who match. `focus: "builders"` (the default now) reads the new builds and
+// finds the builders behind them, and pulls, traces, imports and texts no
+// owner; an owner text already scheduled goes back to a draft. `"both"` is
+// the whole lane as it ran before.
+//
 // Pure: the settings, the owner row off a property record, who to trace, the
 // phones worth keeping, the words, and what's due next.
 
@@ -69,8 +76,17 @@ export const POCKET_DEFAULTS = Object.freeze({
   enabled: true,
 });
 
+export const LOT_FINDER_FOCUS = Object.freeze(["builders", "both"]);
+// The flag a scheduled owner text wears once the lane is builders-only, and
+// the reason on its row. Its own words, not the lane breaker's (whose flag
+// says to clear it on the Offers page).
+export const OWNERS_PAUSED_FLAG = "owner texts are paused: the lane is building its builder list first (Luxury → Lots → Focus)";
+
 export const LOT_FINDER_DEFAULTS = Object.freeze({
   enabled: false,
+  // "builders": reverse wholesale — the builders who buy here, nothing to an
+  // owner (Matt, 2026-12-01). "both": owners too, the lane as it ran before.
+  focus: "builders",
   dryRun: true,                  // says what it would do; spends and writes nothing
   autoSend: false,               // off: every text waits in the outbox for Matt
   dailyNew: 0,                   // owners texted per day; 0 = no cap (Matt, 2026-11-23)
@@ -130,6 +146,7 @@ export function normalizeLotFinder(raw) {
     .filter((p) => { if (seen.has(p.id)) return false; seen.add(p.id); return true; });
   return {
     enabled: r.enabled === true,
+    focus: r.focus === "both" ? "both" : "builders",
     dryRun: r.dryRun !== false,
     autoSend: r.autoSend === true,
     dailyNew: int(r.dailyNew, D.dailyNew, 0, 100000),
@@ -144,6 +161,25 @@ export function normalizeLotFinder(raw) {
     builderPlaybook: String(r.builderPlaybook || "").trim().slice(0, 4000),
     pockets,
   };
+}
+
+/** ownersPaused(f) → true while the lane is builders-only: no owner is pulled, traced, imported or texted. */
+export function ownersPaused(f) {
+  return normalizeLotFinder(f).focus !== "both";
+}
+
+/**
+ * ownerHolds(f, now) → Map(kind → { at, why, flag }) the send loop holds while
+ * the lane is builders-only: an owner text still scheduled goes back to a
+ * draft wearing OWNERS_PAUSED_FLAG (shared/lane-breaker.js heldDraft). Empty
+ * when owners are on.
+ */
+export function ownerHolds(f, now = Date.now()) {
+  const out = new Map();
+  if (!ownersPaused(f)) return out;
+  const at = new Date(now).toISOString();
+  for (const kind of LOT_OWNER_OUT_KINDS) out.set(kind, { at, rule: "owners paused", why: "builders first", flag: OWNERS_PAUSED_FLAG });
+  return out;
 }
 
 /** A pocket is ready when it has a center and a name to say (the price band is Matt's own reference, never said). */

@@ -33,7 +33,8 @@ const ON = (over = {}) => ({ compsApiKey: "rapi-key", tracerfyApiKey: "trace-key
   // trace has its own test below.
   // The paid PropertySearch for these tests (fetchStub answers it); the county
   // source has its own tests below.
-  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", parcelSource: "realestateapi", pockets: [pocket], ...over } });
+  // Owners on for these tests: the lane ships builders-only since 2026-12-01 (its own test below).
+  lotFinder: { enabled: true, focus: "both", dryRun: false, traceVia: "lookup", parcelSource: "realestateapi", pockets: [pocket], ...over } });
 
 const parcels = [
   { id: 1001, address: { street: "9 Lakeview Ln", city: "Clyde Hill", state: "WA", zip: "98004" }, owner1FirstName: "Pat", owner1LastName: "Example", yearBuilt: 1962, lotSquareFeet: 34000, squareFeet: 2300, lastSaleDate: "2009-05-01", lastSaleAmount: "900000" },
@@ -471,7 +472,7 @@ test("a first text already scheduled but not yet sent is rewritten too, and keep
 /* ---------- the county source (shared/county-parcels.js; Matt, 2026-11-30) ---------- */
 
 const COUNTY = (over = {}) => ({ tracerfyApiKey: "trace-key", conversationAi: { enabled: true },
-  lotFinder: { enabled: true, dryRun: false, traceVia: "lookup", traceDailyCap: 0, parcelSource: "county", pockets: [pocket], ...over } });
+  lotFinder: { enabled: true, focus: "both", dryRun: false, traceVia: "lookup", traceDailyCap: 0, parcelSource: "county", pockets: [pocket], ...over } });
 const kcRow = (pin, street, extra = {}) => ({ ownerKey: `kc:${pin}`, pocketId: "clyde-hill",
   doc: { house: { street, city: "Clyde Hill", state: "WA", zip: "98004" }, mail: null, first: "Robin", last: "Example", company: "", person: true, yearBuilt: 1960, lotSqft: 32000, source: "king-county", pin, ...extra } });
 const noTrace = async (url) => { throw new Error(`no network in this test: ${url}`); };
@@ -519,4 +520,65 @@ test("only two pockets are read from the county a run, the ones waiting longest 
   const out = await runLotFinder({ client: {}, locationId: "LC5", saved: COUNTY({ pockets: ps }), store, deps: { fetch: noTrace, pullCountyPockets }, now: T0, dryRun: false });
   assert.deepEqual(read, [["a", "b"]], "never-read pockets first");
   assert.match(out.pockets.find((p) => p.id === "c").skipped, /waiting its turn/);
+});
+
+test("builders first: the lane ships builders-only, reads and imports the builders, pulls, traces, imports and texts no owner, and puts a scheduled owner text back to waiting", async () => {
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  process.env.OWNER_SMS_ENABLED = "true";
+  try {
+    const { normalizeLotFinder, OWNERS_PAUSED_FLAG } = await import("./shared/lot-finder.js");
+    const { heldDraft } = await import("./shared/lane-breaker.js");
+    const { ownerHoldsFor } = await import("./lot-finder.js");
+    const { queueLotOwnerRetry } = await import("./delivery-watch.js");
+    assert.equal(normalizeLotFinder({}).focus, "builders", "the default since 2026-12-01");
+    assert.equal(normalizeLotFinder({ focus: "owners" }).focus, "builders", "only 'both' brings owners back");
+    const g = ghl();
+    // Yesterday, with owners on: an owner's first text scheduled itself.
+    const before = await runLotFinder({ client: {}, locationId: "L30", saved: ON({ traceDailyCap: 5, autoSend: true }), store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+    assert.equal(before.texts.scheduled, 1);
+    const sched = (await store.listReplyDrafts("L30", { limit: 10 })).find((x) => x.outbound?.kind === "lot_owner_open");
+    assert.equal(sched.status, "scheduled");
+
+    // Today, builders first (the saved settings have no focus key at all).
+    const scan = async () => ({ suggest: {}, teardowns: [], newBuilds: [
+      { address: "12 Summit Dr, Clyde Hill, WA 98004", price: 4600000, saleDate: "2026-06-10", lotSqft: 32670, sqft: 6500, yearBuilt: 2026,
+        facts: { description: "Built by Mystery Homes, an estate…", sales: [{ date: "2026-06-10", price: 4600000 }, { date: "2023-09-01", price: 1100000 }], agent: { name: "Ann Agent", phone: "4255550177" }, brokerage: "Example Realty" } },
+    ] });
+    const resolveBuilderContact = async () => ({ entity: "Mystery Homes LLC", phone: "+14255550100", principal: "Sam Sample", source: "lni" });
+    const saved = ON({ traceDailyCap: 5, autoSend: true, focus: undefined });
+    delete saved.lotFinder.focus;
+    saved.apifyToken = "apify";
+    const n0 = calls.length;
+    const later = T0 + 8 * 86400000;   // the weekly parcel pull would be due again
+    const out = await runLotFinder({ client: {}, locationId: "L30", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), scanPocketZillow: scan, resolveBuilderContact, ...g.deps }, now: later });
+    assert.equal(out.focus, "builders");
+    assert.equal(out.pockets[0].skipped, "owners paused: builders first");
+    assert.equal(out.pockets[0].parcels, null, "no parcel pull");
+    assert.ok(!calls.slice(n0).some((c) => /PropertySearch|trace\/lookup/.test(c.url)), "nothing bought for an owner");
+    assert.equal(out.traced.looked, 0);
+    assert.equal(out.traced.stopped, "owners paused: builders first");
+    assert.equal(out.imported.created + out.imported.updated, 0, "no owner into GHL");
+    assert.equal(out.texts.drafted + out.texts.scheduled, 0, "no owner text written");
+    assert.equal(out.texts.paused, 1, "the scheduled first text went back to waiting");
+    const held = (await store.listReplyDrafts("L30", { limit: 10 })).find((x) => x.id === sched.id);
+    assert.equal(held.status, "draft");
+    assert.equal(held.sendAt, null);
+    assert.ok(held.flags.includes(OWNERS_PAUSED_FLAG));
+    assert.ok(!held.flags.some((f) => /Offers page/.test(f)), "its own words, not the lane breaker's");
+    // The builders still come in, by their own number.
+    assert.equal(out.pockets[0].builders, 1);
+    assert.equal(out.builders.created, 1);
+    assert.equal(g.created.find((c) => c.companyName)?.phone, "+14255550100");
+    // Between runs the send loop holds the kind too, and the carrier retry never goes.
+    const holds = ownerHoldsFor({ saved, now: later });
+    assert.deepEqual([...holds.keys()], ["lot_owner_open", "lot_owner_follow"]);
+    assert.ok(heldDraft({ ...sched, status: "scheduled" }, "lot_owner_open", holds.get("lot_owner_open"), later).flags.includes(OWNERS_PAUSED_FLAG));
+    assert.equal(ownerHoldsFor({ saved: ON() }).size, 0, "owners on: nothing held");
+    assert.deepEqual(await queueLotOwnerRetry({ store, locationId: "L30", saved, draft: held, now: later, sendsEnabled: true }), { skipped: "owner texts are paused: builders first" });
+    // A dry run says how many it would put back, and writes nothing.
+    await store.updateReplyDraft(sched.id, { ...held, status: "scheduled", sendAt: new Date(later).toISOString() });
+    const dry = await runLotFinder({ client: {}, locationId: "L30", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: later, dryRun: true });
+    assert.equal(dry.texts.paused, 1);
+    assert.equal((await store.listReplyDrafts("L30", { limit: 10 })).find((x) => x.id === sched.id).status, "scheduled");
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
 });
