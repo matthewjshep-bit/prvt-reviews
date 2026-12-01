@@ -1755,7 +1755,8 @@ export default function createOutreachRouter({ resolveLocation, firstTouch = nul
   // The agent check-in (agent-pulse.js, shared/agent-pulse.js): who it would
   // text today and why, what it did last, and whether it's on. Writes nothing.
   // The plan is the one Line and Follow-up show (pulse-plans.js): kept 90
-  // seconds, one compute at a time. It took 28 seconds uncached on 11-09.
+  // seconds, one compute at a time, and since 12-01 computed in a process of
+  // its own (it took 28 seconds uncached on 11-09 and minutes by 12-01).
   router.get("/pulse", async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
