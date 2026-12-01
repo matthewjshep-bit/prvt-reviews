@@ -8725,7 +8725,7 @@ since:
 - One plan worker at a time, broker-wide (`planGate`). A second ask waits.
 - The worker's heap is sized from the room the container has
   (`fitWorkerHeap`: the cgroup limit less the broker's resident memory less
-  64 MB headroom, no more than 320 MB). Under 128 MB the plan does not start
+  160 MB headroom, no more than 320 MB; 64 MB on 12-01 let the container be killed before the child was). Under 128 MB the plan does not start
   and the run fails with "not enough memory for the check-in plan: the broker
   holds X MB of Y MB" on the cursor, where the Offers strip reads it. A
   child the container kills takes the broker with it; a plan that can't fit
