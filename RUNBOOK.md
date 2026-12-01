@@ -8929,6 +8929,44 @@ never past the 60-day window), claimed by `checkin_email_queued` (dedupe
 `checkin_email:<contactId>:<step>`). Kind `checkin_email`; the next email
 in the list each time, starting from the contact's variant.
 
+#### The agent emails are gone (2026-11-30)
+
+Matt, 2026-11-30: "Can we get rid of the email sequence to agents? That's
+actually not working at all. Currently we have a drip email along with our
+SMS going out. SMS is working, the email sequence is not." The day-2 intro
+email and the check-in emails above are removed, not switched off:
+`shared/outreach-email.js`, `ghl-broker/outreach-email.js` and their
+vendored copy are deleted, the morning sweep no longer has an email phase,
+and Autopilot → Agents no longer draws or edits an email step. The numbers
+behind it were already in the 11-09 voice audit: 1.7% replies on 408 intro
+emails, none on 124 check-in emails, and 48 of them went to agents who had
+opted out by text before the channels were joined up.
+
+- **What runs now:** the cold ladder is texts only (first text, day-2
+  follow-up, the 14-day check-ins, the last word). `job.emailed` stays on
+  the follow-up job row, always 0, so the Follow-up page keeps its shape.
+  `jobSwitches().followUp` and the sweep's own gate turn on a ladder alone.
+- **Settings:** `outreachAutopilot.introEmail`, `.checkInEmail` and
+  `.postalAddress` are no longer normalised, so a saved copy is dropped on
+  the next save of that section and is ignored until then. The live account
+  had `introEmail.enabled` and `autoSend` on and `checkInEmail` off
+  when this shipped; neither matters once the deploy is live, because
+  nothing reads them.
+- **What stays:** the event types `outreach_email_queued` and
+  `checkin_email_queued` and the draft kinds `outreach_email` and
+  `checkin_email` keep their labels (`shared/contact-record.js`,
+  `shared/conversation-ai.js`, `shared/voice.js`), so the emails already
+  on a contact's record still read as what they were, and a draft of either
+  kind still in the outbox still sends, dismisses or waits by the same rules
+  as any machine email (opt-out, stop bot, the voice check). Discard the
+  ones in the outbox by hand if you don't want them. Every other machine
+  email is untouched: the written offer, deals by email, the gatekeeper
+  sequence, the owner texts' email fallbacks. `fillParagraphs` moved to
+  `shared/standard-texts.js` for the console's samples.
+- **Check:** the morning sweep's job row shows `emailed: 0`; the agent
+  chart has no email step; `GET /api/offers/settings` after a save of the
+  Agents section shows no `introEmail` key.
+
 #### The cold ladder after day 16: days 30, 44 and 58 (2026-11-09)
 
 **What was wrong.** The ladder found its agents with one read of the 60-day

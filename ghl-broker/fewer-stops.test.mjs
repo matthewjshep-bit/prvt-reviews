@@ -33,7 +33,6 @@ const { listingAlreadyRaised } = await import("./shared/agent-pulse.js");
 const { listingCheckInFor, outboundDescriptor, previewProactive } = await import("./reply-agent.js");
 const { standardText, fillTemplate, CHECKIN_TEXTS } = await import("./shared/standard-texts.js");
 const { normalizeOpener, DEFAULT_FOLLOW_UP_TEXTS, DAY_TWO_DEFAULT_FOLLOW_UP_TEXTS, PLAIN_DEFAULT_OPENER_EXAMPLES } = await import("./shared/outreach-opener.js");
-const { introEmailDue, checkInEmailDue } = await import("./shared/outreach-email.js");
 const { carrierFlags } = await import("./shared/carrier-words.js");
 
 const DAY = 86400000;
@@ -129,34 +128,6 @@ test("a saved copy of the 10/20 follow-ups is read as never changed and gets tod
   assert.deepEqual(normalizeOpener({ followUps: DAY_TWO_DEFAULT_FOLLOW_UP_TEXTS }).followUps, DEFAULT_FOLLOW_UP_TEXTS);
   const mine = ["Hey {first}, my own follow-up?"];
   assert.deepEqual(normalizeOpener({ followUps: mine }).followUps, mine);
-});
-
-/* ---------- an email never the same day as a text ---------- */
-
-const opened = { type: "outreach_sent", at: iso(NOW - 3 * DAY), address: "129 St E, Bonney Lake, WA" };
-
-test("the intro email waits a day when the follow-up text went this morning — 'Got your messages. Please take me off your list'", () => {
-  // Three days since 2026-10-27 (cold-agent-spacing.test.mjs).
-  const nudged = { type: "follow_up_sent", at: iso(NOW - 2 * 3600000), data: { kind: "outreach_nudge", step: 2 } };
-  assert.deepEqual(introEmailDue({ events: [opened, nudged], day: 2, now: NOW }), { due: false, reason: "we texted them 2 hours ago — an email waits 72 hours after a text" });
-  assert.equal(introEmailDue({ events: [opened, nudged], day: 2, now: NOW + DAY }).due, false);
-  const r = introEmailDue({ events: [opened, nudged], day: 2, now: NOW + 3 * DAY });
-  assert.equal(r.due, true, r.reason);
-});
-
-test("the intro email goes on its day when no text went that day", () => {
-  assert.equal(introEmailDue({ events: [opened], day: 2, now: NOW }).due, true);
-});
-
-test("the check-in email waits after the check-in text too", () => {
-  const start = NOW - 16 * DAY;
-  const events = [
-    { type: "outreach_sent", at: iso(start), address: "1 Elm St" },
-    { type: "outreach_email_queued", at: iso(start + 2 * DAY) },
-    { type: "follow_up_sent", at: iso(NOW - 3600000), data: { kind: "outreach_nudge", step: 16 } },
-  ];
-  assert.equal(checkInEmailDue({ events, steps: [2], repeatEvery: 14, now: NOW }).due, false);
-  assert.equal(checkInEmailDue({ events, steps: [2], repeatEvery: 14, now: NOW + 3 * DAY }).due, true);
 });
 
 /* ---------- the plain first texts can be Matt's choice ---------- */

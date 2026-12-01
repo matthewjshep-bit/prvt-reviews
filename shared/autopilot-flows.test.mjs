@@ -26,11 +26,10 @@ const LIVE = {
 test("the agent chart runs found → first text → wait → follow-up 1 → wait → follow-up 2 → they reply → check-in", () => {
   const raw = { ...LIVE, parties: { ...LIVE.parties, agent: { ...LIVE.parties.agent, followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, steps: [3, 10], repeatEvery: 0 } } } } } };
   const { agents } = flow({ settings: { outreachAutopilot: { enabled: true } }, raw });
-  assert.deepEqual(agents.map((s) => s.id), ["found", "first", "wait-email", "email", "wait-0", "follow-0", "wait-1", "follow-1", "reply", "checkin"]);
-  assert.deepEqual(agents.map((s) => s.title).slice(4, 8), ["Wait until day 3", "Follow-up 1", "Wait until day 10", "Follow-up 2"]);
+  assert.deepEqual(agents.map((s) => s.id), ["found", "first", "wait-0", "follow-0", "wait-1", "follow-1", "reply", "checkin"]);
+  assert.deepEqual(agents.map((s) => s.title).slice(2, 6), ["Wait until day 3", "Follow-up 1", "Wait until day 10", "Follow-up 2"]);
   assert.deepEqual(agents[1].texts, DEFAULT_OPENER_EXAMPLES);
-  assert.deepEqual([agents[5].texts[0], agents[7].texts[0]], DEFAULT_FOLLOW_UP_TEXTS);
-  assert.equal(agents.find((s) => s.id === "email").status, "off", "the intro email is drawn, off, until it's switched on");
+  assert.deepEqual([agents[3].texts[0], agents[5].texts[0]], DEFAULT_FOLLOW_UP_TEXTS);
 });
 
 test("a follow-up's own text is what the chart shows, and a step without one says it uses a spare", () => {
@@ -103,19 +102,13 @@ test("an old maxWaves draws nothing extra; deals blasted by GHL say so", () => {
   assert.equal(ghl.find((s) => s.id === "deal-sent").status, "ghl");
 });
 
-test("the agent chart: first text → day 2 follow-up → intro email → check in every 14 days (2026-10-20)", () => {
-  const settings = { outreachAutopilot: { enabled: true, introEmail: { enabled: true } } };
+test("the agent chart: first text → day 2 follow-up → check in every 14 days, with no email step (emails retired 2026-11-30)", () => {
+  const settings = { outreachAutopilot: { enabled: true, introEmail: { enabled: true }, checkInEmail: { enabled: true } } };
   const { agents } = flow({ settings, raw: LIVE });
-  assert.deepEqual(agents.map((s) => s.id), ["found", "first", "wait-0", "follow-0", "email", "repeat", "checkin-email", "reply", "checkin"]);
-  const ce = agents.find((s) => s.id === "checkin-email");
-  assert.equal(ce.status, "off", "the check-in email is drawn, off, until it's switched on");
-  assert.match(ce.texts[0], /^Subject: [a-z]/);
+  assert.deepEqual(agents.map((s) => s.id), ["found", "first", "wait-0", "follow-0", "repeat", "reply", "checkin"], "a saved email switch draws nothing");
   assert.equal(agents.find((s) => s.id === "wait-0").title, "Wait until day 2");
-  assert.equal(agents.find((s) => s.id === "email").status, "drafting", "on, but each waits for you until it may send itself");
   assert.match(agents.find((s) => s.id === "repeat").title, /every 14 days/);
   assert.match(agents.find((s) => s.id === "repeat").detail, /day 58/);
   assert.deepEqual(agents.find((s) => s.id === "repeat").texts, DEFAULT_CHECK_IN_TEXTS);
-  const later = flow({ settings: { outreachAutopilot: { introEmail: { day: 5 } } }, raw: LIVE }).agents;
-  assert.deepEqual(later.map((s) => s.id).slice(2, 6), ["wait-0", "follow-0", "wait-email", "email"]);
-  assert.equal(later.find((s) => s.id === "email").status, "off");
+  assert.ok(!agents.some((s) => s.type === "email"), "no email anywhere on the agent chart");
 });

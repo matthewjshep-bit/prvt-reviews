@@ -44,7 +44,6 @@ import { claimDailyRun, closeDailyRun } from "./daily-gate.js";
 import { normalizeTouchBudget } from "./shared/buyer-touch.js";
 import { buyerTouchLimit, slotWord } from "./buyer-touch.js";
 import { runCounterHolds } from "./counter-hold.js";
-import { runIntroEmails, runCheckInEmails } from "./outreach-email.js";
 import { normalizeOutreachAutopilot } from "./outreach-sweep.js";
 import { allEventsSince } from "./contact-events.js";
 import { searchConversations, listConversationMessages, removeContactFromWorkflow } from "./ghl.js";
@@ -1302,23 +1301,10 @@ async function runSweep(job, ctx) {
     }
   }
 
-  // The day-2 introduction email (outreach-email.js), never the same day as
-  // a text of ours: an agent followed up this morning gets it on the next
-  // run. Its own switch; nothing when it's off.
-  if (!job.cancelRequested && !scope?.offerId) {
-    job.phase = "intro emails";
-    const intro = typeof deps.runIntroEmails === "function" ? deps.runIntroEmails : runIntroEmails;
-    const r = await intro({ client, store, locationId, saved, sendsEnabled, now, dryRun: job.dryRun, deps,
-      held: (contactId) => botHold({ events: stops.get(contactId) || [], now }).held });
-    job.emailed = (r?.queued || 0) + (r?.drafted || 0);
-    for (const row of r?.rows || []) push(row);
-    // The email with each 14-day check-in, to agents the intro email reached.
-    const checkIns = typeof deps.runCheckInEmails === "function" ? deps.runCheckInEmails : runCheckInEmails;
-    const c = await checkIns({ client, store, locationId, saved, sendsEnabled, now, dryRun: job.dryRun, deps,
-      held: (contactId) => botHold({ events: stops.get(contactId) || [], now }).held });
-    job.emailed += (c?.queued || 0) + (c?.drafted || 0);
-    for (const row of c?.rows || []) push(row);
-  }
+  // The day-2 intro email and the check-in emails ran here, after the texts,
+  // from 2026-10-20 to 2026-11-30. Retired: Matt, 11-30, "the email sequence is
+  // not working at all" (RUNBOOK → The agent emails are gone). `job.emailed`
+  // stays on the job row, always 0, so the Follow-up page keeps its shape.
 
   job.status = job.cancelRequested ? "canceled" : "done";
   job.phase = "";
@@ -1344,8 +1330,7 @@ export async function maybeStartFollowUpSweep({ client, locationId, saved, store
     return fu?.enabled && (Object.values(fu.ladders || {}).some((l) => l.enabled && l.steps?.length) || fu.secondLook?.enabled);
   });
   // The day-2 intro email runs on this sweep too, with or without a ladder.
-  const oaNow = normalizeOutreachAutopilot(saved?.outreachAutopilot);
-  if (!anyLadder && !oaNow.introEmail.enabled && !oaNow.checkInEmail.enabled) return false;
+  if (!anyLadder) return false;
   // Once a day, and back again the same morning if a deploy killed it
   // (daily-gate.js). A finished day never runs twice.
   const gate = await claimDailyRun({ store, locationId, cursorName: CURSOR_NAME, now, hourNow: h, startHour: utcHour,

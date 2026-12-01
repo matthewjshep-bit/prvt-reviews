@@ -7,7 +7,7 @@
 import React from "react";
 import { voiceFlags, savedTextFlags } from "@shared/voice.js";
 import { fillTemplate } from "@shared/standard-texts.js";
-import { fillParagraphs } from "@shared/outreach-email.js";
+import { fillParagraphs } from "@shared/standard-texts.js";
 
 // The agent a text is read for (the same one the chart shows it filled in for).
 const SAMPLE = { first: "Brenda", address: "14820 SE 172nd St", street: "SE 172nd St", town: "Renton", county: "King", home: "Seattle", area: "Renton or the surrounding areas" };

@@ -24,15 +24,11 @@ process.env.DATA_DIR = dir;
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const { store } = await import("./store.js");
-const { recordEvent } = await import("./contact-record.js");
 const { standardText, fillTemplate } = await import("./shared/standard-texts.js");
 const { normalizeOpener, DEFAULT_FOLLOW_UP_TEXTS, PREVIOUS_DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_CHECK_IN_TEXTS, DAY_TWO_TEXTS } = await import("./shared/outreach-opener.js");
 const { normalizeConversationAi } = await import("./shared/conversation-ai.js");
 const { DEFAULT_LADDERS, dueStep } = await import("./shared/follow-up.js");
 const { outboundDescriptor } = await import("./reply-agent.js");
-const { normalizeIntroEmail, introEmailFor, introEmailDue } = await import("./shared/outreach-email.js");
-const { runIntroEmails } = await import("./outreach-email.js");
-const { startFollowUpSweep, getFollowUpJob, _resetJobs } = await import("./follow-up-sweep.js");
 const { carrierFlags } = await import("./shared/carrier-words.js");
 await store.init();
 
@@ -111,110 +107,3 @@ test("an agent texted 16 days ago who had the day-2 follow-up is due the day-16 
   assert.deepEqual(dueStep({ ...LADDER, startedAt: ago(2), sentSteps: [], now: NOW }).step, 2);
 });
 
-/* ---------- the intro email ---------- */
-
-test("the intro email is off and waits for Matt until he says otherwise, on day 2", () => {
-  const ie = normalizeIntroEmail({});
-  assert.deepEqual([ie.enabled, ie.autoSend, ie.day], [false, false, 2]);
-});
-
-// 2026-11-09 (the voice audit): one short body in Matt's voice naming their
-// street and town, the website under his name, and the opt-out line last.
-test("the intro email says who we are, the website, and asks for a house that needs work", () => {
-  const e = introEmailFor({ introEmail: {}, name: "Brenda Jones", address: "14820 SE 172nd St, Renton, WA 98058", contactId: "c-brenda" });
-  assert.match(e.body, /^Hi Brenda,\n\n/);
-  assert.match(e.body, /Shep Flips/);
-  assert.match(e.body, /shepflips\.com/);
-  assert.match(e.body, /SE 172nd St/);
-  assert.match(e.body, /\?\n\nMatt\nShep Flips · shepflips\.com\n\nIf you'd rather I didn't email, just reply and say so\.$/, "the paragraphs and the sign-off lines keep their shape");
-  assert.ok(e.subject.length > 0);
-  assert.doesNotMatch(introEmailFor({ introEmail: {}, name: "", address: "" }).body, /^Hi/, "no name, no bare greeting");
-});
-
-test("the intro email goes from day 2, once, only to an agent who hasn't answered", () => {
-  const first = { type: "outreach_sent", at: ago(2), address: "1 Elm St" };
-  assert.equal(introEmailDue({ events: [first], now: NOW }).due, true);
-  assert.equal(introEmailDue({ events: [{ ...first, at: ago(1) }], now: NOW }).due, false);
-  assert.equal(introEmailDue({ events: [first, { type: "text_summary", at: ago(1) }], now: NOW }).due, false);
-  assert.equal(introEmailDue({ events: [first, { type: "outreach_email_queued", at: ago(0.5) }], now: NOW }).due, false);
-  assert.equal(introEmailDue({ events: [{ ...first, at: ago(30) }], now: NOW }).due, false, "switching it on doesn't email a month of agents");
-});
-
-const LOC = "loc-email";
-const AI = normalizeConversationAi({ enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, ...LADDER } } } } } });
-const savedWith = (introEmail) => ({ aiApiKey: "k", conversationAi: AI, outreachAutopilot: { enabled: true, introEmail } });
-const CONTACTS = {
-  "c-email": { firstName: "Brenda", lastName: "Jones", email: "b@example.com" },
-  "c-noemail": { firstName: "Rigo", email: "" },
-  "c-optout": { firstName: "Dana", email: "d@example.com", dndSettings: { Email: { status: "active" } } },
-  "c-replied": { firstName: "Sam", email: "s@example.com" },
-};
-const getContact = async (id) => CONTACTS[id] || null;
-
-async function seed(loc) {
-  for (const id of Object.keys(CONTACTS)) {
-    await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "outreach_sent", at: ago(2), address: "14820 SE 172nd St, Renton, WA 98058", source: "conversation", dedupeKey: `outreach_sent:${id}` });
-  }
-  await recordEvent({ store, locationId: loc, contactId: "c-replied", party: "agent", type: "text_summary", at: ago(1), source: "conversation", dedupeKey: "ts:c-replied" });
-}
-
-test("on day 2 an agent with an email gets one intro email, scheduled when it may send itself", async () => {
-  const loc = `${LOC}-1`;
-  await seed(loc);
-  const r = await runIntroEmails({ store, locationId: loc, saved: savedWith({ enabled: true, autoSend: true }), sendsEnabled: true, now: NOW, deps: { getContact } });
-  assert.equal(r.queued, 1);
-  const byId = Object.fromEntries(r.rows.map((x) => [x.contactId, x]));
-  assert.equal(byId["c-email"].status, "scheduled");
-  assert.equal(byId["c-noemail"].reason, "no email in GHL");
-  assert.equal(byId["c-optout"].reason, "they opted out of email");
-  assert.equal(byId["c-replied"], undefined, "an agent who answered isn't introduced to");
-  const [draft] = await store.listReplyDrafts(loc, { contactId: "c-email", limit: 5 });
-  assert.equal(draft.channel, "email");
-  assert.equal(draft.status, "scheduled");
-  assert.equal(draft.outbound.kind, "outreach_email");
-  assert.ok(draft.outbound.subject);
-  assert.match(draft.reply, /^Hi Brenda,/);
-  assert.ok(Date.parse(draft.sendAt) >= NOW);
-
-  const again = await runIntroEmails({ store, locationId: loc, saved: savedWith({ enabled: true, autoSend: true }), sendsEnabled: true, now: NOW + 3600000, deps: { getContact } });
-  assert.equal(again.queued + again.drafted, 0, "once per agent");
-});
-
-test("with sends off, or its own auto-send off, the intro email waits in the outbox", async () => {
-  const loc = `${LOC}-2`;
-  await seed(loc);
-  const r = await runIntroEmails({ store, locationId: loc, saved: savedWith({ enabled: true }), sendsEnabled: true, now: NOW, deps: { getContact } });
-  assert.deepEqual([r.queued, r.drafted], [0, 1]);
-  const [draft] = await store.listReplyDrafts(loc, { contactId: "c-email", limit: 5 });
-  assert.equal(draft.status, "draft");
-  assert.match(draft.autoSend.reason, /wait for you/);
-});
-
-test("off, nothing is emailed; a dry run claims nothing; a stopped agent isn't emailed", async () => {
-  const loc = `${LOC}-3`;
-  await seed(loc);
-  const off = await runIntroEmails({ store, locationId: loc, saved: savedWith({}), sendsEnabled: true, now: NOW, deps: { getContact } });
-  assert.equal(off.rows.length, 0);
-  const dry = await runIntroEmails({ store, locationId: loc, saved: savedWith({ enabled: true, autoSend: true }), sendsEnabled: true, now: NOW, dryRun: true, deps: { getContact } });
-  assert.equal(dry.rows.find((x) => x.contactId === "c-email").status, "would email");
-  const held = await runIntroEmails({ store, locationId: loc, saved: savedWith({ enabled: true, autoSend: true }), sendsEnabled: true, now: NOW, deps: { getContact }, held: (id) => id === "c-email" });
-  assert.equal(held.rows.find((x) => x.contactId === "c-email").reason, "you stopped the bot on them");
-  assert.equal((await store.listReplyDrafts(loc, { contactId: "c-email", limit: 5 })).length, 0);
-});
-
-test("the morning sweep sends the intro email with the day-2 follow-up", async () => {
-  const loc = `${LOC}-4`;
-  await seed(loc);
-  _resetJobs();
-  const started = [];
-  const emailed = [];
-  startFollowUpSweep({ client: {}, locationId: loc, saved: savedWith({ enabled: true, autoSend: true }), store, sendsEnabled: true, now: NOW,
-    deps: { paceMs: 0, startProactive: async (a) => { started.push(a.contactId); return { job: { id: "j" } }; },
-      runIntroEmails: async (a) => { emailed.push(a.locationId); return { queued: 1, drafted: 0, rows: [] }; } } });
-  const until = Date.now() + 5000;
-  while (getFollowUpJob(loc)?.status === "running" && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(getFollowUpJob(loc).status, "done", getFollowUpJob(loc).error || "");
-  assert.ok(started.includes("c-email"), "the day-2 text starts");
-  assert.deepEqual(emailed, [loc]);
-  assert.equal(getFollowUpJob(loc).emailed, 1);
-});

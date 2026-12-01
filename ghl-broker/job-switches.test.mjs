@@ -37,10 +37,10 @@ test("the business jobs read their switches the way their runners do", () => {
   assert.equal(off.tierCheck, true, "so does the tier check");
   const on = jobSwitches({
     aiApiKey: "sk-test", rentcastApiKey: "rc-test",
-    outreachAutopilot: { enabled: true, pulse: { enabled: true }, introEmail: { enabled: true }, gatekeepers: { enabled: true } },
+    outreachAutopilot: { enabled: true, pulse: { enabled: true }, gatekeepers: { enabled: true } },
     dispoAutopilot: { autoBlastOnPromote: true, pulse: { enabled: true } },
     lotFinder: { enabled: true, pockets: [{ id: "p1", name: "Test pocket", lat: 47.6, lng: -122.2 }] },
-    conversationAi: { enabled: true, deliveryWatch: { enabled: true }, driver: { daytime: { enabled: true } } },
+    conversationAi: { enabled: true, deliveryWatch: { enabled: true }, driver: { daytime: { enabled: true } }, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, steps: [2] } } } } } },
   });
   for (const name of ["outreach", "followUp", "agentPulse", "buyerPulse", "deliveryWatch", "daytimeDriver", "dispo", "lotFinder", "gatekeepers"]) assert.equal(on[name], true, name);
   assert.equal(jobSwitches({ lotFinder: { enabled: true, pockets: [{ name: "Test pocket", enabled: false }] } }).lotFinder, false, "no pocket switched on, no run");

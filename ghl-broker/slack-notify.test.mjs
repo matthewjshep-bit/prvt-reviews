@@ -873,7 +873,7 @@ test("a switched-on revenue job that failed twice today @mentions Matt; a switch
   await runSlackPings({ store, locationId: LOC, saved: ON, deps: noPipeline, now: TUE(10, 5) });
   assert.equal(machinePosts(s).length, 1);
   assert.doesNotMatch(said(machinePosts(s)[0]), /<@U012MATT34>/, "the follow-up sweep is off: told, not a stopper");
-  const LIVE = { ...ON, aiApiKey: "sk-test", conversationAi: { enabled: true }, outreachAutopilot: { introEmail: { enabled: true } } };
+  const LIVE = { ...ON, aiApiKey: "sk-test", conversationAi: { enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, steps: [2] } } } } } } };
   const LOC2 = "loc-stopper-job-on";
   await store.setJobCursor(LOC2, "followUp", { at, doc: { lastDaily: at, tries: 2, failed: true, error: "GHL timed out", last: { finishedAt: at, status: "error", error: "GHL timed out" } } });
   await runSlackPings({ store, locationId: LOC2, saved: LIVE, deps: noPipeline, now: TUE(10, 5) });
@@ -946,7 +946,7 @@ test("a rejected key that failed once yesterday isn't told again after midnight,
 test("a job that failed twice yesterday and once today isn't called failed twice today", async () => {
   const LOC = "loc-stopper-tries";
   const s = slack();
-  const LIVE = { ...ON, aiApiKey: "sk-test", conversationAi: { enabled: true }, outreachAutopilot: { introEmail: { enabled: true } } };
+  const LIVE = { ...ON, aiApiKey: "sk-test", conversationAi: { enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, steps: [2] } } } } } } };
   const yesterday = new Date(TUE(10) - 86400000).toISOString();
   await store.setJobCursor(LOC, "followUp", { at: yesterday, doc: { lastDaily: yesterday, tries: 2, failed: true, error: "GHL timed out", last: { finishedAt: yesterday, status: "error", error: "GHL timed out" } } });
   await runSlackPings({ store, locationId: LOC, saved: LIVE, deps: noPipeline, now: TUE(10, 5) });

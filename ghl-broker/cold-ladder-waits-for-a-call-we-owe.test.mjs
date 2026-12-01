@@ -44,7 +44,7 @@ async function sweep(loc, now) {
   const started = [];
   startFollowUpSweep({ client: {}, locationId: loc, saved: { aiApiKey: "k", conversationAi: AI, outreachAutopilot: { enabled: true } }, store, sendsEnabled: true, now,
     deps: { paceMs: 0, startProactive: async (a) => { started.push(a.contactId); return { job: { id: "j" } }; },
-      runIntroEmails: async () => ({ queued: 0, drafted: 0, rows: [] }), runCheckInEmails: async () => ({ queued: 0, drafted: 0, rows: [] }) } });
+ } });
   const until = Date.now() + 5000;
   while (getFollowUpJob(loc)?.status === "running" && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
   assert.equal(getFollowUpJob(loc).status, "done", getFollowUpJob(loc).error || "");

@@ -18,7 +18,6 @@ import { standardText, fillTemplate, firstNameOf, CHECKIN_TEXTS, CHECKIN_COLD_TE
   NUDGE_TEXTS, PAST_LISTING_TEXTS, COUNTY_OPENERS, LEGACY_CHECKIN_TEXTS, isShippedText, poolsFor } from "./standard-texts.js";
 import { DAY_TWO_TEXTS, DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_OPENER_EXAMPLES } from "./outreach-opener.js";
 import { QUALIFY_ASKS, QUALIFY_PASSES, QUALIFY_CLOSED, FIXERS_ASKS, qualifyStep } from "./flip-read.js";
-import { introEmailFor, checkInEmailFor, CHECK_IN_EMAIL_BODIES, INTRO_EMAIL_BODIES, EMAIL_OPT_OUT_LINE, LEGACY_INTRO_EMAIL_BODY, normalizeIntroEmail } from "./outreach-email.js";
 import { carrierFlags } from "./carrier-words.js";
 import { normalizeConversationAi, starterConfig, CONVERSATION_AI_DEFAULTS } from "./conversation-ai.js";
 import { validateProposal } from "./coach.js";
@@ -51,16 +50,6 @@ test("every fixed check-in, follow-up, reply and email we ship passes the voice 
   }
   for (const t of [...QUALIFY_ASKS, ...QUALIFY_PASSES, ...QUALIFY_CLOSED, ...FIXERS_ASKS, CONVERSATION_AI_DEFAULTS.media.reply]) {
     assert.deepEqual(voiceFlags({ text: t, kind: "reply" }), [], t);
-  }
-  for (const [i] of INTRO_EMAIL_BODIES.entries()) {
-    for (const name of ["Brenda Q", ""]) {
-      const e = introEmailFor({ name, address: "1820 Alder Way, Kentwood, WA 98000", contactId: "c-1", shift: i });
-      assert.deepEqual(voiceFlags({ text: e.body, channel: "email", kind: "outreach_email" }), [], e.body);
-    }
-  }
-  for (const [i] of CHECK_IN_EMAIL_BODIES.entries()) {
-    const e = checkInEmailFor({ name: "Brenda Q", address: "1820 Alder Way, Kentwood, WA 98000", contactId: "c-1", n: 1, shift: i });
-    assert.deepEqual(voiceFlags({ text: e.body, channel: "email", kind: "checkin_email" }), [], e.body);
   }
   // A buyer's deal text: no dash in the built-in wording any more.
   for (let variant = 0; variant < 3; variant++) {
@@ -249,25 +238,8 @@ test("with check-ins unset, the settings normalise to lint on and the v2 pools",
 
 /* ---------- the emails ---------- */
 
-test("the intro email never says a couple of days ago and ends with the opt-out line", () => {
-  for (let shift = 0; shift < INTRO_EMAIL_BODIES.length; shift++) {
-    const e = introEmailFor({ name: "Brenda Q", address: "1820 Alder Way, Kentwood, WA 98000", contactId: "c-9", shift });
-    assert.doesNotMatch(e.body, /couple of days ago|value-add|I'd love/i, e.body);
-    assert.ok(e.body.endsWith(EMAIL_OPT_OUT_LINE), e.body);
-    const postal = introEmailFor({ name: "Brenda Q", address: "1820 Alder Way, Kentwood, WA 98000", contactId: "c-9", shift, postalAddress: "PO Box 100, Kentwood, WA 98000" });
-    assert.ok(postal.body.endsWith(`${EMAIL_OPT_OUT_LINE}\nPO Box 100, Kentwood, WA 98000`), "the postal address on its own line");
-  }
-  // A stored copy of the 10-20 email reads as never changed.
-  assert.equal(normalizeIntroEmail({ body: LEGACY_INTRO_EMAIL_BODY }).body, normalizeIntroEmail({}).body);
-  // Matt's own body is his, with the opt-out line put on the end.
-  const mine = introEmailFor({ introEmail: { body: "Hi {first},\n\nMy own words about {street}." }, name: "Brenda Q", address: "1820 Alder Way, Kentwood, WA 98000" });
-  assert.equal(mine.body, `Hi Brenda,\n\nMy own words about Alder Way.\n\n${EMAIL_OPT_OUT_LINE}`);
-  // "v1" sends the 10-20 email back.
-  assert.match(introEmailFor({ name: "Brenda Q", address: "1820 Alder Way, Kentwood, WA 98000", pools: "v1" }).body, /couple of days ago/);
-});
-
 test("an email's body is judged without its greeting, signature or opt-out line", () => {
-  assert.equal(emailCore(`Hi Brenda,\n\nAnything near Kentwood?\n\nMatt\nShep Flips\n\n${EMAIL_OPT_OUT_LINE}`), "Anything near Kentwood?");
+  assert.equal(emailCore("Hi Brenda,\n\nAnything near Kentwood?\n\nMatt\nShep Flips\n\nIf you'd rather I didn't email, just reply and say so."), "Anything near Kentwood?");
   const long = `Hi Brenda,\n\n${"Anything near Kentwood that needs real work, ".repeat(3)}?\n\nMatt\nShep Flips`;
   assert.ok(hard({ text: long, channel: "email", kind: "checkin_email" }).some((k) => /over 120/.test(k)));
 });

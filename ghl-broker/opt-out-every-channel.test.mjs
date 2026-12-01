@@ -19,12 +19,10 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const { store } = await import("./store.js");
 const { recordEvent } = await import("./contact-record.js");
 const { normalizeConversationAi, starterConfig } = await import("./shared/conversation-ai.js");
-const { runIntroEmails, runCheckInEmails } = await import("./outreach-email.js");
 const { startReply, startProactive, sendReplyDraft, applyDraftAction, _resetJobs, listJobs } = await import("./reply-agent.js");
 const { sendHandReply } = await import("./hand-reply.js");
 const { queueBlastDrafts } = await import("./dispo-autopilot.js");
 const { runOptOutBackfill, bookDnd } = await import("./opt-out.js");
-const { introEmailDue } = await import("./shared/outreach-email.js");
 await store.init();
 
 const DAY = 86400000;
@@ -71,61 +69,14 @@ async function done(job, ms = 4000) {
 const QUESTION = { intent: "question", confidence: "high", needsHuman: false, humanReason: "", summary: "Asked if we still buy around Kent.",
   reply: "Yes, still buying around Kent. Anything on your desk that needs work?", propertyAddress: "", counterAmount: 0 };
 
-/* ---------- the emails to cold agents ---------- */
+/* ---------- an opt-out by text is on the record for good ---------- */
 
-const ladderAi = normalizeConversationAi({ enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true, ...LADDER } } } } } });
-const emailSaved = (outreachAutopilot) => ({ aiApiKey: "k", conversationAi: ladderAi, outreachAutopilot: { enabled: true, ...outreachAutopilot } });
-const noTouches = async () => null;
-
-test("an agent who texted STOP gets no intro or check-in email", async () => {
-  const loc = "loc-stop-email";
-  const contacts = {
-    "c-wren": { firstName: "Wren", email: "wren@example.com" },
-    "c-tobias": { firstName: "Tobias", email: "tobias@example.com", dndSettings: { SMS: { status: "permanent" } } },
-    "c-marisol": { firstName: "Marisol", email: "marisol@example.com" },
-  };
-  for (const id of Object.keys(contacts)) {
-    await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "outreach_sent", at: ago(2), address: "41 Lantern Way, Kent, WA 98031", source: "conversation", dedupeKey: `os:${id}` });
-  }
-  // Marisol's STOP was handled by the reply agent (the opt-out row), with no DND in GHL.
-  await store.createReplyDraft({ locationId: loc, contactId: "c-marisol", status: "handled", channel: "sms", intent: "opt_out", inbound: "STOP", reply: "", flags: [], party: "agent" });
-  const r = await runIntroEmails({ store, locationId: loc, saved: emailSaved({ introEmail: { enabled: true, autoSend: true } }), sendsEnabled: true, now: NOW,
-    deps: { getContact: async (id) => contacts[id] || null, ourTouches: noTouches } });
-  const by = Object.fromEntries(r.rows.map((x) => [x.contactId, x]));
-  assert.equal(by["c-wren"].status, "scheduled");
-  assert.equal(by["c-tobias"].status, "skipped");
-  assert.equal(by["c-tobias"].reason, "they opted out (text or email)");
-  assert.equal(by["c-marisol"].reason, "they opted out (text or email)");
-  assert.equal((await store.listReplyDrafts(loc, { contactId: "c-tobias", limit: 5 })).length, 0);
-
-  // The check-in emails, two weeks on: the same.
-  const loc2 = "loc-stop-checkin";
-  for (const id of Object.keys(contacts)) {
-    await recordEvent({ store, locationId: loc2, contactId: id, party: "agent", type: "outreach_sent", at: ago(16), address: "41 Lantern Way, Kent, WA 98031", source: "conversation", dedupeKey: `os:${id}` });
-    await recordEvent({ store, locationId: loc2, contactId: id, party: "agent", type: "outreach_email_queued", at: ago(14), source: "conversation", dedupeKey: `outreach_email:${id}` });
-  }
-  await store.createReplyDraft({ locationId: loc2, contactId: "c-marisol", status: "handled", channel: "sms", intent: "opt_out", inbound: "STOP", reply: "", flags: [], party: "agent" });
-  const c = await runCheckInEmails({ store, locationId: loc2, saved: emailSaved({ checkInEmail: { enabled: true, autoSend: true } }), sendsEnabled: true, now: NOW,
-    deps: { getContact: async (id) => contacts[id] || null, ourTouches: noTouches } });
-  const cby = Object.fromEntries(c.rows.map((x) => [x.contactId, x]));
-  assert.equal(cby["c-wren"].status, "scheduled");
-  assert.equal(cby["c-tobias"].reason, "they opted out (text or email)");
-  assert.equal(cby["c-marisol"].reason, "they opted out (text or email)");
-});
-
-test("an unsubscribed event ends the intro email the way an answer does", () => {
-  const first = { type: "outreach_sent", at: ago(2), address: "41 Lantern Way" };
-  assert.equal(introEmailDue({ events: [first], now: NOW }).due, true);
-  assert.equal(introEmailDue({ events: [first, { type: "unsubscribed", at: ago(1) }], now: NOW }).due, false);
-});
-
-test("an agent who said take me off your list by text gets no check-in email", async () => {
+test("an agent who said take me off your list by text is on the record as opted out", async () => {
   const loc = "loc-takeoff";
   _resetJobs();
   const contacts = { "c-ines": { firstName: "Ines", email: "ines@example.com", tags: ["agent"] } };
   const { client, tags } = ghl(contacts);
   await recordEvent({ store, locationId: loc, contactId: "c-ines", party: "agent", type: "outreach_sent", at: ago(16), address: "9 Quarry Rd, Auburn, WA 98002", source: "conversation", dedupeKey: "os:c-ines" });
-  await recordEvent({ store, locationId: loc, contactId: "c-ines", party: "agent", type: "outreach_email_queued", at: ago(14), source: "conversation", dedupeKey: "outreach_email:c-ines" });
   let modelCalls = 0;
   const { job } = await startReply({ client, locationId: loc, saved: SAVED, store, contactId: "c-ines", message: "Please take me off your list, thanks",
     deps: { draft: async () => { modelCalls++; return QUESTION; } } });
@@ -136,10 +87,6 @@ test("an agent who said take me off your list by text gets no check-in email", a
   const ev = await store.listContactEvents(loc, "c-ines", { types: ["unsubscribed"] });
   assert.equal(ev.length, 1, "the opt-out is on the record for good");
   assert.equal(ev[0].data.via, "sms_keyword");
-  // Later: GHL says nothing (no DND, and say someone took the tag off).
-  const r = await runCheckInEmails({ store, locationId: loc, saved: emailSaved({ checkInEmail: { enabled: true, autoSend: true } }), sendsEnabled: true, now: NOW,
-    deps: { getContact: async () => ({ firstName: "Ines", email: "ines@example.com", tags: ["agent"] }), ourTouches: noTouches } });
-  assert.equal(r.queued + r.drafted, 0);
 });
 
 test("a scheduled check-in email is dismissed when they opted out since it was queued", async () => {
@@ -157,38 +104,8 @@ test("a scheduled check-in email is dismissed when they opted out since it was q
   assert.ok(after.flags.includes("they opted out, not sent"), after.flags.join(" | "));
 });
 
-// The 2026-11-23 audit (FT-7): agents who had the bot turned off on them
-// still got the cold intro and check-in emails. A `stop bot` tag holds the
-// bot, and these emails are the bot's.
-test("an agent tagged stop bot gets no intro or check-in email", async () => {
-  const contacts = {
-    "c-arlo": { firstName: "Arlo", email: "arlo@example.com", tags: ["agent"] },
-    "c-bette": { firstName: "Bette", email: "bette@example.com", tags: ["agent", "Stop Bot"] },
-  };
-  const loc = "loc-stopbot-intro";
-  for (const id of Object.keys(contacts)) {
-    await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "outreach_sent", at: ago(2), address: "8 Fernhill Ct, Kent, WA 98031", source: "conversation", dedupeKey: `os:${id}` });
-  }
-  const r = await runIntroEmails({ store, locationId: loc, saved: emailSaved({ introEmail: { enabled: true, autoSend: true } }), sendsEnabled: true, now: NOW,
-    deps: { getContact: async (id) => contacts[id] || null, ourTouches: noTouches } });
-  const by = Object.fromEntries(r.rows.map((x) => [x.contactId, x]));
-  assert.equal(by["c-arlo"].status, "scheduled");
-  assert.equal(by["c-bette"].status, "skipped");
-  assert.match(by["c-bette"].reason, /bot is off for this contact/);
-  assert.equal((await store.listReplyDrafts(loc, { contactId: "c-bette", limit: 5 })).length, 0);
-
-  const loc2 = "loc-stopbot-checkin";
-  for (const id of Object.keys(contacts)) {
-    await recordEvent({ store, locationId: loc2, contactId: id, party: "agent", type: "outreach_sent", at: ago(16), address: "8 Fernhill Ct, Kent, WA 98031", source: "conversation", dedupeKey: `os:${id}` });
-    await recordEvent({ store, locationId: loc2, contactId: id, party: "agent", type: "outreach_email_queued", at: ago(14), source: "conversation", dedupeKey: `outreach_email:${id}` });
-  }
-  const c = await runCheckInEmails({ store, locationId: loc2, saved: emailSaved({ checkInEmail: { enabled: true, autoSend: true } }), sendsEnabled: true, now: NOW,
-    deps: { getContact: async (id) => contacts[id] || null, ourTouches: noTouches } });
-  const cby = Object.fromEntries(c.rows.map((x) => [x.contactId, x]));
-  assert.equal(cby["c-arlo"].status, "scheduled");
-  assert.match(cby["c-bette"].reason, /bot is off for this contact/);
-});
-
+// The 2026-11-23 audit (FT-7): a `stop bot` tag holds the bot, and a queued
+// machine email is the bot's.
 test("a check-in email queued before the stop bot tag went on waits for Matt instead of sending", async () => {
   const loc = "loc-stopbot-since";
   const { client, sent } = ghl({ "c-cyra": { firstName: "Cyra", email: "cyra@example.com", tags: ["agent", "stop bot"] } });

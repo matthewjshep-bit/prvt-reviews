@@ -17,7 +17,6 @@ import { normalizeAgentPulse } from "./agent-pulse.js";
 import { normalizeBuyerPulse } from "./buyer-pulse.js";
 import { NUDGE_TEXTS, CHECKIN_TEXTS } from "./standard-texts.js";
 import { DEFAULT_LADDERS, OUTREACH_NUDGE_WINDOW_DAYS } from "./follow-up.js";
-import { normalizeIntroEmail, normalizeCheckInEmail } from "./outreach-email.js";
 
 // The words on a step's pill.
 export const FLOW_STATUS_LABEL = { on: "Sends itself", drafting: "Drafts for you", off: "Off", ghl: "Sent by GHL", auto: "Runs itself", dry: "Dry run" };
@@ -62,18 +61,9 @@ export function agentFlow({ settings = {}, config = {}, switches = [] } = {}) {
   }
 
   const ladderOn = stateOf(switches, "ladder:outreach_nudge");
-  // The intro email goes the morning its day comes round, so it sits after
-  // the follow-up on that day or before (shared/outreach-email.js).
-  const ie = normalizeIntroEmail(oa.introEmail);
-  const email = firstTouch === "app" ? { id: "email", type: "email", title: `Intro email, day ${ie.day}`,
-    detail: `Once, to agents with an email in GHL who haven't replied: who we are, the house we texted about, and one ask, ending on the opt-out line. Left as it ships, one of eight, a different one per agent.${ie.enabled && !ie.autoSend ? " Each one waits in the outbox for you." : ""}`,
-    status: ownState(ie.enabled, ie.autoSend, switches), texts: [`Subject: ${ie.subject}\n\n${ie.body}`], day: ie.day, edit: { field: "introEmail" } } : null;
-  const pushEmail = (wait) => {
-    if (wait) steps.push({ id: "wait-email", type: "wait", title: `Wait until day ${email.day}`, detail: "if they haven't replied", day: email.day });
-    steps.push(email);
-  };
+  // The day-2 intro email and the check-in emails were drawn here until
+  // 2026-11-30 (RUNBOOK → The agent emails are gone).
   const days = ladder.steps || [];
-  if (email && !days.some((d) => d <= email.day)) pushEmail(true);
   days.forEach((day, i) => {
     steps.push({ id: `wait-${i}`, type: "wait", title: `Wait until day ${day}`, detail: "if they haven't replied", day });
     const own = opener.followUps[i];
@@ -83,7 +73,6 @@ export function agentFlow({ settings = {}, config = {}, switches = [] } = {}) {
     steps.push({ id: `follow-${i}`, type: "text", title: `Follow-up ${i + 1}`,
       detail: pool ? `One of these ${DAY_TWO_TEXTS.length}, a different one per agent. Edit it to send your own to everyone instead.` : own ? "" : "No text of its own: one of the spare follow-ups", status: ladderOn,
       texts: pool ? [...DAY_TWO_TEXTS] : [own || NUDGE_TEXTS[i % NUDGE_TEXTS.length]], day, edit: { field: "followUp", index: i }, ...(pool ? { pooled: true } : {}) });
-    if (email && day <= email.day && !(days[i + 1] <= email.day)) pushEmail(day !== email.day);
   });
   // Past the last follow-up: a check-in every `repeatEvery` days until they
   // answer, through the ladder's window.
@@ -92,11 +81,6 @@ export function agentFlow({ settings = {}, config = {}, switches = [] } = {}) {
     steps.push({ id: "repeat", type: "loop", title: `Then check in every ${every} days`,
       detail: `Until they reply, through day ${OUTREACH_NUDGE_WINDOW_DAYS} (the last one on day ${days[days.length - 1] + every * Math.floor((OUTREACH_NUDGE_WINDOW_DAYS - 1 - days[days.length - 1]) / every)}). One of these each time, the next one along.`,
       status: ladderOn, texts: opener.checkIns, every, edit: { field: "checkIns" } });
-    // An email with each of those check-ins, to agents the intro email reached.
-    const ce = normalizeCheckInEmail(oa.checkInEmail);
-    steps.push({ id: "checkin-email", type: "email", title: `Check-in email, every ${every} days`,
-      detail: `With each check-in text, to agents who had the intro email and haven't replied. The next one each time.${ce.enabled && !ce.autoSend ? " Each one waits in the outbox for you." : ""}`,
-      status: ownState(ce.enabled, ce.autoSend, switches), texts: ce.emails.map((e) => `Subject: ${e.subject}\n\n${e.body}`), edit: { field: "checkInEmail" } });
   }
   if (oa.followUpEnabled) {
     steps.push({ id: "ghl-follow", type: "text", title: `GHL follow-up workflow, day ${oa.followUpDays || 14}`,

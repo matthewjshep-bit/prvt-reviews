@@ -468,3 +468,23 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
   }
   return null;
 }
+
+// fillTemplate squeezes whitespace, so a multi-paragraph text (an email, a
+// chart sample) is filled a paragraph (and a line) at a time to keep its
+// shape. "" when a blank can't be filled. A greeting line with no name to put
+// in it ("Hi {first},") is left out, so a note to someone we have no first
+// name for opens on its first sentence. Lived in outreach-email.js until the
+// agent emails were retired (2026-11-30); the console's chart and voice
+// notes still fill their samples with it.
+export function fillParagraphs(text, values) {
+  const out = [];
+  for (const para of String(text || "").split(/\n{2,}/)) {
+    const raw = para.split("\n");
+    const lines = raw.map((l) => (l.trim() ? fillTemplate(l, values) : ""));
+    const greetingOnly = (l) => /^\s*(?:hi|hey|hello)\s+\{first\}\s*[,.!]?\s*$/i.test(l);
+    if (lines.some((l, i) => !l && raw[i].trim() && !(greetingOnly(raw[i]) && !values?.first))) return "";
+    const kept = lines.filter((l, i) => l || !raw[i].trim());
+    if (kept.some((l) => l.trim())) out.push(kept.join("\n"));
+  }
+  return out.join("\n\n").trim();
+}

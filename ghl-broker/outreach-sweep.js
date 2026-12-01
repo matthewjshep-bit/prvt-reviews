@@ -16,7 +16,6 @@
 import { store as defaultStore } from "./store.js";
 import { scrubMessage } from "./app-errors.js";
 import { normalizeOpener } from "./shared/outreach-opener.js";
-import { normalizeIntroEmail, normalizeCheckInEmail } from "./shared/outreach-email.js";
 import { isRuralLot } from "./shared/asset-type.js";
 import { isOldHouse, DISTRESS_RULES, RECENT_LISTERS_DAYS } from "./outreach-score.js";
 import { workflowIdFrom } from "./shared/ghl-calls.js";
@@ -267,10 +266,6 @@ export function normalizeOutreachAutopilot(v = {}) {
     firstTouch: o.firstTouch === "ghl" || o.firstTouch === "workflow" ? o.firstTouch : "app",
     // Matt's own first texts, the voice the bot writes them in.
     opener: normalizeOpener(o.opener),
-    // The introduction email on day 2 (outreach-email.js). Off by default.
-    introEmail: normalizeIntroEmail(o.introEmail),
-    // An email with each 14-day check-in after it (outreach-email.js). Off by default.
-    checkInEmail: normalizeCheckInEmail(o.checkInEmail),
     requireDistress: o.requireDistress !== false,
     // The share of the day's first texts (0–100) that go to agents whose
     // listings are all finished (Matt, 2026-10-09: 25). The three
@@ -348,9 +343,6 @@ export function normalizeOutreachAutopilot(v = {}) {
     // nothing said so). Counts only, never a contact. 0 = never.
     minNewAgentsPerDay: o.minNewAgentsPerDay === 0 || o.minNewAgentsPerDay === "0" ? 0
       : Number.isFinite(minNew) && minNew > 0 ? Math.min(500, minNew) : DEFAULT_MIN_NEW_AGENTS_PER_DAY,
-    // The postal address the agent emails end on, under the opt-out line
-    // (CAN-SPAM, 2026-11-09; a PO box is fine). Empty: the opt-out line alone.
-    postalAddress: String(o.postalAddress ?? "").replace(/[<>{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 200),
   };
 }
 
