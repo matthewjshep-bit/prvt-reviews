@@ -9,7 +9,9 @@
 // A "lane" is which book a page shows:
 //   agents  the agent-outreach book at /: luxury lots left out
 //   luxury  the teardown lane at /luxury (Matt, 2026-11-23: "keep track of
-//           Luxury separately"): its own Offers, Lots and Deals
+//           Luxury separately"): its own Buyers, Offers, Lots and Deals.
+//           Buyers first (Matt, 2026-12-01): the lane is reverse wholesale,
+//           so it opens on who we can sell a lot to and their buy box.
 //   all     /deals, which shows every kind of deal on purpose (OfferApp)
 //
 // Old links keep landing: /autopilot and /reports are redirected by
@@ -20,11 +22,14 @@
 export const PILLS = [
   { key: "offers", label: "Offers", lane: "agents", view: "history" },
   { key: "deals", label: "Deals", lane: "agents", view: "deals" },
-  { key: "luxury", label: "Luxury", lane: "luxury", view: "history" },
+  { key: "luxury", label: "Luxury", lane: "luxury", view: "buyers" },
 ];
 
-// Inside Luxury, its own three tabs; Offers first (Matt, 2026-11-23).
+// Inside Luxury, its own four tabs. Buyers first (Matt, 2026-12-01: "prioritize
+// the buyers first… see basically all of our buyers and their buy box");
+// Offers led until then (2026-11-23).
 export const LUXURY_TABS = [
+  { view: "buyers", label: "Buyers" },
   { view: "history", label: "Offers" },
   { view: "lots", label: "Lots" },
   { view: "deals", label: "Deals" },
@@ -68,16 +73,17 @@ export const laneOfPath = (pathname = "") =>
 export const pathForLane = (lane) => (lane === "luxury" ? "/luxury" : lane === "all" ? "/deals" : "/");
 
 /**
- * resolveView(lane, view) → { lane, view } — a view that exists. Lots is
- * Luxury's; anything the lane doesn't have falls to the lane's first page,
- * and /deals (every kind) only ever shows Deals or the editor.
+ * resolveView(lane, view) → { lane, view } — a view that exists. Lots and
+ * Buyers are Luxury's; anything the lane doesn't have falls to the lane's
+ * first page (Offers, or Buyers in Luxury), and /deals (every kind) only ever
+ * shows Deals or the editor.
  */
 export function resolveView(lane = "agents", view = "") {
   let v = RENAMED[view] || view || "";
-  if (v === "lots") return { lane: "luxury", view: "lots" };
+  if (v === "lots" || v === "buyers") return { lane: "luxury", view: v };
   if (lane === "all") return LANE_VIEWS.all.has(v) ? { lane, view: v } : { lane: "all", view: "deals" };
   const views = LANE_VIEWS[lane] || LANE_VIEWS.agents;
-  if (!views.has(v)) v = "history";
+  if (!views.has(v)) v = lane === "luxury" ? LUXURY_TABS[0].view : "history";
   return { lane: LANE_VIEWS[lane] ? lane : "agents", view: v };
 }
 

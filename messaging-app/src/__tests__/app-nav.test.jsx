@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, urlFor } from "../app-nav.js";
+import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, urlFor } from "../app-nav.js";
 import { NeedsChip } from "../ui.jsx";
 
 test("the header has three pages, and every other page is one More menu away", () => {
@@ -17,9 +17,20 @@ test("every page reachable before the shell still opens from its URL", () => {
   for (const v of ["history", "deals", "agents", "investors", "gatekeepers", "advanced", "settings", "flow", "line", "followup", "lessons", "new"]) {
     expect(routeOf("/", `?view=${v}`)).toEqual({ lane: "agents", view: v });
   }
-  for (const v of ["history", "lots", "deals", "new"]) expect(routeOf("/luxury", `?view=${v}`)).toEqual({ lane: "luxury", view: v });
+  for (const v of ["buyers", "history", "lots", "deals", "new"]) expect(routeOf("/luxury", `?view=${v}`)).toEqual({ lane: "luxury", view: v });
   expect(routeOf("/deals", "")).toEqual({ lane: "all", view: "deals" });
   expect(routeOf("/", "")).toEqual({ lane: "agents", view: "history" });
+});
+
+// Matt, 2026-12-01: "prioritize the buyers first… go into luxury and see
+// basically all of our buyers and their buy box." The lane is reverse
+// wholesale, so /luxury opens on Buyers, ahead of Offers, Lots and Deals.
+test("Luxury opens on Buyers, and Buyers only lives under Luxury", () => {
+  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Buyers", "Offers", "Lots", "Deals"]);
+  expect(routeOf("/luxury", "")).toEqual({ lane: "luxury", view: "buyers" });
+  expect(PILLS.find((p) => p.key === "luxury").view).toBe("buyers");
+  expect(routeOf("/", "?view=buyers")).toEqual({ lane: "luxury", view: "buyers" });
+  expect(activePill({ lane: "luxury", view: "buyers" })).toBe("luxury");
 });
 
 test("a retired tab opens the page that took its place, and Lots only opens under Luxury", () => {
@@ -27,8 +38,8 @@ test("a retired tab opens the page that took its place, and Lots only opens unde
   expect(routeOf("/", "?view=activity")).toEqual({ lane: "agents", view: "flow" });
   expect(routeOf("/", "?view=conversation")).toEqual({ lane: "agents", view: "advanced" });
   expect(routeOf("/", "?view=lots")).toEqual({ lane: "luxury", view: "lots" });
-  // Luxury has no machine pages; an unknown view falls to its Offers.
-  expect(routeOf("/luxury", "?view=flow")).toEqual({ lane: "luxury", view: "history" });
+  // Luxury has no machine pages; an unknown view falls to its first page, Buyers.
+  expect(routeOf("/luxury", "?view=flow")).toEqual({ lane: "luxury", view: "buyers" });
   // The every-kind Deals page only shows deals (or the editor).
   expect(resolveView("all", "history")).toEqual({ lane: "all", view: "deals" });
 });

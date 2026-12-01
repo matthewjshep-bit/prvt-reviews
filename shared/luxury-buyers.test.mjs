@@ -1,0 +1,74 @@
+// luxury-buyers.test.mjs — who a teardown lot goes to, and what the Luxury
+// page's Buyers tab says about each of them (2026-12-01). Names are made up.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { luxuryBuyerFit, luxuryBuyBox, builderExits, builtLine, buildersNotInBook, pocketsOf, LUXURY_WHY } from "./luxury-buyers.js";
+
+const builderFromExits = {
+  contactId: "b1", name: "Cedar Homes", tags: ["investor", "builder", "dispo-type-new-construction", "dispo-source-builder-exits", "lot-pocket-medina", "dispo-city-medina"],
+  markets: { cities: ["medina"], regions: ["eastside"], types: ["new-construction"] }, buybox: {},
+};
+const flipper = { contactId: "f1", name: "Pat Flip", tags: ["investor", "dispo-type-flip", "dispo-city-kent"], markets: { cities: ["kent"], regions: ["south-king"], types: ["flip"] }, buybox: { areasRaw: "Kent", priceMax: 500000 } };
+
+test("a builder the lot finder found is a luxury buyer, with why", () => {
+  const fit = luxuryBuyerFit(builderFromExits);
+  assert.equal(fit.fits, true);
+  assert.deepEqual(fit.why, ["sold_build", "builds"]);
+  assert.equal(LUXURY_WHY.sold_build, "sold a new build in a pocket");
+  assert.deepEqual(pocketsOf(builderFromExits), ["medina"]);
+});
+
+test("a flipper with no word about land is not, and a buy box that says land is", () => {
+  assert.equal(luxuryBuyerFit(flipper).fits, false);
+  assert.deepEqual(luxuryBuyerFit(flipper).why, []);
+  const landBox = { ...flipper, buybox: { propertyTypes: ["sfr", "land"], lotMin: 8000 } };
+  assert.deepEqual(luxuryBuyerFit(landBox), { fits: true, why: ["land_box"], refuses: false });
+});
+
+test("their own words count: new construction, land, or being a builder", () => {
+  const said = { ...flipper, read: { fields: { strategies: ["flip", "new_construction"], role: "builder" } } };
+  assert.deepEqual(luxuryBuyerFit(said).why, ["said_builds", "said_builder"]);
+  const land = { ...flipper, read: { fields: { strategies: ["land_development"] } } };
+  assert.deepEqual(luxuryBuyerFit(land).why, ["said_land"]);
+  assert.equal(luxuryBuyerFit({ ...flipper, read: { fields: { property_types: ["land"] } } }).why[0], "land_box");
+});
+
+test("someone who buys mobile homes only never sees a lot, builder tag or not", () => {
+  const mobile = { ...builderFromExits, buybox: { exclusions: "manufactured homes only" } };
+  const fit = luxuryBuyerFit(mobile);
+  assert.equal(fit.fits, false);
+  assert.equal(fit.refuses, true);
+  assert.ok(fit.why.length > 0, "the evidence is still listed, so Matt can see what the tag says");
+});
+
+test("the buy box reads as a lot buyer: the record first, their words where the record is silent", () => {
+  assert.deepEqual(luxuryBuyBox({ buybox: { lotMin: 9000, priceMin: 1500000, priceMax: 2500000, propertyTypes: ["land", "sfr"], exclusions: "no busy roads" } }),
+    ["lots 9,000+ sqft", "$1.5M–$2.5M", "Land, Single family", "no busy roads"]);
+  assert.deepEqual(luxuryBuyBox({ buybox: {}, read: { fields: { lot_min: 10000, price_max: 2000000, property_types: ["land"], dealbreakers: ["slopes", "no view"] } } }),
+    ["lots 10,000+ sqft", "up to 2M", "Land", "slopes, no view"]);
+  assert.deepEqual(luxuryBuyBox({ buybox: { priceMin: 1000000 } }), ["$1M+"]);
+  assert.deepEqual(luxuryBuyBox({}), []);
+});
+
+const builders = [
+  { builderKey: "1 elm st", status: "imported", contactId: "b1", doc: { address: "1 Elm St, Medina, WA", exitPrice: 3400000, exitDate: "2026-05-02", lotSqft: 12000, priorLotPrice: 1500000 } },
+  { builderKey: "2 oak st", status: "imported", contactId: "b1", doc: { address: "2 Oak St, Medina, WA", exitPrice: 2900000, exitDate: "2025-09-10", lotSqft: 9000, priorLotPrice: 1200000, builderExit: { price: 3000000, date: "2025-10-01" } } },
+  { builderKey: "3 fir st", status: "no_phone", contactId: null, doc: { address: "3 Fir St, Medina, WA", exitPrice: 4100000, exitDate: "2026-07-01", builder: "Fir Homes LLC" } },
+  { builderKey: "4 ash st", status: "new", doc: { address: "4 Ash St, Clyde Hill, WA", exitPrice: 3800000, exitDate: "2026-03-01" } },
+];
+
+test("what a builder in the book has built and sold, off the finder's rows", () => {
+  const x = builderExits(builders).get("b1");
+  assert.equal(x.sold, 2);
+  assert.deepEqual(x.lastExit, { price: 3400000, date: "2026-05-02", address: "1 Elm St" });
+  assert.deepEqual(x.lots, [9000, 12000]);
+  assert.deepEqual(x.lotBuys, [1200000, 1500000]);
+  assert.equal(builtLine(x), "2 sold · last $3.4M (2026-05) · lots 9k–12k sqft · paid $1.2M–$1.5M for the lot");
+  assert.equal(builtLine(null), "");
+  assert.equal(builderExits(builders).has("3 fir st"), false, "a build with no contact belongs to nobody in the book");
+});
+
+test("the builders not in the book yet, newest sale first", () => {
+  assert.deepEqual(buildersNotInBook(builders).map((r) => r.builderKey), ["3 fir st", "4 ash st"]);
+});
