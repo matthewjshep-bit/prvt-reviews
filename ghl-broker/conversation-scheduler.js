@@ -230,6 +230,58 @@ export const MAX_SENDS_PER_TICK = 20;
 // sat at 8:00:00 on 2026-10-06. The rest are spread across the hours left.
 export const MACHINE_BURST = 5;
 export const PACE_MS = 2500;
+// How far back the day-budget read looks for texts already placed on the
+// days ahead: a draft is listed by the day it was made, and a backlog is
+// spread at most this many days out before the list is read again.
+const BUDGET_LOOKBACK_DAYS = 14;
+
+/** dayKeyIn(ms, timeZone) → "YYYY-MM-DD" on that zone's wall clock. */
+export function dayKeyIn(ms, timeZone = "UTC") {
+  const p = zonedParts(ms, timeZone);
+  return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+}
+
+/**
+ * spreadOverDays({ due, now, auto, machineWin, taken, random }) → Map(draftId → sendAt)
+ *
+ * The day's budget for texts the machine starts (autoSend.machineDailyMax):
+ * of the due texts, in order, as many as today has room for keep today;
+ * each of the rest is placed somewhere in the first working day ahead with
+ * room, inside that day's window (spreadAcrossDay), `machineDailyMax` a
+ * day. `taken` counts, by day key in the machine's zone, what is already
+ * sent or placed on each day. A draft kept today is not in the map.
+ * 2026-12-01: 1,392 check-ins after a two-week stall, to go out over the
+ * rest of the week instead of one afternoon.
+ */
+export function spreadOverDays({ due = [], now = Date.now(), auto = {}, machineWin = {}, taken = new Map(), random = Math.random } = {}) {
+  const out = new Map();
+  const budget = Math.max(0, Math.round(Number(auto.machineDailyMax) || 0));
+  if (!budget || !due.length) return out;
+  const tz = machineWin.timeZone || "UTC";
+  const weekends = auto.weekends || "all";
+  const offDays = auto.offDays || [];
+  const hours = auto.nudgeSpreadHours ?? 8;
+  const used = new Map(taken);
+  const take = (k) => { used.set(k, (used.get(k) || 0) + 1); };
+  const today = dayKeyIn(now, tz);
+  const p = zonedParts(now, tz);
+  const midnight = zonedToUtc({ y: p.y, m: p.m, d: p.d, hh: 0, mm: 0 }, tz);
+  for (const d of due) {
+    if ((used.get(today) || 0) < budget) { take(today); continue; }
+    // The first working day ahead with a seat: from that day's midnight the
+    // spread rolls past weekends and days off on its own.
+    for (let offset = 1; offset <= MAX_DAYS_ROLLED; offset++) {
+      const sendAt = spreadAcrossDay({ now: midnight + offset * DAY_MS + 60000, quietHours: machineWin, hours, random, weekends, offDays });
+      const k = dayKeyIn(Date.parse(sendAt), tz);
+      if (k === today || (used.get(k) || 0) >= budget) continue;
+      take(k);
+      out.set(d.id, sendAt);
+      break;
+    }
+  }
+  return out;
+}
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -320,6 +372,36 @@ export async function sendDueDrafts({ store, locations = [], live = false, now =
         await store.updateReplyDraft(d.id, { ...d, sendAt, updatedAt: new Date(now).toISOString() }).catch(() => {});
         respread.add(d.id);
         out.offDay = (out.offDay || 0) + 1;
+      }
+    }
+    // The day's budget for texts the machine starts (autoSend.machineDailyMax,
+    // 0 = none): what today has no room for goes to the working days ahead,
+    // so many a day. One read of the fortnight's drafts a tick, only while
+    // there is a pile and a budget.
+    const budget = machineWin ? Math.max(0, Math.round(Number(auto.machineDailyMax) || 0)) : 0;
+    if (budget > 0) {
+      const due = scheduled.filter((d) => waitsForAWorkday(d) && Date.parse(d.sendAt || "") <= now && !inFlight.has(d.id) && !respread.has(d.id))
+        .sort((x, y) => String(x.sendAt).localeCompare(String(y.sendAt)));
+      if (due.length) {
+        const tz = machineWin.timeZone || "UTC";
+        const dueIds = new Set(due.map((d) => d.id));
+        const recent = await store.listReplyDrafts(locationId, { status: ["sent", "sending", "scheduled"], since: new Date(now - BUDGET_LOOKBACK_DAYS * DAY_MS).toISOString(), limit: 5000 }).catch(() => []);
+        const taken = new Map();
+        for (const d of recent || []) {
+          if (!waitsForAWorkday(d) || dueIds.has(d.id)) continue;
+          const t = Date.parse(d.status === "scheduled" ? d.sendAt || "" : d.sentAt || d.updatedAt || "");
+          if (!Number.isFinite(t)) continue;
+          const k = dayKeyIn(t, tz);
+          taken.set(k, (taken.get(k) || 0) + 1);
+        }
+        const moved = spreadOverDays({ due, now, auto, machineWin, taken, random });
+        for (const d of due) {
+          const sendAt = moved.get(d.id);
+          if (!sendAt) continue;
+          await store.updateReplyDraft(d.id, { ...d, sendAt, updatedAt: new Date(now).toISOString() }).catch(() => {});
+          respread.add(d.id);
+          out.budgeted = (out.budgeted || 0) + 1;
+        }
       }
     }
     if (machineWin) {
