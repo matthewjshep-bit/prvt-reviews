@@ -16,7 +16,11 @@
 // Gating is the daily gate (daily-gate.js): the cursor is written before the
 // run, a run a deploy killed comes back once stale, the day's tries are capped.
 
-import { store as defaultStore } from "./store.js";
+import os from "node:os";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { store as defaultStore, dbEnabled } from "./store.js";
+import { decodePlan } from "./agent-pulse-wire.js";
 import { recordEvent } from "./contact-record.js";
 import { conversationConfig, startProactive, previewProactive, markUnsubscribed, listJobs } from "./reply-agent.js";
 import { getContact, smsUnsubscribed, removeContactFromWorkflow, searchAllContactsByTags, listWorkflows, listPipelines } from "./ghl.js";
@@ -331,6 +335,67 @@ export async function planAgentPulse({ locationId, saved = {}, store = defaultSt
   return { ...plan, counts: { ...plan.counts, offerContacts }, settings, drips, claimedToday, seats, unjoined, tierCardsRead: tierCards instanceof Map, truncated: Boolean(evRead.truncated || ledgerRead.truncated) };
 }
 
+/* ---------- the plan in its own process ---------- */
+
+export const WORKER_PATH = fileURLToPath(new URL("./agent-pulse-worker.mjs", import.meta.url));
+const WORKER_HEAP_MB = 320;
+const WORKER_TIMEOUT_MS = 15 * 60000;
+
+/**
+ * planAgentPulseIsolated({ locationId, saved, now, workflows, tierCards, workerPath, heapMb, timeoutMs }) → planAgentPulse() output
+ *
+ * planAgentPulse in a child process with its own capped heap, at the lowest
+ * CPU priority, reading the same database. 2026-12-01: the plan reads the
+ * whole book's events (up to 100,000, twice) and folds them in one pass;
+ * since the 11-18 outreach batches that pass held the broker's one thread
+ * for minutes, every path answered 502 while it ran, Render restarted the
+ * service, and the daily run died with it — no check-in had finished since
+ * 11-17. In a process of its own the broker keeps answering, and a plan
+ * that runs out of room or stalls fails on its own: the child dies, this
+ * rejects, the run records the error, and the daily gate tries again later.
+ * The worker reads the store the broker reads (DATABASE_URL); the GHL reads
+ * (workflows, tier cards) are done here and handed over.
+ */
+export function planAgentPulseIsolated({ locationId, saved = {}, now = Date.now(), workflows = null, tierCards = null,
+  workerPath = WORKER_PATH, heapMb = WORKER_HEAP_MB, timeoutMs = WORKER_TIMEOUT_MS } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, workerPath], { stdio: ["pipe", "pipe", "pipe"] });
+    try { os.setPriority(child.pid, 19); } catch { /* not allowed here: it still runs apart */ }
+    const out = [], err = [];
+    let settled = false;
+    const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
+    const timer = setTimeout(() => { child.kill("SIGKILL"); done(reject, new Error("the check-in plan took too long and was stopped")); }, timeoutMs);
+    child.stdout.on("data", (c) => out.push(c));
+    child.stderr.on("data", (c) => { err.push(c); if (err.length > 50) err.shift(); });
+    child.on("error", (e) => done(reject, e));
+    child.on("close", (code, signal) => {
+      if (code !== 0) {
+        const tail = Buffer.concat(err).toString().trim().split("\n").filter(Boolean).pop() || "";
+        return done(reject, new Error(`the check-in plan stopped (${signal || `exit ${code}`})${tail ? `: ${tail.slice(0, 160)}` : ""}`));
+      }
+      let wire;
+      try { wire = JSON.parse(Buffer.concat(out).toString()); } catch { return done(reject, new Error("the check-in plan came back unreadable")); }
+      try { done(resolve, decodePlan(wire)); } catch (e) { done(reject, e); }
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify({ locationId, saved, now, workflows, tierCards: tierCards instanceof Map ? [...tierCards] : null }));
+  });
+}
+
+/**
+ * planAgentPulseFor({ locationId, saved, store, now, workflows, tierCards }) → planAgentPulse() output
+ *
+ * The plan the run and the pages use: in its own process on the production
+ * store (Postgres), in this one on the JSON file (tests, a laptop), or with
+ * AGENT_PULSE_IN_PROCESS=1. A caller's own store (tests) always plans here —
+ * the worker can only reach the store the broker was started with.
+ */
+export function planAgentPulseFor({ locationId, saved = {}, store = defaultStore, now = Date.now(), workflows = null, tierCards = null } = {}) {
+  const apart = store === defaultStore && dbEnabled && process.env.AGENT_PULSE_IN_PROCESS !== "1";
+  if (!apart) return planAgentPulse({ locationId, saved, store, now, workflows, tierCards });
+  return planAgentPulseIsolated({ locationId, saved, now, workflows, tierCards });
+}
+
 // What keeps a Tier 2 agent warm, in a few words (shared/agent-pulse.js
 // evaluateAgent's verdict).
 function careLine(v, pulseOn) {
@@ -491,7 +556,7 @@ export function startAgentPulse({
   (async () => {
     // A restart's dropped claims give their agents back first.
     if (!dryRun) job.recovered = (await voidDroppedClaims({ store, locationId, now }).catch(() => ({ voided: 0 }))).voided;
-    const plan = await planAgentPulse({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
+    const plan = await planAgentPulseFor({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
     const picks = limit != null ? plan.picks.slice(0, Math.max(0, Math.round(Number(limit)) || 0)) : plan.picks;
     job.counts = plan.counts;
     job.picked = picks.length;
@@ -741,7 +806,7 @@ export async function maybeRunMattsFifteen({ client, locationId, saved = {}, sto
  * model call each, so a handful at most.
  */
 export async function previewAgentPulse({ client, locationId, saved = {}, store = defaultStore, limit = 3, reason = "", compose = false, deps = {}, now = Date.now() }) {
-  const plan = await planAgentPulse({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
+  const plan = await planAgentPulseFor({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
   const preview = typeof deps.previewProactive === "function" ? deps.previewProactive : previewProactive;
   const n = Math.max(1, Math.min(5, Math.round(Number(limit)) || 3));
   const previews = [];

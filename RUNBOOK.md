@@ -8680,6 +8680,42 @@ and none of those is a house.
   arm and per one thing, sent, replied within a week, opt-outs, and why the
   ones that waited waited). Then decide the share.
 
+#### The plan runs in its own process (2026-12-01)
+
+The check-in stopped on 2026-11-17 and nobody turned it off. Its switches were
+on, no lane tripped, the noon gate claimed a run every workday. The run never
+got past planning: `planAgentPulse` reads the whole book (every profile,
+every offer, up to 100,000 events twice, 50,000 activity rows) into memory
+and folds it in one pass, and since the 11-18 outreach batches that pass held
+the broker's one thread for minutes. While it ran every path answered 502,
+Render restarted the service, and the run died with it; the daily gate's four
+tries each did the same. Asking any page for the same plan (Line, Follow-up,
+`GET /api/outreach/pulse`) took the broker down the same way (12-01, about
+two minutes), which is also what the 11-30 502 bursts were.
+
+Now, on Postgres, the plan is computed in a child process
+(`ghl-broker/agent-pulse-worker.mjs`, started by `planAgentPulseIsolated`
+with a 320 MB heap, lowest CPU priority, 15 minutes at most), the way the
+county parcel read is. The worker reads the same database; the GHL reads
+(workflows, tier cards) are done in the broker and handed over. The run
+(`startAgentPulse`), the preview and the pages' shared plan
+(`pulse-plans.js`) all go through `planAgentPulseFor`, which picks the worker
+on Postgres and plans in-process on the JSON file (tests, a laptop) or with
+`AGENT_PULSE_IN_PROCESS=1`. A plan that runs out of room, stalls or throws
+fails on its own: the run records the error on the cursor (`error`,
+`failed`), the Offers strip and `GET /api/outreach/pulse` show it, and the
+gate tries again later. Nothing falls back to planning in the broker.
+
+Over the pipe `seats: Infinity` (no daily cap) goes as `"all"`
+(`agent-pulse-wire.js`): JSON would have made it null and the run would
+have seated nobody. Matt, 2026-12-01: no daily cap. The first run back after
+the stall texts every agent who is due.
+
+Tests: `ghl-broker/agent-pulse-worker.test.mjs` (a crash, a heap hog, a hang
+and garbage each fail the plan and leave the test process standing; the real
+worker plans the same picks as the in-process planner against the same seeded
+store; no cap survives the pipe).
+
 ### How often they asked, and when to stop asking (2026-10-14)
 
 Reading 2,014 threads turned up agents who told us how often to check in,
