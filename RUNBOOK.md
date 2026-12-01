@@ -575,7 +575,8 @@ earnest and dates are a person's. The investor auto-send rules apply as usual.
 
 **Disposition.** A builder imported here is a buyer who builds in that city,
 so a luxury-lot deal promoted in the pocket reaches them through the normal
-blast (`goesToBuilders`, `buyerTypeFit`, `pickDealBuyers`). The method's
+blast (`goesToBuilders`, `buyerTypeFit`, `pickDealBuyers`). Every builder
+the scan finds, imported or not, is listed on Luxury → Buyers (above). The method's
 opener for a hand text is `builderOpener`: "saw you sold X for Y, looks like
 the lot ran Z, off-market lot of similar size a few blocks away at W, want the
 package?"
@@ -602,7 +603,63 @@ else to `builders`). While builders-only:
 - an owner who already answered is untouched: the reply still drafts for Matt
   under `lotFinder.bot`, the Slack ping and **Owners who answered** still work.
 The builder list itself (what each builder wants, where the list comes from)
-is the next piece of work; the method is the next section.
+is the next piece of work; the method is the next section. Where it shows:
+the Luxury page opens on it (Buyers, below).
+
+### Luxury → Buyers — who we can sell a lot to (2026-12-01)
+
+Matt, 2026-12-01: "prioritize the buyers first, like the buyers and builders.
+I want to be able to go into luxury and see basically all of our buyers and
+their buy box for dispositions." So `/luxury` opens on **Buyers**, ahead of
+Offers, Lots and Deals (`LUXURY_TABS` in `messaging-app/src/app-nav.js`; an
+unknown view under Luxury falls to Buyers, and `?view=buyers` anywhere opens
+it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
+no second copy of anything: the same rows off `GET /api/dispo/investors`, the
+same tier tabs, filters, search, inline buy-box editor, In their words,
+Sync, export and Tag & blast.
+
+**Who is on it.** `luxuryBuyerFit` in `shared/luxury-buyers.js` (pure, tested)
+lists the evidence a buyer builds or buys land, each shown as a chip on the
+row:
+- *sold a new build in a pocket* — a builder the lot finder imported
+  (`dispo-source-builder-exits`);
+- *builds* — the `builder` tag, a builder found off permits
+  (`dispo-source-permits`), or `dispo-type-new-construction`
+  (`markets.types`, as the ranker reads them);
+- *buy box says land* — `buybox_property_types` includes land (the record's
+  facts, or their words);
+- *said new construction* / *said land* / *told us they're a builder* — the
+  read's strategy or role (`investor_reads` fields).
+Evidence is additive (a flipper who also builds stays); someone who said
+mobile homes only is marked *won't take a lot* and left off, as
+`buyerTypeFit` already leaves them off a lot deal. **Builders & lot buyers**
+is the default scope; **Whole book** shows everyone. Nothing here changes
+who a lot deal is *sent* to: that stays `pickDealBuyers` with `land` (buys
+land or new construction, `buyerTypeFit`), and Rank for a deal on this page
+lists only luxury lots.
+
+**The columns a lot buyer needs.** *Where they build*: the pockets off their
+`lot-pocket-*` tags, then the cities and regions as on the book. *Buy box*:
+the chips, then the box as a lot buyer reads it (`luxuryBuyBox`): the lot
+they need (`buybox_lot_min`, or the read's lot minimum), the price band
+(short: "$1.5M–$2.5M"), the kinds, what rules a lot out; the record's facts
+first, their words where the record is silent; "no buy box yet: what lot,
+where, what band" is the ask. *Built here*: what the finder has them selling
+in a pocket (`builderExits` over `GET /api/lot-finder/builders`, joined on
+the imported row's `contact_id`): "2 sold · last $3.4M (2026-05) · lots
+9k–12k sqft · paid $1.2M–$1.5M for the lot". With no column picked the
+builders with a sale here come first, newest sale first, then whoever we
+heard from last (`luxuryOrder`).
+
+**Under the table: builders found, not in the book yet** (`LuxuryBuyers.jsx`,
+moved off the Lots tab, which is now the pockets and the owners): every
+`lot_builders` row that isn't `imported`, newest sale first, with the build,
+the exit, the lot, what the builder paid for it, the company and principal
+where the lookup found them, and where it stands ("Found the company, no
+number yet", "Listing agent retired; builder's own number still to find",
+"Looking up the builder", "Skipped"). An imported builder is in the table
+above with what they built. Nothing on the page imports, texts or tags on
+its own.
 
 ### Building the builder list — where it comes from (research, 2026-12-01)
 
@@ -688,10 +745,12 @@ name, a phone or an address.
 
 **Its own page in GHL** (Matt, 2026-11-23: "keep track of Luxury separately"):
 add a Custom Menu Link to `https://<site>/luxury?location_id={{location.id}}`.
-It shows Lots (the finder), Offers and Deals narrowed to luxury lots
-(`isLuxuryLot`), and its New Offer starts on the lot analyzer. Since
-2026-11-23 Luxury is also a pill in the console's one header, and Lots lives
-only there (`/autopilot?view=lots` opens `/luxury?view=lots`). In GHL itself the tags segment the lane — `lot-owner`,
+It opens on **Buyers** (since 2026-12-01: the book narrowed to who builds
+or buys lots, below), then Offers and Deals narrowed to luxury lots
+(`isLuxuryLot`) and Lots (the finder), and its New Offer starts on the lot
+analyzer. Since 2026-11-23 Luxury is also a pill in the console's one
+header, and Lots and Buyers live only there (`/autopilot?view=lots` opens
+`/luxury?view=lots`; `?view=buyers` anywhere opens `/luxury?view=buyers`). In GHL itself the tags segment the lane — `lot-owner`,
 `lot-pocket-*`, `builder`, `dispo-source-builder-exits` — for smart lists; a
 separate GHL pipeline waits until Matt creates one there, as with gatekeepers.
 
@@ -706,8 +765,8 @@ Offers · Deals · Luxury, and one **More** menu holding the machine's pages
 reports (Flow, Line, Follow-up, Lessons) and the Companion window.
 
 - The path is the lane: `/` the agent book (luxury lots left out), `/luxury`
-  the teardown lane (Offers · Lots · Deals), `/deals` every kind of deal.
-  `?view=` is the page.
+  the teardown lane (Buyers · Offers · Lots · Deals; Buyers first since
+  2026-12-01), `/deals` every kind of deal. `?view=` is the page.
 - Old GHL menu links still land (`links.js movedTo`): `/autopilot?view=X`
   and `/reports?view=X` open `/?view=X`; `/agents`, `/dispo` and
   `/dashboard` as before.

@@ -6,8 +6,10 @@
 //   Offers    every offer for the location, grouped by agent, with its
 //             outcome. The landing view: the daily job is working the list.
 //   Deals     offers under signed contract, tracked through disposition.
-//   Luxury    the same Offers and Deals narrowed to luxury lots, plus Lots
-//             (the lot finder), at /luxury.
+//   Luxury    Buyers first (the book narrowed to who builds or buys lots,
+//             with their buy box; Matt, 2026-12-01), then the same Offers
+//             and Deals narrowed to luxury lots, and Lots (the lot finder),
+//             at /luxury.
 //   More      Machine: Agent texts, Investor texts, Gatekeepers, Autopilot
 //             settings, Settings. Reports: Flow, Line, Follow-up, Lessons.
 //             And the Companion window to keep beside GHL.
@@ -380,6 +382,10 @@ export default function OfferApp() {
         {(view === "history" || view === "deals") && <LaneBreakerStrip />}
         {/* Luxury: homeowners who answered a lot text and wait on Matt's call and number. */}
         {lane === "luxury" && (view === "history" || view === "lots") && <OwnersAnswered />}
+        {/* Luxury → Buyers: the book narrowed to builders and lot buyers, each
+            with their buy box and what they've built, and the builders the
+            finder found who aren't in the book yet (Dispositions lane="luxury"). */}
+        {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
           <OffersHistory key={lane}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}

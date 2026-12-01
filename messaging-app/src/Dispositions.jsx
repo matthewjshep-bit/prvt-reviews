@@ -4,6 +4,14 @@
 // dropdowns narrow it, a live deal can rank it, and a shortlist gets tagged so
 // a GHL workflow blasts them the deal. The buy box is edited in place and
 // written back to GHL.
+//
+// Luxury → Buyers (lane="luxury", Matt 2026-12-01: "prioritize the buyers
+// first… see basically all of our buyers and their buy box"): the same book
+// opened on everyone who builds or buys lots (shared/luxury-buyers.js), each
+// with why they're on the list, the pockets they built in, the buy box as a
+// lot buyer reads it, and what they've built and sold (the lot finder's
+// rows); the builders found who aren't in the book yet sit under the table.
+// Rank for a deal lists only luxury lots there.
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -22,7 +30,10 @@ import { RELATIONSHIPS, matchesText, relationshipOf } from "@shared/talked-to.js
 import { buyerTier } from "@shared/tiers.js";
 import { REGIONS, REGION_KEYS, STRATEGIES, cityLabel, regionFor } from "@shared/dispo-regions.js";
 import { TIERS } from "@shared/buyer-score.js";
-import { getDispoInsights, listDeals, rankBuyersForDeal, investorReadsCsvUrl } from "./api.js";
+import { getDispoInsights, getLotBuilders, listDeals, rankBuyersForDeal, investorReadsCsvUrl } from "./api.js";
+import { isLuxuryLot } from "@shared/asset-type.js";
+import { builderExits, builtLine, luxuryBuyerFit, pocketsOf } from "@shared/luxury-buyers.js";
+import { BuildersFoundTable, LuxuryBuyBoxCell } from "./LuxuryBuyers.jsx";
 import BuyerMap from "./BuyerMap.jsx";
 import InvestorWords from "./InvestorWords.jsx";
 import DispoCharts from "./DispoCharts.jsx";
@@ -62,7 +73,12 @@ const SORTS = {
   said: (i) => i.read?.lastSaid || "",
   score: (i) => i.score ?? 0,
   match: (i) => i.rank ?? 0,
+  // Luxury: when they last sold a new build in a pocket (shared/luxury-buyers.js).
+  built: (i) => i.built?.lastExit?.date || "",
 };
+// Luxury's own order with no column picked: the builders with a sale here
+// first, newest sale first, then whoever we heard from last.
+const luxuryOrder = (a, b) => (SORTS.built(b).localeCompare(SORTS.built(a))) || String(SORTS.reply(b)).localeCompare(String(SORTS.reply(a)));
 const readSort = () => {
   try {
     const [key, dir] = String(new URLSearchParams(window.location.search).get("sort") || "").split(":");
@@ -421,8 +437,13 @@ const setParam = (k, v) => {
 
 const SELECT_CLS = "rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none";
 
-export default function Dispositions() {
+export default function Dispositions({ lane = "" }) {
+  const luxury = lane === "luxury";
   const [data, setData] = useState(null);
+  // Luxury: the lot finder's builders (what each buyer built; who isn't in
+  // the book yet), and whether the table is the lot buyers or the whole book.
+  const [builders, setBuilders] = useState([]);
+  const [scope, setScope] = useState(luxury ? "luxury" : "all");
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState(null);
@@ -469,9 +490,13 @@ export default function Dispositions() {
   useEffect(() => {
     listDeals().then((r) => {
       const list = Array.isArray(r) ? r : r?.deals || r?.offers || [];
-      setDeals(list.filter((o) => LIVE_DEAL.has(o.deal?.stage)));
+      setDeals(list.filter((o) => LIVE_DEAL.has(o.deal?.stage) && (!luxury || isLuxuryLot(o))));
     }).catch(() => {});
-  }, []);
+  }, [luxury]);
+  useEffect(() => {
+    if (!luxury) return;
+    getLotBuilders({ limit: 2000 }).then((r) => setBuilders(r.builders || [])).catch(() => { /* the column just stays empty */ });
+  }, [luxury]);
 
   const pickDeal = async (id) => {
     setDealId(id);
@@ -522,10 +547,14 @@ export default function Dispositions() {
 
   // Every row carries its relationship from the server; a row from before the
   // server learned to send it is worked out here the same way.
-  const investors = useMemo(
-    () => (data?.investors || []).map((i) => ({ ...i, relationship: i.relationship || relationshipOf(i) })),
-    [data]
-  );
+  const investors = useMemo(() => {
+    const exits = luxury ? builderExits(builders) : null;
+    return (data?.investors || []).map((i) => ({
+      ...i, relationship: i.relationship || relationshipOf(i),
+      ...(luxury ? { lux: luxuryBuyerFit(i), built: exits.get(i.contactId) || null, pockets: pocketsOf(i) } : {}),
+    }));
+  }, [data, luxury, builders]);
+  const luxuryCount = useMemo(() => investors.filter((i) => i.status !== "archived" && i.lux?.fits && i.relationship !== "opted_out").length, [investors]);
   const byId = useMemo(() => new Map(investors.map((i) => [i.contactId, i])), [investors]);
 
   const whoCounts = useMemo(() => {
@@ -539,8 +568,9 @@ export default function Dispositions() {
     }
     return c;
   }, [investors]);
-  // No ?who=: Tier 1 when somebody is on a deal, else Tier 2.
-  const whoNow = who || (whoCounts.tier1 ? "tier1" : "tier2");
+  // No ?who=: Tier 1 when somebody is on a deal, else Tier 2. Luxury opens
+  // on everyone: the point is the whole list of who we can sell a lot to.
+  const whoNow = who || (luxury ? "all" : whoCounts.tier1 ? "tier1" : "tier2");
 
   // Everything but the relationship filter, so each tab's count can say what
   // it would show with the other filters as they are.
@@ -549,6 +579,7 @@ export default function Dispositions() {
       ? ranking.results.map((r) => ({ ...byId.get(r.contactId), ...r })).filter((i) => i.name !== undefined)
       : investors;
     base = base.filter((i) => i.status !== "archived");
+    if (luxury && scope === "luxury") base = base.filter((i) => i.lux?.fits);
     if (excludeOnDeal) base = base.filter((i) => !i.onLiveDeal);
     if (buyboxStatus === "documented") base = base.filter((i) => !buyboxIsEmpty(i.buybox));
     if (buyboxStatus === "missing") base = base.filter((i) => buyboxIsEmpty(i.buybox));
@@ -560,7 +591,7 @@ export default function Dispositions() {
     if (tier) base = base.filter((i) => i.tier === tier);
     if (text.trim()) base = base.filter((i) => matchesText(i, text));
     return base;
-  }, [ranking, investors, byId, excludeOnDeal, buyboxStatus, saidStatus, region, city, type, tier, text]);
+  }, [ranking, investors, byId, luxury, scope, excludeOnDeal, buyboxStatus, saidStatus, region, city, type, tier, text]);
 
   const shownCounts = useMemo(() => {
     const c = { all: 0 };
@@ -578,8 +609,9 @@ export default function Dispositions() {
       : WHO_TABS.includes(whoNow) && whoNow !== "opted_out" ? filtered.filter((i) => whoTabOf(i) === whoNow)
       : filtered.filter((i) => i.relationship === whoNow);
     // Ranked for a deal: the rank order is the point unless you pick a column.
-    const s = sort || (ranking?.results ? null : { key: "reply", dir: "desc" });
-    if (!s) return base;
+    if (!sort && ranking?.results) return base;
+    if (!sort && luxury) return [...base].sort(luxuryOrder);
+    const s = sort || { key: "reply", dir: "desc" };
     const val = SORTS[s.key];
     const dir = s.dir === "asc" ? 1 : -1;
     return [...base].sort((a, b) => {
@@ -588,7 +620,7 @@ export default function Dispositions() {
       if (ea !== eb) return ea ? 1 : -1; // empties last either way
       return (va < vb ? -1 : va > vb ? 1 : 0) * dir;
     });
-  }, [filtered, whoNow, sort, ranking]);
+  }, [filtered, whoNow, sort, ranking, luxury]);
 
   // Cities under the chosen region, with how many investors bought there.
   const regionCities = useMemo(() => {
@@ -667,19 +699,31 @@ export default function Dispositions() {
   if (error) return <ErrorBar>{error}</ErrorBar>;
   if (!data) return <Spinner />;
 
-  const cols = 9 + (ranking?.results ? 1 : 0);
+  const cols = 9 + (ranking?.results ? 1 : 0) + (luxury ? 1 : 0);
 
   return (
     <div className="space-y-3">
       {/* ---- header ---- */}
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">Buyers</h2>
+          <h2 className="text-base font-bold text-slate-900">{luxury ? "Buyers for lots" : "Buyers"}</h2>
           <p className="text-xs text-slate-500">
+            {luxury && <>{luxuryCount.toLocaleString()} build or buy lots · </>}
             {data.counts.active.toLocaleString()} in the book · synced {fmtAgo(data.syncedAt)}
             {data.counts.total > data.counts.active && <> · {data.counts.total - data.counts.active} archived</>}
           </p>
         </div>
+        {luxury && (
+          <div role="group" aria-label="Who to show" className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
+            {[["luxury", "Builders & lot buyers"], ["all", "Whole book"]].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => { setScope(k); setSelected(new Set()); }} aria-pressed={scope === k}
+                className={`${PILL_CLS} ${scope === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                title={k === "luxury" ? "Everyone with evidence they build or buy land: a builder the lot finder found, a builder or new-construction tag, a buy box that says land, or their own words" : "Every buyer in the book, lot buyer or not"}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="ml-auto flex gap-2">
           <button type="button" onClick={() => setShowInsights((v) => !v)} aria-expanded={showInsights} className={BTN}>
             <MapIcon size={13} /> {showInsights ? "Hide map" : "Map & charts"}
@@ -906,6 +950,8 @@ export default function Dispositions() {
         <EmptyState action={filtersOn ? <button type="button" className={BTN} onClick={clearFilters}>Clear filters</button> : null}>
           {investors.length === 0
             ? "No investors yet — Sync to pull in every contact carrying your investor tags."
+            : luxury && scope === "luxury" && !filtersOn && whoNow === "all"
+              ? "Nobody in the book builds or buys lots yet. Tag a builder, say land in a buy box, or let the lot finder import the builders it found; Whole book shows everyone."
             : whoNow === "tier1" && !filtersOn
               ? "Nobody is on a live deal right now."
               : (whoNow === "talking" || whoNow === "tier2") && !filtersOn
@@ -923,8 +969,9 @@ export default function Dispositions() {
                 <SortTh label="Buyer" sortKey="name" sort={sort} onSort={onSort} />
                 {ranking?.results && <SortTh label="Match" sortKey="match" sort={sort} onSort={onSort} />}
                 <SortTh label="Last heard from" sortKey="reply" sort={sort} onSort={onSort} />
-                <SortTh label="Market" sortKey="region" sort={sort} onSort={onSort} />
-                <th className="px-4 py-2.5">Buys</th>
+                <SortTh label={luxury ? "Where they build" : "Market"} sortKey="region" sort={sort} onSort={onSort} />
+                <th className="px-4 py-2.5">{luxury ? "Buy box" : "Buys"}</th>
+                {luxury && <SortTh label="Built here" sortKey="built" sort={sort} onSort={onSort} />}
                 <SortTh label="In their words" sortKey="said" sort={sort} onSort={onSort} />
                 <SortTh label="Score" sortKey="score" sort={sort} onSort={onSort} />
                 <SortTh label="Blasted" sortKey="blasted" sort={sort} onSort={onSort} />
@@ -971,6 +1018,11 @@ export default function Dispositions() {
                       )}
                       <td className="px-4 py-2.5 align-top"><RelationshipCell inv={inv} /></td>
                       <td className="max-w-[14rem] px-4 py-2.5 align-top text-slate-700">
+                        {luxury && inv.pockets?.length > 0 && (
+                          <div className="truncate text-xs font-semibold text-violet-800" title={`Pockets they built in: ${inv.pockets.join(", ")}`}>
+                            pocket{inv.pockets.length === 1 ? "" : "s"}: {inv.pockets.join(", ")}
+                          </div>
+                        )}
                         {!regionText && !cities.length && !m.states?.length ? (
                           <span className="block truncate text-slate-500" title={b.areasRaw || ""}>{b.areasRaw || "—"}</span>
                         ) : (
@@ -984,6 +1036,11 @@ export default function Dispositions() {
                           </>
                         )}
                       </td>
+                      {luxury ? (
+                        <td className="max-w-[18rem] px-4 py-2.5 align-top">
+                          <LuxuryBuyBoxCell inv={inv} />
+                        </td>
+                      ) : (
                       <td className="max-w-[14rem] px-4 py-2.5 align-top">
                         <div className="truncate text-slate-900">
                           {(m.types || []).map((t) => STRATEGIES[t] || t).join(", ") || <span className="text-slate-400">—</span>}
@@ -1000,6 +1057,14 @@ export default function Dispositions() {
                           {inv.flips && <> · last loan {fmtMonth(inv.flips.lastAt)}{inv.flips.count > 1 ? ` (${inv.flips.count})` : ""}</>}
                         </div>
                       </td>
+                      )}
+                      {luxury && (
+                        <td className="max-w-[16rem] px-4 py-2.5 align-top text-xs">
+                          {inv.built ? (
+                            <span className="text-slate-800" title={(inv.built.addresses || []).join(", ")}>{builtLine(inv.built)}</span>
+                          ) : <span className="text-slate-400">—</span>}
+                        </td>
+                      )}
                       <td className="max-w-[20rem] px-4 py-2.5 align-top">
                         {inv.read && !inv.read.empty ? (
                           <button type="button" onClick={() => setExpanded(open ? "" : inv.contactId)} className="block w-full text-left">
@@ -1045,6 +1110,7 @@ export default function Dispositions() {
       {rows.length > 0 && (
         <p className="text-xs text-slate-400">{rows.length.toLocaleString()} shown</p>
       )}
+      {luxury && <BuildersFoundTable builders={builders} />}
     </div>
   );
 }
