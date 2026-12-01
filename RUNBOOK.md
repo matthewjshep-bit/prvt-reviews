@@ -8740,6 +8740,31 @@ get smaller, not the worker bigger: the next cut is the event read
 party), which could take only agent and no-party events and drop the lot
 owners' and buyers' rows the planner throws away.
 
+#### Machine texts a day — spreading a backlog over the week (2026-12-01)
+
+The first run back after the stall had 1,392 agents due with no cap. The
+composer held most of them ("nothing real to say" waits 14 days), but the
+rest would have gone out in one afternoon: the scheduler only ever spread
+machine texts across the current day (`nudgeSpreadHours`). Matt: spread it
+over the rest of the week.
+
+`conversationAi.autoSend.machineDailyMax` (Conversation AI → Texting rules →
+"Machine texts a day", 0 = no limit, off by default) is a budget for texts
+the machine starts on its own (`waitsForAWorkday`: first texts, check-ins,
+nudges, pass notes, deal texts). On each send-loop tick with a budget and a
+pile due, `conversation-scheduler.js` reads the fortnight's sent and
+scheduled drafts once, counts what each day already holds (sent by
+`sentAt`, scheduled by `sendAt`, on the machine's wall clock), keeps as many
+due texts as today has room for, and places each of the rest in the first
+working day ahead with a seat, somewhere in that day's spread
+(`spreadOverDays`). Weekends the page keeps and days off are skipped. A text
+already placed on a day ahead keeps its day. Replies to their texts never
+count and never wait. `out.budgeted` says how many moved.
+
+A backlog is spread over the next `ceil(pile / budget)` working days, so the
+budget is "how many a day", not "how many days": 600 due at 150 a day is
+Tuesday to Friday.
+
 ### How often they asked, and when to stop asking (2026-10-14)
 
 Reading 2,014 threads turned up agents who told us how often to check in,

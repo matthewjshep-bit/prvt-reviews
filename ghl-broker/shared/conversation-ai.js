@@ -1075,6 +1075,12 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
     // Nudges, cold opens and blasts are spread across this many hours from
     // the day's opening rather than landing in one burst.
     nudgeSpreadHours: 8,
+    // At most this many texts the machine starts on its own (first texts,
+    // check-ins, nudges, pass notes, deal texts) leave in one working day;
+    // the rest are moved to the following working days, this many a day.
+    // 0 = no limit. Matt, 2026-12-01: a check-in run after a two-week stall
+    // had 1,392 agents due, to be spread over the rest of the week.
+    machineDailyMax: 0,
     // Saturday and Sunday: "replies_only" answers what comes in but starts
     // nothing (no nudges, no cold opens, no blasts); "all" behaves like a
     // weekday; "none" sends nothing until Monday.
@@ -1706,6 +1712,7 @@ export function normalizeConversationAi(doc, seed = {}) {
       quick: (() => { const q = auto.quick && typeof auto.quick === "object" ? auto.quick : {}; const lo = int(q.minSec, D.autoSend.quick.minSec, 0, 3600); return { minSec: lo, maxSec: Math.max(lo, int(q.maxSec, D.autoSend.quick.maxSec, 0, 3600)) }; })(),
       slow: (() => { const q = auto.slow && typeof auto.slow === "object" ? auto.slow : {}; const lo = int(q.minSec, D.autoSend.slow.minSec, 0, 14400); return { minSec: lo, maxSec: Math.max(lo, int(q.maxSec, D.autoSend.slow.maxSec, 0, 14400)) }; })(),
       nudgeSpreadHours: int(auto.nudgeSpreadHours, D.autoSend.nudgeSpreadHours, 0, 12),
+      machineDailyMax: int(auto.machineDailyMax, D.autoSend.machineDailyMax, 0, 5000),
       // "sun_to_fri" (2026-10-21, Matt: "Sunday through Friday"): what the
       // machine starts goes on a Sunday, never a Saturday.
       weekends: oneOf(auto.weekends, ["all", "replies_only", "sun_to_fri", "none"], D.autoSend.weekends),

@@ -984,3 +984,10 @@ test("the buy box is said one fixed way, in the counties we work and nowhere els
   assert.match(buyBoxRule({ focusKinds: ["sfr", "multi_family"] }), /^WHAT WE BUY: single-family houses and small multi-family \(2-4 units\) that need work/);
   assert.equal(buyBoxRule({ focusKinds: ["sfr"] }), BUY_BOX_RULE);
 });
+
+test("machine texts a day: off by default, kept on save, clamped to a day's worth", () => {
+  assert.equal(normalizeConversationAi({}).autoSend.machineDailyMax, 0);
+  assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: 150 } }).autoSend.machineDailyMax, 150);
+  assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: 99999 } }).autoSend.machineDailyMax, 5000);
+  assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: -4 } }).autoSend.machineDailyMax, 0);
+});
