@@ -17,6 +17,11 @@
 //     land / subdivide, or "who they are" is a builder.
 // Someone who said mobile homes only is out, as on any lot (buyerTypeFit).
 // Evidence is additive; nobody is dropped for having a flipper's tag too.
+// An agent is out whatever the evidence (Matt, 2026-12-01: "exclude the
+// agents. We want only people who actually buy properties: developers,
+// builders"): a listing agent the lot finder kept as a reference
+// (lot-listing-agent), an agent tag, a read that says agent-investor, or a
+// brokerage's email or company name (agentNotBuyer).
 //
 // Pure: rows off GET /api/dispo/investors (tags, markets, buybox, read.fields)
 // and GET /api/lot-finder/builders. No I/O.
@@ -41,6 +46,31 @@ export const LUXURY_WHY = Object.freeze({
 
 const low = (t) => String(t || "").toLowerCase();
 
+// The marks of an agent. Tags: the lot finder's listing-agent reference, the
+// Dispositions role tag, the agent outreach batches, and a bare agent /
+// realtor. Words: a brokerage name in their company or email domain. A
+// builder whose email is at their own construction company is untouched.
+const AGENT_TAG = /^(lot-listing-agent|dispo-role-realtor|agent|realtor|listing-agent|agent-list(-.*)?|agent-outreach(-.*)?)$/;
+const BROKERAGE = /(^|[^a-z])(windermere|compass|john ?l\.? ?scott|johnlscott|keller ?williams|kw\.com|redfin|re\/?max|sotheby'?s?|coldwell ?banker|cbrealty|exp ?realty|century ?21|berkshire ?hathaway|bhhs|realogy|realty|real ?estate|brokerage|realtors?)([^a-z]|$)/;
+export const AGENT_NOT_BUYER = "an agent, not a buyer";
+
+/**
+ * agentNotBuyer(investor) → "" | why
+ *
+ * Why this record reads as an agent rather than a buyer, in a few words, or
+ * "" when nothing says so.
+ */
+export function agentNotBuyer(i = {}) {
+  const tag = (i.tags || []).map(low).find((t) => AGENT_TAG.test(t));
+  if (tag) return tag === "lot-listing-agent" ? "the listing agent on a new build" : `tagged "${tag}"`;
+  const f = i.read?.fields || {};
+  if (low(f.role) === "agent_investor") return "told us they're an agent";
+  const domain = low(i.email).split("@")[1] || "";
+  if (domain && BROKERAGE.test(domain.replace(/\./g, " "))) return "a brokerage email";
+  if (BROKERAGE.test(low(f.company))) return "a brokerage";
+  return "";
+}
+
 /** pocketsOf(investor) → the pocket ids off their lot-pocket-* tags. */
 export function pocketsOf(i = {}) {
   const out = [];
@@ -52,10 +82,11 @@ export function pocketsOf(i = {}) {
 }
 
 /**
- * luxuryBuyerFit(investor) → { fits, why: [key…], refuses }
+ * luxuryBuyerFit(investor) → { fits, why: [key…], refuses, agent }
  *
  * `fits` is whether a luxury lot is theirs to see: at least one piece of
- * evidence and no stated refusal. `why` lists the evidence, keys of LUXURY_WHY.
+ * evidence, no stated refusal, and not an agent. `why` lists the evidence,
+ * keys of LUXURY_WHY; `agent` is agentNotBuyer's reason, or "".
  */
 export function luxuryBuyerFit(i = {}) {
   const tags = (i.tags || []).map(low);
@@ -71,7 +102,8 @@ export function luxuryBuyerFit(i = {}) {
   if (strategies.includes("land_development")) why.push("said_land");
   if (low(f.role) === "builder") why.push("said_builder");
   const refuses = buyerTypeFit(i, { type: "sfr", lane: LUXURY_LANE }).refuses;
-  return { fits: why.length > 0 && !refuses, why, refuses };
+  const agent = agentNotBuyer(i);
+  return { fits: why.length > 0 && !refuses && !agent, why, refuses, agent };
 }
 
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);

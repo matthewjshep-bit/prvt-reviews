@@ -17,7 +17,7 @@
 // the table with what they built; here are the rest, with why.
 
 import React from "react";
-import { LUXURY_WHY, buildersNotInBook, luxuryBuyBox, luxuryBuyerFit } from "@shared/luxury-buyers.js";
+import { AGENT_NOT_BUYER, LUXURY_WHY, buildersNotInBook, luxuryBuyBox, luxuryBuyerFit } from "@shared/luxury-buyers.js";
 
 const money = (n) => (n > 0 ? (n >= 1000000 ? `$${(n / 1000000).toFixed(2).replace(/\.?0+$/, "")}M` : `$${Math.round(n / 1000)}k`) : "—");
 const SOURCE = { lni: "contractor registry", trace: "skip trace", county: "county record" };
@@ -83,10 +83,11 @@ export function LuxuryBuyBoxCell({ inv = {} }) {
   const box = luxuryBuyBox(inv);
   return (
     <>
-      {lux.why.length > 0 && (
+      {(lux.why.length > 0 || lux.agent) && (
         <div className="mb-0.5 flex flex-wrap gap-1">
           {lux.why.map((k) => <span key={k} className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${WHY_CLS[k] || "bg-slate-100 text-slate-600"}`}>{LUXURY_WHY[k]}</span>)}
           {lux.refuses && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700" title="They said mobile homes only">won't take a lot</span>}
+          {lux.agent && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700" title={lux.agent}>{AGENT_NOT_BUYER}</span>}
         </div>
       )}
       {box.length > 0

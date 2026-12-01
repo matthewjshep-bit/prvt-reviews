@@ -718,7 +718,7 @@ export default function Dispositions({ lane = "" }) {
             {[["luxury", "Builders & lot buyers"], ["all", "Whole book"]].map(([k, label]) => (
               <button key={k} type="button" onClick={() => { setScope(k); setSelected(new Set()); }} aria-pressed={scope === k}
                 className={`${PILL_CLS} ${scope === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
-                title={k === "luxury" ? "Everyone with evidence they build or buy land: a builder the lot finder found, a builder or new-construction tag, a buy box that says land, or their own words" : "Every buyer in the book, lot buyer or not"}>
+                title={k === "luxury" ? "Everyone with evidence they build or buy land: a builder the lot finder found, a builder or new-construction tag, a buy box that says land, or their own words. Agents are left off: developers and builders only." : "Every buyer in the book, lot buyer or not"}>
                 {label}
               </button>
             ))}
