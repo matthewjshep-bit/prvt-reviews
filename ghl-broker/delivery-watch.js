@@ -40,7 +40,7 @@ import { slackApi } from "./slack-notify.js";
 import { normalizeSlack, slackOn, streamOn, firstName } from "./shared/slack-notify.js";
 import { answersInbound } from "./shared/follow-up.js";
 import { dealIsOver, dealOutreachStopped } from "./shared/offer-status.js";
-import { normalizeLotFinder, lotOwnerText, placeName, LOT_OWNER_PARTY } from "./shared/lot-finder.js";
+import { normalizeLotFinder, lotOwnerText, placeName, LOT_OWNER_PARTY, ownersPaused } from "./shared/lot-finder.js";
 import { carrierFlags } from "./shared/carrier-words.js";
 import { variantOf, OWNER_SMS_ENABLED } from "./lot-finder.js";
 import {
@@ -311,6 +311,8 @@ export async function queueLotOwnerRetry({ store = defaultStore, locationId, sav
   if (d?.outbound?.kind !== "lot_owner_open" || !d.contactId) return { skipped: "not a lot owner's first text" };
   const ownerKey = d.outbound.ownerKey || "";
   const f = normalizeLotFinder(saved?.lotFinder);
+  // Builders first (2026-12-01): nothing goes to an owner, not even the retry.
+  if (ownersPaused(f)) return { skipped: "owner texts are paused: builders first" };
   const pocket = f.pockets.find((p) => p.id === d.outbound.pocketId) || null;
   const row = ownerKey && store.getLotOwner ? await store.getLotOwner(locationId, ownerKey).catch(() => null) : null;
   if (!row || !pocket) return { skipped: "no owner row or pocket for it" };

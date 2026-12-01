@@ -46,7 +46,9 @@ import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
+  ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
+import { heldDraft } from "./shared/lane-breaker.js";
 
 export const CURSOR_NAME = "lotFinder";
 export const SWEEP_HOUR = 10;              // Pacific; after the gatekeepers, with the outreach sweep
@@ -332,8 +334,12 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
 export async function runLotFinder({ client, locationId, saved = {}, store = defaultStore, sendsEnabled = false, deps = {}, now = Date.now(), dryRun = null, rescan = false }) {
   const f = normalizeLotFinder(saved?.lotFinder);
   dryRun = dryRun ?? f.dryRun;
+  // Builders first (Matt, 2026-12-01): the builders who buy here are read and
+  // imported as before; no owner is pulled, traced, imported or texted.
+  const buildersOnly = ownersPaused(f);
+  const OWNERS_PAUSED = "owners paused: builders first";
   const fetchFn = deps.fetch || fetch;
-  const out = { dryRun, pockets: [], traced: { looked: 0, hits: 0, reachable: 0, would: 0, credits: 0, stopped: "" },
+  const out = { dryRun, focus: f.focus, pockets: [], traced: { looked: 0, hits: 0, reachable: 0, would: 0, credits: 0, stopped: "" },
     imported: { created: 0, updated: 0, would: 0, skipped: 0, dry: dryRun || !OUTREACH_IMPORTS_ENABLED() }, texts: { drafted: 0, scheduled: 0, would: 0, skipped: 0 }, rows: [] };
   const propertyKey = propertyKeyOf(saved);
   const traceKey = traceKeyOf(saved);
@@ -349,6 +355,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     out.pockets.push(line);
     if (!p.enabled) { line.skipped = "off"; continue; }
     if (!p.lat || !p.lng) { line.skipped = "no center yet"; continue; }
+    if (buildersOnly) { line.skipped = OWNERS_PAUSED; continue; }
     const due = !pulls[p.id] || now - Date.parse(pulls[p.id]) > PULL_EVERY_MS;
     if (f.parcelSource === "county") {
       if (!dryRun && !due) { line.skipped = `pulled ${Math.floor((now - Date.parse(pulls[p.id])) / 86400000)} days ago`; continue; }
@@ -458,8 +465,9 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const fresh = all.filter((r) => byPocket.get(r.pocketId)?.enabled);
   // 0 = no cap (Matt, 2026-11-23: "no cap pls"; the outreach cap works the same way).
   const room = f.traceDailyCap > 0 ? Math.max(0, f.traceDailyCap - tracesToday) : Infinity;
-  const toTrace = pickToTrace(fresh, { cap: room });
-  if (dryRun) out.traced.would = toTrace.length;
+  const toTrace = buildersOnly ? [] : pickToTrace(fresh, { cap: room });
+  if (buildersOnly) out.traced.stopped = OWNERS_PAUSED;
+  else if (dryRun) out.traced.would = toTrace.length;
   else if (!traceKey) out.traced.stopped = toTrace.length ? "no skip-trace key (TRACERFY_API_KEY)" : "";
   else if (f.traceVia === "batch") {
     // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
@@ -497,7 +505,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const create = deps.createContact || ((body) => createContact(client, locationId, body));
   const tag = deps.addContactTags || ((id, tags) => addContactTags(client, id, tags));
   const read = deps.getContact || ((id) => getContact(client, id));
-  const traced = (await store.listLotOwners(locationId, { status: "traced", limit: 5000 })).filter((r) => byPocket.get(r.pocketId)?.enabled && pocketReady(byPocket.get(r.pocketId)));
+  const traced = buildersOnly ? [] : (await store.listLotOwners(locationId, { status: "traced", limit: 5000 })).filter((r) => byPocket.get(r.pocketId)?.enabled && pocketReady(byPocket.get(r.pocketId)));
   const importedToday = all.filter((r) => r.status === "imported" && r.importedAt && pacificDay(Date.parse(r.importedAt)) === day).length;
   for (const row of traced.slice(0, f.dailyNew > 0 ? Math.max(0, f.dailyNew - importedToday) : traced.length)) {
     const pocket = byPocket.get(row.pocketId);
@@ -587,11 +595,26 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     } catch (e) { out.builders.skipped++; out.rows.push({ builderKey: row.builderKey, error: `builder import: ${String(e?.message || e).slice(0, 120)}` }); }
   }
 
+  // 4a. Builders first: no owner text is written, and one already scheduled
+  // goes back to a draft wearing the reason (OWNERS_PAUSED_FLAG). The send
+  // loop holds the kind between runs too (broker.js heldKindsFor →
+  // ownerHoldsFor), so nothing waits for 10am. A dry run only counts.
+  out.texts.paused = 0;
+  if (buildersOnly) {
+    const holds = ownerHolds(f, now);
+    const scheduled = await store.listReplyDrafts(locationId, { status: "scheduled", limit: 5000 }).catch(() => []);
+    for (const d of scheduled.filter((x) => holds.has(x.outbound?.kind))) {
+      out.texts.paused++;
+      if (dryRun) continue;
+      await store.updateReplyDraft(d.id, heldDraft(d, d.outbound.kind, holds.get(d.outbound.kind), now)).catch((e) => { out.rows.push({ draftId: d.id, error: `pause: ${String(e?.message || e).slice(0, 120)}` }); });
+    }
+  }
+
   // 4. The texts, for everyone in GHL.
   const optOutTags = optOutTagsOf(config);
   const schedule = !dryRun && f.autoSend && sendsEnabled && OWNER_SMS_ENABLED() && config.enabled;
   out.texts.refreshed = 0;
-  const imported = await store.listLotOwners(locationId, { status: "imported", limit: 5000 });
+  const imported = buildersOnly ? [] : await store.listLotOwners(locationId, { status: "imported", limit: 5000 });
   for (const row of imported) {
     const pocket = byPocket.get(row.pocketId);
     if (!row.contactId || !pocket || !pocketReady(pocket)) continue;
@@ -658,6 +681,16 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   return out;
 }
 
+/**
+ * ownerHoldsFor({ saved, now }) → Map(kind → hold) for the send loop
+ * (conversation-scheduler.js heldKindsFor): while the lane is builders-only,
+ * an owner text still scheduled goes back to a draft at send time instead of
+ * out. Empty when owners are on. Settings only; it never reads the store.
+ */
+export function ownerHoldsFor({ saved = {}, now = Date.now() } = {}) {
+  return ownerHolds(normalizeLotFinder(saved?.lotFinder), now);
+}
+
 /** startLotFinder(...) → job: runs in the background, the cursor says how it went. */
 export function startLotFinder({ client, locationId, saved, store = defaultStore, sendsEnabled = false, deps = {}, now = Date.now(), dryRun = null, trigger = "daily", rescan = false }) {
   const job = { id: `lot-${now.toString(36)}`, trigger, status: "running", startedAt: iso(now), finishedAt: null, result: null, error: null };
@@ -672,7 +705,7 @@ export function startLotFinder({ client, locationId, saved, store = defaultStore
     .then(() => runLotFinder({ client, locationId, saved, store, sendsEnabled, deps, now, dryRun, rescan }))
     .then(async (result) => {
       job.result = result; job.status = "done"; job.finishedAt = iso(Date.now());
-      console.log(`lot finder: ${result.traced.looked} traced (${result.traced.reachable} reachable), imported ${JSON.stringify(result.imported)}, texts ${JSON.stringify(result.texts)}`);
+      console.log(`lot finder (${result.focus}): ${result.traced.looked} traced (${result.traced.reachable} reachable), imported ${JSON.stringify(result.imported)}, builders ${JSON.stringify(result.builders || {})}, texts ${JSON.stringify(result.texts)}`);
       await stamp({ run: null, last: summary() });
     })
     .catch(async (e) => {

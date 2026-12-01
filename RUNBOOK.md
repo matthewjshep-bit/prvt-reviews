@@ -580,8 +580,32 @@ opener for a hand text is `builderOpener`: "saw you sold X for Y, looks like
 the lot ran Z, off-market lot of similar size a few blocks away at W, want the
 package?"
 
+**Builders first — reverse wholesale (Matt, 2026-12-01).** The lane's bet is
+to learn what the builders who buy in a pocket want (lot size, pocket, price
+band, view, zoning) and then go find the owners who match, so owner outreach
+is paused: `lotFinder.focus` is `builders` by default, and only `both` brings
+the owners back (Luxury → Lots → Focus; `normalizeLotFinder` drops anything
+else to `builders`). While builders-only:
+- the daily run reads the new builds, finds the builders (`builderContact`)
+  and imports them as before; every pocket's parcel line reads `owners
+  paused: builders first`, no parcel is pulled (county or paid), nobody is
+  traced, no owner goes into GHL and no owner text is drafted;
+- an owner text already **scheduled** goes back to a draft wearing
+  `OWNERS_PAUSED_FLAG` (`shared/lot-finder.js ownerHolds` → `heldDraft` with
+  its own words, not the lane breaker's) — on the run (`texts.paused` counts
+  them; a dry run only counts) and at send time between runs (`broker.js
+  heldKindsFor` merges `ownerHoldsFor` with the breaker's holds). Such a
+  draft carries a flag, so when Focus goes back to `both` it does **not**
+  schedule itself again: Matt sends it by hand or lets it age out;
+- the carrier retry of a blocked first text is skipped
+  (`queueLotOwnerRetry` → `owner texts are paused: builders first`);
+- an owner who already answered is untouched: the reply still drafts for Matt
+  under `lotFinder.bot`, the Slack ping and **Owners who answered** still work.
+The builder list itself (what each builder wants, where the list comes from)
+is the next piece of work; the research write-up from 2026-12-01 is the brief.
+
 **Switches, all off:** `lotFinder.enabled`, `lotFinder.dryRun` (true), `lotFinder.autoSend`,
-`OWNER_SMS_ENABLED`. **Washington:** RCW 19.190.060 limits unsolicited
+`OWNER_SMS_ENABLED`; and `lotFinder.focus` is `builders` (owners paused) until Matt picks `both`. **Washington:** RCW 19.190.060 limits unsolicited
 commercial texts to WA cell phones ($500 a message). Whether a "would you
 sell?" text is commercial hasn't had an attorney's answer; `OWNER_SMS_ENABLED`
 is where that decision lives, and it is Matt's. **Money:** each parcel pull
