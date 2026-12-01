@@ -8835,6 +8835,91 @@ and none of those is a house.
   arm and per one thing, sent, replied within a week, opt-outs, and why the
   ones that waited waited). Then decide the share.
 
+#### The plan runs in its own process (2026-12-01)
+
+The check-in stopped on 2026-11-17 and nobody turned it off. Its switches were
+on, no lane tripped, the noon gate claimed a run every workday. The run never
+got past planning: `planAgentPulse` reads the whole book (every profile,
+every offer, up to 100,000 events twice, 50,000 activity rows) into memory
+and folds it in one pass, and since the 11-18 outreach batches that pass held
+the broker's one thread for minutes. While it ran every path answered 502,
+Render restarted the service, and the run died with it; the daily gate's four
+tries each did the same. Asking any page for the same plan (Line, Follow-up,
+`GET /api/outreach/pulse`) took the broker down the same way (12-01, about
+two minutes), which is also what the 11-30 502 bursts were.
+
+Now, on Postgres, the plan is computed in a child process
+(`ghl-broker/agent-pulse-worker.mjs`, started by `planAgentPulseIsolated`
+with a 320 MB heap, lowest CPU priority, 15 minutes at most), the way the
+county parcel read is. The worker reads the same database; the GHL reads
+(workflows, tier cards) are done in the broker and handed over. The run
+(`startAgentPulse`), the preview and the pages' shared plan
+(`pulse-plans.js`) all go through `planAgentPulseFor`, which picks the worker
+on Postgres and plans in-process on the JSON file (tests, a laptop) or with
+`AGENT_PULSE_IN_PROCESS=1`. A plan that runs out of room, stalls or throws
+fails on its own: the run records the error on the cursor (`error`,
+`failed`), the Offers strip and `GET /api/outreach/pulse` show it, and the
+gate tries again later. Nothing falls back to planning in the broker.
+
+Over the pipe `seats: Infinity` (no daily cap) goes as `"all"`
+(`agent-pulse-wire.js`): JSON would have made it null and the run would
+have seated nobody. Matt, 2026-12-01: no daily cap. The first run back after
+the stall texts every agent who is due.
+
+Tests: `ghl-broker/agent-pulse-worker.test.mjs` (a crash, a heap hog, a hang
+and garbage each fail the plan and leave the test process standing; the real
+worker plans the same picks as the in-process planner against the same seeded
+store; no cap survives the pipe).
+
+**The first deploy (12-01, 12:20 PT) took the broker down anyway.** Within
+five minutes the boot tick's daily run (the deploy landed inside the noon
+window), a Run now and a page open each started a worker, and three 320 MB
+children beside the broker did what one in-process plan had. Two more rules
+since:
+
+- One plan worker at a time, broker-wide (`planGate`). A second ask waits.
+- The worker's heap is sized from the room the container has
+  (`fitWorkerHeap`: the cgroup limit less the broker's resident memory less
+  160 MB headroom, no more than 320 MB; 64 MB on 12-01 let the container be killed before the child was). Under 128 MB the plan does not start
+  and the run fails with "not enough memory for the check-in plan: the broker
+  holds X MB of Y MB" on the cursor, where the Offers strip reads it. A
+  child the container kills takes the broker with it; a plan that can't fit
+  must say so instead.
+- The root line (`GET /`) now ends `mem=<rss>/<limit>MB` (`containerMemory`),
+  so the broker's memory can be read against the instance before and after
+  a run, and a restart nobody deployed read against it.
+
+If the line says the room is under 128 MB most of the day, the plan has to
+get smaller, not the worker bigger: the next cut is the event read
+(`loadPulseAgents`: every `text_summary` and the rest for 130 days, every
+party), which could take only agent and no-party events and drop the lot
+owners' and buyers' rows the planner throws away.
+
+#### Machine texts a day — spreading a backlog over the week (2026-12-01)
+
+The first run back after the stall had 1,392 agents due with no cap. The
+composer held most of them ("nothing real to say" waits 14 days), but the
+rest would have gone out in one afternoon: the scheduler only ever spread
+machine texts across the current day (`nudgeSpreadHours`). Matt: spread it
+over the rest of the week.
+
+`conversationAi.autoSend.machineDailyMax` (Conversation AI → Texting rules →
+"Machine texts a day", 0 = no limit, off by default) is a budget for texts
+the machine starts on its own (`waitsForAWorkday`: first texts, check-ins,
+nudges, pass notes, deal texts). On each send-loop tick with a budget and a
+pile due, `conversation-scheduler.js` reads the fortnight's sent and
+scheduled drafts once, counts what each day already holds (sent by
+`sentAt`, scheduled by `sendAt`, on the machine's wall clock), keeps as many
+due texts as today has room for, and places each of the rest in the first
+working day ahead with a seat, somewhere in that day's spread
+(`spreadOverDays`). Weekends the page keeps and days off are skipped. A text
+already placed on a day ahead keeps its day. Replies to their texts never
+count and never wait. `out.budgeted` says how many moved.
+
+A backlog is spread over the next `ceil(pile / budget)` working days, so the
+budget is "how many a day", not "how many days": 600 due at 150 a day is
+Tuesday to Friday.
+
 ### How often they asked, and when to stop asking (2026-10-14)
 
 Reading 2,014 threads turned up agents who told us how often to check in,

@@ -676,6 +676,9 @@ export function AutoSendCard({ config, patch, version }) {
         <Field label="Spread nudges over (hours)" hint="Follow-ups, cold opens and blasts land somewhere in the first N hours of the day, not all at the opening bell.">
           <Text type="number" value={a.nudgeSpreadHours ?? 8} onChange={(v) => set("nudgeSpreadHours")(Number(v))} />
         </Field>
+        <Field label="Machine texts a day (0 = no limit)" hint="At most this many texts the machine starts on its own leave in one working day: first texts, check-ins, nudges, pass notes, deal texts. What today has no room for moves to the following working days, this many a day, spread over the hours above. Replies to their texts never count or wait.">
+          <Text type="number" value={a.machineDailyMax ?? 0} onChange={(v) => set("machineDailyMax")(Number(v))} />
+        </Field>
         <Field label="Wait for follow-up texts (seconds)" hint="Three texts in a row get one reply to all three. 0 drafts at once.">
           <Text type="number" value={a.debounceSec} onChange={(v) => set("debounceSec")(Number(v))} />
         </Field>

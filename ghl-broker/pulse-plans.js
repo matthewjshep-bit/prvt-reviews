@@ -10,8 +10,12 @@
 //
 // The send jobs (agent-pulse.js runAgentPulse, buyer-pulse.js) never read
 // from here: what goes out is planned fresh, at the moment it goes.
+//
+// 2026-12-01: on Postgres the agent plan runs in a process of its own
+// (agent-pulse.js planAgentPulseFor), so a page that asks for it no longer
+// holds the broker's thread for minutes.
 
-import { planAgentPulse, pulseWorkflows, pulseTierCards } from "./agent-pulse.js";
+import { planAgentPulseFor, pulseWorkflows, pulseTierCards } from "./agent-pulse.js";
 import { planBuyerPulse } from "./buyer-pulse.js";
 import { createMemo, heavyGate, settingsSig } from "./read-memo.js";
 
@@ -29,7 +33,7 @@ const buyerPlans = createMemo({ ttlMs: PULSE_PLAN_MS, gate: heavyGate });
 export function agentPulsePlanFor({ store, locationId, saved = {}, client = null, now = Date.now(), deps = {} }) {
   const withGhl = Boolean(client || typeof deps.listWorkflows === "function" || typeof deps.tierCards === "function");
   // Its own key, so the audit's plan never pushes out the one the pages share.
-  return agentPlans.get(`${locationId}|${withGhl ? "ghl" : "local"}`, async () => planAgentPulse({
+  return agentPlans.get(`${locationId}|${withGhl ? "ghl" : "local"}`, async () => planAgentPulseFor({
     locationId, saved, store, now,
     workflows: withGhl ? await pulseWorkflows(client, locationId, deps).catch(() => null) : null,
     tierCards: withGhl ? await pulseTierCards(client, locationId, deps).catch(() => null) : null,

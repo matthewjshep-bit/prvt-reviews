@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spreadAcrossDay, isWeekend, pickDelayMs, nextSendTime, zonedParts, sendDueDrafts, STUCK_SENDING_MS, machineHours, MACHINE_BURST } from "./conversation-scheduler.js";
+import { spreadAcrossDay, isWeekend, pickDelayMs, nextSendTime, zonedParts, sendDueDrafts, STUCK_SENDING_MS, machineHours, MACHINE_BURST, spreadOverDays, dayKeyIn } from "./conversation-scheduler.js";
 import { weekdayIn } from "./conversation-scheduler.js";
 import { scheduleFor } from "./reply-agent.js";
 import { normalizeConversationAi as normalizeAi } from "./shared/conversation-ai.js";
@@ -57,7 +57,7 @@ const fakeStore = (drafts) => {
   const rows = new Map(drafts.map((d) => [d.id, d]));
   return {
     rows,
-    listReplyDrafts: async (_loc, { status } = {}) => [...rows.values()].filter((d) => d.status === status),
+    listReplyDrafts: async (_loc, { status } = {}) => [...rows.values()].filter((d) => (Array.isArray(status) ? status.includes(d.status) : d.status === status)),
     getReplyDraft: async (id) => rows.get(id) || null,
     updateReplyDraft: async (id, doc) => { rows.set(id, doc); return true; },
   };
@@ -501,4 +501,51 @@ test("a one-minute machine window doesn't skip a day", async () => {
   await tickAt(store, MON_135PM, { machineUntil: "08:01" });
   const c = pacificDay(store.rows.get("c1").sendAt);
   assert.ok(c.d === 17 && c.hh === 8, JSON.stringify(c));
+});
+
+test("with a budget of machine texts a day, what today has no room for goes to the working days ahead, so many a day; replies still go now", async () => {
+  // Tuesday 2026-12-01, 1pm Pacific: a check-in run after a two-week stall.
+  const onePm = T("2026-12-01T21:00:00Z");
+  const due = new Date(onePm - 60000).toISOString();
+  const pile = Array.from({ length: 7 }, (_, i) => draft({ id: `c${i}`, sendAt: due, intent: "agent_pulse", outbound: { kind: "agent_pulse" }, inbound: "", createdAt: due }));
+  const store = fakeStore([
+    ...pile,
+    // One check-in already went this morning, and one is placed for Wednesday.
+    draft({ id: "s1", status: "sent", sentAt: "2026-12-01T17:00:00Z", sendAt: "2026-12-01T17:00:00Z", intent: "agent_pulse", outbound: { kind: "agent_pulse" }, inbound: "", createdAt: "2026-12-01T16:00:00Z" }),
+    draft({ id: "w1", status: "scheduled", sendAt: "2026-12-02T18:00:00Z", intent: "agent_pulse", outbound: { kind: "agent_pulse" }, inbound: "", createdAt: "2026-12-01T16:00:00Z" }),
+    draft({ id: "r1", sendAt: due, inbound: "Is it still available?", createdAt: due }),
+  ]);
+  const sent = [];
+  const r = await sendDueDrafts({
+    store, locations: [{ locationId: "LOC", client: {} }], live: true, now: onePm, paceMs: 0, random: () => 0.5,
+    send: async (args) => { sent.push(args.draftId); store.rows.set(args.draftId, { ...store.rows.get(args.draftId), status: "sent" }); },
+    windowFor: async () => ({ quietHours: PT, machineUntil: "18:00", nudgeSpreadHours: 8, weekends: "replies_only", offDays: [], machineDailyMax: 3 }),
+  });
+  assert.ok(sent.includes("r1"), "a reply is never held back");
+  // Today: 1 sent already, so 2 of the 7 keep today (and go now, under the burst).
+  assert.deepEqual(sent.filter((id) => id.startsWith("c")), ["c0", "c1"]);
+  assert.equal(r.budgeted, 5);
+  const days = {};
+  for (const id of ["c2", "c3", "c4", "c5", "c6"]) {
+    const d = store.rows.get(id);
+    assert.equal(d.status, "scheduled");
+    const k = dayKeyIn(Date.parse(d.sendAt), "America/Los_Angeles");
+    days[k] = (days[k] || 0) + 1;
+    const p = pacificHour(d.sendAt);
+    assert.ok(p.hh >= 8 && p.hh < 18, `${id} lands inside the day's window: ${d.sendAt}`);
+  }
+  // Wednesday already holds one, so two more; Thursday three.
+  assert.deepEqual(days, { "2026-12-02": 2, "2026-12-03": 3 });
+  assert.equal(store.rows.get("w1").sendAt, "2026-12-02T18:00:00Z", "a text already placed ahead keeps its day");
+});
+
+test("the day budget skips the weekend and days off, and with no budget nothing moves", () => {
+  const friNoon = T("2026-12-04T20:00:00Z");   // Friday noon Pacific
+  const win = machineHours({ quietHours: PT, machineUntil: "18:00" });
+  const due = Array.from({ length: 4 }, (_, i) => ({ id: `d${i}`, sendAt: new Date(friNoon - 1000).toISOString() }));
+  const moved = spreadOverDays({ due, now: friNoon, auto: { machineDailyMax: 2, weekends: "replies_only", offDays: ["2026-12-07"], nudgeSpreadHours: 8 }, machineWin: win, taken: new Map([["2026-12-04", 2]]), random: () => 0.1 });
+  assert.equal(moved.size, 4, "Friday is full: all four move");
+  const days = [...moved.values()].map((at) => dayKeyIn(Date.parse(at), "America/Los_Angeles")).sort();
+  assert.deepEqual(days, ["2026-12-08", "2026-12-08", "2026-12-09", "2026-12-09"], "Saturday, Sunday and the Monday off are skipped");
+  assert.equal(spreadOverDays({ due, now: friNoon, auto: { machineDailyMax: 0 }, machineWin: win }).size, 0);
 });
