@@ -21,6 +21,8 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { store as defaultStore, dbEnabled } from "./store.js";
 import { decodePlan } from "./agent-pulse-wire.js";
+import { createGate } from "./read-memo.js";
+import { containerMemory } from "./boot.js";
 import { recordEvent } from "./contact-record.js";
 import { conversationConfig, startProactive, previewProactive, markUnsubscribed, listJobs } from "./reply-agent.js";
 import { getContact, smsUnsubscribed, removeContactFromWorkflow, searchAllContactsByTags, listWorkflows, listPipelines } from "./ghl.js";
@@ -339,7 +341,30 @@ export async function planAgentPulse({ locationId, saved = {}, store = defaultSt
 
 export const WORKER_PATH = fileURLToPath(new URL("./agent-pulse-worker.mjs", import.meta.url));
 const WORKER_HEAP_MB = 320;
+const WORKER_MIN_HEAP_MB = 128;
+const WORKER_HEADROOM_MB = 64;
 const WORKER_TIMEOUT_MS = 15 * 60000;
+// One plan worker at a time, broker-wide. 2026-12-01, first deploy: the boot
+// tick's daily run, a Run now and a page open each started a worker within
+// five minutes, and three 320 MB children beside the broker took the
+// instance down the way one in-process plan had.
+const planGate = createGate(1);
+
+/**
+ * fitWorkerHeap({ want, rssMb, limitMb, min, headroom }) → { heapMb } | { heapMb: 0, why }
+ *
+ * The worker's heap from the room the container has left: the limit less
+ * what the broker holds less headroom, no more than `want`. Under `min` the
+ * plan doesn't start — a child the container kills takes the broker with it,
+ * and a plan that can't fit should say so on the cursor instead. No limit to
+ * read (a laptop): `want`.
+ */
+export function fitWorkerHeap({ want = WORKER_HEAP_MB, rssMb = 0, limitMb = null, min = WORKER_MIN_HEAP_MB, headroom = WORKER_HEADROOM_MB } = {}) {
+  if (!(Number(limitMb) > 0)) return { heapMb: want };
+  const room = Math.floor(Number(limitMb) - Number(rssMb || 0) - headroom);
+  if (room < min) return { heapMb: 0, why: `not enough memory for the check-in plan: the broker holds ${Math.round(rssMb)} MB of ${Math.round(limitMb)} MB` };
+  return { heapMb: Math.min(want, room) };
+}
 
 /**
  * planAgentPulseIsolated({ locationId, saved, now, workflows, tierCards, workerPath, heapMb, timeoutMs }) → planAgentPulse() output
@@ -357,9 +382,15 @@ const WORKER_TIMEOUT_MS = 15 * 60000;
  * (workflows, tier cards) are done here and handed over.
  */
 export function planAgentPulseIsolated({ locationId, saved = {}, now = Date.now(), workflows = null, tierCards = null,
-  workerPath = WORKER_PATH, heapMb = WORKER_HEAP_MB, timeoutMs = WORKER_TIMEOUT_MS } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, workerPath], { stdio: ["pipe", "pipe", "pipe"] });
+  workerPath = WORKER_PATH, heapMb = null, timeoutMs = WORKER_TIMEOUT_MS, memory = containerMemory } = {}) {
+  return planGate(() => new Promise((resolve, reject) => {
+    let heap = heapMb;
+    if (heap == null) {
+      const fit = fitWorkerHeap(memory());
+      if (!fit.heapMb) return reject(new Error(fit.why));
+      heap = fit.heapMb;
+    }
+    const child = spawn(process.execPath, [`--max-old-space-size=${heap}`, workerPath], { stdio: ["pipe", "pipe", "pipe"] });
     try { os.setPriority(child.pid, 19); } catch { /* not allowed here: it still runs apart */ }
     const out = [], err = [];
     let settled = false;
@@ -379,7 +410,7 @@ export function planAgentPulseIsolated({ locationId, saved = {}, now = Date.now(
     });
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify({ locationId, saved, now, workflows, tierCards: tierCards instanceof Map ? [...tierCards] : null }));
-  });
+  }));
 }
 
 /**
