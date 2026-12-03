@@ -14,6 +14,7 @@
 
 import { paceScale } from "./bot-hold.js";
 import { BLOCK_TAG_RX } from "./opt-out.js";
+import { callOnlyBuyer } from "./luxury-buyers.js";
 
 export const DEFAULT_DAILY_CAP = 10;
 export const MAX_DAILY_CAP = 50;
@@ -186,7 +187,7 @@ export function pulseSubject(inv = {}, { now = Date.now(), history = null } = {}
  */
 export function pickPulseBuyers({ investors = [], pulsedAt = new Map(), openDraftIds = new Set(), stopped = new Set(), paceBy = new Map(), history = new Map(), settings = {}, now = Date.now() } = {}) {
   const s = normalizeBuyerPulse(settings);
-  const counts = { pool: investors.length, eligible: 0, friends: 0, afterDeal: 0, quiet: 0, conversed: 0, noPhone: 0, blocked: 0, stopped: 0, onDeal: 0, recentlyTexted: 0, openDraft: 0, pulsedRecently: 0 };
+  const counts = { pool: investors.length, eligible: 0, callOnly: 0, friends: 0, afterDeal: 0, quiet: 0, conversed: 0, noPhone: 0, blocked: 0, stopped: 0, onDeal: 0, recentlyTexted: 0, openDraft: 0, pulsedRecently: 0 };
   const quiet = [], conversed = [], friends = [], afterDeal = [];
   // Sent a deal `afterDealDays`–21 days ago and never answered it, nor
   // written since: the house is the way in to "what fits you?".
@@ -200,6 +201,8 @@ export function pickPulseBuyers({ investors = [], pulsedAt = new Map(), openDraf
     if (!inv?.contactId || (inv.status && inv.status !== "active")) continue;
     if (!String(inv.phone || "").trim()) { counts.noPhone++; continue; }
     if (isBlockedBuyer(inv)) { counts.blocked++; continue; }
+    // A luxury-lane buyer is a call, never a check-in (Matt, 2026-12-03).
+    if (callOnlyBuyer(inv)) { counts.callOnly++; continue; }
     // You stopped the bot on them (shared/bot-hold.js): no check-in.
     if (stopped.has(inv.contactId)) { counts.stopped++; continue; }
     if (inv.onLiveDeal) { counts.onDeal++; continue; }

@@ -483,3 +483,13 @@ test("a buyer who says hold off on condos or maxed out at a price is still buyin
   assert.equal(buyerDealbreakers("maxed out at 600k").notBuying, false);
   assert.equal(buyerDealbreakers("hold off for now").notBuying, true);
 });
+
+test("the deal pick leaves out the builders the luxury lane found and picks nobody for a luxury lot, and says why (Matt, 2026-12-03)", async () => {
+  const { pickDealBuyers, leftOffDealBuyers } = await import("./buyer-score.js");
+  const row = (id, over = {}) => ({ contactId: id, name: id, phone: "+12065550100", tags: ["investor"], rank: 50, rankParts: { areaFit: "bought here", boughtHere: true }, ...over });
+  const ranked = [row("flipper"), row("builder", { tags: ["investor", "builder"] }), row("found", { tags: ["investor", "builder", "dispo-source-builder-exits", "lot-pocket-medina"] })];
+  assert.deepEqual(pickDealBuyers(ranked).map((i) => i.contactId), ["flipper", "builder"], "a builder who came in the ordinary way still gets deals");
+  assert.equal(leftOffDealBuyers(ranked).find((x) => x.contactId === "found").why, "a luxury-lane builder: you call them, no mass text");
+  assert.deepEqual(pickDealBuyers(ranked, { luxuryLot: true }), []);
+  assert.equal(leftOffDealBuyers(ranked, { luxuryLot: true }).find((x) => x.contactId === "flipper").why, "a luxury lot: you call the buyers, no mass text");
+});

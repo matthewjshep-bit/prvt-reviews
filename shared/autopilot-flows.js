@@ -141,7 +141,7 @@ export function investorFlow({ settings = {}, config = {}, switches = [], sample
     status: ownState(showings.remindDayBefore || showings.followUpAfter, showings.autoSend, switches) });
 
   const between = [{ id: "pulse", type: "loop", title: `Check in every ${pulse.everyDays} days`,
-    detail: `Between deals, up to ${pulse.dailyCap} a day at ${pulse.hour > 12 ? `${pulse.hour - 12}pm` : `${pulse.hour}am`}: buyers who bought from us first, then ones who never answered a deal. Written by the bot: who we are and one question about what they're buying, never a price or a link.`,
+    detail: `Between deals, up to ${pulse.dailyCap} a day at ${pulse.hour > 12 ? `${pulse.hour - 12}pm` : `${pulse.hour}am`}: buyers who bought from us first, then ones who never answered a deal; never a luxury buyer (builders and lot buyers are calls). Written by the bot: who we are and one question about what they're buying, never a price or a link.`,
     status: ownState(pulse.enabled, pulse.autoSend, switches), voice: pulse.voice, edit: { field: "pulse" } }];
 
   const tb = da.touchBudget || {};
