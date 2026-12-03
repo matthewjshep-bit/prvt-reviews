@@ -90,12 +90,17 @@ const KC_PARCELS_URL = "https://gismaps.kingcounty.gov/arcgis/rest/services/Prop
 // electrical, mechanical and utility; Mercer Island writes the kind out.
 const TRADE_TYPE = /^(BF|BK|TJ|UA|EA|BE|BM|BP|BW|BG|BD|FJ|TG)$|ELECTRIC|PLUMB|MECHAN|FIRE|SEWER|RIGHT ?OF ?WAY|TREE|STORM|WATER|ADU|APPEAL|PRE APP|CRITICAL|FUEL|DEMO|SIGN/i;
 const NEW_HOUSE = /\b(new\s+(single[- ]?family|sfr|residence|home|house|construction)|rebuild|nsfr|build\s+(a\s+)?new|new\s+\d[\d,]*\s*(sq|sf))/i;
-const TRADE_NAME = /electric|plumb|heat(ing)?\b|hvac|mechanical|sprinkler|fire|roof|solar|insulation|glass|garage door|gutter|paving|excavat|septic|elevator|alarm|low voltage|energy|irrigation|landscap|sewer|drain|gas\b|air\b|comfort|cooling/i;
+const TRADE_NAME = /electric|plumb|heat(ing)?\b|htg|a\/c|hvac|aire?\b|mechanical|sprinkler|fire|roof|solar|insulation|glass|garage door|gutter|paving|excavat|excvtng|trucking|environmental|abatement|demolition|septic|elevator|alarm|low voltage|energy|irrigation|landscap|sewer|drain|gas\b|comfort|cooling/i;
 
 /** newHousePermit(permits) → the newest permit that builds the house, or null. Pure. */
+// Bellevue's two-letter types: only the building permits (BS single-family,
+// BB/BR/BN building) build a house; UC, DC, FR, BL… are utility, demolition,
+// fire and the like, and name a trade as their contractor (2026-12-03).
+const BUILDING_CODE = /^(BS|BB|BR|BN)$/;
 export function newHousePermit(permits = []) {
   return (Array.isArray(permits) ? permits : []).find((p) => NEW_HOUSE.test(String(p?.PermitDescription || ""))
     && !TRADE_TYPE.test(String(p?.PermitType || ""))
+    && (!/^[A-Z]{2}$/.test(String(p?.PermitType || "")) || BUILDING_CODE.test(String(p.PermitType)))
     && !/\b(adu|addition|remodel|alteration|solar)\b/i.test(String(p?.PermitDescription || "").replace(/rebuild/ig, ""))) || null;
 }
 

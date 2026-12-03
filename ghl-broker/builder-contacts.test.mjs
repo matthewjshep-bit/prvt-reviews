@@ -90,11 +90,13 @@ test("the permit that builds the house is the one read, not the solar, sewer or 
   assert.equal(newHousePermit([{ PermitNumber: "2402-177", PermitType: "BUILDING", PermitDescription: "DEMO/REBUILD 5284 sq ft SFR W/ATTACHED 733 sq ft GARAGE" }]).PermitNumber, "2402-177", "Mercer Island writes the kind out");
   assert.equal(newHousePermit([{ PermitNumber: "ADU23-006", PermitType: "ADU", PermitDescription: "ATTACHED ADU IN LOWER LEVEL OF NSFR" }]), null);
   assert.equal(newHousePermit([{ PermitNumber: "2407-177", PermitType: "DEMO", PermitDescription: "DEMO SFR TO REBUILD" }]), null, "the demolition isn't the builder's permit");
+  assert.equal(newHousePermit([{ PermitNumber: "26 113852 UC", PermitType: "UC", PermitDescription: "Utility connection for new single family home" }]), null, "a utility permit on a new house names the utility contractor");
 });
 
 test("the builder among a permit's contractors is the one that isn't a trade", () => {
   assert.deepEqual(generalContractor(BELLEVUE_PEOPLE), { company: "MYSTERY HOMES LLC", person: "SAMPLE SAM Q", license: "MYSTEHC890MQ" });
   assert.equal(generalContractor([{ Name: "EXAMPLE ELECTRIC INC", ContractorLicNum: "X", Type: "Contractor" }]), null);
+  for (const n of ["EXAMPLE AIRE INC", "EXAMPLE BROTHERS HTG & A/C IN", "EXAMPLE TRUCKING/EXCVTNG INC", "EXAMPLE ENVIRONMENTAL LLC"]) assert.equal(generalContractor([{ Name: n, ContractorLicNum: "X", Type: "Contractor" }]), null, n);
 });
 
 test("a one-off LLC the registry doesn't know: the general contractor on the house's building permit has the number, and no skip trace is spent", async () => {
