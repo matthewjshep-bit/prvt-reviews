@@ -26,7 +26,8 @@ import { buyerTouchLimit, slotWord } from "./buyer-touch.js";
 import { store as defaultStore } from "./store.js";
 import { blastMessage, blastNote, dealFacts, blastSubject, presellMessage, normalizeDealTexts, normalizeColdDealText, coldDealMessage } from "./shared/blast-text.js";
 import { normalizeBookSync } from "./investor-sync.js";
-import { assetOf } from "./shared/asset-type.js";
+import { assetOf, LUXURY_LANE } from "./shared/asset-type.js";
+import { laneBuilder } from "./shared/luxury-buyers.js";
 import { normalizeInvestorReads } from "./investor-read.js";
 import { normalizeBuyerPulse, isBlockedBuyer } from "./shared/buyer-pulse.js";
 import { optedOutContactIds } from "./opt-out.js";
@@ -287,7 +288,8 @@ export async function queueBlastDrafts({ store = defaultStore, locationId, offer
     return stops ? botHold({ events: stops.get(inv.contactId) || [], now }) : { held: true, kind: "unread" };
   };
   const holdText = (hold) => (hold.kind === "bot_off" ? `bot is off for this contact (tag: ${hold.tag})`
-    : hold.kind === "opted_out" ? "they opted out earlier" : holdLine(hold));
+    : hold.kind === "opted_out" ? "they opted out earlier"
+    : hold.kind === "call_only" ? hold.why : holdLine(hold));
   // An opt-out on any channel (Matt, 2026-11-09): a STOP, an email
   // unsubscribe, "wrong number", a do-not-text tag. One read of the record for
   // the whole list (opt-out.js); the book row carries GHL's DND (`dnd`) and
@@ -303,6 +305,7 @@ export async function queueBlastDrafts({ store = defaultStore, locationId, offer
   // change of kind re-picks them (routes/offers.js repickOnKindChange) and
   // the send-time check holds one it missed (reply-agent.js).
   const assetType = assetOf(offer || {})?.type || "";
+  const luxuryLot = assetOf(offer || {})?.lane === LUXURY_LANE;
   // Cumulative: each text lands at least `spreadSec` after the one before,
   // plus a little jitter so the gaps aren't a metronome. nextSendTime rolls
   // anything past the close into the next open window.
@@ -317,7 +320,14 @@ export async function queueBlastDrafts({ store = defaultStore, locationId, offer
     if (!channels.length) { rows.push({ contactId, name, status: "skipped", reason: "no phone, and email drafting is off", text: "" }); continue; }
     const off = optedOutBuyer(inv);
     if (off && !inv.asked) { rows.push({ contactId, name, status: "skipped", reason: "they opted out (text or email)", text: "" }); continue; }
-    const hold = off ? { held: true, kind: "opted_out" } : holdOf(inv);
+    // The luxury lane is called, one buyer at a time (Matt, 2026-12-03: "We
+    // can't have mass texts or check-ins going out"): a luxury lot goes to
+    // nobody as a deal text, and a builder the luxury lane found
+    // (shared/luxury-buyers.js laneBuilder) gets no deal text. One who asked
+    // for this deal gets a draft that waits for Matt's Send.
+    const callOnly = luxuryLot || laneBuilder(inv);
+    if (callOnly && !inv.asked) { rows.push({ contactId, name, status: "skipped", reason: luxuryLot ? "a luxury lot: you call the buyers" : "a luxury-lane builder: you call them", text: "" }); continue; }
+    const hold = off ? { held: true, kind: "opted_out" } : callOnly ? { held: true, kind: "call_only", why: "a luxury-lane call: ring them, or send this one yourself" } : holdOf(inv);
     const intro = blastIntro(inv);
     const variant = i;
     const text = presell ? presellMessage({ ...facts, firstName: name, variant, intro }) : blastMessage({ ...facts, firstName: name, variant, ask, intro, templates: da.dealTexts });
