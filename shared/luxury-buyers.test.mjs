@@ -113,3 +113,18 @@ test("a lot a builder bought off the county's deeds counts as a lot they hold, n
   assert.equal(builtLine(x), "2 sold · 1 lot bought, not sold yet · last $3.4M (2026-05) · lots 9k–18k sqft · paid $1.2M–$2.5M for the lot");
   assert.equal(builtLine({ sold: 0, bought: 2 }), "2 lots bought, not sold yet");
 });
+
+test("each buyer shows on the map at the pockets they're tagged for and the cities they buy in, most buyers first", async () => {
+  const { buyerPlaces } = await import("./luxury-buyers.js");
+  const pockets = [{ id: "clyde-hill", name: "Clyde Hill", lat: 47.63, lng: -122.21 }, { id: "medina", name: "Medina", lat: 47.62, lng: -122.23 }, { id: "nowhere", name: "No center" }];
+  const inv = [
+    { contactId: "a", tags: ["lot-pocket-clyde-hill"], markets: { cities: ["bellevue", "kirkland"] } },
+    { contactId: "b", tags: ["lot-pocket-clyde-hill", "lot-pocket-nowhere"], markets: { cities: ["bellevue", "atlantis"] } },
+    { contactId: "c", tags: [], markets: { cities: [] } },
+  ];
+  const places = buyerPlaces(inv, pockets);
+  assert.deepEqual(places.map((p) => [p.key, p.buyers]), [["city:bellevue", ["a", "b"]], ["pocket:clyde-hill", ["a", "b"]], ["city:kirkland", ["a"]]]);
+  const ch = places.find((p) => p.key === "pocket:clyde-hill");
+  assert.deepEqual([ch.kind, ch.label, ch.lat, ch.lng], ["pocket", "Clyde Hill", 47.63, -122.21]);
+  assert.equal(places.find((p) => p.key === "city:kirkland").label, "Kirkland");
+});

@@ -21,6 +21,9 @@ import { BTN, BTN_PRIMARY, ErrorBar, SkeletonRows } from "./ui.jsx";
 import DealTextsEditor, { sameTexts } from "./DealTextsEditor.jsx";
 import FlowChart from "./FlowChart.jsx";
 import Dispositions from "./Dispositions.jsx";
+
+// A link straight to the luxury buyers (?scope=luxury) opens the buyer list.
+const LIST_LINKED = (() => { try { return new URLSearchParams(window.location.search).get("scope") === "luxury"; } catch { return false; } })();
 import DispoImport from "./DispoImport.jsx";
 import SettingsView from "./SettingsView.jsx";
 
@@ -247,10 +250,10 @@ export default function InvestorsTab({ settings: appSettings, onSettingsSaved })
         )}
       </section>
 
-      <details className="rounded-xl border border-slate-200 bg-white">
+      <details className="rounded-xl border border-slate-200 bg-white" open={LIST_LINKED}>
         <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
           Buyer list
-          <span className="ml-2 font-normal text-slate-500">every buyer in the book, who we're talking to, ranking buyers for a deal</span>
+          <span className="ml-2 font-normal text-slate-500">every buyer in the book, who we're talking to, ranking buyers for a deal; luxury buyers by area, on a map</span>
         </summary>
         <div className="border-t border-slate-200 p-4"><Dispositions /></div>
       </details>

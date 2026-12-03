@@ -29,6 +29,7 @@
 import { buyerTypeFit, LUXURY_LANE } from "./asset-type.js";
 import { PROPERTY_TYPE_LABELS } from "./buybox.js";
 import { priceBand as readPriceBand } from "./investor-read.js";
+import { WA_CITY_COORDS } from "./wa-city-coords.js";
 
 export const BUILDER_EXITS_TAG = "dispo-source-builder-exits";
 const POCKET_TAG = /^lot-pocket-(.+)$/;
@@ -198,4 +199,37 @@ export function buildersNotInBook(rows = []) {
   return rows
     .filter((r) => r && r.status !== "imported")
     .sort((a, b) => String(b.doc?.exitDate || b.doc?.priorLotDate || "").localeCompare(String(a.doc?.exitDate || a.doc?.priorLotDate || "")));
+}
+
+/**
+ * buyerPlaces(investors, pockets) → [{ key, kind, id, label, lat, lng, buyers: [contactId…] }]
+ *
+ * Where each buyer's focus is, as places on a map (Matt, 2026-12-03: "a map
+ * view… plot all of the different dispositions for luxury… click and see
+ * where their focus is"): the lot-finder pockets they're tagged for
+ * (lot-pocket-<id>, at the pocket's center), then the cities their markets
+ * name (markets.cities, at the city's centroid). A buyer shows at every
+ * place they focus on; a place nobody focuses on isn't drawn, nor a city
+ * with no coordinates. Most buyers first.
+ */
+export function buyerPlaces(investors = [], pockets = []) {
+  const byPocket = new Map((pockets || []).filter((p) => p?.id && Number(p.lat) && Number(p.lng)).map((p) => [low(p.id), p]));
+  const places = new Map();
+  const add = (key, base, id) => {
+    const cur = places.get(key) || places.set(key, { ...base, key, buyers: [] }).get(key);
+    if (!cur.buyers.includes(id)) cur.buyers.push(id);
+  };
+  for (const i of investors) {
+    const id = i?.contactId;
+    if (!id) continue;
+    for (const pid of pocketsOf(i)) {
+      const p = byPocket.get(pid);
+      if (p) add(`pocket:${pid}`, { kind: "pocket", id: pid, label: p.name || pid, lat: Number(p.lat), lng: Number(p.lng) }, id);
+    }
+    for (const c of i.markets?.cities || []) {
+      const at = WA_CITY_COORDS[low(c)];
+      if (at) add(`city:${low(c)}`, { kind: "city", id: low(c), label: String(c).split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" "), lat: at[0], lng: at[1] }, id);
+    }
+  }
+  return [...places.values()].sort((a, b) => b.buyers.length - a.buyers.length || a.label.localeCompare(b.label));
 }
