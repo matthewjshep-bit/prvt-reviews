@@ -582,3 +582,63 @@ test("builders first: the lane ships builders-only, reads and imports the builde
     assert.equal((await store.listReplyDrafts("L30", { limit: 10 })).find((x) => x.id === sched.id).status, "scheduled");
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
 });
+
+test("the builders off the county's deeds are off until switched on; on, a dry run only counts, and a real run adds the lots a Zillow row doesn't already have", async () => {
+  const g = ghl();
+  const zillow = async () => ({ suggest: {}, teardowns: [], newBuilds: [
+    { address: "12 Summit Dr, Clyde Hill, WA 98004", price: 4600000, saleDate: "2026-06-10", lotSqft: 32670, sqft: 6500, yearBuilt: 2026, facts: { description: "", sales: [], agent: {} } },
+  ] });
+  let county = 0;
+  const scanPocketCounty = async ({ pocket: p }) => { county++; return { rows: [
+    { builderKey: "kc:1000000001", pocketId: p.id, doc: { address: "1 ELM ST, CLYDE HILL, WA", kind: "lot_buy", via: "county", priorLotPrice: 2500000, priorLotDate: "2026-04-01", builder: "SAMPLE 1 LLC", name: "SAMPLE 1 LLC", reach: "none" } },
+    { builderKey: "kc:1000000012", pocketId: p.id, doc: { address: "12 SUMMIT DR, CLYDE HILL, WA", kind: "new_build", via: "county", exitPrice: 4600000, builder: "SUMMIT 12 LLC", name: "SUMMIT 12 LLC", reach: "none" } },
+  ] }; };
+  const resolveBuilderContact = async () => null;
+  const deps = { fetch: fetchStub(PHONES), scanPocketZillow: zillow, scanPocketCounty, resolveBuilderContact, ...g.deps };
+  const saved = (over) => ({ ...ON({ focus: "builders", traceDailyCap: 0, ...over }), apifyToken: "apify" });
+
+  const off = await runLotFinder({ client: {}, locationId: "L31", saved: saved({}), store, deps, now: T0 });
+  assert.equal(county, 0, "off by default");
+  assert.equal(off.countyBuilders.on, false);
+
+  const dry = await runLotFinder({ client: {}, locationId: "L32", saved: saved({ countyBuilders: true, dryRun: true }), store, deps, now: T0 });
+  assert.equal(dry.countyBuilders.would, 2);
+  assert.equal((await store.listLotBuilders("L32")).length, 0, "a dry run writes nothing");
+
+  const on = await runLotFinder({ client: {}, locationId: "L33", saved: saved({ countyBuilders: true }), store, deps, now: T0 });
+  const keys = (await store.listLotBuilders("L33")).map((r) => r.builderKey).sort();
+  assert.deepEqual(keys, ["kc:1000000001", "nb:12-summit-dr-clyde-hill-wa-98004"], "the house the Zillow row has stays the Zillow row's");
+  assert.equal(on.countyBuilders.skipped, 1);
+  assert.equal(g.created.length, 0, "found, not imported: nobody has a number, and imports are off");
+  // A week inside, the pocket isn't read again.
+  county = 0;
+  await runLotFinder({ client: {}, locationId: "L33", saved: saved({ countyBuilders: true }), store, deps, now: T0 + 86400000 });
+  assert.equal(county, 0);
+});
+
+test("a builder found with no number gets one more look through the building permit, never a paid trace, and keeps what it had when that finds nothing", async () => {
+  const g = ghl();
+  await store.upsertLotBuilders("L34", [
+    { builderKey: "nb:1", pocketId: "clyde-hill", doc: { address: "1 Elm St, Clyde Hill, WA", exitPrice: 4000000, reach: "none", builderContact: { entity: "Elm 1 LLC", phone: "", principal: "", source: "county" } } },
+    { builderKey: "nb:2", pocketId: "clyde-hill", doc: { address: "2 Oak St, Bellevue, WA", exitPrice: 4200000, reach: "none", builderContact: { entity: "Oak 2 LLC", phone: "", principal: "", source: "county" } } },
+  ]);
+  for (const k of ["nb:1", "nb:2"]) await store.setLotBuilder("L34", k, { status: "no_phone" });
+  const asked = [];
+  const resolveBuilderContact = async ({ address, allowTrace }) => {
+    asked.push({ address, allowTrace });
+    return /Oak/.test(address) ? { entity: "Mystery Homes LLC", phone: "+14255550100", principal: "Sam Sample", source: "permit" } : { entity: "", phone: "", principal: "", source: "none" };
+  };
+  const saved = { ...ON({ focus: "builders", traceDailyCap: 0 }), apifyToken: "" };
+  const out = await runLotFinder({ client: {}, locationId: "L34", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 });
+  assert.equal(out.builderLookups.again, 2);
+  assert.ok(asked.every((a) => a.allowTrace === false), "a second look never spends");
+  const rows = new Map((await store.listLotBuilders("L34")).map((r) => [r.builderKey, r]));
+  assert.equal(rows.get("nb:2").status, "new");
+  assert.equal(rows.get("nb:2").doc.builderContact.source, "permit");
+  assert.equal(rows.get("nb:1").status, "no_phone");
+  assert.equal(rows.get("nb:1").doc.builderContact.entity, "Elm 1 LLC", "nothing new: the first look's company stays");
+  // Once is enough.
+  asked.length = 0;
+  await runLotFinder({ client: {}, locationId: "L34", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
+  assert.equal(asked.length, 0);
+});

@@ -75,6 +75,103 @@ export async function countyEntities(address, fetchFn = fetch) {
   return out.sort((a, b) => (b.role === "seller") - (a.role === "seller") || b.price - a.price);
 }
 
+/* ---------- the permit's contractor (MyBuildingPermit; 2026-12-03) ---------- */
+
+// The towns on MyBuildingPermit, by the number its search takes. Kirkland is
+// listed but answered no permits for its new builds on 2026-12-03; Seattle,
+// Medina, Clyde Hill, Hunts Point and Yarrow Point run their own portals.
+export const PERMIT_TOWNS = Object.freeze({
+  BELLEVUE: 1, BOTHELL: 2, ISSAQUAH: 3, KENMORE: 4, KIRKLAND: 5, "MERCER ISLAND": 6,
+  SAMMAMISH: 7, SNOQUALMIE: 9, BURIEN: 11, "KING COUNTY": 20, AUBURN: 24, "FEDERAL WAY": 25,
+});
+const PERMIT_URL = "https://permitsearch.mybuildingpermit.com/PermitDetails/";
+const KC_PARCELS_URL = "https://gismaps.kingcounty.gov/arcgis/rest/services/Property/KingCo_PropertyInfo/MapServer/2/query";
+// The house permit, not the trades on it: Bellevue's BF/BK/TJ/UA/EA are
+// electrical, mechanical and utility; Mercer Island writes the kind out.
+const TRADE_TYPE = /^(BF|BK|TJ|UA|EA|BE|BM|BP|BW|BG|BD|FJ|TG)$|ELECTRIC|PLUMB|MECHAN|FIRE|SEWER|RIGHT ?OF ?WAY|TREE|STORM|WATER|ADU|APPEAL|PRE APP|CRITICAL|FUEL|DEMO|SIGN/i;
+const NEW_HOUSE = /\b(new\s+(single[- ]?family|sfr|residence|home|house|construction)|rebuild|nsfr|build\s+(a\s+)?new|new\s+\d[\d,]*\s*(sq|sf))/i;
+const TRADE_NAME = /electric|plumb|heat(ing)?\b|htg|a\/c|hvac|aire?\b|mechanical|sprinkler|fire|roof|solar|insulation|glass|garage door|gutter|paving|excavat|excvtng|trucking|environmental|abatement|demolition|septic|elevator|alarm|low voltage|energy|irrigation|landscap|sewer|drain|gas\b|comfort|cooling/i;
+
+/** newHousePermit(permits) → the newest permit that builds the house, or null. Pure. */
+// Bellevue's two-letter types: only the building permits (BS single-family,
+// BB/BR/BN building) build a house; UC, DC, FR, BL… are utility, demolition,
+// fire and the like, and name a trade as their contractor (2026-12-03).
+const BUILDING_CODE = /^(BS|BB|BR|BN)$/;
+export function newHousePermit(permits = []) {
+  return (Array.isArray(permits) ? permits : []).find((p) => NEW_HOUSE.test(String(p?.PermitDescription || ""))
+    && !TRADE_TYPE.test(String(p?.PermitType || ""))
+    && (!/^[A-Z]{2}$/.test(String(p?.PermitType || "")) || BUILDING_CODE.test(String(p.PermitType)))
+    && !/\b(adu|addition|remodel|alteration|solar)\b/i.test(String(p?.PermitDescription || "").replace(/rebuild/ig, ""))) || null;
+}
+
+/**
+ * generalContractor(people) → { company, person, license } | null. Pure.
+ * The builder among a permit's people: a contractor that isn't a trade.
+ * Bellevue writes "MN CUSTOM HOMES LLC - MCFADDEN SHAUN GORDON"; the part
+ * after the dash is the person.
+ */
+export function generalContractor(people = []) {
+  const list = (Array.isArray(people) ? people : []).filter((p) => /contractor/i.test(String(p?.Type || "")) && clean(p?.Name));
+  const applicant = clean((people || []).find((p) => /applicant/i.test(String(p?.Type || "")))?.Name).toUpperCase();
+  const split = (p) => { const [company, ...rest] = clean(p.Name).split(/\s+-\s+/); return { company: clean(company), person: clean(rest.join(" ")), license: clean(p.ContractorLicNum) }; };
+  const gcs = list.map(split).filter((x) => !TRADE_NAME.test(x.company));
+  if (!gcs.length) return null;
+  const word = (s) => registryName(s).split(" ")[0] || "";
+  return gcs.find((x) => word(x.company).length >= 3 && applicant.includes(word(x.company))) || gcs[0];
+}
+
+/** parcelOf(address, fetchFn) → { pin, town } | null — the county parcel at a street address, and its town. */
+export async function parcelOf(address, fetchFn = fetch) {
+  const prefix = countyStreetPrefix(address);
+  if (!/^\d/.test(prefix)) return null;
+  const where = `upper(ADDR_FULL) LIKE '${prefix.replace(/'/g, "''")}%'`;
+  const r = await fetchFn(`${KC_PARCELS_URL}?where=${encodeURIComponent(where)}&outFields=PIN,ADDR_FULL,CTYNAME&returnGeometry=false&f=json`, { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) return null;
+  const rows = ((await r.json().catch(() => ({}))).features || []).map((f) => f.attributes || {});
+  if (!rows.length) return null;
+  // The same number on the same street can sit in two towns: the address's town decides.
+  const town = (x) => clean(x.CTYNAME).toUpperCase() || "KING COUNTY";
+  const said = String(address).toUpperCase();
+  const pick = rows.length === 1 ? rows[0] : rows.find((x) => said.includes(town(x))) || null;
+  return pick?.PIN ? { pin: String(pick.PIN), town: town(pick) } : null;
+}
+
+/** lniByLicense(license, fetchFn) → the registry row for a WA contractor license, as lniLookup returns it, or null. */
+export async function lniByLicense(license, fetchFn = fetch) {
+  const lic = clean(license).toUpperCase();
+  if (!/^[A-Z0-9*]{6,14}$/.test(lic)) return null;   // "OL:AM_…" is a city business license, not L&I's
+  const r = await fetchFn(`${LNI_URL}?$where=${encodeURIComponent(`contractorlicensenumber='${lic.replace(/'/g, "''")}'`)}&$limit=5`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) return null;
+  const best = (await r.json().catch(() => [])).find?.((x) => e164(x.phonenumber));
+  return best ? { entity: titleCase(best.businessname), phone: e164(best.phonenumber), principal: titleCase(principalName(best.primaryprincipalname)), city: titleCase(best.city), source: "permit" } : null;
+}
+
+/**
+ * permitContractor({ address, fetchFn }) → { entity, phone, principal, source: "permit", permit, town } | null
+ *
+ * The builder on the house's building permit: the parcel, its town's permits
+ * on MyBuildingPermit, the newest one that builds a house, its general
+ * contractor, then that contractor's phone in the L&I registry (by license,
+ * else by name). Free. A town not on the portal is null.
+ */
+export async function permitContractor({ address, fetchFn = fetch } = {}) {
+  const parcel = await parcelOf(address, fetchFn).catch(() => null);
+  const jur = parcel && PERMIT_TOWNS[parcel.town];
+  if (!jur) return null;
+  const get = async (path) => { const r = await fetchFn(`${PERMIT_URL}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) }); return r.ok ? r.json().catch(() => []) : []; };
+  const permit = newHousePermit(await get(`PermitsForParcelData/${jur}/${parcel.pin}`));
+  if (!permit) return null;
+  const gc = generalContractor(await get(`PeopleData/${encodeURIComponent(permit.PermitNumber)}/${jur}`));
+  if (!gc) return null;
+  // The registry spells initials apart: "RKK CONSTRUCTION" is "R K K CONSTRUCTION".
+  const spaced = registryName(gc.company).replace(/^([A-Z]{2,4})\b/, (w) => w.split("").join(" "));
+  const hit = (await lniByLicense(gc.license, fetchFn).catch(() => null)) || (await lniLookup(gc.company, fetchFn).catch(() => null))
+    || (spaced !== registryName(gc.company) ? await lniLookup(spaced, fetchFn).catch(() => null) : null);
+  const base = { permit: clean(permit.PermitNumber), town: titleCase(parcel.town) };
+  if (hit) return { ...hit, principal: hit.principal || titleCase(principalName(gc.person)), source: "permit", ...base };
+  return { entity: titleCase(gc.company), phone: "", principal: titleCase(principalName(gc.person)), source: "permit", ...base };
+}
+
 /** traceEntity({ name, mail }, apiKey, fetchFn) → { entity, phone, principal } | null — the person behind a one-off LLC, by its mailing address. */
 export async function traceEntity({ name, mail }, apiKey, fetchFn = fetch) {
   const m = clean(mail).match(/^(.+?)\s+([A-Z][A-Za-z .]+?)\s+([A-Z]{2})\s+(\d{5})/);
@@ -95,11 +192,12 @@ export async function traceEntity({ name, mail }, apiKey, fetchFn = fetch) {
  *   { entity, phone, principal, source, exit? } | null
  *
  * By name first (free), then by the county's entity (free when the registry
- * knows it), then the skip trace on the entity's mailing address when
- * `allowTrace` (money). `exit` is the county's own record of the builder's
+ * knows it), then the general contractor on the house's building permit
+ * (free; `usePermits`), then the skip trace on the entity's mailing address
+ * when `allowTrace` (money). `exit` is the county's own record of the builder's
  * sale when it has one: the real exit, not a homeowner's later resale.
  */
-export async function resolveBuilderContact({ address, builderName = "", traceKey = "", allowTrace = false, fetchFn = fetch } = {}) {
+export async function resolveBuilderContact({ address, builderName = "", traceKey = "", allowTrace = false, usePermits = true, fetchFn = fetch } = {}) {
   let out = null;
   if (builderName) out = await lniLookup(builderName, fetchFn).catch(() => null);
   const entities = await countyEntities(address, fetchFn).catch(() => []);
@@ -110,10 +208,17 @@ export async function resolveBuilderContact({ address, builderName = "", traceKe
       if (out) break;
     }
   }
+  // The building permit's general contractor (free), before any money.
+  let permit = null;
+  if (!out && usePermits) {
+    permit = await permitContractor({ address, fetchFn }).catch(() => null);
+    if (permit?.phone) out = permit;
+  }
   if (!out && allowTrace && entities.length) {
     const e = entities.find((x) => x.mail) || null;
     if (e) out = await traceEntity(e, traceKey, fetchFn).catch(() => null);
   }
+  if (!out?.phone && permit) out = { ...permit, ...(out?.credits ? { credits: out.credits } : {}) };
   if (!out && entities.length) out = { entity: titleCase(entities[0].name), phone: "", principal: "", source: "county", mail: entities[0].mail };
   if (!out) return null;
   return { ...out, ...(exit ? { exit: { price: exit.price, date: exit.date } } : {}) };

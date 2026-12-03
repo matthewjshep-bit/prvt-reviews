@@ -499,14 +499,52 @@ the numbers before switching a pocket on.
    `data.wa.gov/resource/m8qx-ubtq`, free: phone + principal). An unnamed
    build's entity comes off the county's last-3-years sales layer
    (`KingCo_PropertyInfo/MapServer/3`: seller of the new build, buyer of the
-   lot), then the registry; a one-off LLC the registry doesn't know goes to
-   the skip trace on its mailing address (5 credits, counted against
-   `traceDailyCap`). `doc.builderContact = { entity, phone, principal, source }`;
+   lot), then the registry. A one-off LLC the registry doesn't know goes to
+   **the house's building permit** (`permitContractor`, free; 2026-12-03):
+   the parcel (`MapServer/2`, PIN + town), the town's permits on
+   MyBuildingPermit (`permitsearch.mybuildingpermit.com/PermitDetails/PermitsForParcelData/<town>/<pin>`;
+   towns in `PERMIT_TOWNS`: Bellevue 1, Kirkland 5, Mercer Island 6, King
+   County 20, …), the newest permit that builds a house (`newHousePermit`:
+   "build new single family", "DEMO/REBUILD … SFR"; never the electrical,
+   sewer, ADU or demolition permits), its general contractor among the
+   permit's people (`PeopleData/<permit>/<town>`, `generalContractor`: a
+   contractor that isn't a trade), then that contractor's phone in the
+   registry by license number, else by name (initials spaced: "R K K
+   CONSTRUCTION"). Seattle, Medina, Clyde Hill, Hunts Point and Yarrow Point
+   run their own portals; Kirkland is listed but answered no permits on
+   2026-12-03. Only then the skip trace on the LLC's mailing address (5
+   credits, counted against `traceDailyCap`). `doc.builderContact = { entity, phone, principal, source }`
+   (`source`: `lni`, `county`, `permit`, `trace`);
    `doc.builderExit` is the county's record of the builder's own sale when a
-   later resale would otherwise read as the exit. Up to 60 lookups a run. The
+   later resale would otherwise read as the exit. Up to 300 lookups a run,
+   new rows first. **A row looked up before the permit step that still has
+   no number gets one second look** (`doc.permitCheckedAt` marks it), with
+   no skip trace; a second look that finds nothing keeps the first one's
+   company. The
    listing agent stays on the row as a reference (`doc.agent`) and is never
    imported or texted as a buyer. The agents imported on the first pass are
    retired on the next run: builder tags off, `lot-listing-agent` on.
+   **Builders from county deeds** (`lotFinder.countyBuilders`, off by
+   default; Lots tab checkbox; 2026-12-03): the same weekly pass also reads
+   every sale in the pocket's circle off the county's sales layer, joined to
+   the parcels (`ghl-broker/county-builders.js` `scanPocketCounty`, free),
+   and keeps the builders (`shared/county-builders.js` `countyBuilderRows`).
+   A **lot buy** (`doc.kind = "lot_buy"`) is a company buying at about the
+   land's value (house gone since, or a builder's name and a price near the
+   land) or a parcel that sold again for 1.5×. A **new build**
+   (`doc.kind = "new_build"`) is a company selling well over the land's
+   value after buying it cheaper or under a builder's name. Trusts, banks,
+   relocation, title and public owners are never builders. One row per
+   parcel, `builderKey = kc:<pin>`, `doc.via = "county"`, the entity as
+   `doc.builder`, so the contact chain above starts with it. A house a
+   Zillow row already has is skipped (`countyStreet`). A dry run counts
+   (`countyBuilders.would`) and writes nothing. Discovery only: the rows
+   import like any builder row, by their own number, and only when imports
+   are on; an imported one also carries `dispo-source-county-deeds`. The
+   first read (2026-12-03): Clyde Hill 87 builder rows (43 lot buys),
+   Laurelhurst 47; across the ten King County pockets the deeds named 255
+   builder groups the Zillow rows never had. On the Buyers tab a lot buy
+   shows "building now" and counts as "lots bought, not sold yet".
 3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run):
    Tracerfy's instant lookup (`TRACERFY_API_KEY`, or `tracerfyApiKey` in
    Settings; about 5 credits = 10¢ a hit, a miss free), a person by name, an

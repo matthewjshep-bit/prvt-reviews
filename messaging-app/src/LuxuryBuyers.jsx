@@ -20,7 +20,7 @@ import React from "react";
 import { AGENT_NOT_BUYER, LUXURY_WHY, buildersNotInBook, luxuryBuyBox, luxuryBuyerFit } from "@shared/luxury-buyers.js";
 
 const money = (n) => (n > 0 ? (n >= 1000000 ? `$${(n / 1000000).toFixed(2).replace(/\.?0+$/, "")}M` : `$${Math.round(n / 1000)}k`) : "—");
-const SOURCE = { lni: "contractor registry", trace: "skip trace", county: "county record" };
+const SOURCE = { lni: "contractor registry", trace: "skip trace", county: "county record", permit: "building permit" };
 
 /** builderStatus(row) → one phrase on where the lookup stands. */
 export function builderStatus(b = {}) {
@@ -40,7 +40,7 @@ export function BuildersFoundTable({ builders = [] }) {
     <div className="rounded-xl border border-slate-200 bg-white p-3">
       <h3 className="mb-1 text-sm font-bold text-slate-800">Builders found in the pockets, not in the book yet ({rows.length})</h3>
       <p className="mb-2 text-[11px] text-slate-500">
-        Off the new builds that sold in each pocket. Only the builder, by their own number, goes into the buyer book: the contractor registry when the listing names them, the county's sale record for the company behind an unnamed build, a skip trace on a one-off LLC's mailing address. The listing agent is kept as a reference and never texted as a buyer.
+        Off the new builds that sold in each pocket, and (with Builders from county deeds on) the companies that bought a lot there. Only the builder, by their own number, goes into the buyer book: the contractor registry when the listing names them, the county's sale record for the company behind an unnamed build, the general contractor on the house's building permit, a skip trace on a one-off LLC's mailing address. The listing agent is kept as a reference and never texted as a buyer.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[40rem] text-sm">
@@ -54,7 +54,7 @@ export function BuildersFoundTable({ builders = [] }) {
               return (
                 <tr key={b.builderKey} className="border-t border-slate-100">
                   <td className="py-1 pr-2">{String(d.address || "").split(",")[0]}{d.exitDate ? ` · ${d.exitDate.slice(0, 7)}` : ""}{b.pocketId ? <span className="text-slate-500"> · {b.pocketId}</span> : null}</td>
-                  <td className="py-1 pr-2 tabular-nums">{money(d.builderExit?.price || d.exitPrice)}</td>
+                  <td className="py-1 pr-2 tabular-nums">{d.kind === "lot_buy" ? <span className="text-slate-500">building now</span> : money(d.builderExit?.price || d.exitPrice)}</td>
                   <td className="py-1 pr-2 tabular-nums">{d.lotSqft ? d.lotSqft.toLocaleString("en-US") : "—"}</td>
                   <td className="py-1 pr-2 tabular-nums">{d.priorLotPrice ? `${money(d.priorLotPrice)}${d.priorLotDate ? ` (${d.priorLotDate.slice(0, 7)})` : ""}` : "—"}</td>
                   <td className="py-1 pr-2">{who ? <><span className="font-semibold">{who}</span>{d.builderContact?.principal ? ` · ${d.builderContact.principal}` : ""}{SOURCE[d.builderContact?.source] ? <span className="text-slate-500"> ({SOURCE[d.builderContact.source]})</span> : null}</> : <span className="text-slate-400">unnamed build</span>}</td>

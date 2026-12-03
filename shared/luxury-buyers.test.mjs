@@ -99,3 +99,17 @@ test("a builder is not mistaken for an agent by their own company's email or nam
     assert.equal(luxuryBuyerFit(i).fits, true);
   }
 });
+
+test("a lot a builder bought off the county's deeds counts as a lot they hold, not a house they sold", () => {
+  const rows = [
+    ...builders,
+    { builderKey: "kc:1", status: "imported", contactId: "b1", doc: { address: "5 Elm St, Medina, WA", kind: "lot_buy", priorLotPrice: 2500000, priorLotDate: "2026-09-01", lotSqft: 18000 } },
+  ];
+  const x = builderExits(rows).get("b1");
+  assert.equal(x.sold, 2);
+  assert.equal(x.bought, 1);
+  assert.deepEqual(x.lastExit, { price: 3400000, date: "2026-05-02", address: "1 Elm St" }, "the lot buy isn't an exit");
+  assert.deepEqual(x.lotBuys, [1200000, 2500000]);
+  assert.equal(builtLine(x), "2 sold · 1 lot bought, not sold yet · last $3.4M (2026-05) · lots 9k–18k sqft · paid $1.2M–$2.5M for the lot");
+  assert.equal(builtLine({ sold: 0, bought: 2 }), "2 lots bought, not sold yet");
+});
