@@ -24,8 +24,9 @@ import { regionFor, citySlug, areaVerdict } from "./dispo-regions.js";
 import { TALK_EVENT_TYPES, isTalkEvent } from "./talked-to.js";
 import { matchBuybox, ownWords, ownWordsRefuse } from "./buybox.js";
 import { isBlockedBuyer } from "./buyer-pulse.js";
+import { laneBuilder, LANE_BUILDER_WHY } from "./luxury-buyers.js";
 import { sameStreet } from "./us-address.js";
-import { normalizeAsset, buyerTypeFit, goesToBuilders } from "./asset-type.js";
+import { normalizeAsset, buyerTypeFit, goesToBuilders, LUXURY_LANE } from "./asset-type.js";
 
 export const TIERS = { vip: "VIP", active: "Active", cold: "Cold" };
 // VIP: committed on a deal before, or scores at least this. Active: 40+, or replied in the last 3 months.
@@ -146,6 +147,8 @@ export const BUILDS_ONLY = "they build: lots and teardowns only";
 export const isManufacturedTarget = (t) => t?.asset?.type === "manufactured";
 /** isLandTarget(target) → true for land, whose waves go to the buyers who build. */
 export const isLandTarget = (t) => goesToBuilders(t?.asset);
+// A luxury teardown lot: its buyers are called, never mass-texted (Matt, 2026-12-03).
+export const isLuxuryTarget = (t) => normalizeAsset(t?.asset)?.lane === LUXURY_LANE;
 
 // A buyer spoken for elsewhere (committed or soft-committed on another live
 // deal). A buyer only weighing another deal is NOT: the hottest buyers are
@@ -297,14 +300,18 @@ export function rankForDeal(i = {}, t = {}, { now = Date.now() } = {}) {
  * new construction or land.
  * `email` lets a buyer with no phone in, to be emailed rather than texted.
  */
-export function pickDealBuyers(ranked = [], { exclude = "blasted", manufactured = false, land = false, email = false } = {}) {
+export function pickDealBuyers(ranked = [], { exclude = "blasted", manufactured = false, land = false, email = false, luxuryLot = false } = {}) {
+  // A luxury lot goes to its buyers by phone call, one at a time, and a
+  // builder the luxury lane found gets no deal text at all (Matt,
+  // 2026-12-03: "we need to call individually").
+  if (luxuryLot) return [];
   const reachable = (i) => Boolean(i.phone || (email && i.email));
   const byKind = manufactured || land;
   const fits = byKind
     ? (i) => (i.rankParts?.type || 0) > 0 && !(i.rankParts?.areaKnown && !(i.rankParts?.location > 0))
     : (i) => Boolean(i.rankParts?.areaFit) && !((i.rankParts?.box || 0) < 0) && !i.rankParts?.priceOut;
   return ranked
-    .filter((i) => reachable(i) && !isBlockedBuyer(i) && !spokenFor(i) && !i.rankParts?.typeRefused && !i.rankParts?.dealbreaker)
+    .filter((i) => reachable(i) && !isBlockedBuyer(i) && !laneBuilder(i) && !spokenFor(i) && !i.rankParts?.typeRefused && !i.rankParts?.dealbreaker)
     .filter(fits)
     .filter((i) => exclude !== "blasted" || !i.alreadyBlasted)
     .sort((a, b) => b.rank - a.rank);
@@ -320,8 +327,8 @@ export function pickDealBuyers(ranked = [], { exclude = "blasted", manufactured 
  * box drops one who would have wanted the deal; the wave preview shows every
  * drop so Matt can fix the box. Someone who already had the deal isn't listed.
  */
-export function leftOffDealBuyers(ranked = [], { exclude = "blasted", manufactured = false, land = false, email = false, limit = 300 } = {}) {
-  const picked = new Set(pickDealBuyers(ranked, { exclude, manufactured, land, email }).map((i) => i.contactId));
+export function leftOffDealBuyers(ranked = [], { exclude = "blasted", manufactured = false, land = false, email = false, luxuryLot = false, limit = 300 } = {}) {
+  const picked = new Set(pickDealBuyers(ranked, { exclude, manufactured, land, email, luxuryLot }).map((i) => i.contactId));
   const byKind = manufactured || land;
   const out = [];
   for (const i of ranked) {
@@ -332,6 +339,8 @@ export function leftOffDealBuyers(ranked = [], { exclude = "blasted", manufactur
     if (!tie) continue;
     const boxReason = (i.rankReasons || []).find((r) => r.startsWith("their buy box rules it out"));
     const why = isBlockedBuyer(i) ? "opted out"
+      : luxuryLot ? "a luxury lot: you call the buyers, no mass text"
+      : laneBuilder(i) ? LANE_BUILDER_WHY
       : !(i.phone || (email && i.email)) ? (email ? "no phone or email on file" : "no phone on file")
       : spokenFor(i) ? "committed to another live deal"
       : p.dealbreaker ? p.dealbreaker

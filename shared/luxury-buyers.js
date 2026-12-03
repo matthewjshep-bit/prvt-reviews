@@ -233,3 +233,34 @@ export function buyerPlaces(investors = [], pockets = []) {
   }
   return [...places.values()].sort((a, b) => b.buyers.length - a.buyers.length || a.label.localeCompare(b.label));
 }
+
+/**
+ * callOnlyBuyer(investor) → true for a luxury-lane buyer: everyone on the
+ * Luxury → Buyers list (luxuryBuyerFit) and anyone the lot finder tagged to a
+ * pocket. Matt, 2026-12-03: "All of our Luxury Lane dispositions, we need to
+ * call individually. We can't have mass texts or check-ins going out." No
+ * check-in (shared/buyer-pulse.js) and no deal text (shared/buyer-score.js
+ * pickDealBuyers, ghl-broker/dispo-autopilot.js queueBlastDrafts) starts with
+ * them; the bot still answers one who writes in, and Matt can text one by
+ * hand. Reads a book row or a store row (`doc`).
+ */
+export function callOnlyBuyer(i = {}) {
+  const row = i && i.doc && !i.tags ? { ...i.doc, ...i } : i || {};
+  return pocketsOf(row).length > 0 || luxuryBuyerFit(row).fits;
+}
+
+/**
+ * laneBuilder(investor) → true for a builder the luxury lane brought into the
+ * book: the lot finder's imports (lot-pocket-<id>, dispo-source-builder-exits,
+ * dispo-source-county-deeds). They were found off public records, never asked
+ * for a text (RCW 19.190.060), and are called one at a time: no deal text of
+ * any kind starts with them. A builder who came in the ordinary way still
+ * gets the land and teardown deals they buy (shared/asset-type.js
+ * goesToBuilders); only the check-in skips every luxury buyer.
+ */
+export const LANE_BUILDER_WHY = "a luxury-lane builder: you call them, no mass text";
+const LANE_TAGS = new Set([BUILDER_EXITS_TAG, "dispo-source-county-deeds"]);
+export function laneBuilder(i = {}) {
+  const row = i && i.doc && !i.tags ? { ...i.doc, ...i } : i || {};
+  return pocketsOf(row).length > 0 || (row.tags || []).some((t) => LANE_TAGS.has(low(t)));
+}

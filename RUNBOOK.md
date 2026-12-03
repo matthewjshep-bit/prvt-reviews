@@ -10731,6 +10731,30 @@ The selling side, reviewed as one line: every live deal reaches every buyer who 
 - Waves skip DND buyers and buyers with a do-not-text tag (`isBlockedBuyer`).
 - The pulse reads the contact from GHL before it claims a buyer. An unsubscribed buyer is marked, skipped, and their seat goes to the next in line (`spares`).
 
+**The luxury lane is called, never mass-texted (Matt, 2026-12-03).** "Can we
+exclude the builders from the 30-day buyer check-in? All of our Luxury Lane
+dispositions, we need to call individually. We can't have mass texts or
+check-ins going out." RCW 19.190.060 says the same for builders found off
+public records (the luxury lane's research section above).
+- **The check-in skips every luxury buyer** (`shared/luxury-buyers.js`
+  `callOnlyBuyer`): everyone on the Luxury → Buyers list (`luxuryBuyerFit`:
+  a builder, new construction, a land box, their own words) and anyone tagged
+  `lot-pocket-<id>`. `counts.callOnly` says how many a run passed over. 331
+  of the 2,892 in the book on the day.
+- **A luxury lot is never a deal text** (`isLuxuryTarget`: the deal's asset
+  is `sfr` with lane `luxury`). `pickDealBuyers` picks nobody, the wave
+  preview's left-off list says "a luxury lot: you call the buyers", and
+  `queueBlastDrafts` skips every buyer.
+- **A builder the luxury lane found gets no deal text of any kind**
+  (`laneBuilder`: tagged `lot-pocket-<id>`, `dispo-source-builder-exits` or
+  `dispo-source-county-deeds`, the lot finder's imports). A builder who came
+  into the book the ordinary way still gets the land and full-gut deals they
+  buy (`goesToBuilders`, 1538 NW 61st St).
+- A buyer who asked for the deal (`asked`) still gets it drafted, held
+  ("a luxury-lane call: ring them, or send this one yourself") until Matt
+  sends it. The bot still answers anyone who writes in, and a hand-sent text
+  is Matt's.
+
 **A pulse that drafts nothing gives the claim back.** It writes `pulse_voided`. The day's cap and the cadence ignore voided claims. A buyer tried today waits for tomorrow, because the day's dedupe key is spent.
 
 **The pulse's reach, and friends first.**

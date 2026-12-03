@@ -25,7 +25,7 @@ import { recordEvent, recordEvents, learnFacts, forgetFact, reconcileFromGhl, en
 import { marketsFromTags, regionFor, citySlug, AGENT_BUYER_TAG } from "../shared/dispo-regions.js";
 import { resolveParty, matchTagPatterns } from "../conversation-party.js";
 import { normalizeConversationAi } from "../shared/conversation-ai.js";
-import { scoreBuyer, rankForDeal, dealTarget, engagementFromEvents, ENGAGEMENT_TYPES, pickDealBuyers, leftOffDealBuyers, blastedTo, isManufacturedTarget, isLandTarget, DEAL_SENT_TYPES, sentTo } from "../shared/buyer-score.js";
+import { scoreBuyer, rankForDeal, dealTarget, engagementFromEvents, ENGAGEMENT_TYPES, pickDealBuyers, leftOffDealBuyers, blastedTo, isManufacturedTarget, isLandTarget, isLuxuryTarget, DEAL_SENT_TYPES, sentTo } from "../shared/buyer-score.js";
 import { parseUsAddress } from "../shared/us-address.js";
 import { relationshipOf, TALK_EVENT_TYPES } from "../shared/talked-to.js";
 import { buyersInPlay } from "../shared/offer-status.js";
@@ -1598,7 +1598,7 @@ export default function createDispoRouter({ resolveLocation }) {
   // buys them, land by who builds (shared/buyer-score.js pickDealBuyers), and
   // a buyer with no phone may come in to be emailed when email drafting is on.
   function dealOptions(target, da) {
-    return { manufactured: isManufacturedTarget(target), land: isLandTarget(target), email: da.email.draft };
+    return { manufactured: isManufacturedTarget(target), land: isLandTarget(target), luxuryLot: isLuxuryTarget(target), email: da.email.draft };
   }
 
   // How to reach a buyer, carried onto a deal's send list so the queue can

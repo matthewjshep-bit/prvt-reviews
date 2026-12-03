@@ -488,3 +488,26 @@ test("a deal text isn't held for the weekly limit unless holdDealTexts is on", a
   assert.ok(Date.parse(waiting.sendAt) >= Date.parse(twoDaysAgo) + 7 * 86400000, waiting.sendAt);
   assert.match(waiting.flags.join(" "), /waits for this buyer's weekly limit/);
 });
+
+test("a builder the luxury lane found gets no deal text, a luxury lot goes to nobody, and one who asked for it gets a draft that waits for Matt (2026-12-03)", async () => {
+  const saved = { conversationAi: { enabled: true, parties: { investor: { autoSend: { enabled: true, intents: ["blast_open"] } } } }, dispoAutopilot: { spreadSec: 60 } };
+  const mixed = [
+    { contactId: "i1", name: "Ravi Patel", lastRepliedAt: TALKED },
+    { contactId: "b1", name: "Pat Builder", lastRepliedAt: TALKED, tags: ["investor", "builder", "lot-pocket-clyde-hill"] },
+    { contactId: "b2", name: "Sam Builder", lastRepliedAt: TALKED, tags: ["investor", "builder", "dispo-source-county-deeds"] },
+    { contactId: "b4", name: "Kim Builder", lastRepliedAt: TALKED, tags: ["investor", "builder"] },
+  ];
+  const store = fakeStore();
+  const r = await queueBlastDrafts({ store, locationId: "L", offer, investors: mixed, saved, now: NOW, sendsEnabled: true, blastsEnabled: true });
+  assert.equal(r.queued, 2, "the flipper, and a builder who came in the ordinary way");
+  assert.deepEqual(r.rows.filter((x) => x.status === "skipped").map((x) => [x.contactId, x.reason]), [["b1", "a luxury-lane builder: you call them"], ["b2", "a luxury-lane builder: you call them"]]);
+
+  const lot = { ...offer, id: "o2", asset: { type: "sfr", lane: "luxury" } };
+  const store2 = fakeStore();
+  const r2 = await queueBlastDrafts({ store: store2, locationId: "L", offer: lot, investors: [...mixed, { contactId: "b3", name: "Lee Asked", lastRepliedAt: TALKED, asked: true }], saved, now: NOW, sendsEnabled: true, blastsEnabled: true });
+  assert.equal(r2.queued, 0, "a luxury lot is never a mass text");
+  const asked = [...store2.rows.values()];
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].contactId, "b3");
+  assert.notEqual(asked[0].status, "scheduled", "the one who asked waits for Matt's Send");
+});

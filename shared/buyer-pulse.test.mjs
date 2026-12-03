@@ -210,3 +210,15 @@ test("the pulse picks up from what they told us, and says how we found someone n
   const fb = pulseSubject(buyer("f", { tags: ["investor", "dispo-source-fb-warei"] }), { now: NOW });
   assert.equal(fb.source, "found you through the WA real estate Facebook group");
 });
+
+test("a luxury buyer (a builder, a lot buyer, anyone tagged to a lot pocket) never gets a check-in: those are calls (Matt, 2026-12-03)", () => {
+  const { picks, counts } = pickPulseBuyers({ now: NOW, settings: { dailyCap: 10 }, investors: [
+    buyer("a"),
+    buyer("b", { tags: ["investor", "builder"] }),
+    buyer("c", { tags: ["investor", "dispo-source-builder-exits", "lot-pocket-medina"] }),
+    buyer("d", { markets: { types: ["new-construction"] } }),
+    buyer("e", { tags: ["investor", "lot-pocket-clyde-hill"] }),
+  ] });
+  assert.deepEqual(picks.map((p) => p.contactId), ["a"]);
+  assert.equal(counts.callOnly, 4);
+});
