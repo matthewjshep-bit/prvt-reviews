@@ -27,6 +27,8 @@ import { recordError, scrubMessage } from "./app-errors.js";
 import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
+import { scanPocketCounty } from "./county-builders.js";
+import { countyStreet } from "./shared/county-builders.js";
 import { submitTrace, queueStates, queueRows, submitDnc, dncResult } from "./tracerfy-batch.js";
 import { matchTagPatterns } from "./conversation-party.js";
 import { optOutTagsOf, optedOutReason } from "./shared/opt-out.js";
@@ -436,6 +438,34 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     } catch (e) { line.builders = `scan failed: ${String(e?.message || e).slice(0, 120)}`; }
   }
 
+  // 1b2. The builders who bought here, off the county's deeds (shared/
+  // county-builders.js; 2026-12-03): the lot buy, a year or two before the
+  // Zillow scan can see the finished house. Weekly per pocket, free, behind
+  // `countyBuilders` (off by default). Discovery only: a row is a builder to
+  // look up, and only the steps below (and their own switches) ever import.
+  // A house a Zillow row already has stays the Zillow row's.
+  out.countyBuilders = { on: f.countyBuilders, found: 0, created: 0, skipped: 0, would: 0 };
+  const countyScans = (cur.countyScans = { ...(cur.countyScans || {}) });
+  if (f.countyBuilders) {
+    const have = new Set((await store.listLotBuilders(locationId, { limit: 20000 })).filter((r) => !String(r.builderKey).startsWith("kc:")).map((r) => countyStreet(r.doc?.address)).filter(Boolean));
+    for (const p of f.pockets) {
+      const line = out.pockets.find((x) => x.id === p.id);
+      if (!p.enabled || !p.lat || !p.lng) continue;
+      if (!dryRun && !rescan && countyScans[p.id] && now - Date.parse(countyScans[p.id]) <= PULL_EVERY_MS) continue;
+      try {
+        const scan = await (deps.scanPocketCounty || scanPocketCounty)({ pocket: p, now, fetchFn });
+        const rows = scan.rows.filter((r) => !have.has(countyStreet(r.doc.address)));
+        out.countyBuilders.found += rows.length;
+        out.countyBuilders.skipped += scan.rows.length - rows.length;
+        line.countyBuilders = rows.length;
+        if (dryRun) { out.countyBuilders.would += rows.length; continue; }
+        const up = await store.upsertLotBuilders(locationId, rows);
+        out.countyBuilders.created += up.created || 0;
+        countyScans[p.id] = iso(now);
+      } catch (e) { line.countyBuilders = `county scan failed: ${String(e?.message || e).slice(0, 120)}`; }
+    }
+  }
+
   // 1c. The builder's own contact (builder-contacts.js; Matt, 2026-11-23: "we
   // want the builder who bought it, not the agent who helped them"): by name
   // in the contractor registry, by the entity on the county's sale record, or
@@ -444,17 +474,28 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   let traceRoom = f.traceDailyCap > 0 ? Math.max(0, f.traceDailyCap - tracesToday) : Infinity;
   if (!dryRun) {
     const resolve = deps.resolveBuilderContact || resolveBuilderContact;
-    const pending = (await store.listLotBuilders(locationId, { limit: 5000 })).filter((r) => byPocket.get(r.pocketId)?.enabled && !r.doc?.builderContact && r.doc?.reach !== "agent").slice(0, BUILDER_LOOKUPS_PER_RUN);
+    // New rows first; then, once each, a row looked up before the permit step
+    // existed that still has no number (2026-12-03): the permit's contractor
+    // may have it. A second look never spends: no skip trace.
+    const listed = (await store.listLotBuilders(locationId, { limit: 20000 })).filter((r) => byPocket.get(r.pocketId)?.enabled && r.doc?.reach !== "agent");
+    const fresh = listed.filter((r) => !r.doc?.builderContact);
+    const again = listed.filter((r) => r.doc?.builderContact && !r.doc.builderContact.phone && !r.doc.permitCheckedAt && r.status !== "imported");
+    const pending = [...fresh, ...again].slice(0, BUILDER_LOOKUPS_PER_RUN);
+    out.builderLookups.again = 0;
     for (const row of pending) {
       try {
-        const c = await resolve({ address: row.doc.address, builderName: row.doc.builder || "", traceKey, allowTrace: Boolean(traceKey) && traceRoom > 0, fetchFn });
+        const second = Boolean(row.doc?.builderContact);
+        if (second) out.builderLookups.again++;
+        const c = await resolve({ address: row.doc.address, builderName: row.doc.builder || "", traceKey, allowTrace: !second && Boolean(traceKey) && traceRoom > 0, fetchFn });
         out.builderLookups.looked++;
         if (c?.credits) { out.builderLookups.credits += c.credits; out.builderLookups.traced++; traceRoom--; }
         const contact = c || { entity: "", phone: "", principal: "", source: "none" };
         if (contact.phone) out.builderLookups.found++;
         // The county's record of the builder's own sale is the exit worth naming.
         const exitFix = c?.exit?.price > 0 && c.exit.price !== row.doc.exitPrice ? { builderExit: c.exit } : {};
-        await store.setLotBuilder(locationId, row.builderKey, { status: contact.phone ? "new" : row.status === "imported" ? row.status : "no_phone", doc: { ...row.doc, builderContact: contact, ...exitFix, reach: contact.phone ? "builder" : "none" } });
+        // A second look that finds nothing keeps what the first one had.
+        const keep = second && !contact.phone ? row.doc.builderContact : contact;
+        await store.setLotBuilder(locationId, row.builderKey, { status: keep.phone ? "new" : row.status === "imported" ? row.status : "no_phone", doc: { ...row.doc, builderContact: keep, ...exitFix, reach: keep.phone ? "builder" : "none", permitCheckedAt: iso(now) } });
         await sleep(200);
       } catch (e) { out.rows.push({ builderKey: row.builderKey, error: `builder lookup: ${String(e?.message || e).slice(0, 120)}` }); }
     }
@@ -574,7 +615,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       await sleep(150);
       const match = await findDup({ phone });
       const city = String(d.address || "").split(",")[1]?.trim() || "";
-      const tags = [...builderTags(pocket), `dispo-source-${bc.source || "county"}`, ...(city ? [`dispo-city-${citySlug(city)}`] : [])];
+      const tags = [...builderTags(pocket), `dispo-source-${bc.source || "county"}`, ...(d.via === "county" ? ["dispo-source-county-deeds"] : []), ...(city ? [`dispo-city-${citySlug(city)}`] : [])];
       let contactId = match?.id;
       let action = "updated";
       if (!contactId) {
@@ -700,7 +741,7 @@ export function startLotFinder({ client, locationId, saved, store = defaultStore
     await store.setJobCursor?.(locationId, CURSOR_NAME, { at: cur?.at || iso(now), doc: { ...(cur?.doc || {}), ...patch } }).catch(() => {});
   };
   const summary = () => ({ id: job.id, trigger, status: job.status, startedAt: job.startedAt, finishedAt: job.finishedAt, error: job.error,
-    ...(job.result ? { dryRun: job.result.dryRun, pockets: job.result.pockets, traced: job.result.traced, imported: job.result.imported, builders: job.result.builders, builderLookups: job.result.builderLookups, agentsRetired: job.result.agentsRetired, texts: job.result.texts } : {}) });
+    ...(job.result ? { dryRun: job.result.dryRun, pockets: job.result.pockets, traced: job.result.traced, imported: job.result.imported, builders: job.result.builders, builderLookups: job.result.builderLookups, countyBuilders: job.result.countyBuilders, agentsRetired: job.result.agentsRetired, texts: job.result.texts } : {}) });
   job.done = stamp({ run: { id: job.id, trigger, startedAt: job.startedAt } })
     .then(() => runLotFinder({ client, locationId, saved, store, sendsEnabled, deps, now, dryRun, rescan }))
     .then(async (result) => {

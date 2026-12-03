@@ -96,6 +96,10 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
   // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
   parcelSource: "county",
+  // The builders off the county's deeds too (shared/county-builders.js): the
+  // companies that bought a lot here, before Zillow can see the finished
+  // house. Free, discovery only; off until Matt turns it on (2026-12-03).
+  countyBuilders: false,
   // County pockets read a run (the files are big, and each pocket's owners
   // become first texts from one number the same day).
   countyPocketsPerRun: 2,
@@ -150,6 +154,7 @@ export function normalizeLotFinder(raw) {
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
     parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
+    countyBuilders: r.countyBuilders === true,
     countyPocketsPerRun: int(r.countyPocketsPerRun, D.countyPocketsPerRun, 1, MAX_POCKETS),
     followUpDays: int(r.followUpDays, D.followUpDays, 0, 14),
     offDays: Array.isArray(r.offDays) ? [...new Set(r.offDays.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.trim())).map((x) => x.trim()))].sort().slice(-60) : [],

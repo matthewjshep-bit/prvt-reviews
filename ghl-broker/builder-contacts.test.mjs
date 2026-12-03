@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registryName, countyStreetPrefix, lniLookup, countyEntities, resolveBuilderContact, ENTITY_RX, principalName } from "./builder-contacts.js";
+import { registryName, countyStreetPrefix, lniLookup, countyEntities, resolveBuilderContact, ENTITY_RX, principalName, newHousePermit, generalContractor, permitContractor } from "./builder-contacts.js";
 
 const stub = (routes) => async (url, init) => {
   for (const [rx, fn] of routes) if (rx.test(url)) { const body = fn(url, init); return { ok: true, status: 200, json: async () => body }; }
@@ -69,4 +69,51 @@ test("a principal the registry writes last name first is kept first name first, 
   const r = await lniLookup("Mystery Homes LLC", f);
   assert.equal(r.principal, "Sam Q Sample");
   assert.equal(principalName("SAM SAMPLE"), "SAM SAMPLE");
+});
+
+// MyBuildingPermit, as Bellevue answers it (2026-12-03): every permit on the
+// parcel, then the people on one. Names, licenses and phones are made up.
+const BELLEVUE_PERMITS = [
+  { PermitNumber: "26 100709 BF", PermitType: "BF", PermitDescription: "A Single Family Residential Alteration to Existing Structure Project Installing Solar" },
+  { PermitNumber: "25 129473 UA", PermitType: "UA", PermitDescription: "Connect sewer from sewer stub located on property to new SFR." },
+  { PermitNumber: "25 113267 BS", PermitType: "BS", PermitDescription: "Demo existing home, shed, & build new single family home." },
+];
+const BELLEVUE_PEOPLE = [
+  { Name: "EXAMPLE ELECTRIC INC", ContractorLicNum: "EXAMPEI103C2", Type: "Contractor" },
+  { Name: "MYSTERY HOMES LLC - SAMPLE SAM Q", ContractorLicNum: "MYSTEHC890MQ", Type: "Contractor" },
+  { Name: "EXAMPLE PLUMBING LLC", ContractorLicNum: "EXAMPPL790NW", Type: "Contractor" },
+  { Name: "Mystery Homes - Pat Example", ContractorLicNum: null, Type: "Applicant" },
+];
+
+test("the permit that builds the house is the one read, not the solar, sewer or electrical ones on the same parcel", () => {
+  assert.equal(newHousePermit(BELLEVUE_PERMITS).PermitNumber, "25 113267 BS");
+  assert.equal(newHousePermit([{ PermitNumber: "2402-177", PermitType: "BUILDING", PermitDescription: "DEMO/REBUILD 5284 sq ft SFR W/ATTACHED 733 sq ft GARAGE" }]).PermitNumber, "2402-177", "Mercer Island writes the kind out");
+  assert.equal(newHousePermit([{ PermitNumber: "ADU23-006", PermitType: "ADU", PermitDescription: "ATTACHED ADU IN LOWER LEVEL OF NSFR" }]), null);
+  assert.equal(newHousePermit([{ PermitNumber: "2407-177", PermitType: "DEMO", PermitDescription: "DEMO SFR TO REBUILD" }]), null, "the demolition isn't the builder's permit");
+});
+
+test("the builder among a permit's contractors is the one that isn't a trade", () => {
+  assert.deepEqual(generalContractor(BELLEVUE_PEOPLE), { company: "MYSTERY HOMES LLC", person: "SAMPLE SAM Q", license: "MYSTEHC890MQ" });
+  assert.equal(generalContractor([{ Name: "EXAMPLE ELECTRIC INC", ContractorLicNum: "X", Type: "Contractor" }]), null);
+});
+
+test("a one-off LLC the registry doesn't know: the general contractor on the house's building permit has the number, and no skip trace is spent", async () => {
+  let traced = 0;
+  const f = stub([
+    [/contractorlicensenumber/, () => [{ businessname: "MYSTERY HOMES LLC", phonenumber: "4255550100", primaryprincipalname: "SAMPLE, SAM Q", city: "BELLEVUE", contractorlicensestatus: "ACTIVE" }]],
+    lni([]),
+    [/MapServer\/2/, () => ({ features: [{ attributes: { PIN: "1000000002", ADDR_FULL: "2 OAK ST", CTYNAME: "BELLEVUE" } }] })],
+    [/MapServer\/3/, () => ({ features: [{ attributes: { address: "2 OAK ST", SaleDate: 1718236800000, SalePrice: 2100000, Sellername: "PAT EXAMPLE", buyername: "2 OAK LLC", buyeradd1: "9 PO BOX RD", buyeradd2: "BELLEVUE WA 98009" } }] })],
+    [/PermitsForParcelData\/1\/1000000002/, () => BELLEVUE_PERMITS],
+    [/PeopleData\/25%20113267%20BS\/1/, () => BELLEVUE_PEOPLE],
+    [/tracerfy/, () => { traced++; return { hit: false, persons: [] }; }],
+  ]);
+  const r = await resolveBuilderContact({ address: "2 Oak St, Bellevue, WA 98004", traceKey: "k", allowTrace: true, fetchFn: f });
+  assert.deepEqual([r.entity, r.phone, r.principal, r.source, r.permit, r.town], ["Mystery Homes LLC", "+14255550100", "Sam Q Sample", "permit", "25 113267 BS", "Bellevue"]);
+  assert.equal(traced, 0, "the permit answered first: nothing spent");
+});
+
+test("a town not on the permit portal has no permit answer", async () => {
+  const f = stub([[/MapServer\/2/, () => ({ features: [{ attributes: { PIN: "1000000003", ADDR_FULL: "3 FIR ST", CTYNAME: "MEDINA" } }] })]]);
+  assert.equal(await permitContractor({ address: "3 Fir St, Medina, WA", fetchFn: f }), null);
 });

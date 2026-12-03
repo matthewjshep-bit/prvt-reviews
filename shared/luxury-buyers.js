@@ -141,7 +141,7 @@ export function luxuryBuyBox(i = {}) {
 }
 
 /**
- * builderExits(rows) → Map(contactId → { sold, lastExit, lots, lotBuys, addresses })
+ * builderExits(rows) → Map(contactId → { sold, bought, lastExit, lots, lotBuys, addresses })
  *
  * What each builder in the book has built and sold, off the lot finder's
  * `lot_builders` rows (one per new build that sold; the imported ones carry
@@ -157,10 +157,14 @@ export function builderExits(rows = []) {
     const d = r.doc || {};
     const price = num(d.builderExit?.price) ?? num(d.exitPrice);
     const date = String(d.builderExit?.date || d.exitDate || "");
-    const cur = out.get(id) || { sold: 0, lastExit: null, lots: null, lotBuys: null, addresses: [] };
-    cur.sold++;
+    const cur = out.get(id) || { sold: 0, bought: 0, lastExit: null, lots: null, lotBuys: null, addresses: [] };
     if (d.address) cur.addresses.push(String(d.address).split(",")[0]);
-    if (!cur.lastExit || date > String(cur.lastExit.date || "")) cur.lastExit = { price, date, address: String(d.address || "").split(",")[0] };
+    // A county lot buy (shared/county-builders.js) is a lot they hold, not a sale.
+    if (d.kind === "lot_buy") cur.bought++;
+    else {
+      cur.sold++;
+      if (!cur.lastExit || date > String(cur.lastExit.date || "")) cur.lastExit = { price, date, address: String(d.address || "").split(",")[0] };
+    }
     const lot = num(d.lotSqft);
     if (lot) cur.lots = cur.lots ? [Math.min(cur.lots[0], lot), Math.max(cur.lots[1], lot)] : [lot, lot];
     const paid = num(d.priorLotPrice);
@@ -175,8 +179,10 @@ const range = (pair, fmt) => (pair ? (pair[0] === pair[1] ? fmt(pair[0]) : `${fm
 
 /** builtLine(exits) → "3 sold · last $3.4M (2026-05) · lots 9k–12k sqft · paid $1.2M–$1.5M for the lot" */
 export function builtLine(x) {
-  if (!x?.sold) return "";
-  const parts = [`${x.sold} sold`];
+  if (!x?.sold && !x?.bought) return "";
+  const parts = [];
+  if (x.sold) parts.push(`${x.sold} sold`);
+  if (x.bought) parts.push(`${x.bought} lot${x.bought === 1 ? "" : "s"} bought, not sold yet`);
   if (x.lastExit?.price) parts.push(`last ${money(x.lastExit.price)}${x.lastExit.date ? ` (${x.lastExit.date.slice(0, 7)})` : ""}`);
   if (x.lots) parts.push(`lots ${range(x.lots, k)} sqft`);
   if (x.lotBuys) parts.push(`paid ${range(x.lotBuys, money)} for the lot`);
@@ -191,5 +197,5 @@ export function builtLine(x) {
 export function buildersNotInBook(rows = []) {
   return rows
     .filter((r) => r && r.status !== "imported")
-    .sort((a, b) => String(b.doc?.exitDate || "").localeCompare(String(a.doc?.exitDate || "")));
+    .sort((a, b) => String(b.doc?.exitDate || b.doc?.priorLotDate || "").localeCompare(String(a.doc?.exitDate || a.doc?.priorLotDate || "")));
 }
