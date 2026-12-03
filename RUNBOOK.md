@@ -710,6 +710,27 @@ number yet", "Listing agent retired; builder's own number still to find",
 above with what they built. Nothing on the page imports, texts or tags on
 its own.
 
+**The same list on Dispositions, by area, on a map (2026-12-03).** Matt: "go
+into the dispositions list and filter for luxury buyers and be able to
+filter by area… a map view… so that I can easily click and see where their
+focus is." The buyer list (More → Investor texts → Buyer list, which opens
+itself from a `?scope=luxury` link) has a **Whole book / Luxury buyers**
+toggle (`scope`, kept in the URL); Luxury buyers is the Luxury page's own
+list, read the same way (`luxuryBuyerFit`, what each built, the builders
+not in the book yet). In that view:
+- **Any pocket** filters to the buyers tagged `lot-pocket-<id>`, beside
+  region and city.
+- **Table / Map of focus.** The map (`LuxuryBuyerMap.jsx`, rules in
+  `shared/luxury-buyers.js` `buyerPlaces`) draws a circle per place a
+  buyer focuses on: each lot-finder pocket they're tagged for (violet, at
+  the pocket's center) and each city in their markets (blue, at the city's
+  centroid in `wa-city-coords.js`), sized by how many of the buyers the
+  other filters leave focus there. A buyer shows at every place; one with
+  no pocket or mapped city is counted under the list, not drawn. Clicking a
+  place lists its buyers (built there first, then tier, then score, with an
+  "opted out of texts" mark) and narrows the table to it; clicking a name
+  opens that buyer in the table, on the Opted out tab when they are.
+
 ### Building the builder list — where it comes from (research, 2026-12-01)
 
 Ranked by cost and signal. Everything in the top three is free and already

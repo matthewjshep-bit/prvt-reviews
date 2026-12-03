@@ -30,11 +30,12 @@ import { RELATIONSHIPS, matchesText, relationshipOf } from "@shared/talked-to.js
 import { buyerTier } from "@shared/tiers.js";
 import { REGIONS, REGION_KEYS, STRATEGIES, cityLabel, regionFor } from "@shared/dispo-regions.js";
 import { TIERS } from "@shared/buyer-score.js";
-import { getDispoInsights, getLotBuilders, listDeals, rankBuyersForDeal, investorReadsCsvUrl } from "./api.js";
+import { getDispoInsights, getLotBuilders, getLotFinder, listDeals, rankBuyersForDeal, investorReadsCsvUrl } from "./api.js";
 import { isLuxuryLot } from "@shared/asset-type.js";
 import { builderExits, builtLine, luxuryBuyerFit, pocketsOf } from "@shared/luxury-buyers.js";
 import { BuildersFoundTable, LuxuryBuyBoxCell } from "./LuxuryBuyers.jsx";
 import BuyerMap from "./BuyerMap.jsx";
+import LuxuryBuyerMap from "./LuxuryBuyerMap.jsx";
 import InvestorWords from "./InvestorWords.jsx";
 import DispoCharts from "./DispoCharts.jsx";
 
@@ -431,6 +432,9 @@ const readWho = () => {
     return WHO_KEYS.includes(w) ? w : "";
   } catch { return ""; }
 };
+const readScope = () => {
+  try { return new URLSearchParams(window.location.search).get("scope") === "luxury" ? "luxury" : "all"; } catch { return "all"; }
+};
 const setParam = (k, v) => {
   try { const u = new URL(window.location.href); v ? u.searchParams.set(k, v) : u.searchParams.delete(k); window.history.replaceState(window.history.state, "", u.pathname + u.search); } catch { /* the filter still works */ }
 };
@@ -438,12 +442,20 @@ const setParam = (k, v) => {
 const SELECT_CLS = "rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none";
 
 export default function Dispositions({ lane = "" }) {
-  const luxury = lane === "luxury";
+  const lanePage = lane === "luxury";
+  // Whether the table is the lot buyers or the whole book. Luxury → Buyers
+  // opens on the lot buyers; Dispositions can switch to them too (Matt,
+  // 2026-12-03: "go into the dispositions list and filter for luxury
+  // buyers"), and then reads them the way the Luxury page does.
+  const [scope, setScope] = useState(lanePage ? "luxury" : readScope);
+  const luxury = lanePage || scope === "luxury";
   const [data, setData] = useState(null);
   // Luxury: the lot finder's builders (what each buyer built; who isn't in
-  // the book yet), and whether the table is the lot buyers or the whole book.
+  // the book yet) and its pockets (the map), the pocket filter, and table or map.
   const [builders, setBuilders] = useState([]);
-  const [scope, setScope] = useState(luxury ? "luxury" : "all");
+  const [lotPockets, setLotPockets] = useState([]);
+  const [pocket, setPocket] = useState("");
+  const [view, setView] = useState("table");
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState(null);
@@ -496,6 +508,7 @@ export default function Dispositions({ lane = "" }) {
   useEffect(() => {
     if (!luxury) return;
     getLotBuilders({ limit: 2000 }).then((r) => setBuilders(r.builders || [])).catch(() => { /* the column just stays empty */ });
+    getLotFinder().then((r) => setLotPockets(r?.settings?.pockets || [])).catch(() => { /* the map just has no pockets */ });
   }, [luxury]);
 
   const pickDeal = async (id) => {
@@ -540,10 +553,10 @@ export default function Dispositions({ lane = "" }) {
 
   const pickWho = (k) => { setWho(k); setSelected(new Set()); setParam("who", k); };
   const clearFilters = () => {
-    setText(""); setRegion(""); setCity(""); setType(""); setTier(""); setBuyboxStatus(""); setSaidStatus(""); setExcludeOnDeal(false);
+    setText(""); setRegion(""); setCity(""); setPocket(""); setType(""); setTier(""); setBuyboxStatus(""); setSaidStatus(""); setExcludeOnDeal(false);
     setSelected(new Set());
   };
-  const filtersOn = !!(text || region || city || type || tier || buyboxStatus || saidStatus || excludeOnDeal);
+  const filtersOn = !!(text || region || city || pocket || type || tier || buyboxStatus || saidStatus || excludeOnDeal);
 
   // Every row carries its relationship from the server; a row from before the
   // server learned to send it is worked out here the same way.
@@ -574,24 +587,52 @@ export default function Dispositions({ lane = "" }) {
 
   // Everything but the relationship filter, so each tab's count can say what
   // it would show with the other filters as they are.
-  const filtered = useMemo(() => {
+  const filterBook = (place) => {
     let base = ranking?.results
       ? ranking.results.map((r) => ({ ...byId.get(r.contactId), ...r })).filter((i) => i.name !== undefined)
       : investors;
     base = base.filter((i) => i.status !== "archived");
-    if (luxury && scope === "luxury") base = base.filter((i) => i.lux?.fits);
+    if (scope === "luxury") base = base.filter((i) => i.lux?.fits);
     if (excludeOnDeal) base = base.filter((i) => !i.onLiveDeal);
     if (buyboxStatus === "documented") base = base.filter((i) => !buyboxIsEmpty(i.buybox));
     if (buyboxStatus === "missing") base = base.filter((i) => buyboxIsEmpty(i.buybox));
     if (saidStatus === "said") base = base.filter((i) => i.read && !i.read.empty);
     if (saidStatus === "silent") base = base.filter((i) => !i.read || i.read.empty);
-    if (region) base = base.filter((i) => i.markets?.regions?.includes(region));
-    if (city) base = base.filter((i) => i.markets?.cities?.includes(city));
+    if (place && region) base = base.filter((i) => i.markets?.regions?.includes(region));
+    if (place && city) base = base.filter((i) => i.markets?.cities?.includes(city));
+    if (place && pocket) base = base.filter((i) => (i.pockets || pocketsOf(i)).includes(pocket));
     if (type) base = base.filter((i) => i.markets?.types?.includes(type));
     if (tier) base = base.filter((i) => i.tier === tier);
     if (text.trim()) base = base.filter((i) => matchesText(i, text));
     return base;
-  }, [ranking, investors, byId, luxury, scope, excludeOnDeal, buyboxStatus, saidStatus, region, city, type, tier, text]);
+  };
+  const deps = [ranking, investors, byId, scope, excludeOnDeal, buyboxStatus, saidStatus, region, city, pocket, type, tier, text];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const filtered = useMemo(() => filterBook(true), deps);
+  // The map draws every place the other filters leave, so picking one doesn't empty the rest.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const mapBuyers = useMemo(() => (luxury && view === "map" ? filterBook(false) : []), [...deps, luxury, view]);
+  const pocketCounts = useMemo(() => {
+    const c = new Map();
+    if (!luxury) return [];
+    for (const i of investors) if (i.status !== "archived" && (scope !== "luxury" || i.lux?.fits)) for (const p of i.pockets || pocketsOf(i)) c.set(p, (c.get(p) || 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1]);
+  }, [investors, luxury, scope]);
+  const pickedPlace = pocket ? `pocket:${pocket}` : city ? `city:${city}` : "";
+  const pickPlace = (key) => {
+    const [kind, id] = String(key || "").split(":");
+    setSelected(new Set());
+    if (kind === "pocket") { setPocket(id); setCity(""); return; }
+    if (kind === "city") { setPocket(""); setCity(id); setRegion(regionFor(id.replace(/-/g, " ")) || ""); return; }
+    setPocket(""); setCity("");
+  };
+  const openBuyer = (id) => {
+    const inv = byId.get(id);
+    setView("table");
+    pickWho(inv?.relationship === "opted_out" ? "opted_out" : "all");
+    setExpanded(id);
+    setTimeout(() => document.getElementById(`buyer-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+  };
 
   const shownCounts = useMemo(() => {
     const c = { all: 0 };
@@ -713,10 +754,10 @@ export default function Dispositions({ lane = "" }) {
             {data.counts.total > data.counts.active && <> · {data.counts.total - data.counts.active} archived</>}
           </p>
         </div>
-        {luxury && (
+        {(
           <div role="group" aria-label="Who to show" className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
-            {[["luxury", "Builders & lot buyers"], ["all", "Whole book"]].map(([k, label]) => (
-              <button key={k} type="button" onClick={() => { setScope(k); setSelected(new Set()); }} aria-pressed={scope === k}
+            {(lanePage ? [["luxury", "Builders & lot buyers"], ["all", "Whole book"]] : [["all", "Whole book"], ["luxury", "Luxury buyers"]]).map(([k, label]) => (
+              <button key={k} type="button" onClick={() => { setScope(k); setSelected(new Set()); setPocket(""); if (k !== "luxury") setView("table"); if (!lanePage) setParam("scope", k === "luxury" ? "luxury" : ""); }} aria-pressed={scope === k}
                 className={`${PILL_CLS} ${scope === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
                 title={k === "luxury" ? "Everyone with evidence they build or buy land: a builder the lot finder found, a builder or new-construction tag, a buy box that says land, or their own words. Agents are left off: developers and builders only." : "Every buyer in the book, lot buyer or not"}>
                 {label}
@@ -725,6 +766,17 @@ export default function Dispositions({ lane = "" }) {
           </div>
         )}
         <div className="ml-auto flex gap-2">
+          {luxury && (
+            <div role="group" aria-label="Table or map" className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
+              {[["table", "Table"], ["map", "Map of focus"]].map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k}
+                  className={`${PILL_CLS} ${view === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                  title={k === "map" ? "Every luxury buyer at the pockets and cities they focus on: click a place to see who" : "The buyer list"}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <button type="button" onClick={() => setShowInsights((v) => !v)} aria-expanded={showInsights} className={BTN}>
             <MapIcon size={13} /> {showInsights ? "Hide map" : "Map & charts"}
           </button>
@@ -793,6 +845,12 @@ export default function Dispositions({ lane = "" }) {
           <select value={city} onChange={(e) => { setCity(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="City">
             <option value="">Any city</option>
             {regionCities.map(([c, n]) => <option key={c} value={c}>{cityLabel(c)} ({n})</option>)}
+          </select>
+        )}
+        {luxury && pocketCounts.length > 0 && (
+          <select value={pocket} onChange={(e) => { setPocket(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="Lot pocket">
+            <option value="">Any pocket</option>
+            {pocketCounts.map(([p, n]) => <option key={p} value={p}>{(lotPockets.find((x) => x.id === p)?.name) || cityLabel(p)} ({n})</option>)}
           </select>
         )}
         <select value={type} onChange={(e) => { setType(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="What they buy">
@@ -945,12 +1003,17 @@ export default function Dispositions({ lane = "" }) {
         </div>
       )}
 
+      {/* ---- luxury: the map of where each buyer's focus is ---- */}
+      {luxury && view === "map" && (
+        <LuxuryBuyerMap investors={mapBuyers} pockets={lotPockets} picked={pickedPlace} onPick={pickPlace} onOpenBuyer={openBuyer} />
+      )}
+
       {/* ---- table ---- */}
-      {rows.length === 0 ? (
+      {luxury && view === "map" ? null : rows.length === 0 ? (
         <EmptyState action={filtersOn ? <button type="button" className={BTN} onClick={clearFilters}>Clear filters</button> : null}>
           {investors.length === 0
             ? "No investors yet — Sync to pull in every contact carrying your investor tags."
-            : luxury && scope === "luxury" && !filtersOn && whoNow === "all"
+            : scope === "luxury" && !filtersOn && whoNow === "all"
               ? "Nobody in the book builds or buys lots yet. Tag a builder, say land in a buy box, or let the lot finder import the builders it found; Whole book shows everyone."
             : whoNow === "tier1" && !filtersOn
               ? "Nobody is on a live deal right now."
@@ -987,7 +1050,7 @@ export default function Dispositions({ lane = "" }) {
                 const regionText = (m.regions || []).map((r) => REGIONS[r]?.label || r).join(", ");
                 return (
                   <React.Fragment key={inv.contactId}>
-                    <tr className="group border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                    <tr id={`buyer-${inv.contactId}`} className="group border-b border-slate-100 last:border-0 hover:bg-slate-50">
                       <td className="px-3 py-2.5 align-top">
                         <input type="checkbox" checked={selected.has(inv.contactId)} aria-label={`Select ${inv.name || "buyer"}`}
                           onChange={() => toggle(inv.contactId)} onClick={(e) => e.stopPropagation()} />
