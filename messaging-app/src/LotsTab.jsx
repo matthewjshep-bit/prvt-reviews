@@ -116,7 +116,7 @@ function PocketCard({ p, onChange, onRemove, counts, canSuggest }) {
   );
 }
 
-export default function LotsTab() {
+export default function LotsTab({ onSettingsSaved } = {}) {
   const [f, setF] = useState(null);
   const [info, setInfo] = useState(null);
   const [owners, setOwners] = useState([]);
@@ -149,6 +149,7 @@ export default function LotsTab() {
     try {
       const r = await patchSettings({ lotFinder: normalizeLotFinder(f) });
       setF(normalizeLotFinder(r.settings?.lotFinder));
+      onSettingsSaved?.(r.settings); // the app's copy too, so Settings never saves the old one back
       setMsg("Saved.");
     } catch (e) { setErr(e.message || "Not saved."); } finally { setBusy(""); }
   };

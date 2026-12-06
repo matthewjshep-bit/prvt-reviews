@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "drive-routes-test-"));
 delete process.env.DATABASE_URL;
@@ -21,7 +22,10 @@ const resolveLocation = () => ({ locationId: LOC, client: { call: async (p, o = 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
 app.use("/api/dashboard", createDashboardRouter({ resolveLocation }));
-const server = app.listen(0);
+// On 127.0.0.1, the address the requests go to. Left on the default "::",
+// macOS lets another process bind 127.0.0.1 on the same port and answer them.
+const server = app.listen(0, "127.0.0.1");
+await new Promise((r) => server.once("listening", r));
 const B = `http://127.0.0.1:${server.address().port}`;
 await store.init();
 const req = async (method, p, body) => {
@@ -92,4 +96,13 @@ test("pace is saved and read back newest first; normal resets it; nonsense is re
   assert.equal(normal.json.pace.pace, "normal");
   assert.equal(normal.json.pace.since, null);
   assert.equal((await req("POST", "/api/dashboard/drive/pace", { contactId: "c4", pace: "ludicrous" })).status, 400);
+});
+
+// On 12-05 one full run failed all five tests above with a 400 and no JSON
+// body, which no route here ever answers; alone and on a rerun they passed.
+test("no other server on the machine can answer this file's requests in its place", async () => {
+  const decoy = net.createServer();
+  const err = await new Promise((r) => { decoy.once("error", r); decoy.listen(server.address().port, "127.0.0.1", () => r(null)); });
+  if (!err) decoy.close();
+  assert.equal(err?.code, "EADDRINUSE", "127.0.0.1 on this port is the test server's own");
 });

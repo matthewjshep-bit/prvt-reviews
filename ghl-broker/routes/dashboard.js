@@ -619,19 +619,31 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     return v;
   }
 
+  // { contactId: name } for these ids: the book's, then the record's
+  // (store.contactNamesByIds, at most 5,000 ids a read). A failed read names
+  // nobody, as the whole-book read it replaced did.
+  async function namesByIds(locationId, ids) {
+    if (typeof store.contactNamesByIds !== "function") return {};
+    const want = [...new Set(ids.filter(Boolean).map(String))];
+    const out = {};
+    for (let i = 0; i < want.length; i += 5000) {
+      Object.assign(out, await store.contactNamesByIds(locationId, want.slice(i, i + 5000)).catch(() => ({})));
+    }
+    return out;
+  }
+
   // Today, read: the board, the call list and the Desk, exactly as GET
   // /pipeline sends them. A function so the GHL calls runner (ghl-calls.js)
   // works from the same rows Today shows; the route only answers with `body`.
   async function pipelineFor({ locationId, client, now = Date.now() }) {
     const since = new Date(now - PIPELINE_EVENT_DAYS * DAY_MS).toISOString();
     const gradSince = new Date(now - GRADUATION.windowDays * DAY_MS).toISOString();
-    const [allOffers, heldDrafts, scheduledDrafts, windowed, saved, investors, allRecentDrafts, feedbackEvents, botEvents] = await Promise.all([
+    const [allOffers, heldDrafts, scheduledDrafts, windowed, saved, allRecentDrafts, feedbackEvents, botEvents] = await Promise.all([
       store.listOffers(locationId, { limit: 2000, lean: true }),
       store.listReplyDrafts(locationId, { status: "draft", limit: HELD_DRAFTS_CAP }),
       store.listReplyDrafts(locationId, { status: "scheduled", limit: SCHEDULED_DRAFTS_CAP }),
       store.listContactEventsSince(locationId, since, { types: PIPELINE_EVENT_TYPES, limit: PIPELINE_EVENT_LIMIT }).catch(() => []),
       store.getOfferSettings(locationId).catch(() => null),
-      store.listInvestors(locationId).catch(() => []),
       // The graduation window, for the "N intents are ready" line on the
       // autopilot card. One indexed read; the verdicts themselves live on
       // the Conversation AI tab.
@@ -646,18 +658,26 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     const allDrafts = [...heldDrafts, ...scheduledDrafts].sort((a, b) => String(b?.createdAt || "").localeCompare(String(a?.createdAt || "")));
     const capped = { held: heldDrafts.length >= HELD_DRAFTS_CAP, scheduled: scheduledDrafts.length >= SCHEDULED_DRAFTS_CAP };
     const config = conversationConfig(saved || {});
+    const jobs = listUnderwriteJobs(locationId, { limit: 100 }).map(publicUnderwriteJob);
+    // Last night's audit: the rows that are Matt's join the queue under
+    // "From last night"; the rest of the result rides along for the card.
+    const auditCursor = await store.getJobCursor?.(locationId, AUDIT_CURSOR).catch(() => null);
+    // Names by id (2026-12-05), for every contact a row here can name, and
+    // to find your own contact below: the buyer book's, then the contact
+    // record's. This read the whole book (about 4MB of docs) on every tick.
+    const contactNames = await namesByIds(locationId, [
+      ...allOffers.flatMap((o) => [o?.contactId, ...(o?.deal?.investors || []).map((i) => i?.contactId)]),
+      ...[...allDrafts, ...allRecentDrafts, ...windowed, ...botEvents, ...jobs, ...(auditCursor?.doc?.last?.findings || [])].map((r) => r?.contactId),
+    ]);
     // Your own contact (a test text to the line) is not work
     // (shared/self-contact.js): its offers and drafts never reach the board.
     const mine = selfNames({ company: saved?.company, persona: config.persona });
-    const selfIds = selfContactIds([...allOffers, ...allDrafts, ...allRecentDrafts, ...investors.map((i) => ({ contactId: i?.contactId, contactName: i?.name }))], mine);
+    const selfIds = selfContactIds([...allOffers, ...allDrafts, ...allRecentDrafts, ...Object.entries(contactNames).map(([contactId, contactName]) => ({ contactId, contactName }))], mine);
     const [offers, drafts, recentDrafts] = [allOffers, allDrafts, allRecentDrafts].map((rows) => withoutSelf(rows, selfIds));
     // eventsLimit below is built from this same array, so "the read filled
     // up" still means the windowed read hit its limit.
     const events = withoutSelf(mergeEvents(windowed, botEvents), selfIds);
     const autopilot = autopilotFor({ saved, config, recentDrafts });
-    const contactNames = {};
-    for (const i of investors) if (i?.contactId && i.name) contactNames[i.contactId] = i.name;
-    const jobs = listUnderwriteJobs(locationId, { limit: 100 }).map(publicUnderwriteJob);
     // What the machine would do about each owed promise: the answers we
     // have since given, and the triage of any held underwrite in the way.
     const recentSent = recentDrafts.filter((d) => d?.status === "sent");
@@ -675,9 +695,6 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     // The limit is the windowed read's: the stop events merged in on top
     // must not read as "the read filled up".
     const out = buildPipeline({ offers, drafts, events, jobs, config, contactNames, sentDrafts, heldTriageByOffer, now, eventsLimit: PIPELINE_EVENT_LIMIT + (events.length - windowed.length), dealRooms, recentDrafts });
-    // Last night's audit: the rows that are Matt's join the queue under
-    // "From last night"; the rest of the result rides along for the card.
-    const auditCursor = await store.getJobCursor?.(locationId, AUDIT_CURSOR).catch(() => null);
     // The daytime pass's last run, for the line above the machine's group.
     const dayCursor = config.driver?.daytime?.enabled ? await store.getJobCursor?.(locationId, DAY_CURSOR_NAME).catch(() => null) : null;
     const dayLast = dayCursor?.doc?.last || null;
