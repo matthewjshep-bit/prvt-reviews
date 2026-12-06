@@ -397,7 +397,7 @@ export function NeedsChip({ count, page, onClick }) {
   return (
     <button type="button" onClick={onClick}
       title={`${count} on GHL's Needs Matt stage with a row on ${page}: show just them`}
-      aria-label={`Needs you: ${count} on ${page}`}
+      aria-label={`Needs you: ${count} on Needs Matt with a row on ${page}`}
       className="-ml-1 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-200">
       <span className="hidden sm:inline">Needs you · </span>{count}
     </button>

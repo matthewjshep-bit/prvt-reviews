@@ -7314,12 +7314,18 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         ...(await store.listReplyDrafts(locationId, { status: "scheduled", limit: 50, ...(contactId ? { contactId } : {}) })),
       ].filter((d) => !contactId || d?.contactId === contactId)
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      // How many there really are: the list stops at 50 a status, and
+      // Autopilot's held-replies line counted the list (audit 2026-12-05).
+      // A count, never more rows; null when the count can't be read.
+      const count = (status) => Promise.resolve(store.countReplyDrafts?.(locationId, { status, ...(contactId ? { contactId } : {}) })).catch(() => null);
+      const [held, scheduled] = await Promise.all([count("draft"), count("scheduled")]);
       res.json({
         ok: true,
         now: new Date().toISOString(),
         enabled: conversationConfig(saved).enabled,
         sendsEnabled: CARD_SENDS_ENABLED,
         drafts,
+        counts: Number.isFinite(held) && Number.isFinite(scheduled) ? { draft: held, scheduled } : null,
         jobs: listReplyJobs(locationId).map(publicReplyJob),
       });
     } catch (err) { fail(res, err); }

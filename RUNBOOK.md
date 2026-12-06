@@ -7439,8 +7439,16 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   `wasSent`; it read 35% for 64% while it counted every house we passed on
   before our number went. Live deals says the count and the fees on them,
   "2 · $200K fees" (the sum Deals calls `potentialFees`).
+- **Each "waiting on you" says what it counts (2026-12-05).** Follow-up's
+  tile is **Held machine follow-ups**. Autopilot → Advanced says **N held
+  replies** (outbox drafts waiting on a person) and how many are set to send
+  themselves, from the outbox's `counts: { draft, scheduled }`
+  (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
+  and the line used to count the list). Its history tile is **Held replies ·
+  30d**. The Needs you chip counts agents on Needs Matt with a row on the page.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
-`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`.
+`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`;
+`GET /api/offers/automations/conversation` → `counts`.
 
 **Talked, and useful replies (2026-10-15).** Of every step on the line, a
 phone call best predicts a contract, and the river had no station for it.
@@ -7666,7 +7674,7 @@ Hover the pill for the job's last run.
 - Agents reached out to / responded: Flow's own first-text cohort (`buildFlow().cohort`).
 - Follow-ups sent, with the replied share and the stopped count and share.
 - Scheduled ahead: queued plus planned.
-- Waiting on you.
+- Held machine follow-ups: the ones waiting on you.
 - Live offers with nothing scheduled: `offerLeaks`, the Line's own count.
 
 Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanisms[]`.
