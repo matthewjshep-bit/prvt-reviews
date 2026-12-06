@@ -2371,6 +2371,17 @@ auto-send ships on: an intent whose sent-as-written rate is poor is one to
 untick. Counters, calls, showings, proof of funds and buying decisions stay
 yours for good, whatever the numbers say.
 
+The history (`GET /api/offers/automations/conversation/history`) and the
+autopilot card's ready count (`autopilot.readyToGraduate`, 14 days) read the
+newest 1,000 drafts of their window, and at about 310 drafts a day that is
+three or four days, not the window asked for. Each says so (2026-12-05):
+the response carries `span` (`autopilot.graduationSpan` on the card)
+`{ n, limit, capped, from, days }` (`readSpan`, `shared/graduation.js`), the
+tab's Drafts tile and History section read "last 3.5 days only: capped at
+1,000 drafts", and the card says "nothing new to promote in the last 3.5
+days only". Display only: the caps are where they were, and the verdicts are
+still worked out on the rows read.
+
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored
 value rather than carrying its own copy, so a stale Settings form can't

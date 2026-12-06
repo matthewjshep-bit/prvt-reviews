@@ -13,6 +13,7 @@
 import React, { useState } from "react";
 import { PARTY_LABEL } from "@shared/conversation-ai.js";
 import { AUTONOMY_MODES, AUTONOMY_LABEL, AUTONOMY_GLOSS, AUTONOMY_DOES } from "@shared/autonomy.js";
+import { readSpanNote } from "@shared/graduation.js";
 import { Pill } from "./ui.jsx";
 import { setAutonomy } from "./api.js";
 import { appHref } from "./links.js";
@@ -65,7 +66,10 @@ export default function AutopilotCard({ autopilot, onDone }) {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   if (!autopilot) return null;
-  const { switches = [], counts = {}, readyToGraduate = 0, windowDays, mode } = autopilot;
+  const { switches = [], counts = {}, readyToGraduate = 0, windowDays, mode, graduationSpan } = autopilot;
+  // The read behind the count is the newest 1,000 drafts: when that is fewer
+  // days than the rule's window, say so (2026-12-05).
+  const spanNote = readSpanNote(graduationSpan);
 
   const pick = async (m) => {
     const does = (AUTONOMY_DOES[m] || []).map((l) => `• ${l}`).join("\n");
@@ -91,12 +95,14 @@ export default function AutopilotCard({ autopilot, onDone }) {
           <b>{counts.off || 0}</b> off
         </span>
         {readyToGraduate > 0 && (
-          <a href={appHref("/", "advanced")} className="ml-auto text-xs font-semibold text-blue-700 hover:underline">
+          <a href={appHref("/", "advanced")} className="ml-auto text-xs font-semibold text-blue-700 hover:underline" title={spanNote || undefined}>
             {readyToGraduate} intent{readyToGraduate === 1 ? " is" : "s are"} ready to send on their own →
           </a>
         )}
         {readyToGraduate === 0 && windowDays && (
-          <span className="ml-auto text-xs text-slate-400">nothing new to promote in the last {windowDays} days</span>
+          <span className="ml-auto text-xs text-slate-400">
+            {spanNote ? `nothing new to promote in the ${spanNote}` : `nothing new to promote in the last ${windowDays} days`}
+          </span>
         )}
       </div>
       <AutonomyDial mode={mode} onChange={pick} busy={busy} />

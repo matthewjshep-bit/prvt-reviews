@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Power } from "lucide-react";
 import { INTENT_LABEL, PARTY_LABEL, normalizeConversationAi, starterConfig } from "@shared/conversation-ai.js";
-import { VERDICT_LABEL } from "@shared/graduation.js";
+import { VERDICT_LABEL, readSpanNote } from "@shared/graduation.js";
 import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings, listOffers, listWorkflows, saveConversationAi, setConversationEnabled } from "./api.js";
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
 import { fmtMoney } from "@shared/offer-calc.js";
@@ -138,7 +138,8 @@ export default function ConversationAi({ settings }) {
 
   const t = history?.stats?.totals || {};
   const kpis = [
-    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
+    // A capped read covers its newest days only: the label says which (2026-12-05).
+    { label: `Drafts · ${history?.span?.capped ? history.span.days : days}d`, value: t.total ?? "—", hint: readSpanNote(history?.span) || undefined },
     { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
     { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
     { label: "Waiting on you", value: t.pending ?? "—" },
@@ -291,7 +292,7 @@ const outcomeOf = (d) => {
   return [d.heldAt ? "held, waiting" : "waiting", "text-amber-700"];
 };
 
-function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }) {
+export function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }) {
   const [party, setParty] = useState("all");
   if (!history) return <Section title="History"><SkeletonRows cols={5} rows={3} /></Section>;
   const rows = (history.drafts || []).filter((d) => party === "all" || (d.party || "agent") === party);
@@ -307,6 +308,11 @@ function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }
           <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
         </select>
       </div>
+      {history.span?.capped && (
+        <p className="mb-3 text-xs text-amber-700">
+          Showing the {readSpanNote(history.span)}. The drafts, counts and verdicts below cover those days, not the {days} you picked.
+        </p>
+      )}
 
       {graduation && (
         <div className="mb-4 grid gap-3 lg:grid-cols-2">

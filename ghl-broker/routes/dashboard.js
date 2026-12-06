@@ -40,7 +40,7 @@ import { buildPipeline, coldNoReplyCount } from "../shared/pipeline.js";
 import { createMemo, heavyGate, settingsSig } from "../read-memo.js";
 import { owedPromises } from "../shared/promise-owed.js";
 import { selfNames, selfContactIds, withoutSelf } from "../shared/self-contact.js";
-import { autopilotSummary, graduationReport, GRADUATION } from "../shared/graduation.js";
+import { autopilotSummary, graduationReport, readSpan, GRADUATION } from "../shared/graduation.js";
 import { buildFlow, FLOW_STAGES } from "../shared/flow.js";
 import { buildDigest } from "../shared/digest.js";
 import { lessons, dealScorecard } from "../shared/post-mortem.js";
@@ -350,8 +350,12 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   // the offer book (lean), the open drafts, ninety days of events, the
   // in-memory underwrite jobs — and one pure function over them. The console
   // polls this every fifteen seconds, so it has to stay cheap.
+  // The graduation window's read: the newest this many drafts of it.
+  const GRADUATION_READ_LIMIT = 1000;
   // The switchboard, the same way for every route that shows it.
-  function autopilotFor({ saved, config, recentDrafts = [] }) {
+  // `read`: the rows as the store returned them, when `recentDrafts` was
+  // filtered after (Today drops your own contact's), so the cap still shows.
+  function autopilotFor({ saved, config, recentDrafts = [], read = recentDrafts, now = Date.now() }) {
     const autopilot = autopilotSummary({
       config, sendsEnabled: CARD_SENDS_ENABLED, underwriteLive: AUTO_UNDERWRITE_ENABLED,
       underwriteWired: Boolean(process.env.AUTO_UNDERWRITE_SECRET || process.env.GHL_LOCATION_KEYS),
@@ -361,6 +365,8 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     });
     autopilot.readyToGraduate = graduationReport({ stats: draftStats(recentDrafts), config }).ready;
     autopilot.windowDays = GRADUATION.windowDays;
+    // What those drafts really cover: a full read is its newest days only (2026-12-05).
+    autopilot.graduationSpan = readSpan(read, { since: new Date(now - GRADUATION.windowDays * DAY_MS).toISOString(), limit: GRADUATION_READ_LIMIT, now });
     // The dial's position, so the card can show one word before forty rows.
     autopilot.mode = detectAutonomy(saved || {});
     autopilot.modeLabel = AUTONOMY_LABEL[autopilot.mode] || autopilot.mode;
@@ -466,7 +472,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
           store.listOffers(locationId, { limit: 2000, lean: true }),
           allEventsSince(store, locationId, startIso, { types: FLOW_EVENT_TYPES }).catch(() => ({ events: [], truncated: false })),
           store.listReplyDrafts(locationId, { since: startIso, limit: 1000 }).catch(() => []),
-          store.listReplyDrafts(locationId, { since: gradSince, limit: 1000 }).catch(() => []),
+          store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
         ]);
         const events = eventsRead.events;
         const config = conversationConfig(saved || {});
@@ -505,7 +511,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const gradSince = new Date(Date.now() - GRADUATION.windowDays * DAY_MS).toISOString();
       const [saved, recentDrafts] = await Promise.all([
         store.getOfferSettings(locationId).catch(() => null),
-        store.listReplyDrafts(locationId, { since: gradSince, limit: 1000 }).catch(() => []),
+        store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
       ]);
       const config = conversationConfig(saved || {});
       res.json({ ok: true, autopilot: autopilotFor({ saved, config, recentDrafts }), conversationEnabled: config.enabled });
@@ -635,7 +641,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // The graduation window, for the "N intents are ready" line on the
       // autopilot card. One indexed read; the verdicts themselves live on
       // the Conversation AI tab.
-      store.listReplyDrafts(locationId, { since: gradSince, limit: 1000 }).catch(() => []),
+      store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
       // What you said each row's bot should have done, so the row reads "noted".
       store.listContactEventsSince(locationId, new Date(now - ROW_FEEDBACK_DAYS * DAY_MS).toISOString(), { types: [ROW_FEEDBACK_EVENT], limit: 2000 }).catch(() => []),
       // Stops, pauses and unsubscribes with no time window — one query
@@ -654,7 +660,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     // eventsLimit below is built from this same array, so "the read filled
     // up" still means the windowed read hit its limit.
     const events = withoutSelf(mergeEvents(windowed, botEvents), selfIds);
-    const autopilot = autopilotFor({ saved, config, recentDrafts });
+    const autopilot = autopilotFor({ saved, config, recentDrafts, read: allRecentDrafts, now });
     const contactNames = {};
     for (const i of investors) if (i?.contactId && i.name) contactNames[i.contactId] = i.name;
     const jobs = listUnderwriteJobs(locationId, { limit: 100 }).map(publicUnderwriteJob);
