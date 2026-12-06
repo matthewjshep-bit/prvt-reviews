@@ -41,12 +41,14 @@ export function heldReplies(r = {}) {
  */
 export function historyKpis({ totals, days, graduation, span } = {}) {
   const t = totals || {};
+  // A capped read covers its newest days only: both dated tiles say which,
+  // since both count the same rows (2026-12-05).
+  const shown = span?.capped ? span.days : days;
   return [
-    // A capped read covers its newest days only: the label says which (2026-12-05).
-    { label: `Drafts · ${span?.capped ? span.days : days}d`, value: t.total ?? "—", hint: readSpanNote(span) || undefined },
+    { label: `Drafts · ${shown}d`, value: t.total ?? "—", hint: readSpanNote(span) || undefined },
     { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
     { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
-    { label: `Not sent yet · ${days}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
+    { label: `Not sent yet · ${shown}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
     { label: "Ready to promote", value: graduation ? graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
   ];
 }
