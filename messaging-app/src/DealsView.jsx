@@ -132,12 +132,24 @@ const localYmd = (d = new Date()) =>
 // What the outcome form starts from when a deal is assigned or closed: the
 // committed buyer and the price they agreed. Nobody agreed one, it stays blank
 // rather than contract plus the fee from the setting, which is a guess.
-export function outcomeDraft(deal = {}) {
+// Else the assignment's total (2026-12-05 audit, F7: on every closed deal,
+// while no buyer row had an agreed price), and our fee as that total less the
+// contract, for a person to check and save. Not when the total is only the
+// contract plus the Settings default fee: that is the setting again.
+// `from` says which, so the form can say so.
+export function outcomeDraft(deal = {}, offer = {}) {
   const committed = (deal.investors || []).find((i) => investorStatus(i.status) === "committed");
   const agreed = Math.round(Number(committed?.agreedPrice?.amount) || 0);
+  const total = Math.round(Number(offer?.assignment?.fields?.totalPrice) || 0);
+  const contract = Math.round(Number(deal.contractPrice) || 0);
+  const settingOnly = deal.assignmentFeeSource === "setting" && total === contract + Math.round(Number(deal.assignmentFee) || 0);
+  const signed = !agreed && total > 0 && !settingOnly;
   return {
     buyerContactId: committed?.contactId || "", buyerName: committed?.name || "",
-    price: agreed ? String(agreed) : "", fee: "", closedAt: localYmd(),
+    price: agreed ? String(agreed) : signed ? String(total) : "",
+    fee: signed && contract > 0 && total >= contract ? String(total - contract) : "",
+    closedAt: localYmd(),
+    from: agreed ? "agreed" : signed ? "assignment" : "",
   };
 }
 
@@ -727,7 +739,7 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
     // Assigned or closed with no sale recorded: ask who bought it and for how
     // much. The fee lesson only counts what somebody recorded.
     if ((stage === "assigned" || stage === "closed") && !deal.outcome) {
-      setOutcomeForm({ stage, ...outcomeDraft(deal) });
+      setOutcomeForm({ stage, ...outcomeDraft(deal, offer) });
       return;
     }
     run(() => updateDeal(offer.id, { stage }));
@@ -1011,6 +1023,9 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
                 <button type="button" className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900" disabled={busy || (!outcomeForm.buyerContactId && !outcomeForm.price && !outcomeForm.fee)}
                   onClick={() => saveOutcome()}>{outcomeForm.stage ? `Save and mark ${STAGE[outcomeForm.stage]?.label?.toLowerCase() || outcomeForm.stage}` : "Save"}</button>
               </div>
+              {outcomeForm.from === "assignment" && (
+                <div className="mt-1 text-[11px] font-medium text-amber-800">Price and fee from the assignment of contract: check them against the signed paper before you save.</div>
+              )}
               <div className="mt-1 text-[11px] text-slate-600">
                 The price is contract plus our fee.{deal.contractPrice ? ` Contract ${fmtMoney(deal.contractPrice)}.` : ""} Leave the fee blank and it's the difference.
                 The fee lesson in Lessons only counts sales recorded here, a buyer's agreed price or a fee you typed.
@@ -1021,11 +1036,25 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">{outcomeLine(deal)}</span>
               <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
-                onClick={() => setOutcomeForm({ stage: null, buyerContactId: deal.outcome.buyerContactId || "", buyerName: deal.outcome.buyerName || "",
-                  price: deal.outcome.price != null ? String(deal.outcome.price) : "", fee: deal.outcome.fee != null ? String(deal.outcome.fee) : "", closedAt: deal.outcome.closedAt || "" })}>
+                onClick={() => {
+                  const o = deal.outcome;
+                  // A sale recorded with no price starts from the assignment (outcomeDraft).
+                  const d = o.price == null ? outcomeDraft(deal, offer) : null;
+                  setOutcomeForm({ stage: null, buyerContactId: o.buyerContactId || "", buyerName: o.buyerName || "",
+                    price: o.price != null ? String(o.price) : d.price, fee: o.fee != null ? String(o.fee) : d?.fee || "",
+                    closedAt: o.closedAt || "", from: d?.from || "" });
+                }}>
                 edit
               </button>
             </div>
+          )}
+          {/* Assigned or closed with nothing recorded (moved before the form
+              asked, or "fill this in later"): record it, from the assignment. */}
+          {!deal.outcome && !outcomeForm && (deal.stage === "assigned" || deal.stage === "closed") && (
+            <button type="button" className="mt-1.5 text-xs text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+              onClick={() => setOutcomeForm({ ...outcomeDraft(deal, offer), stage: null })}>
+              Record who bought it
+            </button>
           )}
         </div>
 
