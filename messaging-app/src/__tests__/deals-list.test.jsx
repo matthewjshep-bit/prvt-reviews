@@ -1,7 +1,7 @@
 import { test, expect, vi, afterEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DispoCell, MoneyCell, InspectionCallStrip, DealModal, dealsBook } from "../DealsView.jsx";
+import { DispoCell, MoneyCell, InspectionCallStrip, DealModal, dealsBook, ClosingCell } from "../DealsView.jsx";
 
 // 2026-11-23 audit: the Deals list says how each dispo is going, the deal
 // shows the inspection call, and the tiles count only the lane on screen.
@@ -86,4 +86,12 @@ test("uploading the signed assignment hands the deal back, so its checklist line
   const r = await uploadDealDoc("o1", { name: "a.pdf", kind: "Assignment", data: "data:application/pdf;base64,AA==" });
   expect(r.documents).toEqual([{ id: "d1" }]);
   expect(r.offer).toEqual(offer);
+});
+
+// 2026-12-05 audit (F1): a live $4M deal had no closing date and the list
+// showed a dash, the same as a deal that's over.
+test("on the Deals list, a live deal with no closing date says it isn't set", () => {
+  expect(renderToStaticMarkup(<ClosingCell deal={deal()} />)).toContain("not set");
+  expect(renderToStaticMarkup(<ClosingCell deal={deal({ stage: "closed" })} />)).toContain("—");
+  expect(renderToStaticMarkup(<ClosingCell deal={deal({ closingDate: "2026-12-20" })} />)).toContain("Dec 20");
 });

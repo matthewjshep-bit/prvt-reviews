@@ -92,7 +92,7 @@ import { batcherFor } from "./draft-batch.js";
 import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX } from "./shared/offer-status.js";
 import { signedContractIn, themLines, paperworkSignal } from "./shared/contract-signed.js";
 import { sameStreet, sameHouse } from "./shared/us-address.js";
-import { releasableHeld } from "./shared/conversation-audit.js";
+import { releasableHeld, OWNER_LANE_WAITS } from "./shared/conversation-audit.js";
 import { addressKey as propertyKey } from "./shared/us-address.js";
 import { findOrCreateCustomFieldByKey, updateContact } from "./ghl.js";
 import { matchTagPatterns } from "./conversation-party.js";
@@ -114,8 +114,8 @@ import {
   getContact, createContactNote, addContactTags, removeContactTags, sendSms, sendEmail, smsUnsubscribed, emailUnsubscribed, DND_TAG,
   emailReplyText,
 } from "./ghl.js";
-import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX } from "./shared/opt-out.js";
-import { optedOutFor, recordOptOut, machineStarted } from "./opt-out.js";
+import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX, saysWrongPerson, wrongPersonMaybe } from "./shared/opt-out.js";
+import { optedOutFor, recordOptOut, machineStarted, OPT_OUT_UNREAD_LINE } from "./opt-out.js";
 import { listJobs as listUnderwriteJobs } from "./auto-underwrite.js";
 import { endsWithQuestionToThem } from "./shared/promise-resolver.js";
 import { keepsOurWord } from "./shared/promise-owed.js";
@@ -130,7 +130,7 @@ import {
 } from "./conversation-prompt.js";
 import { carrierFlags, coldBuyerFlags } from "./shared/carrier-words.js";
 import { planActions, runActions } from "./conversation-actions.js";
-import { pickDelayMs, nextSendTime, spreadAcrossDay, isWeekend, machineHours } from "./conversation-scheduler.js";
+import { pickDelayMs, nextSendTime, spreadAcrossDay, isWeekend, machineHours, SEND_RETRY_MINUTES } from "./conversation-scheduler.js";
 import { SERVICE_KINDS } from "./shared/follow-up.js";
 import { machineWorkday } from "./shared/follow-up-engine.js";
 import { refreshBlastText, refreshBundleText, defaultDataroomBaseUrl } from "./blast-refresh.js";
@@ -1397,7 +1397,7 @@ export function humanActiveLine(h) {
 export function decideAutoSend({ gate, party = "agent", intent = "other", channel = "sms", config, sendsEnabled = false, humanActive = null, hold = null, lane = "", laneBot = "draft" }) {
   // A homeowner on a luxury lot (shared/lot-finder.js): the bot writes the
   // reply, and it waits for Matt unless Autopilot → Lots says the bot may send.
-  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: "an owner's reply waits for you (Autopilot → Lots: the bot drafts, you send)" };
+  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Autopilot → Lots: the bot drafts, you send)` };
   // You stopped the bot on them (shared/bot-hold.js): their text gets a
   // draft, and the draft waits for you. First, so nothing below — the gates
   // passing, a guard, the audit — reads as "it could have gone".
@@ -1449,7 +1449,9 @@ export function releaseForAudit({ auto, gate, draft, deps }) {
   if (!deps?.releaseHeld || auto?.send) return auto;
   // A paper hold (stale_number) and their number inside our range (in_range)
   // are number questions, like the gates: never released as "a holding reply".
-  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range"].includes(auto.code)) return auto;
+  // Nor is a homeowner's reply on a luxury lot (owner_lane): it waits for
+  // Matt until Autopilot → Lots lets the bot send (2026-12-05).
+  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range", "owner_lane"].includes(auto.code)) return auto;
   // A counter that names more than our number is never "a holding reply".
   if (gate?.overOffer?.length) return auto;
   // "Locked but clean" is how the gates report a never-auto intent whose
@@ -5218,7 +5220,13 @@ async function runReply(job, ctx) {
   const ownWords = (t) => (job.channel === "email" ? emailReplyText(t) : String(t || ""));
   const theirTexts = isCall ? [] : [...(job.burst || []), job.message].map(ownWords);
   const optOutText = theirTexts.find((t) => detectOptOut(t, cfg.optOut));
-  if (optOutText != null) {
+  // "Wrong person" / "wrong Matt" ends the way "wrong number" does: silence,
+  // the opt-out tags and the record (shared/opt-out.js saysWrongPerson,
+  // 2026-12-05 audit), when it is all they said across the burst. With more
+  // said ("Wrong guy for that one, call Jim") it is a maybe, below. Not while
+  // opt-outs are switched off.
+  const wrongPerson = optOutText == null && Boolean(cfg.optOut?.enabled) && theirTexts.length > 0 && saysWrongPerson(theirTexts.join("\n"));
+  if (optOutText != null || wrongPerson) {
     job.phase = "reading";
     const a = await assembleConversation({
       client, locationId, saved, store, contactId: job.contactId, message: job.message, channel: job.channel,
@@ -5227,7 +5235,8 @@ async function runReply(job, ctx) {
     job.party = a.party;
     job.partySource = a.partySource;
     job.contactName = a.contactName;
-    await handleOptOut(job, { ...ctx, config: cfg, party: a.party, partySource: a.partySource, matchedTags: a.matchedTags, confidence: "high", reason: "an opt-out keyword",
+    await handleOptOut(job, { ...ctx, config: cfg, party: a.party, partySource: a.partySource, matchedTags: a.matchedTags, confidence: "high",
+      reason: wrongPerson ? "they said we have the wrong person" : "an opt-out keyword",
       via: job.channel === "email" ? "email" : "sms_keyword", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
     return;
   }
@@ -5249,10 +5258,12 @@ async function runReply(job, ctx) {
       reason: "they said no to \"should I take you off my list\"", via: "sms_keyword", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
     return;
   }
-  // A longer text that opens with a keyword ("Stop, not interested"): the
-  // model reads it, and whatever it drafts waits for you with an Opt out
-  // button. No tag, no silence, never sent by itself.
-  const maybeOptOut = theirTexts.some((t) => optOutMaybe(t, cfg.optOut));
+  // A longer text that opens with a keyword ("Stop, not interested"), or
+  // "wrong person" with more said ("Wrong person, it's my partner's
+  // listing"): the model reads it, and whatever it drafts waits for you with
+  // an Opt out button. No tag, no silence, never sent by itself.
+  const maybeOptOut = theirTexts.some((t) => optOutMaybe(t, cfg.optOut))
+    || (Boolean(cfg.optOut?.enabled) && theirTexts.length > 0 && wrongPersonMaybe(theirTexts.join("\n")));
 
   /* --- 1. who and what --- */
   job.phase = "reading";
@@ -7337,7 +7348,9 @@ async function runReply(job, ctx) {
         data: { kind: "date", phrase: ask.phrase, dueAt: ask.dueAt },
       }).catch(() => {});
     }
-    if (offersToSendDeals(job.message)) {
+    // Never under a no (2026-12-05 audit): "seller went another way" is not
+    // an agent offering to send us houses, whatever else the text says.
+    if (draft.intent !== "rejection" && offersToSendDeals(job.message)) {
       checkInBooked = true;
       await addContactTags(client, job.contactId, ["deal-source"]).catch((e) => warnings.push(`tag: ${e.message}`));
       // A chain already running is left to run. Until 2026-09-29 the key was
@@ -7959,7 +7972,9 @@ export async function previewConversation({
   if (!String(message || "").trim() && !nAttachments) throw Object.assign(new Error("message required"), { http: 400 });
   const warnings = [];
   const cfg = conversationConfig(saved);
-  const isOptOut = detectOptOut(message, cfg.optOut);
+  const keyword = detectOptOut(message, cfg.optOut);
+  const wrongPerson = !keyword && Boolean(cfg.optOut?.enabled) && saysWrongPerson(message);
+  const isOptOut = keyword || wrongPerson;
   const a = await assembleConversation({
     client, locationId, saved, store, contactId, message, channel, explicitParty, fakeThread, fakeParty, now, warnings,
     aiApiKey, classify: deps.classify || classifyParty, light: isOptOut,
@@ -7978,7 +7993,7 @@ export async function previewConversation({
     autoSend: { would: false, reason: "an opt-out gets no reply", sendAt: null },
     actions: { auto: confidence === "high" ? optOutActions(config.optOut) : [], suggested: confidence === "high" ? [] : optOutActions(config.optOut) },
   });
-  if (isOptOut) return optOutView("high", "an opt-out keyword — silence, then the opt-out actions");
+  if (isOptOut) return optOutView("high", `${wrongPerson ? "they said we have the wrong person" : "an opt-out keyword"} — silence, then the opt-out actions`);
   const handsOff = handsOffReason(a);
   if (handsOff) {
     return { ...base, held: true, reason: `${handsOff} — nothing would be drafted` };
@@ -8094,6 +8109,30 @@ export async function voiceLastLook({ store, locationId, d, body, liveThread = n
   return d.voiceKind && !lintOff ? keys : keys.filter((k) => /^repeats us/.test(k));
 }
 const DEAL_TEXT_VOICE_KEYS = new Set(["a blank nobody filled"]);
+
+// The DND and opt-out check before a text the machine started couldn't be
+// made: GHL or the store had a bad moment (the 2026-12-05 audit, A5). Until
+// then a failed read counted as "not opted out" and the text went. It never
+// goes unchecked now: it stays scheduled and is tried again after the
+// scheduler's waits for a send GHL refused (SEND_RETRY_MINUTES, one count
+// with them), then comes back to you like any send that kept failing.
+// Nothing is binned and nothing is marked sent.
+export { OPT_OUT_UNREAD_LINE };
+async function waitForOptOutCheck({ store, d, now }) {
+  const ts = new Date(now).toISOString();
+  const tries = Number(d.sendRetries) || 0;
+  if (tries < SEND_RETRY_MINUTES.length) {
+    const sendAt = new Date(now + SEND_RETRY_MINUTES[tries] * 60000).toISOString();
+    await store.updateReplyDraft(d.id, { ...d, status: "scheduled", sendAt, sendingAt: null, sendRetries: tries + 1, updatedAt: ts });
+    return { ok: true, skipped: `${OPT_OUT_UNREAD_LINE}: tries again in ${SEND_RETRY_MINUTES[tries]} min`, sendAt };
+  }
+  await store.updateReplyDraft(d.id, {
+    ...d, status: "draft", sendAt: null, sendingAt: null, heldAt: ts, updatedAt: ts,
+    flags: [...(d.flags || []), `held: ${OPT_OUT_UNREAD_LINE}`],
+    autoSend: { ...(d.autoSend || {}), decided: false, reason: `${OPT_OUT_UNREAD_LINE}: it waits for you` },
+  });
+  return { ok: true, skipped: OPT_OUT_UNREAD_LINE, held: true };
+}
 
 export async function sendReplyDraft({ client, store, locationId, draftId, text, live, auto = false, reason = null, readThread = readRecentThread, now = Date.now(), dataroomBaseUrl = defaultDataroomBaseUrl(), cardBaseUrl = defaultCardBaseUrl() }) {
   const d = await store.getReplyDraft(draftId);
@@ -8326,7 +8365,12 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
   // "has unsubscribed" and the row would come back as "Needs you" for a text
   // nobody can send. Dismissed instead, and the contact is flagged.
   if (auto) {
-    const contact = await getContact(client, d.contactId).catch(() => null);
+    // A text the machine started waits when any read below fails
+    // (waitForOptOutCheck); anything else reads a failed read as before.
+    const machine = machineStarted(d);
+    let unread = false;
+    const contact = await getContact(client, d.contactId).catch(() => { unread = true; return null; });
+    if (machine && unread) return waitForOptOutCheck({ store, d, now });
     if (d.channel === "email" ? emailUnsubscribed(contact) : smsUnsubscribed(contact)) {
       const ts = new Date(now).toISOString();
       await store.updateReplyDraft(d.id, {
@@ -8337,14 +8381,17 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
       await markUnsubscribed({ client, store, locationId, contactId: d.contactId, party: d.party || "agent", now });
       return { ok: true, skipped: "they unsubscribed" };
     }
-    const savedNow = (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
+    // The page's own opt-out tags are part of the check.
+    const savedNow = (await store.getOfferSettings?.(locationId).catch(() => { unread = true; return null; })) || {};
     const configNow = conversationConfig(savedNow);
     // An opt-out on ANY channel since it was queued (Matt, 2026-11-09): a
     // STOP by text ends the check-in emails, an email unsubscribe ends the
     // texts, and so do a do-not-text tag and "take me off your list". What
     // the machine started is binned; anything else (a reply to them) goes
     // back to wait for your Send. You pressing Send is never stopped here.
-    const off = await optedOutFor({ store, locationId, contactId: d.contactId, contact, optOutTags: optOutTagsOf(configNow), exceptDraftId: d.id }).catch(() => null);
+    const off = await optedOutFor({ store, locationId, contactId: d.contactId, contact, optOutTags: optOutTagsOf(configNow), exceptDraftId: d.id, strict: machine })
+      .catch(() => { unread = true; return null; });
+    if (machine && unread) return waitForOptOutCheck({ store, d, now });
     if (off) {
       const ts = new Date(now).toISOString();
       // A text of theirs that may be an opt-out is waiting for you ("maybe"):

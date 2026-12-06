@@ -146,7 +146,18 @@ test("a card that lands in Tier 3 is moved on, to Tier 2 or wherever the offers 
 
 test("board counts open cards per kept stage and lumps the rest as old", () => {
   const c = boardCounts({ acq: OLD_ACQ, opportunities: [card("a", "s-t1"), card("b", "s-t2"), card("c", "s-out"), card("d", "s-cs"), card("e", "s-neg"), card("f", "s-sent"), card("g", "s-t2", { status: "lost" })] });
-  assert.deepEqual(c, { tier2: 1, tier1: 1, offerOut: 1, contract: 1, old: 2, closed: 1 });
+  assert.deepEqual(c, { tier2: 1, tier1: 1, offerOut: 1, contract: 1, needsMatt: 0, old: 2, closed: 1 });
+});
+
+// Audit 2026-12-05 (UX-4): the Offers strip read "3 in old stages" when the
+// three were Matt's own Needs Matt cards, as if left over from the migration.
+test("Needs Matt cards are counted as Needs Matt, not old stages", () => {
+  const acq = { ...OLD_ACQ, stages: [...OLD_ACQ.stages, { id: "s-nm", name: "Needs Matt" }] };
+  const c = boardCounts({ acq, opportunities: [card("a", "s-nm"), card("b", "s-nm"), card("c", "s-neg"), card("d", "s-t1"), card("e", "s-nm", { status: "won" })] });
+  assert.equal(c.needsMatt, 2);
+  assert.equal(c.old, 1, "only the stage that goes away is old");
+  assert.equal(c.tier1, 1);
+  assert.equal(c.closed, 1);
 });
 
 test("ships off", () => {

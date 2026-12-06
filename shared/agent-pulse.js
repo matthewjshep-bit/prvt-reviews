@@ -54,6 +54,7 @@ import { callOwedWait, owedPromises } from "./promise-owed.js";
 import { worksOn, runDaysFrom, pacificParts } from "./follow-up-engine.js";
 import { BLOCK_TAG_RX } from "./opt-out.js";
 import { checkInWait, LEAD_WAIT_DAYS, LEAD_HOOK_DAYS } from "./check-in.js";
+import { numberDead, DEAD_NUMBER_LINE } from "./delivery.js";
 
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
@@ -643,7 +644,7 @@ export const LISTING_REASONS = new Set(["fresh_listing", "off_market_listing"]);
  *
  *   agent  { contactId, name, tags, offers (all), current (current rows),
  *            drafts, events, ledger, lastInboundAt, listings, facts,
- *            joinedAt, joinedByReply }
+ *            joinedAt, joinedByReply, phoneEvents }
  *   ctx    { settings, config, houses, outreachFollowUpDays, outreachFollowUpOn, now }
  *
  * status: "stopped" | "owned" | "not_due" | "cold_dropped" | "due".
@@ -657,6 +658,12 @@ export function evaluateAgent(agent = {}, { settings = {}, config = {}, houses =
 
   const stop = agentStops({ drafts, events, tags: agent.tags || [], botOffTags: config?.routing?.botOffTags || [], now });
   if (stop) return out("stopped", stop);
+  // Their phone came back dead (shared/delivery.js numberDead over their
+  // send_failed and phone_ok events, the word the send-time check reads):
+  // the check-in is a text, and until the 2026-12-05 audit (OF-12) they were
+  // planned, claimed and voided again every day. Stopped until a text of
+  // ours reaches them after all (phone_ok).
+  if (numberDead(agent.phoneEvents || [])) return out("stopped", DEAD_NUMBER_LINE);
   const owner = agentOwner({ offers: agent.current || [], drafts, events, config, settings: s, outreachFollowUpDays, outreachFollowUpOn, lastInboundAt: agent.lastInboundAt, now });
   if (owner) return out("owned", owner);
 

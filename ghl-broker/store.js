@@ -760,7 +760,12 @@ const pgStore = {
   // hide a reply that is due now.
   // `intent` narrows to one intent ("opt_out": every opt-out the reply agent
   // handled, ghl-broker/opt-out.js), so an old one isn't lost behind newer rows.
-  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, limit = 100 } = {}) {
+  // `party` narrows to one side ("investor": the buyers), and `answersOnly`
+  // to drafts answering something they wrote: none the machine started (an
+  // `outbound` object, such as a blast it couldn't schedule). Deals reads the
+  // buyers' held replies this way (2026-12-05), so fifty newer agents' drafts
+  // can't hide one.
+  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
@@ -769,6 +774,8 @@ const pgStore = {
     if (since) { params.push(since); where += ` and created_at >= $${params.length}`; }
     if (dueBy) { params.push(dueBy); where += ` and (doc->>'sendAt') <= $${params.length}`; }
     if (intent) { params.push(intent); where += ` and (doc->>'intent') = $${params.length}`; }
+    if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
+    if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
     params.push(limit);
     const { rows } = await query(
       `select doc from reply_drafts where location_id = $1${where}
@@ -776,6 +783,18 @@ const pgStore = {
       params
     );
     return rows.map((r) => r.doc);
+  },
+  // How many, with no limit: the held-replies count (audit 2026-12-05: the
+  // outbox list stops at 50 a status, and the count read off it stopped
+  // there too). `status` and `contactId` narrow as in listReplyDrafts.
+  async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+    const params = [locationId];
+    let where = "";
+    if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
+    else if (status && !Array.isArray(status)) { params.push(status); where += ` and status = $${params.length}`; }
+    if (contactId) { params.push(contactId); where += ` and contact_id = $${params.length}`; }
+    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}`, params);
+    return Number(rows[0]?.n) || 0;
   },
   // The send ledger: each row trimmed in SQL to what says what went, when, to
   // whom and by which mechanism (draftLedgerRow is the file backend's twin).
@@ -2370,7 +2389,7 @@ const fileStore = (() => {
       persist();
       return full;
     },
-    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, limit = 100 } = {}) {
+    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
         .filter((d) => d.locationId === locationId)
@@ -2379,8 +2398,18 @@ const fileStore = (() => {
         .filter((d) => !since || (d.createdAt || "") >= since)
         .filter((d) => !dueBy || (d.sendAt && String(d.sendAt) <= dueBy))
         .filter((d) => !intent || d.intent === intent)
+        .filter((d) => !party || d.party === party)
+        .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
         .slice(0, limit);
+    },
+    async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+      ensure();
+      return Object.values(data.replyDrafts)
+        .filter((d) => d.locationId === locationId)
+        .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
+        .filter((d) => !contactId || d.contactId === contactId)
+        .length;
     },
     async listReplyDraftLedger(locationId, { status = null, since = null, limit = 20000 } = {}) {
       ensure();

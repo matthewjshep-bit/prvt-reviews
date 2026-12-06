@@ -59,7 +59,7 @@ export const KIND_STRENGTH = [
   "call_first_reply", "call_gatekeeper", "call_quiet", "call_turnkey_week", "ladder_exhausted",
   // An inspection period about to end (shared/deal-checklist.js): the deal's own decision leads its row.
   "inspection_deadline",
-  "underwrite_held", "offer_ready", "closing_soon", "closing_task_due", "texts_elsewhere", "stage_lag",
+  "underwrite_held", "offer_ready", "closing_soon", "closing_date_missing", "closing_task_due", "texts_elsewhere", "stage_lag",
   "deal_no_buyers", "deal_no_dataroom", "showing_no_window", "underwrite_dropped",
   "call_phone_only", "call_investor", "call_partner",
   "gone_quiet", "showing_soon", "blast_no_opens", "underwrite_failed", "draft_scheduled",
@@ -71,7 +71,7 @@ const STRENGTH = Object.fromEntries(KIND_STRENGTH.map((k, i) => [k, i]));
 // Rows about a deal, not about the agent who listed it: they fold by deal so
 // "no buyer package" doesn't hide under the listing agent's other business.
 const DEAL_KINDS = new Set(["closing_soon", "closing_task_due", "deal_no_buyers", "blast_no_opens", "deal_interest_stalled", "deal_no_dataroom", "showing_soon", "showing_no_window", "stage_lag",
-  "inspection_deadline"]);
+  "inspection_deadline", "closing_date_missing"]);
 // Already moving by themselves.
 const MACHINE_KINDS = new Set(["gone_quiet", "showing_soon", "blast_no_opens", "underwrite_failed", "draft_scheduled"]);
 // Last night's findings with no remedy that only report: a float nobody

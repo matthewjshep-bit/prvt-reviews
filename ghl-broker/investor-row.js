@@ -20,6 +20,16 @@ import { buildBuyboxProfile, normalizeBuybox } from "./shared/buybox.js";
 
 export const buyboxCustom = (doc) => ({ ...(doc?.custom || {}), ...(doc?.record || {}) });
 
+// The book's version, per location (2026-12-05). Buyers keeps its page a
+// minute (routes/dispo.js GET /investors), keyed on this: a row re-rendered
+// here, or a write on Dispositions, starts the page over, so a change Matt
+// just made is on the next open. In memory; a restart starts over anyway.
+const versions = new Map();
+export const bookVersion = (locationId) => versions.get(locationId) || 0;
+export function bookChanged(locationId) {
+  if (locationId) versions.set(locationId, bookVersion(locationId) + 1);
+}
+
 // The paragraph the ranker reads (`investors.buybox_text`), record-first.
 export function investorProfileText(doc) {
   const custom = buyboxCustom(doc);
@@ -41,7 +51,9 @@ export async function refreshInvestorRow({ store, locationId, contactId, facts =
     if (!row) return false;
     const f = facts || (await store.getContactProfile?.(locationId, contactId))?.facts || {};
     const doc = { ...(row.doc || {}), record: factsAsCustom(f) };
-    return await store.updateInvestorDoc(locationId, contactId, doc, investorProfileText(doc), { synced: false });
+    const ok = await store.updateInvestorDoc(locationId, contactId, doc, investorProfileText(doc), { synced: false });
+    bookChanged(locationId);
+    return ok;
   } catch (e) {
     console.error(`investor row: refresh failed contact=${contactId}:`, e?.message);
     return false;

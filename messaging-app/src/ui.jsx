@@ -140,15 +140,27 @@ export function AttachWarning({ offer }) {
 // The status pill as a control: click it, pick an outcome. This is the primary
 // verb of the history table, so it sits in the row itself rather than behind an
 // overflow menu — at ten offers a day, an extra click per row is the whole job.
-// The flame beside a status: this offer is close to a contract, and why.
+// The flame beside a status: this offer is close to a contract, and why, and
+// for how long.
 export function HotPill({ heat }) {
   if (!heat) return null;
+  const age = heatAge(heat.at);
   return (
-    <span title={`Hot — ${heat.reason}${heat.by === "auto" ? " (set by the conversation)" : ""}`}
+    <span title={`Hot — ${heat.reason}${heat.by === "auto" ? " (set by the conversation)" : ""}${heat.at ? ` · since ${String(heat.at).slice(0, 10)}` : ""}`}
       className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700">
-      <Flame size={10} aria-hidden="true" /> hot
+      <Flame size={10} aria-hidden="true" /> {age ? `hot ${age}` : "hot"}
     </span>
   );
+}
+
+// How long an offer has been hot, in a few characters: "today", "3d", "6w"
+// (audit 2026-12-05: most of the Hot tab was flags weeks old, and nothing
+// on the row said so).
+export function heatAge(at, now = Date.now()) {
+  const t = typeof at === "number" ? at : Date.parse(at || "");
+  if (!Number.isFinite(t)) return "";
+  const days = Math.max(0, Math.floor((now - t) / 86400000));
+  return days < 1 ? "today" : days < 14 ? `${days}d` : `${Math.floor(days / 7)}w`;
 }
 
 // Off-market (shared/off-market.js): a house an agent brought us before (or
@@ -376,6 +388,21 @@ export function NeedsPill({ need, now = Date.now() }) {
 }
 
 /**
+ * <HeldBuyerPill drafts /> — a buyer's reply the bot is holding for you, on a
+ * live deal (needs-view.js heldBuyerDrafts, 2026-12-05). Needs Matt leaves
+ * buyers out, so this is where it shows. NeedsPill's look; nothing when none.
+ */
+export function HeldBuyerPill({ drafts = [] }) {
+  if (!drafts?.length) return null;
+  return (
+    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+      title="The bot is holding a buyer's reply for you: open the deal's Buyers tab to answer it">
+      Buyer replied: held{drafts.length > 1 ? ` ×${drafts.length}` : ""}
+    </span>
+  );
+}
+
+/**
  * <NeedsChip count page onClick /> — "Needs you · 3" beside the Offers or
  * Deals pill: who on GHL's Needs Matt stage has a row on that page. A click
  * opens the page filtered to them. Nothing when nobody does.
@@ -385,7 +412,7 @@ export function NeedsChip({ count, page, onClick }) {
   return (
     <button type="button" onClick={onClick}
       title={`${count} on GHL's Needs Matt stage with a row on ${page}: show just them`}
-      aria-label={`Needs you: ${count} on ${page}`}
+      aria-label={`Needs you: ${count} on Needs Matt with a row on ${page}`}
       className="-ml-1 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-200">
       <span className="hidden sm:inline">Needs you · </span>{count}
     </button>

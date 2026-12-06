@@ -76,8 +76,13 @@ const post = (path, body, method = "POST") =>
 // last four) so the form can show "set" and send a blank to mean "keep".
 export const getSettings = () =>
   fetch(`${API_BASE}/api/offers/settings?${locq()}`).then(j).then((r) => ({ ...r.settings, __secrets: r.secrets || {} }));
-export const saveSettings = ({ __secrets, ...settings }) =>
-  post(`/api/offers/settings`, { settings }, "PUT").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
+// `loaded` is the copy the form was built from (2026-12-05): with it, the
+// broker writes only what the form changed in the sections Lots, Gatekeepers
+// and the Autopilot charts save on their own, so an old copy can't undo them.
+export const saveSettings = ({ __secrets, ...settings }, { loaded } = {}) => {
+  const { __secrets: _s, ...base } = loaded || {};
+  return post(`/api/offers/settings`, { settings, ...(loaded ? { loaded: base } : {}) }, "PUT").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
+};
 // One part of outreachAutopilot or dispoAutopilot, merged in on the broker
 // (the Autopilot charts): never a stale copy of the rest of Settings.
 export const patchSettings = (part) =>
@@ -363,8 +368,10 @@ export const testSlack = () => post(`/api/dashboard/slack/test`, {});
 export const listWorkflows = () =>
   fetch(`${API_BASE}/api/offers/automations/conversation/workflows?${locq()}`).then(j);
 // { contactId }: one person's open drafts (the Offers work pane).
-export const getReplyDrafts = ({ contactId = null } = {}) =>
-  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}${contactId ? `&contact_id=${encodeURIComponent(contactId)}` : ""}`).then(j);
+// { party, answers }: one side's open drafts, and only those answering
+// something they wrote (Deals' held buyer replies, needs-view.js HELD_BUYER_READ).
+export const getReplyDrafts = ({ contactId = null, party = null, answers = false } = {}) =>
+  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}${contactId ? `&contact_id=${encodeURIComponent(contactId)}` : ""}${party ? `&party=${encodeURIComponent(party)}` : ""}${answers ? "&answers=1" : ""}`).then(j);
 export const getConversationHistory = (days = 30) =>
   fetch(`${API_BASE}/api/offers/automations/conversation/history?${locq()}&days=${encodeURIComponent(days)}`).then(j);
 // `reason` is { code, note } from DRAFT_FEEDBACK — optional, why it was changed or binned.

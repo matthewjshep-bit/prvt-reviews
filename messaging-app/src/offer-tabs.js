@@ -15,7 +15,7 @@
 // Pure, so the tabs can be tested without the page.
 
 import { offerStage, floatedAt, OFFER_STAGES, RESPONDED_SUBS } from "@shared/offer-stage.js";
-import { needsAiReview } from "@shared/offer-status.js";
+import { needsAiReview, offerHeat } from "@shared/offer-status.js";
 import { isOffMarket } from "@shared/off-market.js";
 import { pricedAt } from "@shared/current-offer.js";
 import { needsFollowUp } from "./NextFollowUp.jsx";
@@ -61,6 +61,39 @@ const ms = (t) => (t == null ? null : typeof t === "number" ? t : Date.parse(t) 
 // we priced it when it was never floated.
 export function waitingSince(o) {
   return ms(floatedAt(o)) ?? (pricedAt(o) || null);
+}
+
+// The order a view reads in until you click a column (the page's default,
+// newest made first, stands in for "no column picked"). Display only: what
+// is hot or on Needs Matt is decided elsewhere (offerHeat, needs-matt.js).
+//   Draft  the offer that has waited longest for paper first
+//   Hot    the newest heat first (audit 2026-12-05: most of the tab was
+//          flags four to ten weeks old, sorted by when the offer was made)
+//   Needs  the house the bot passes soonest first, then the longest waiting
+const VIEW_SORTS = {
+  draft: { key: "waiting", dir: "asc" },
+  hot: { key: "heat", dir: "desc" },
+  needs: { key: "needs", dir: "asc" },
+};
+export const defaultSortFor = (view) => VIEW_SORTS[view] || null;
+
+/** When the offer went hot (offerHeat's `at`), epoch ms; null when it isn't, or has no time. */
+export const heatedAt = (o) => ms(offerHeat(o)?.at);
+
+// Past every pass time, so a need with none sorts after the ones that pass.
+const NO_PASS = 1e14;
+/**
+ * needsOrder(o) → number | null — the Needs you sort: a price the bot will
+ * pass (`passAt`) by when it passes, then the rest by when they landed on
+ * the list (`landedAt`), oldest first. Null for a row not on the list.
+ */
+export function needsOrder(o) {
+  const n = o?.needsMatt;
+  if (!n) return null;
+  const pass = ms(n.passAt);
+  if (pass != null) return pass;
+  const landed = ms(n.landedAt) ?? ms(n.at);
+  return landed != null ? NO_PASS + landed : null;
 }
 
 export function notSentAge(o, now = Date.now()) {

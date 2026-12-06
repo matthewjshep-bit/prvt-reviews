@@ -642,3 +642,112 @@ test("a builder found with no number gets one more look through the building per
   await runLotFinder({ client: {}, locationId: "L34", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
   assert.equal(asked.length, 0);
 });
+
+/* ---------- the 2026-12-05 audit: builder imports and builder traces ---------- */
+
+// Owner imports skip a contact GHL already has as an agent or a buyer; the
+// builder import tagged whatever contact matched the number, so a listing
+// agent (an agent-outreach tag, a brokerage email) could go into the buyer
+// book as a builder.
+test("a listing agent found in builder lookups is not tagged as a builder", async () => {
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const book = {
+      "+14255550101": { id: "c-outreach", tags: ["agent-outreach-test-batch"] },
+      "+14255550102": { id: "c-brokerage", tags: [], email: "someone@example-realty.test" },
+      "+14255550103": { id: "c-retired", tags: ["lot-listing-agent"] },
+      "+14255550104": { id: "c-buyer", tags: ["investor", "builder"] },
+    };
+    const byId = Object.fromEntries(Object.values(book).map((c) => [c.id, c]));
+    g.deps.findDuplicateContact = async ({ phone }) => (book[phone] ? { id: book[phone].id } : null);
+    g.deps.getContact = async (id) => byId[id] || null;
+    const row = (n) => ({ builderKey: `nb:${n}`, pocketId: "clyde-hill",
+      doc: { address: `${n} Summit Dr, Clyde Hill, WA 98004`, exitPrice: 4000000, reach: "builder", builderContact: { entity: `Summit ${n} LLC`, phone: `+1425555010${n}`, principal: "", source: "lni" } } });
+    await store.upsertLotBuilders("L40", [1, 2, 3, 4, 5].map(row));
+    for (const n of [1, 2, 3, 4, 5]) await store.setLotBuilder("L40", `nb:${n}`, { status: "new" });
+    const saved = { ...ON({ focus: "builders", traceDailyCap: 0 }), apifyToken: "" };
+    const out = await runLotFinder({ client: {}, locationId: "L40", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact: async () => null, ...g.deps }, now: T0 });
+    const builderTagged = g.tagged.filter((t) => t.tags.includes("builder")).map((t) => t.id).sort();
+    assert.deepEqual(builderTagged, ["c-1", "c-buyer"], "a buyer already in the book, and a new contact; never an agent");
+    assert.equal(out.builders.skipped, 3);
+    assert.equal(out.builders.updated, 1);
+    assert.equal(out.builders.created, 1);
+    const rows = new Map((await store.listLotBuilders("L40")).map((r) => [r.builderKey, r]));
+    for (const n of [1, 2, 3]) {
+      assert.equal(rows.get(`nb:${n}`).status, "skipped", `nb:${n}`);
+      assert.match(rows.get(`nb:${n}`).doc.why, /^already in GHL as an agent/, `nb:${n}`);
+    }
+    assert.equal(rows.get("nb:4").status, "imported");
+    assert.equal(rows.get("nb:5").status, "imported");
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; }
+});
+
+// The day's trace cap was worked out per run, and with no owner trace the
+// cursor kept the old count: a second run the same day traced builders again.
+test("builder skip traces count toward the daily trace cap", async () => {
+  const g = ghl();
+  const asked = [];
+  let n = 0;
+  const resolveBuilderContact = async ({ address, allowTrace }) => {
+    asked.push({ address, allowTrace });
+    return allowTrace ? { entity: "", phone: `+1206555${String(++n).padStart(4, "0")}`, principal: "Pat Example", source: "trace", credits: 2 } : { entity: "", phone: "", principal: "", source: "none" };
+  };
+  const row = (k) => ({ builderKey: `nb:${k}`, pocketId: "clyde-hill", doc: { address: `${k} Birch Ln, Clyde Hill, WA 98004`, exitPrice: 4000000, builder: "", reach: "none" } });
+  const saved = { ...ON({ focus: "builders", traceDailyCap: 2 }), apifyToken: "" };
+  await store.upsertLotBuilders("L41", ["a1", "a2", "a3"].map(row));
+  const first = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 });
+  assert.equal(first.builderLookups.traced, 2, "the day's cap");
+  assert.equal(asked.filter((a) => a.allowTrace).length, 2);
+  // Run now again, the same day, with new builders to look up.
+  asked.length = 0;
+  await store.upsertLotBuilders("L41", ["b1", "b2"].map(row));
+  const second = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 3600000 });
+  assert.equal(second.builderLookups.traced, 0, "the cap is spent for today");
+  assert.ok(asked.length > 0 && asked.every((a) => a.allowTrace === false), JSON.stringify(asked));
+  // Tomorrow the cap is fresh.
+  asked.length = 0;
+  await store.upsertLotBuilders("L41", ["c1"].map(row));
+  const third = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
+  assert.equal(third.builderLookups.traced, 1);
+});
+
+// The 2026-12-05 audit: the bot filed an owner's own number as "countered"
+// on the machine's unpriced lot offer, and an owner's "no" as "passed", and
+// either one read as Matt's lot offer, so the owner dropped off the list Matt
+// calls from. Only what Matt drove counts: a number of his, an offer he
+// sent, or a pass he made himself.
+test("an owner who names their price stays on Owners who answered", async () => {
+  const { ownersWhoAnswered } = await import("./lot-finder.js");
+  const L = "L42";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Cedar Ct`, source: "conversation", ref: `ra-${contactId}`, dedupeKey: `lot_owner_replied:ra-${contactId}` });
+  const lotOffer = (contactId, minutes, over = {}) => store.createOffer({ locationId: L, contactId, address: `${minutes} Cedar Ct, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT, ...over });
+  const statusEvent = (contactId, offer, type, source, minutes) => recordEvent({ store, locationId: L, contactId, party: "agent", type, at: at(minutes),
+    address: offer.address, offerId: offer.id, source, ref: offer.id, dedupeKey: `${type}:${offer.id}:${source}` });
+
+  // Named their price: the bot filed it as their counter, with no number of ours.
+  await replied("c-named", 10);
+  await lotOffer("c-named", 10, { status: "countered", statusHistory: [{ status: "countered", ts: at(9), amount: 2400000 }], counter: { amount: 2400000, at: at(9), source: "conversation" } });
+  // Said no: the bot filed it as their pass.
+  await replied("c-no", 20);
+  const no = await lotOffer("c-no", 20, { status: "passed", statusHistory: [{ status: "passed", ts: at(19) }] });
+  await statusEvent("c-no", no, "offer_passed", "conversation", 19);
+  // The nightly sweep closed the machine's unpriced offer.
+  await replied("c-swept", 30);
+  await lotOffer("c-swept", 30, { status: "we_passed", retired: { at: at(29), by: "conversation", reason: "our reply passed on the house" } });
+  // Matt's own: their no marked by him, his own pass, a number he sent.
+  await replied("c-matt-they", 40);
+  const theirs = await lotOffer("c-matt-they", 40, { status: "passed", statusHistory: [{ status: "passed", ts: at(39) }] });
+  await statusEvent("c-matt-they", theirs, "offer_passed", "operator", 39);
+  await replied("c-matt-we", 50);
+  const ours = await lotOffer("c-matt-we", 50, { status: "we_passed", statusHistory: [{ status: "we_passed", ts: at(49) }] });
+  await statusEvent("c-matt-we", ours, "offer_we_passed", "operator", 49);
+  await replied("c-priced", 60);
+  await lotOffer("c-priced", 60, { status: "sent", cashAmount: 2100000 });
+
+  const rows = await ownersWhoAnswered({ store, locationId: L, now: T0 });
+  assert.deepEqual(rows.map((r) => r.contactId), ["c-named", "c-no", "c-swept"]);
+});

@@ -823,13 +823,29 @@ export function addressPending({ intent = "", propertyAddress = "", message = ""
  * The agent offered to be a source: "You got an email I can send properties
  * to?" (Karamveer Tiwana), "I'll keep you in mind for any fixers" (Greg
  * Devey), "I'll keep an eye on some more properties" (Christian Simonson).
+ *
+ * "Off market" or "first look" counts only with an offer in the same
+ * sentence ("I'll send you my off-market listings", "add you to my list for
+ * first look deals", "put you on my off market list"). Our check-ins ask
+ * about off-market houses, so agents echo the words in a no ("nothing now,
+ * off-market ones hardly come my way", 2026-12-05 audit), and the bare
+ * phrase put them on six weekly texts. A no before a "but" is its own
+ * clause: "Not adding anything new, but I'll send off market ones your way"
+ * is an offer, "I don't send off market deals" is not.
  */
+const OFF_MARKET_WORDS_RX = /\bfirst\s+look\b|\boff[\s-]?market\b/i;
+const ON_OUR_LIST = String.raw`\s+(?:my|our|the)\s+(?:[a-z-]+\s+){0,2}list\b`;
+const OFFERS_IT_RX = new RegExp(String.raw`\b(?:send|forward)(?:ing)?\b(?!\s+(?:me|us)\b)|\bgive\s+you\s+(?:a\s+|the\s+)?first\s+look\b|\bkeep\s+(?:you\s+in\s+mind|an\s+eye\s+out)\b|\badd\s+you\s+to${ON_OUR_LIST}|\bput\s+you\s+on${ON_OUR_LIST}|\b(?:email|mailing)\s+list\b`, "i");
+// The verb whole: "add" inside "address" or "adding" was read as a no.
+const OFFER_REFUSED_RX = /\b(?:not|never|rarely|seldom|don'?t|doesn'?t|won'?t|wont|can'?t|cannot|couldn'?t|wouldn'?t|didn'?t)\s+(?:[\w']+\s+){0,2}?(?:send|forward|giv(?:e|es|ing)|keep|add)(?:s|ing)?\b/i;
+const offersOffMarket = (sentence) => OFF_MARKET_WORDS_RX.test(sentence)
+  && sentence.split(/\b(?:but|though|although|however)\b/i).some((clause) => OFFERS_IT_RX.test(clause) && !OFFER_REFUSED_RX.test(clause));
 export function offersToSendDeals(text = "") {
-  const t = String(text || "");
+  const t = String(text || "").replace(/[‘’]/g, "'");
   return /\b(?:email|number|address)\s+(?:i\s+can|to)\s+send\b/i.test(t)
     || /\b(?:send|forward|pass)\s+(?:you\s+|them\s+|along\s+)?(?:some\s+|any\s+|more\s+)?(?:properties|deals|listings|fixers|leads)\b/i.test(t)
     || /\bkeep\s+(?:you|an\s+eye(?:\s+out)?)\b[^.?!]{0,40}\b(?:fixers?|deals?|properties|listings|in\s+mind)\b/i.test(t)
-    || /\bfirst\s+look\b|\boff[\s-]?market\b/i.test(t);
+    || t.split(/[.!?;\n]+/).some(offersOffMarket);
 }
 
 export const MAX_LADDER_STEPS = 12;

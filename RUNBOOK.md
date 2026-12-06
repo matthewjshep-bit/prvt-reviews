@@ -545,7 +545,10 @@ the numbers before switching a pocket on.
    Laurelhurst 47; across the ten King County pockets the deeds named 255
    builder groups the Zillow rows never had. On the Buyers tab a lot buy
    shows "building now" and counts as "lots bought, not sold yet".
-3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run):
+3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run;
+   the builder lookups' traces count toward the same cap, on the cursor's
+   `traces` count, so a second run the same day can't start it again;
+   2026-12-05):
    Tracerfy's instant lookup (`TRACERFY_API_KEY`, or `tracerfyApiKey` in
    Settings; about 5 credits = 10¢ a hit, a miss free), a person by name, an
    entity by the address. Kept: cells only, not on a do-not-call list, from
@@ -556,8 +559,12 @@ the numbers before switching a pocket on.
    `builder`, `dispo-type-new-construction`, `dispo-source-builder-exits`,
    `dispo-source-<lni|county|trace>`, `lot-pocket-<id>` and `dispo-city-<city>`,
    contact = the principal, company = the entity. Someone already
-   in GHL as an agent or a buyer is left as they are. Dry unless
-   `OUTREACH_IMPORTS_ENABLED`, like every import.
+   in GHL as an agent or a buyer is left as they are. A builder's number
+   that GHL already has as an agent (the routing's agent tags,
+   `lot-listing-agent`, a brokerage email: `agentNotBuyer`) is never tagged a
+   builder: the row is `skipped`, "already in GHL as an agent (…)"
+   (2026-12-05). A buyer already in the book still gets the builder tags.
+   Dry unless `OUTREACH_IMPORTS_ENABLED`, like every import.
 5. **Texts**: the first text names the street and the neighborhood, never a
    number (Matt, 2026-11-23: no price band in the first text; eight variants,
    `OPEN_TEXTS`: who we are, the builders we work with, the address, one soft ask);
@@ -590,13 +597,18 @@ don't fit are left out of the system prompt (`buildSystemPrompt({ lane })`),
 the range-only float and the "a person prices it" line are off for them, and
 the agent instructions (buy box, focus rule) are replaced. **The reply waits
 for Matt** (`decideAutoSend` code `owner_lane`) unless `lotFinder.bot` is
-`send`; `off` hands the thread off with no draft. Every inbound from one writes
+`send`; `off` hands the thread off with no draft. The conversation audit never
+sends it as a holding reply, at 7pm or by day (`releaseForAudit`,
+`releasableHeld`; 2026-12-05). Every inbound from one writes
 `lot_owner_replied` (with the street our first text was about, never their
 words), which ends the finder's texts. Since the Desk is retired, Matt hears
 it in **Slack `#needs-matt`** (`owner_answered`, an @-mention: first name, the
 street, "answered — call"; one ping a person a Pacific day however many texts
 they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
-the Luxury page lists them under **Owners who answered**. "Worth way more than
+the Luxury page lists them under **Owners who answered** until Matt has made
+them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
+he made himself; 2026-12-05). The bot filing their own number as "countered",
+or their "no" as "passed", leaves them on the list. "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
 number to an owner** (2026-11-24): owners count as priced by hand for the
 reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft
@@ -654,7 +666,9 @@ unknown view under Luxury falls to Buyers, and `?view=buyers` anywhere opens
 it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
 no second copy of anything: the same rows off `GET /api/dispo/investors`, the
 same tier tabs, filters, search, inline buy-box editor, In their words,
-Sync, export and Tag & blast.
+Sync and export. No Tag & blast bar: the lane is called, one buyer at a time
+(2026-12-05; "The luxury lane is called, never mass-texted" under the buyer
+check-in).
 
 **Who is on it.** `luxuryBuyerFit` in `shared/luxury-buyers.js` (pure, tested)
 lists the evidence a buyer builds or buys land, each shown as a chip on the
@@ -2091,7 +2105,9 @@ one of the opt-out words (`stop`, `unsubscribe`, `remove`, `cancel`, `quit`,
 `end`) or contains one of the phrases (`wrong number`, `do not text`, …) gets
 **silence** — no goodbye, no confirmation — plus the opt-out tags (`stop bot`,
 `dnc` on the starter) and any reply counting down to that contact is
-cancelled. No model call is made. The model can also read an opt-out the
+cancelled. No model call is made. "Wrong person", "wrong guy" or "wrong
+Matt" said to us ends the same way as "wrong number" (2026-12-05,
+`saysWrongPerson`). The model can also read an opt-out the
 words missed ("lose my number", plain anger); it ends the same way. Point a
 GHL workflow at the tag to set DND. Since 2026-11-09 an opt-out on any
 channel stops every machine text and email for good: what counts, and what
@@ -2434,6 +2450,30 @@ dismissed at the send (`dismissedBy: "opt_out"`, "they opted out, not sent").
 Nothing sets DND in GHL on the other channel: that would block your own
 texts.
 
+**A check that can't be read waits (2026-12-05 audit, A5).** At the send,
+`sendReplyDraft` reads their GHL contact (DND and tags), the page's opt-out
+tags and the store's opt-out record (`optedOutFor`). Until then a read that
+failed counted as "not opted out" and the text went. Now a text or email the
+machine started (`machineStarted` in ghl-broker/opt-out.js) whose check
+can't be made is not sent: it stays scheduled and is tried again after the
+waits the scheduler uses for a send GHL refused (`SEND_RETRY_MINUTES`: 10,
+30, then 60 minutes, counted in the same `sendRetries`). After the last wait
+it comes back to the outbox for your Send ("held: couldn't check whether
+they opted out"). It is never binned and never marked sent. An answer to
+their text that goes by itself, and anything you send, read a failed check
+as before.
+
+The written offer that sends itself (`sendOfferDocs` with `unattended`: a
+clean underwrite, the pending-send retry, the paper after a float, a
+promise) makes the same check strictly. A check that can't be read holds the
+letter ("couldn't check whether they opted out", `unread`) instead of
+sending it unchecked. The paper after a float gives its claim back and tries
+again on the next tick, as it does for a thread GHL wouldn't read; a letter
+waiting to send stays waiting, inside its week. A clean underwrite floats
+the number instead, and the promise driver marks its row "skipped" with the
+reason, as for any held letter. You pressing Send on the letter is not held
+by it.
+
 **A bot-off tag holds the emails too (2026-11-23 audit, FT-7).** `stop bot`
 is still not an opt-out, but the intro and check-in emails are the bot's:
 they skip a contact carrying a bot-off tag when queued ("bot is off for this
@@ -2472,6 +2512,25 @@ three):
   ("wrong number").
 - A one-word keyword ("stop", "remove", "end"...) counts when it opens a text
   of three words or fewer ("STOP", "Stop texting me").
+- **Wrong person** (2026-12-05 audit: agents who told us we had the wrong
+  person were drafted small talk and stayed in the check-in pool).
+  `saysWrongPerson` in `shared/opt-out.js`, read by the reply agent before
+  any model call, gets what "wrong number" gets: no reply, the opt-out tags,
+  the `unsubscribed` event, so the machine starts nothing more for them.
+  Only when it is all they said, across the burst: "wrong person / guy / gal
+  / lady / Matt", or "you have / you've got / you texted / this is the wrong
+  person", with nothing around it but a sorry, lol, haha, my bad, thanks or
+  who is this ("Wrong person, sorry", "Sorry wrong guy", "I think you have
+  the wrong person", "Wrong Matt lol"). Not "not the wrong person", a
+  question ("do you have the wrong person?"), or their own slip ("I sent
+  that to the wrong person"). Like "wrong number", it also silences an agent
+  who meant that their own text to us was misdirected. Not while opt-outs
+  are switched off. It is not read back over old threads
+  (`optOutInTranscript`), so it doesn't move the STOP counts.
+  With more said it is a **maybe**, below (`wrongPersonMaybe`, review
+  2026-12-05): "Wrong guy for that one, call Jim", "Wrong person, it's my
+  partner's listing", "you have the wrong guy for that one but I can help"
+  are working agents pointing us elsewhere, so they are never silenced.
 - **A maybe.** A longer text that opens with one ("Stop, not interested") is
   drafted by the model and held for you, with no tag and no silence:
   "this may be an opt-out: press Opt out if it is". **Opt out** on that row
@@ -3051,7 +3110,11 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   passed, gone, no reply after the follow-ups, or a deal that fell through —
   Matt: no reply counts as passed). A row a newer one on the house replaced
   is in no stage. All offers, Off-market, No follow-up and AI review sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot. The
+  under "Other". The page opens on Hot, or Draft when nothing is hot. Until
+  you click a column (2026-12-05, `defaultSortFor`), Draft reads oldest paper
+  first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
+  long, "hot 6w"), and Needs you the house the bot passes soonest first
+  (`passAt`), then the longest on the list (`landedAt`). Display only. The
   board's lanes sit under the same three headers. The agent's GHL card
   follows the stage — see "The pipeline".
 - Changing a status in the table shows "updates on reload" rather than a
@@ -3265,7 +3328,8 @@ pulled whole tables to keep a handful of rows:
 - **Names for a few contacts** come from `store.contactNamesByIds(locationId,
   ids)`: the investor book's name, then the contact record's. Flow used to
   read the whole investor book (about 3.5MB) on every thirty-second poll for
-  them; Today's `namesFor` read 5,000 contact records.
+  them; Today's `namesFor` read 5,000 contact records. Since 2026-12-05
+  Today's own name map and its own-contact check read this way too.
 - **Typed event reads across a location** ("every stop since 1970", a year of
   lead events) have their own index, `contact_events_loc_type_at_idx` on
   `(location_id, type, at desc)`. Additive; the first boot that applies it
@@ -4798,6 +4862,9 @@ out. Rules: `shared/ghl-stages.js` (`targetStage`, `planCard`, `planStageMoves`)
 - **Tier 1 Pass / Kick out** set the offer and hand the card to the rule.
 - **Report:** `GET /api/dashboard/ghl/pipeline` (Offers page strip): GHL
   counts per stage, offer counts per stage, and what would move. Read-only.
+  A card on Needs Matt counts as `needsMatt` (2026-12-05; it used to read as
+  "in old stages"), and the strip's Needs Matt cell opens the Needs you
+  filter. `old` is only the stages that go away.
 - **Switch:** Settings → "GHL pipeline follows the offers"
   (`ghlStages.mode`, **off**). The old 7am report is the same plan.
 - The board finder (`acquisitionsPipeline`) needs only Tier 1 and Tier 2, so
@@ -6008,6 +6075,14 @@ The verdicts, in order:
   `promise_due` text from the last 3 days already asked. Their answer lands
   as an `agent_estimate`, the reply agent's own re-run rule
   (`rerunHeld`) or the next night's **rerun** finishes it.
+  **One ask per agent at a time (2026-12-05 audit).** On 12-02 one agent
+  got two asks about two houses two minutes apart, and twelve sibling asks
+  were drafted and superseded. The sweep goes newest house first; once an
+  ask about one of their houses is claimed, queued or sent, an ask about
+  another of their houses waits, unclaimed, until they write back (or a week
+  passes): "one ask at a time — we asked about … and are waiting on their
+  answer" (`askOutElsewhere`, checked in `carryOutHeldVerdict`, so the
+  promise driver's asks wait the same way).
 - **wait**: asked under a week ago — nothing.
 - **yours**: a structural flag, an address we couldn't place, a run that
   stopped early, their numbers that didn't clear it either.
@@ -6566,6 +6641,8 @@ come back dead. `ghl-broker/delivery-watch.js` reads it back. Pure rules:
   redrafts or resends it.
 - **A dead number** (`numberDead`: one 30005 or 30006, or two 30003s, because
   30003 is sometimes temporary): nothing the machine starts is texted to them.
+  The agent check-in's plan counts them as stopped ("their number came back
+  dead", since 2026-12-05), so they are no longer claimed every day.
   `startProactive` and `runProactive` stand down (`handsOffReason` with
   `deadNumber`), and a scheduled machine text or deal text is dismissed at
   send with "their number came back dead — not sent" (a float you pressed
@@ -7056,10 +7133,32 @@ at all. Two faults, both fixed:
   `?reveal=1` returns them only for a location with a `GHL_LOCATION_KEYS`
   entry (which the request had to present). To read a token off prod for
   debugging, set a location key first.
+- **Nor inside an offer (2026-12-05, audit DM-7).** An offer's
+  `calc.settings` is a copy of the settings it was priced with, and every
+  offer written before this date carries the keys in it. Every answer from
+  `/api/offers` takes them off any `calc.settings` it holds (`GET /:id`, the
+  list, every route that echoes an offer, `/calculate` and `/preview`). A new
+  or re-priced offer is stored without them, and a re-price takes its keys
+  from the saved settings only, never from the offer, so a stale key can't
+  stand in for today's. The list is `shared/settings-secrets.js`, the same
+  one Settings masks. Old documents are not rewritten: their keys stay in
+  the database until Matt decides to scrub them.
+- **A Settings save never undoes Lots or Gatekeepers** (2026-12-05). Lots,
+  Gatekeepers and the Autopilot charts save their part with
+  `PATCH /api/offers/settings` (`outreachAutopilot`, `dispoAutopilot`,
+  `lotFinder`, `keyHealth`). More → Settings and New Offer's "Save as default
+  template" `PUT` the whole blob, and send `loaded`, the copy they were built
+  from. In those four sections the PUT writes only what changed from
+  `loaded`; every other value keeps what is stored now. So a Settings page
+  opened before Lots saved can't turn owner texting back on. Lots and
+  Gatekeepers also hand their save to the app, so Settings opens on the new
+  copy, and New Offer reads settings fresh before it saves. A PUT without
+  `loaded` (a tab still on an older build) writes the sections as sent.
+  Tests: `ghl-broker/settings-stale-save.test.mjs`.
 - **A lean offer read is the same on both backends** (2026-10-07). The
   Postgres lean projection (`leanDocSql` in `store.js`) keeps the list fields
   plus an ALLOWLISTED slice of `calc`: inputs, `LEAN_CALC_SETTINGS`
-  (`calc.settings` holds API keys, so never a denylist) and
+  (an older `calc.settings` holds API keys, so never a denylist) and
   `LEAN_CASH_FIELDS`. It also keeps a held draft's inputs. Before this, every
   lean row on prod lost its ARV, repairs, list price and terms, and the bot's
   show-our-work never had a figure. `leanOfferDoc` (`shared/offer-status.js`)
@@ -7109,6 +7208,23 @@ at all. Two faults, both fixed:
     tick's Today read. The agent check-in plan the nightly audit makes
     without GHL is kept apart from the one the pages share. The Activity
     tab's GHL scan runs 3 at a time.
+  - **Buyers too (2026-12-05).** `GET /api/dispo/investors` (Dispositions,
+    and Luxury → Buyers, which opens on it) read the whole book, two
+    20,000-event reads, every unsubscribe and a 50,000-event purchase read
+    on every open, and answered about 4MB. It is kept 60 seconds a location
+    and filter, behind the same `heavyGate`, and `?fresh=1` works as above.
+    A settings save, a write on the page (Sync and the nightly sync, Tag &
+    blast, archive, a buy-box edit, Add to buyers, a buyer import,
+    purchases, imported reads), a fact that re-renders a buyer's row
+    (`bookChanged` in ghl-broker/investor-row.js) and an import or a
+    thread read moving on each start it over, so Matt's own change is on
+    the next open. A buyer's status on a deal, the bot's texts and an
+    opt-out show within the minute. Tag & blast and the waves check
+    opt-outs fresh when they send, never off this page.
+  - Today's compute (`pipelineFor`, which the tick's jobs share) reads the
+    names of the contacts its rows name by id (`contactNamesByIds`, 5,000
+    ids a read), and finds our own contact from those, instead of reading
+    the whole book every tick.
   - Check after a deploy: open Reports → Line twice quickly; the broker's
     log shows no error and `GET /` keeps answering.
 - **One retry and one rate limit for every GHL call (2026-11-09,
@@ -7133,7 +7249,10 @@ at all. Two faults, both fixed:
 - **Postgres in CI.** The backend job runs a `postgres:16`: it applies
   `schema.pg.sql` twice with psql (`ON_ERROR_STOP`), then runs
   `store-pg.test.mjs` with `DATABASE_URL` set (the lean row's ARV, the
-  pending-send read, names by id, a typed event read). Locally that file
+  pending-send read, names by id, a typed event read). Both steps run even
+  when an earlier step failed (`if: !cancelled()`, since 2026-12-05: a red
+  unit test had hidden them since 11-28); the job is still red if any step
+  failed. Locally that file
   skips its database tests without `DATABASE_URL`. Render still deploys on
   every push whether CI passed or not; switching its auto-deploy to "after
   CI checks pass" is a dashboard setting only Matt can change.
@@ -7455,8 +7574,22 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   work" reads the outbox rows that went (`followUpsFromOutbox`), not the
   sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
   `eventsTruncated` when the replies were more than one read holds.
+- **The Offers page's tiles (2026-12-05).** Reply rate is answered
+  (countered, passed, accepted) of the current non-draft offers that
+  `wasSent`; it read 35% for 64% while it counted every house we passed on
+  before our number went. Live deals says the count and the fees on them,
+  "2 · $200K fees" (the sum Deals calls `potentialFees`).
+- **Each "waiting on you" says what it counts (2026-12-05).** Follow-up's
+  tile is **Held machine follow-ups**. Autopilot → Advanced says **N held
+  replies** (outbox drafts waiting on a person) and how many are set to send
+  themselves, from the outbox's `counts: { draft, scheduled }`
+  (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
+  and the line used to count the list). Its history tile is **Not sent yet ·
+  30d**: it counts drafts, scheduled and sending replies, so it is not called
+  held. The Needs you chip counts agents on Needs Matt with a row on the page.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
-`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`.
+`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`;
+`GET /api/offers/automations/conversation` → `counts`.
 
 **Talked, and useful replies (2026-10-15).** Of every step on the line, a
 phone call best predicts a contract, and the river had no station for it.
@@ -7682,7 +7815,7 @@ Hover the pill for the job's last run.
 - Agents reached out to / responded: Flow's own first-text cohort (`buildFlow().cohort`).
 - Follow-ups sent, with the replied share and the stopped count and share.
 - Scheduled ahead: queued plus planned.
-- Waiting on you.
+- Held machine follow-ups: the ones waiting on you.
 - Live offers with nothing scheduled: `offerLeaks`, the Line's own count.
 
 Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanisms[]`.
@@ -7737,7 +7870,9 @@ the profile's stop-bot tag as last seen in GHL, an unsubscribe). One
 person's reads, no GHL call. A moment carries no message words, phone,
 email or typed reason. `GET /api/offers?contact_id=&next=1` reads one person
 too (`attachNextFollowUpsFor`), and `GET /automations/conversation?contact_id=`
-returns that person's open drafts.
+returns that person's open drafts. `?party=investor&answers=1` returns the
+buyers' open drafts that answer something they wrote, none the machine
+started, up to 200 a status (Deals' "Buyer replied: held", 2026-12-05).
 
 **Fill it once.** Settings → *Contact record* → **Fill the record** walks
 every offer, deal, draft and dataroom invite in the app (no GHL calls), then
@@ -8513,7 +8648,11 @@ runs it) owns an agent when nothing else does:
   - a thread you picked up in the last 3 days.
 
   Opted out, a do-not-text or bot-off tag, a stop on the whole thread, or
-  sounding annoyed stops it altogether.
+  sounding annoyed stops it altogether. So does a dead number (`numberDead`
+  over their `send_failed` and `phone_ok` events, read with no time window
+  as the send-time check reads them), until a text of ours reaches them
+  after all (2026-12-05 audit, OF-12: until then they were planned, claimed
+  and voided again every day).
 - **The text** (prompt case `agent_pulse`) names a listing by street, city and
   days on market, never its price. It never says a number or a link, and
   `onlyFloats` holds any draft that does. No agent, cold or known, gets a
@@ -8531,6 +8670,33 @@ is voided (`agent_pulse_voided`, and `listing_ping_voided`): the seat and the
 listing come back, and the agent is tried the next day. `agent_pulse_texted`
 is written when a check-in actually sends, and is what the cadence and the
 unanswered counts read.
+
+**A history it couldn't read plans nothing (2026-12-05 audit, A4).** The plan
+reads three slices of the timeline: 130 days of events, 400 days of the
+check-in ledger, and the lead check-ins. Until then a read that failed came
+back empty, and a read cut at its 100,000-row ceiling lost the newest rows
+(it pages oldest first), so everyone checked in on lately looked due again.
+Now the plan says so (`historyUnread`, `truncated`) and the run fails before
+it claims anyone ("the check-in history couldn't be read in full, so nobody
+was planned"). The daily gate tries again 20 minutes later, at most four
+tries a day inside the window, and a failed try sends nothing. The pages that
+show the plan (`GET /api/outreach/pulse`, Line, Follow-up) still show it,
+with `truncated`. If the ledger ever outgrows the ceiling, the check-in stops
+until the read pages newest first; the cursor's `error` says why.
+
+How close each read is shows before it gets there: `historyRows` (`events`,
+`ledger`, `leads`, and the `ceiling`) on `GET /api/outreach/pulse` and on the
+daily run's cursor (`last.historyRows`, written by a run that failed too).
+The ledger grows with every check-in (sent, texted, voided, pinged, skipped),
+so at a few hundred rows a day the 400 days can pass 100,000. Before that,
+the read has to change: page newest first and keep the newest rows (as
+`store.listContactEventsSince` does), and fail only when the cut reaches a
+row the plan still needs. The cadence clocks need only the last few months,
+but two answers need the whole 400 days: a check-in wait that never ends
+(`checkInWait` `permanent`, a homeowner) and the unanswered count behind
+`cold_dropped`. A cut that drops their oldest rows would text someone the
+plan had stopped, so those need a read of their own (per contact, with no
+row ceiling) before the cut is allowed.
 
 **A claim a restart dropped comes back (2026-10-16).** A deploy restarts the
 broker while check-in drafts are still queued in memory; those never settle,
@@ -8894,6 +9060,15 @@ and none of those is a house.
   through.
 - **The weekly deal-source check-in** carries "check-in N of 6" and the words
   they offered in ("I'll keep you in mind for any fixers", `dealSourceWords`).
+  It starts only when they offer to send us houses (`offersToSendDeals`).
+  "Off market" or "first look" counts only with an offer in the same
+  sentence ("I'll send you my off-market listings", "add you to my list for
+  first look deals", "put you on my off market list"), never on its own:
+  agents echo our check-in's words in a no ("nothing now, off-market ones
+  hardly come my way", 2026-12-05 audit). A no in that sentence ("I don't
+  send off market deals") stops it, unless a "but" turns it round ("Not
+  adding anything new, but I'll send off market ones your way"). A reply
+  read as a rejection never starts it.
 - **Referrals to reach** in the morning post (#daily): someone an agent named
   for a house, by their first name and brokerage, and whose referral it was,
   by first name. Never a phone or an email. The bot never contacts them.
@@ -10561,10 +10736,13 @@ The Deals table's **Next** column shows the same item, with its due chip and `do
 An inspection period lapsed with no notice. The deal's one checklist row was an overdue "PSA signed", so the inspection never showed.
 
 - `inspection_deadline` (`shared/deal-checklist.js` `inspectionDecision`, built in `shared/pipeline.js`) fires on every live deal whose inspection item is open, dated, and 3 days or fewer away (`INSPECTION_WARN_DAYS`). It stays 2 days after the date (`INSPECTION_LAPSED_DAYS`), worded as ended.
+- **Past that, under contract (2026-12-05 audit, F1).** A $4M land deal sat 16 days past its date with the item open and no row. A deal still under contract now keeps the row (`lapsed`) until the inspection item is ticked or the deal moves on (Buyer found, Assigned, Closed, Fell through). Its detail asks "inspection date passed N days ago: extension on paper, or fell through?". Its title stays the one it had the day after the date, so a ping already claimed for it isn't sent again.
 - It fires beside the `closing_task_due` row, whatever else is overdue. When the inspection is itself the most urgent item, only this row shows.
 - Title: "Extend, re-trade or cancel 12 Elm St by Nov 12". Detail: when it ends, and whether a buyer is committed.
 - Severity is `now` from 1 day out, `soon` at 2 to 3 days. Ops: **Done** (`tick_task`, ticks the inspection item) and **Open the deal**.
 - It sits on the Desk under Needs you, folds with the deal's other rows, and pings like a checklist row when GHL pings are on. It does not go to the Needs Matt stage. Whether it should is Matt's call (open question 22 in the 2026-11-09 audit plan).
+
+**No closing date (2026-12-05 audit, F1).** `closing_soon` needs a closing date, so a live deal with none had no row. `closing_date_missing` ("12 Elm St has no closing date", severity `soon`, op **Open the deal**) fires on every live deal without one, except a short sale (`datesFrom.inspection` is `psa_short_sale`: its closing waits on the lienholder). It is a row in the pipeline's actions only: it isn't one of `URGENT_KINDS` (`shared/desk.js`), so it never reaches Today and never pings. The Deals list's Closing cell says "not set" in amber for a live deal with no date.
 
 #### Deal dates come from the paper, in Pacific days (2026-11-09)
 
@@ -10591,6 +10769,7 @@ Nothing moved a deal back when its committed buyer walked. It stayed Buyer found
 None of the committed buyers had a price on file, and the fee lesson compared the setting with itself.
 
 - **The outcome.** Moving a deal to Assigned or Closed in the Deals modal asks who bought it, what they paid in all, our fee (blank: the difference) and the date. `PATCH /:id/deal { outcome: { buyerContactId, buyerName, price, fee, closedAt } }` stores it on the offer as `deal.outcome` (no schema change). `outcome: null` takes it off. A price under 10,000 is refused as a typo. Nothing is guessed: a stage change with no outcome returns `askOutcome: true`, and a row's Mark closed says to record it. The stage event carries `price` and `fee`.
+- **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `DealsView.jsx`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **edit** on a sale recorded with no price, and to **Record who bought it**, which an Assigned or Closed deal with nothing recorded now shows. Nothing saves until a person presses Save.
 - **Pass codes.** `PATCH /:id/deal/feedback { contactId, code, to }` moves a buyer's reason to another code and keeps their words (`correctedFrom` says what it was). `{ contactId, code, remove: true }` takes it off. The buyer's own `reason` follows. The Buyers tab has **Fix a reason**.
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
@@ -10601,10 +10780,11 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 From the 2026-11-23 audit (D3, D4, D5, D6, D8, D11, D12, nav-5). Display only: nothing here sends.
 
 - **List.** The Buyers cell (`DispoCell`, `shared/deal-pulse.js dispoPulse`) reads: sent N, on it, interested, passed, walking, walked it, best number, and "last buyer move Nd ago" (amber after 3 days with no committed buyer). **Sent** is `deal.sends`, which `GET /api/offers/deals` adds from one grouped read (`store.dealSendCounts`, both backends): distinct buyers with `blast_sent` or `deal_hand_sent` on the offer. It never reads `deal.blasts[].count`, because that is what a blast queued, including one Matt stopped. **Best number**, most trusted first: the committed buyer's agreed price, then the highest agreed price from a buyer still in it, then `buyerRead.price`, then the highest price named in the cached `feedbackPackage`, with its age. The list never rebuilds the package. One "contract → buyer · fee" cell (`moneyLine`) replaces the three money columns. It is amber over `deal.ceilingAtPromote.noFee`.
-- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after), so it matches the pipeline row and Slack. It puts a chip on the row and a strip at the top of the deal: the date, whether a buyer is committed, sent/on it/interested/walked, pass reasons (one per buyer per code), and the price range buyers named. Its buttons tick the inspection item, open the feedback page, jump to the date, or open the fell-through form.
+- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after, and on past that while the deal is under contract and the item open, 2026-12-05), so it matches the pipeline row and Slack. It puts a chip on the row and a strip at the top of the deal: the date, whether a buyer is committed, sent/on it/interested/walked, pass reasons (one per buyer per code), and the price range buyers named. More than 2 days past the date its headline asks "Inspection date passed Nov 19, 16 days ago: extension on paper, or fell through?". Its buttons tick the inspection item, open the feedback page, jump to the date, or open the fell-through form.
 - **Promote.** Promoting from Offers opens the new deal (`DealsView focus`, `?deal_id=&confirm=1` on the standalone page) on Terms & paperwork, under a "Confirm the deal" card. The card shows the fee (amber when it is the Settings default), the dates with `datesNote`, kind and access, and the promote's warnings.
 - **Tiles.** The KPI tiles count only the lane on screen (`dealsBook`). The standalone /deals page still shows every kind, on purpose.
 - **Buyers tab.** It holds the dataroom button, the feedback page, "what buyers said it's worth", and per-buyer facts (`buyerFacts`). It makes one dataroom read when the tab opens. A deal opens on Buyers while under contract and on Overview once a buyer is found. A `?tab=` link still wins.
+- **A buyer's held reply (2026-12-05 audit, UX-2).** Needs Matt leaves buyers' drafts out on purpose (`shared/needs-matt.js`), and a buyer's held price pushback on the only live house deal showed nowhere. The Deals page now makes one read of the buyers' open drafts on their own (`GET /automations/conversation?party=investor&answers=1`, `needs-view.js HELD_BUYER_READ`; `store.listReplyDrafts` `party` and `answersOnly` on both backends, 200 a status). The outbox's location-wide list stops at the newest 50 a status, and agents' drafts fill it in about a day and a half, so a held buyer reply read from it fell out while still held (`ghl-broker/held-buyer-replies.test.mjs`). It puts each held buyer reply (`party` investor, `status` draft, no `outbound`) on the live deals that buyer is on, the one whose house the draft names when it names one (`needs-view.js heldBuyerDrafts`). A draft the machine started is not a reply: a blast it couldn't schedule (blasts or sends off, an emailed deal, a pre-sell, a hold) or a delivery retry waits as a buyer `draft` too, and never marks the deal. The row gets a "Buyer replied: held" pill in `NeedsPill`'s look (`HeldBuyerPill`, `ui.jsx`). The deal opens on Buyers, where the buyer has the same pill, what they wrote, why it's held, and the draft's own reply box (`DraftComposer`): nothing goes until Send, and Send is the outbox's, gates included. Display only: no gate or hold changed.
 - **No Save buttons.** Terms, buyer read, access, parties and walkthrough windows save on blur, and a pick or date saves on change (`messaging-app/src/deal-autosave.js`). Closing the modal saves what is still open. The clear and far-off (409) confirms still ask, and a no restores the field.
 - **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting in the outbox", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
 
@@ -10782,6 +10962,12 @@ public records (the luxury lane's research section above).
   ("a luxury-lane call: ring them, or send this one yourself") until Matt
   sends it. The bot still answers anyone who writes in, and a hand-sent text
   is Matt's.
+- **The tag-and-workflow blast keeps the same rules (2026-12-05).**
+  `POST /api/dispo/blast` without `sendWith: "app"` never tags a lane builder,
+  and on a luxury lot (`offerId` names one) it leaves off every luxury buyer
+  (`callOnlyBuyer`, their own words included). Each skip comes back
+  `skipped` with "a luxury-lane call", the way an opt-out does. Luxury →
+  Buyers shows no Tag & blast bar.
 
 **A pulse that drafts nothing gives the claim back.** It writes `pulse_voided`. The day's cap and the cadence ignore voided claims. A buyer tried today waits for tomorrow, because the day's dedupe key is spent.
 
@@ -10975,14 +11161,20 @@ asks when or how they can see it, whatever the reply read it as, writes a
 `call_wanted` event with `callNow` (shared/call-words.js `callWanted`). The
 #needs-matt ping opens "Call now: Rory wants to buy *9 Larchmont Pl*" or
 "…wants to see…", with the day they named. A held `wants_to_buy` reply is a
-Call row on the Desk (`CALL_INTENTS`), like a walk ask. The reply itself
-still waits for you: `wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
+call (`CALL_INTENTS`, shared/desk.js), like a walk ask: it goes to GHL's
+Manual Actions while `desk.ghlCalls` is on. The Desk that showed it as a Call
+row was retired on 2026-10-20; since 2026-12-05 any held buyer reply also
+shows on Deals ("Buyer replied: held" on the deal, and the reply box under the
+buyer on its Buyers tab). The reply itself still waits for you:
+`wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
 
 **A partner they name.** "Send these to my partner Jo too, jo@…" or "add
 my acquisitions manager" (`buyerReferral`) writes a `referral_mentioned`
 event (party investor, `data.buyer`, the name, relation and the email or
-phone they gave, never their words). The Desk shows "Add to the buyer list:
-Jo (Rory's partner)" with the address. The bot never creates the contact or
+phone they gave, never their words). It makes a `referral` row, "Add to the
+buyer list: Jo (Rory's partner)" (shared/call-list.js), which pings Matt
+through GHL while `desk.ghlPings` is on; the event is on the buyer's record.
+The Desk that showed the row was retired on 2026-10-20. The bot never creates the contact or
 texts them, and a reply that promises to is held. Their address is never
 saved as the buyer's own (`emailOwner` reads it as someone else's).
 
@@ -11172,7 +11364,13 @@ Notes for whoever maintains this:
 template schema), run `node scripts/sync-shared.mjs` to refresh the vendored
 copies in `ghl-broker/shared/` and `cardgen/shared/`, then redeploy the
 affected service. The frontend imports `shared/` directly via the `@shared`
-Vite alias.
+Vite alias. Nothing is written straight into `ghl-broker/shared/`: the county
+lookup (`us-counties.js` and the data file it reads beside itself,
+`us-counties.json`) was, until 2026-12-05; both now live in `shared/` and the
+sync copies the JSON as-is, without the banner. `ghl-broker/shared-copies.test.mjs`
+fails on any file git tracks there with no `shared/` source, not in the sync
+list, or not matching its source. It reads the tracked list (`git ls-files`), so
+an untracked `.DS_Store` or editor swap file in the folder doesn't trip it.
 
 Two of them are load-bearing for the auto-underwrite and are easy to forget:
 
