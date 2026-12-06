@@ -155,7 +155,9 @@ const dueWords = (d) => (d > 1 ? `in ${d} days` : d === 1 ? "tomorrow" : d === 0
  * The go / re-trade / cancel decision, with what buyers have said so far.
  * Display only. The window is inspectionDecision's (shared/deal-checklist.js),
  * the same one the pipeline's "Extend, re-trade or cancel" row and Slack use:
- * null once the inspection item is ticked, or outside the window.
+ * null once the inspection item is ticked, or outside the window. A deal
+ * still under contract days past the date asks "extension on paper, or fell
+ * through?" until the item is ticked.
  */
 export function inspectionCall(deal = {}, { now = Date.now() } = {}) {
   const it = inspectionDecision(deal, { now });
@@ -194,7 +196,10 @@ export function inspectionCall(deal = {}, { now = Date.now() } = {}) {
   const verb = it.dueDays < 0 ? "ended" : "ends";
   return {
     dueYmd: it.dueYmd, dueDays: it.dueDays, tone,
-    headline: `Inspection ${verb} ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: go, re-trade or cancel`,
+    // Days past it, still under contract (inspectionDecision `lapsed`, 2026-12-05).
+    headline: it.lapsed
+      ? `Inspection date passed ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: extension on paper, or fell through?`
+      : `Inspection ${verb} ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: go, re-trade or cancel`,
     lines,
   };
 }

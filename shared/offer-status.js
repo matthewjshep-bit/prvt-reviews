@@ -888,8 +888,9 @@ export const OFFER_LIST_FIELDS = [
 ];
 
 // The slice of `calc` a lean row keeps. `calc.settings` is a full
-// effectiveSettings copy — every API key and the whole conversationAi blob —
-// so this is an ALLOWLIST, never a denylist: the cost model the agent-facing
+// effectiveSettings copy — the whole conversationAi blob and, on an offer
+// written before 2026-12-05, every API key (new ones are stored without them,
+// shared/settings-secrets.js) — so this is an ALLOWLIST, never a denylist: the cost model the agent-facing
 // math reruns (shared/offer-breakdown.js offerMath) and the letter's terms.
 // Never wholesaleFee: the column is built so the fee can't be read off it.
 export const LEAN_CALC_SETTINGS = [

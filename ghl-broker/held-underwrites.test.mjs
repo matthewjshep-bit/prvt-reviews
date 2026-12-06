@@ -258,3 +258,44 @@ test("a house the sweep closes because they stopped the bot gets no note", async
   assert.equal(store.book.get("h1").status, "we_passed");
   assert.equal(store.book.get("h1").passNote, undefined);
 });
+
+// 2026-12-02: one agent got two take-it asks about two different houses two
+// minutes apart, and twelve sibling asks were drafted and superseded. One
+// ask at a time, about their newest house; the others wait on that answer.
+test("an agent with two houses gets one take-it ask, not two", async () => {
+  const older = held({ id: "hA", contactId: "c7", contactName: "Pat Example", address: "101 Example Ave, Kent, WA 98030",
+    autoUnderwrite: { held: [THIN, PHOTOS], finishedAt: ago(2) }, createdAt: ago(2) });
+  const newer = held({ id: "hB", contactId: "c7", contactName: "Pat Example", address: "202 Sample Rd, Kent, WA 98030",
+    autoUnderwrite: { held: [THIN, PHOTOS], finishedAt: ago(1) }, createdAt: ago(1) });
+  const drafts = [{ id: "in1", contactId: "c7", status: "sent", inbound: "Could use some updating", intent: "small_talk", createdAt: ago(0.5) }];
+  const store = fakeStore({ offers: [older, newer], drafts });
+  const asked = [];
+  // The ask that went is on their thread, the way a sent take_ask draft is.
+  const d = deps({ startProactive: async (a) => {
+    const at = new Date(a.now ?? clock).toISOString();
+    asked.push(a.subject.address);
+    drafts.push({ id: `ask${asked.length}`, contactId: a.contactId, status: "sent", inbound: "", createdAt: at, sentAt: at,
+      propertyAddress: a.subject.address, outbound: { kind: "take_ask", offerId: a.offer?.id || null, address: a.subject.address } });
+    return { job: { id: `p${asked.length}` } };
+  } });
+  let clock = NOW;
+  const r = await run(store, fakeClient(), d);
+  assert.deepEqual(asked, ["202 Sample Rd, Kent, WA 98030"], "one ask, about the newest house");
+  assert.equal(r.counts.asked, 1);
+  assert.match(r.acted.find((a) => a.offerId === "hA").reason, /one ask at a time/);
+  assert.equal(store.events.filter((e) => e.type === "audit_action" && e.offerId === "hA").length, 0, "the other house's ask isn't spent");
+  // The next night, no answer yet: the other house still waits.
+  clock = NOW + 86400000;
+  await run(store, fakeClient(), d, { now: clock });
+  assert.equal(asked.length, 1, "still waiting on their answer");
+  // They answered: the other house's ask can go.
+  drafts.push({ id: "in2", contactId: "c7", status: "sent", inbound: "Not sure on that one, will check", intent: "small_talk", createdAt: new Date(NOW + 1.5 * 86400000).toISOString() });
+  clock = NOW + 2 * 86400000;
+  await run(store, fakeClient(), d, { now: clock });
+  assert.deepEqual(asked, ["202 Sample Rd, Kent, WA 98030", "101 Example Ave, Kent, WA 98030"]);
+  // The first ask's draft is written later, off the lane: its claim alone
+  // holds the second one in the same run.
+  const d2 = deps();
+  await run(fakeStore({ offers: [older, newer], drafts: [drafts[0]] }), fakeClient(), d2);
+  assert.deepEqual(d2.calls.map((c) => c.slice(0, 3)), [["proactive", "c7", "take_ask"]]);
+});

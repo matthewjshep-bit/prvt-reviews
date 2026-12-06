@@ -1,3 +1,6 @@
+// AUTO-GENERATED COPY of /shared — do NOT edit here.
+// Edit /shared/<file> then run: node scripts/sync-shared.mjs
+
 // us-counties.js — offline US county lookup, generated from the 2024 Census
 // Gazetteer (us-counties.json: state → normalized name → [lat, lng, radiusMi,
 // officialName, geoid]). radiusMi is the circle-equivalent radius of the

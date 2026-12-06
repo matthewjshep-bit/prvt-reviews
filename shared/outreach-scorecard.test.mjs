@@ -126,6 +126,30 @@ test("a reply goes to the last text before it, and a house named, a call and an 
   assert.equal(card.kinds.follow_up.dims.step, undefined, "a split with one group isn't shown");
 });
 
+// 2026-12-05 audit: "offer" counted any offer row on an outreach house, the
+// drafts and the unpriced ones too, dated when the row was made, and "deal"
+// counted a deal that fell through.
+test("a draft, an unpriced row and a deal that fell through are not an offer made or a deal won", () => {
+  const std = { set: "opener", index: 0, templateHash: "aaa" };
+  const ids = ["c1", "c2", "c3", "c4", "c5", "c6"];
+  const events = ids.map((c) => first(c, ago(30), std));
+  const brought = { leadSource: { source: "agent_brought" } };
+  const offers = [
+    { id: "o1", contactId: "c1", createdAt: ago(25), status: "draft", cashAmount: 310000, ...brought },
+    { id: "o2", contactId: "c2", createdAt: ago(25), status: "new", cashAmount: 0, ...brought },
+    { id: "o3", contactId: "c3", createdAt: ago(25), status: "sent", cashAmount: 290000, statusHistory: [{ status: "sent", ts: ago(24) }], ...brought },
+    { id: "o4", contactId: "c4", createdAt: ago(25), status: "accepted", cashAmount: 300000, deal: { stage: "fell_through", createdAt: ago(20) }, ...brought },
+    { id: "o5", contactId: "c5", createdAt: ago(25), status: "accepted", cashAmount: 300000, deal: { stage: "closed", createdAt: ago(20) }, ...brought },
+    // Priced before the text, sent after it: the text gets the credit, on the day it went.
+    { id: "o6", contactId: "c6", createdAt: ago(40), status: "sent", cashAmount: 280000, statusHistory: [{ status: "sent", ts: ago(26) }], ...brought },
+  ];
+  const card = buildOutreachScorecard({ sends: sendsFrom({ events }), ...outcomesFrom({ events, offers }), now: NOW });
+  const ft = card.kinds.first_text.totals;
+  assert.equal(ft.n, 6);
+  assert.equal(ft.offer, 4, "c3, c4, c5 and c6: the draft and the unpriced row are not offers made");
+  assert.equal(ft.deal, 1, "only the closed deal, not the one that fell through");
+});
+
 test("follow-ups from before the send-time stamp come from the outbox, never twice", () => {
   const ledger = [
     { id: "d1", status: "sent", contactId: "c1", sentAt: ago(20), autoSent: true, outbound: { kind: "outreach_nudge", step: 2, standard: { set: "nudge", index: 1 } } },

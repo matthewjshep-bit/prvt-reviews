@@ -619,6 +619,12 @@ export function quietHolds(drafts = [], { now = Date.now() } = {}) {
   return out;
 }
 
+// How a homeowner's reply on a luxury lot is held (reply-agent.js
+// decideAutoSend, owner_lane): it waits for Matt, and the audit never sends
+// it as a holding reply (the 2026-12-05 audit found clean owner drafts
+// going out that way).
+export const OWNER_LANE_WAITS = "an owner's reply waits for you";
+
 /**
  * releasableHeld(draft, { loose, mode, releaseMinAgeMin, releaseOther, now }) → boolean
  *
@@ -630,6 +636,7 @@ export function quietHolds(drafts = [], { now = Date.now() } = {}) {
 export function releasableHeld(d, { loose = true, mode = "night", releaseMinAgeMin = 120, releaseOther = false, now = Date.now() } = {}) {
   if (!d || d.status !== "draft" || QUIET_INTENTS.has(d.intent)) return false;
   const reason = d.autoSend?.reason || (d.flags || [])[0] || "held";
+  if (String(reason).startsWith(OWNER_LANE_WAITS)) return false;
   const t = ms(d.createdAt);
   const age = t == null ? 0 : Math.round((now - t) / 3600000);
   const ageMin = Math.floor((now - (ms(d.createdAt) ?? now)) / 60000);

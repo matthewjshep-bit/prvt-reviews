@@ -83,3 +83,30 @@ test("with broker sends off, nothing can be on except the switch that says so", 
   const s = autopilotSummary({ config, sendsEnabled: false, underwriteLive: true });
   assert.ok(s.switches.every((x) => x.key === "underwrite" || x.state !== "on"), JSON.stringify(s.switches.filter((x) => x.state === "on")));
 });
+
+// 2026-12-05 audit: the history and graduation read the newest 1,000 drafts
+// of the window, at about 310 a day, so the "30-day" and "365-day" views
+// covered 12-02 to 12-06 and nothing said so.
+test("a read of drafts that hit its cap says it covers only its newest days", async () => {
+  const { readSpan, readSpanNote } = await import("./graduation.js");
+  const now = Date.parse("2026-12-06T00:00:00Z");
+  const since = new Date(now - 30 * 86400000).toISOString();
+  // Newest first, as the store returns them: 1,000 drafts over the last 3.5 days.
+  const step = (3.5 * 86400000 - 3600000) / 999;
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ id: `d${i}`, createdAt: new Date(now - 3600000 - i * step).toISOString() }));
+  const capped = readSpan(rows, { since, limit: 1000, now });
+  assert.equal(capped.capped, true);
+  assert.equal(capped.days, 3.5);
+  assert.equal(capped.from, rows[999].createdAt);
+  assert.equal(capped.n, 1000);
+  assert.equal(readSpanNote(capped), "last 3.5 days only: capped at 1,000 drafts");
+
+  // Under the cap the whole window was read.
+  const whole = readSpan(rows.slice(0, 40), { since, limit: 1000, now });
+  assert.equal(whole.capped, false);
+  assert.equal(whole.days, 30);
+  assert.equal(whole.from, since);
+  assert.equal(readSpanNote(whole), "");
+  // Nothing read: still the window, never capped.
+  assert.deepEqual(readSpan([], { since, limit: 1000, now }), { n: 0, limit: 1000, capped: false, from: since, days: 30 });
+});

@@ -104,6 +104,86 @@ test("a scheduled check-in email is dismissed when they opted out since it was q
   assert.ok(after.flags.includes("they opted out, not sent"), after.flags.join(" | "));
 });
 
+/* ---------- the check can't be read (the 2026-12-05 audit, A5) ---------- */
+
+// GHL answers a 500 for the contact itself; everything else as ghl() does.
+function ghlContactDown(contacts = {}) {
+  const g = ghl(contacts);
+  const call = g.client.call;
+  g.client.call = async (p, opts = {}) => {
+    if (/^\/contacts\/[^/?]+$/.test(p) && !opts.method) throw Object.assign(new Error("GHL GET contact -> 500"), { status: 500 });
+    return call(p, opts);
+  };
+  return g;
+}
+// The store, except that the opt-out read (their `unsubscribed` events and
+// nothing else) fails.
+function optOutReadDown() {
+  const s = Object.create(store);
+  s.listContactEvents = async function (locationId, contactId, opts = {}) {
+    if ((opts.types || []).join() === "unsubscribed") throw new Error("the database had a bad moment");
+    return store.listContactEvents(locationId, contactId, opts);
+  };
+  return s;
+}
+const claimedCheckIn = (loc, contactId, more = {}) => store.createReplyDraft({ locationId: loc, contactId, status: "sending", sendingAt: new Date(NOW).toISOString(),
+  channel: "sms", inbound: "", party: "agent", outbound: { kind: "agent_pulse" }, reply: "Hey there, anything coming up that needs work?", intent: "agent_pulse",
+  flags: [], sendAt: ago(0.01), ...more });
+
+test("a machine text waits when the opt-out check cannot be read", async () => {
+  const loc = "loc-check-unread";
+  // GHL can't say whether they turned on DND.
+  const down = ghlContactDown({ "c-wren": { firstName: "Wren", tags: ["agent"] } });
+  const a = await claimedCheckIn(loc, "c-wren");
+  const r1 = await sendReplyDraft({ client: down.client, store, locationId: loc, draftId: a.id, live: true, auto: true, readThread: async () => "", now: NOW });
+  assert.equal(down.sent.length, 0, "nothing went on a check that wasn't made");
+  assert.match(String(r1.skipped), /couldn't check whether they opted out/);
+  const a1 = await store.getReplyDraft(a.id);
+  assert.equal(a1.status, "scheduled", "still counting down, not binned and not sent");
+  assert.ok(Date.parse(a1.sendAt) > NOW, "tried again on a later pass");
+  assert.equal(a1.sendingAt, null);
+  assert.equal(a1.dismissedAt, undefined);
+
+  // The store can't say whether they asked to be taken off the list.
+  const up = ghl({ "c-tamsin": { firstName: "Tamsin", tags: ["agent"] } });
+  const b = await claimedCheckIn(loc, "c-tamsin");
+  const r2 = await sendReplyDraft({ client: up.client, store: optOutReadDown(), locationId: loc, draftId: b.id, live: true, auto: true, readThread: async () => "", now: NOW });
+  assert.equal(up.sent.length, 0, "nothing went on a check that wasn't made");
+  assert.match(String(r2.skipped), /couldn't check whether they opted out/);
+  const b1 = await store.getReplyDraft(b.id);
+  assert.equal(b1.status, "scheduled");
+  assert.ok(Date.parse(b1.sendAt) > NOW);
+
+  // Read again on the next pass, it goes.
+  const r3 = await sendReplyDraft({ client: up.client, store, locationId: loc, draftId: b.id, live: true, auto: true, readThread: async () => "", now: Date.parse(b1.sendAt) });
+  assert.equal(r3.skipped, undefined, JSON.stringify(r3));
+  assert.equal(up.sent.length, 1);
+  assert.equal((await store.getReplyDraft(b.id)).status, "sent");
+});
+
+test("a machine text whose opt-out check keeps failing comes back to Matt instead of going", async () => {
+  const loc = "loc-check-unread-last";
+  const down = ghlContactDown({ "c-idris": { firstName: "Idris", tags: ["agent"] } });
+  const d = await claimedCheckIn(loc, "c-idris", { sendRetries: 3 });
+  const r = await sendReplyDraft({ client: down.client, store, locationId: loc, draftId: d.id, live: true, auto: true, readThread: async () => "", now: NOW });
+  assert.equal(down.sent.length, 0);
+  assert.equal(r.held, true);
+  const after = await store.getReplyDraft(d.id);
+  assert.equal(after.status, "draft", "waits for your Send");
+  assert.equal(after.sendAt, null);
+  assert.ok(after.flags.includes("held: couldn't check whether they opted out"), after.flags.join(" | "));
+});
+
+test("a reply to their text still goes when GHL can't read the contact, as before", async () => {
+  const loc = "loc-check-unread-reply";
+  const down = ghlContactDown({ "b-ottoline": { firstName: "Ottoline", tags: ["investor"] } });
+  const d = await store.createReplyDraft({ locationId: loc, contactId: "b-ottoline", status: "scheduled", channel: "sms", party: "investor",
+    inbound: "what area is it in?", reply: "South Kent, off the main road.", intent: "question", flags: [], sendAt: ago(0.01) });
+  const r = await sendReplyDraft({ client: down.client, store, locationId: loc, draftId: d.id, live: true, auto: true, readThread: async () => "", now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(down.sent.length, 1, "an answer to them is not held by this");
+});
+
 // The 2026-11-23 audit (FT-7): a `stop bot` tag holds the bot, and a queued
 // machine email is the bot's.
 test("a check-in email queued before the stop bot tag went on waits for Matt instead of sending", async () => {

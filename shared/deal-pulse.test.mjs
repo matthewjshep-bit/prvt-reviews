@@ -120,6 +120,18 @@ test("the inspection call stays away until the window, and once the inspection i
   assert.match(lapsed.headline, /^Inspection ended Nov 22, 1 day ago/);
 });
 
+// 2026-12-05 audit (F1): 16 days past the date with the item open, the strip
+// on Deals had gone two days after it.
+test("on Deals, a live deal past its inspection date keeps asking for a decision", () => {
+  const c = inspectionCall(deal({ inspectionDate: "2026-11-07" }), { now: NOW });
+  assert.ok(c);
+  assert.equal(c.tone, "lapsed");
+  assert.equal(c.headline, "Inspection date passed Nov 7, 16 days ago: extension on paper, or fell through?");
+  assert.equal(c.lines[0], "No committed buyer.");
+  // A deal that moved on has made the call.
+  assert.equal(inspectionCall(deal({ stage: "buyer_found", inspectionDate: "2026-11-07" }), { now: NOW }), null);
+});
+
 test("each buyer on the Buyers tab says when they last moved, their walkthrough answer, a price and package opens", async () => {
   const { buyerFacts } = await import("./deal-pulse.js");
   const inv = { contactId: "a", name: "Oak", status: "evaluating", addedAt: daysAgo(4), updatedAt: daysAgo(2), agreedPrice: { amount: 415000 } };
