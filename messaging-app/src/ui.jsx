@@ -376,6 +376,21 @@ export function NeedsPill({ need, now = Date.now() }) {
 }
 
 /**
+ * <HeldBuyerPill drafts /> — a buyer's reply the bot is holding for you, on a
+ * live deal (needs-view.js heldBuyerDrafts, 2026-12-05). Needs Matt leaves
+ * buyers out, so this is where it shows. NeedsPill's look; nothing when none.
+ */
+export function HeldBuyerPill({ drafts = [] }) {
+  if (!drafts?.length) return null;
+  return (
+    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+      title="The bot is holding a buyer's reply for you: open the deal's Buyers tab to answer it">
+      Buyer replied: held{drafts.length > 1 ? ` ×${drafts.length}` : ""}
+    </span>
+  );
+}
+
+/**
  * <NeedsChip count page onClick /> — "Needs you · 3" beside the Offers or
  * Deals pill: who on GHL's Needs Matt stage has a row on that page. A click
  * opens the page filtered to them. Nothing when nobody does.

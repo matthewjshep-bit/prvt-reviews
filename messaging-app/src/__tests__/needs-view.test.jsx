@@ -4,8 +4,8 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachNeeds, needsCounts, needTitle, passWhen } from "../needs-view.js";
-import { NeedsPill } from "../ui.jsx";
+import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts } from "../needs-view.js";
+import { NeedsPill, HeldBuyerPill } from "../ui.jsx";
 
 const NOW = Date.parse("2026-11-23T18:00:00Z"); // a Monday, 10am Pacific
 const rows = [
@@ -50,4 +50,34 @@ test("a house waiting on his price says when the bot passes it", () => {
   expect(html).toContain("Needs you: price it · passes Tue 9am");
   expect(renderToStaticMarkup(<NeedsPill need={needs[0]} now={NOW} />)).toContain("Needs you: approve");
   expect(renderToStaticMarkup(<NeedsPill need={null} />)).toBe("");
+});
+
+// 2026-12-05 audit (UX-2): a buyer's price pushback on the only live house
+// deal was held for a person, and it showed nowhere: Needs Matt leaves
+// buyers out on purpose, and Deals only read Needs Matt. Names invented.
+test("a buyer's held reply is marked on the live deal they're on, and on no other", () => {
+  const deals = [
+    { id: "d1", address: "12 Alder Ln, Kent, WA 98030", deal: { stage: "under_contract", investors: [{ contactId: "b1" }, { contactId: "b2" }] } },
+    { id: "d2", address: "9 Pine Rd, Kent, WA 98030", deal: { stage: "buyer_found", investors: [{ contactId: "b1" }] } },
+    { id: "d3", address: "4 Oak Ave, Kent, WA 98030", deal: { stage: "fell_through", investors: [{ contactId: "b3" }] } },
+  ];
+  const drafts = [
+    { id: "x1", party: "investor", status: "draft", contactId: "b1", propertyAddress: "12 Alder Ln, Kent, WA" },
+    { id: "x2", party: "investor", status: "draft", contactId: "b2" },
+    { id: "x3", party: "investor", status: "scheduled", contactId: "b2" },
+    { id: "x4", party: "agent", status: "draft", contactId: "b1" },
+    { id: "x5", party: "investor", status: "draft", contactId: "b3" },
+  ];
+  const held = heldBuyerDrafts(deals, drafts);
+  expect((held.get("d1") || []).map((d) => d.id)).toEqual(["x1", "x2"]);
+  expect(held.get("d2")).toBeUndefined();
+  expect(held.get("d3")).toBeUndefined();
+  // A draft that names no house goes on every live deal its buyer is on.
+  const both = heldBuyerDrafts(deals, [{ id: "x6", party: "investor", status: "draft", contactId: "b1" }]);
+  expect([...both.keys()].sort()).toEqual(["d1", "d2"]);
+  expect(heldBuyerDrafts(deals, []).size).toBe(0);
+  const pill = renderToStaticMarkup(<HeldBuyerPill drafts={held.get("d1")} />);
+  expect(pill).toContain("Buyer replied: held");
+  expect(pill).toContain("bg-rose-100");
+  expect(renderToStaticMarkup(<HeldBuyerPill drafts={[]} />)).toBe("");
 });

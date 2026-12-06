@@ -11,6 +11,8 @@
 //
 // Pure, so the matching and the counts are tested without the page.
 
+import { houseKey } from "@shared/current-offer.js";
+
 const LIVE = (o) => o?.deal && !["closed", "fell_through"].includes(o.deal.stage);
 
 /** attachNeeds(rows, needs) → rows, a matched row carrying `needsMatt`. */
@@ -72,4 +74,33 @@ export function needTitle(n, now = Date.now()) {
   if (!n) return "";
   const pass = n.passAt ? ` · the bot passes it ${passWhen(n.passAt, now)} unless you price it` : "";
   return `${n.why || "On the GHL Needs Matt stage"}${pass}`;
+}
+
+/* ---------- a buyer's reply held for you (2026-12-05) ---------- */
+
+// The 2026-12-05 audit (UX-2): a buyer's price pushback on the only live
+// house deal was held for a person and showed nowhere. Needs Matt leaves
+// buyers out on purpose (shared/needs-matt.js), and Deals only read it. One
+// read of the open drafts (GET /api/offers/automations/conversation) puts it
+// on the deal. Display only: the gates and the hold are unchanged.
+
+const sameHouse = (a, b) => Boolean(a && b) && houseKey(a) === houseKey(b);
+
+/**
+ * heldBuyerDrafts(deals, drafts) → Map offerId → [draft]
+ *
+ * A buyer's reply the bot is holding (`party` investor, `status` draft), on
+ * each live deal that buyer is on. A draft names no offer: when its house is
+ * one of their live deals it goes on that one, else on all of them.
+ */
+export function heldBuyerDrafts(deals = [], drafts = []) {
+  const out = new Map();
+  const live = (deals || []).filter(LIVE);
+  for (const d of drafts || []) {
+    if (d?.party !== "investor" || d.status !== "draft" || !d.contactId) continue;
+    const theirs = live.filter((o) => (o.deal.investors || []).some((i) => i?.contactId === d.contactId));
+    const here = theirs.filter((o) => sameHouse(o.address, d.propertyAddress));
+    for (const o of here.length ? here : theirs) out.set(o.id, [...(out.get(o.id) || []), d]);
+  }
+  return out;
 }
