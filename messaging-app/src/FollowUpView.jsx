@@ -281,7 +281,7 @@ export function GroupCard({ group, now = Date.now(), open = "", onMechanism = nu
                   <td className="py-1.5 pr-3 break-words">
                     <div className="font-medium text-slate-800">{m.label}{!m.followUp ? <span className="ml-1 text-[10px] font-normal text-slate-400">first touch</span> : null}</div>
                     <div className="max-w-xl text-[11px] leading-snug text-slate-500">{m.what}</div>
-                    {m.countedFrom ? <div className="text-[10px] text-slate-400">counted from {dayText(m.countedFrom)} (the outbox keeps 180 days)</div> : null}
+                    {m.countedFrom ? <div className="text-[10px] text-slate-400">counted from {dayText(m.countedFrom)} (drafts are kept 180 days)</div> : null}
                   </td>
                   <td className="py-1.5 pr-3">
                     <StatusPill m={m} now={now} />
@@ -354,7 +354,7 @@ export function FollowUpBody({ data, now = Date.now(), pick = null, onBucket = n
         <div className="mt-2"><FollowUpChart buckets={data.buckets || []} groups={data.groups || []} selected={pick?.kind === "bucket" ? pick.key : ""} onBucket={onBucket} /></div>
         <p className="mt-1 text-[11px] leading-snug text-slate-500">
           Queued: written, with a send time. Planned: what the next sweep would start, by the same rules it uses. That's a plan, not a guarantee, and it counts each thread's next touch only.
-          {data.floors?.draftsFrom ? ` Most follow-up kinds are counted from ${dayText(data.floors.draftsFrom)}: the outbox keeps sent texts 180 days. Check-ins, first texts, deal blasts and second looks are counted from their send records, which are kept.` : ""}
+          {data.floors?.draftsFrom ? ` Most follow-up kinds are counted from ${dayText(data.floors.draftsFrom)}: sent drafts are kept 180 days. Check-ins, first texts, deal blasts and second looks are counted from their send records, which are kept.` : ""}
         </p>
         {pick?.kind === "bucket" && list(bucketLabel || "")}
       </Card>

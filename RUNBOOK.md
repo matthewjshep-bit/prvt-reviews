@@ -938,7 +938,8 @@ it until the shadow runner lands.
 
 **Settings.** `settings.pricingV2`, normalised in `effectiveSettings` by `normalizePricingV2`
 (shared/pricing-v2-settings.js). Every switch is off: `shadow`, `liveA`, `walkaway`, `reads`,
-`autoCalibrate`.
+`autoCalibrate`. `autoCalibrate` is not built yet: nothing reads it, so it does nothing, and Settings
+has no box for it. The key is kept so a saved value isn't dropped.
 
 **Shadow, outcomes, scorecard (Phase 2, 2026-11-04).** Settings → Auto-underwrite → "The offer engine
 (v2)". Both switches are off.
@@ -7312,7 +7313,7 @@ at all. Two faults, both fixed:
 
 ## GHL pipeline mirror (Opportunities)
 
-Settings → "GHL pipeline mirror". The Pipeline tab stays the truth; this
+Settings → "GHL pipeline mirror". The app stays the truth (the Pipeline tab is gone); this
 projects it onto GHL's Opportunities board, one way, every fifteen minutes
 on the broker's tick (bounded to 60 writes a pass; "Sync now" runs up to
 200). Map each side to a GHL pipeline and each lane to a stage:
@@ -8209,10 +8210,10 @@ Without it the Status line still moves, and the run's `statusError` says
 The companion is a narrow app window that sits beside GoHighLevel and shows whoever is open there. When Matt opens a contact, or that contact's conversation, in GHL, the companion switches to that person. Nothing has to be clicked in the app.
 
 - **Page:** `/contact?location_id=…&key=…` (`messaging-app/src/CompanionView.jsx`).
-  - Top: the person's Desk pane, the same as on the Desk. It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
+  - Top: the person's contact pane, the same as in the Offers split (the Desk it came from was retired 2026-10-20). It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
   - Below that: their whole record (`ContactRecordBody` from `ContactDrawer.jsx`).
   - `?contact=` keeps the person across a reload.
-- **How to open it:** the **Companion** button in any app header (top right) opens it as a popup window.
+- **How to open it:** **More → Companion window** (the header's More menu, since 2026-11-23) opens it as a popup window.
 - **Following GHL:** the Chrome extension in `companion-extension/` does this.
   - It reads the GHL tab's **address only** (`shared/ghl-url.js`, synced into `companion-extension/shared/`). It never reads GHL page content.
   - Its host permissions limit it to GHL and `app.shepflips.com`.
@@ -8231,7 +8232,7 @@ The companion is a narrow app window that sits beside GoHighLevel and shows whoe
   1. The dot at the top of the companion. Grey means the extension isn't talking to that window: is the extension loaded, and is the window on a host listed in `companion-extension/manifest.json`? The GHL menu links serve the app from `monumental-biscochitos-35bbee.netlify.app`, so the companion opens there, not on app.shepflips.com. A new console host has to be added to `manifest.json` and to `COMPANION_URLS` in `background.js`, then the extension reloaded.
   2. Is the GHL tab on a contact page or a conversation page? A list view is no one.
   3. On a conversation page, an amber note means GHL didn't name a contact for it.
-- **Sends:** nothing new sends. The reply box and buttons go through the same gates as the Desk.
+- **Sends:** nothing new sends. The reply box and buttons go through the same gates as the Offers split.
 
 ## Agent Outreach
 
@@ -10409,7 +10410,7 @@ the deal. Now (`resumeDealOutreach` in `routes/offers.js`, `resumeWave` in
   stopped. A `{stopped: false}` call on a live deal sends nothing.
 
 The pane says what came back: "Outreach is back on: N deal texts queued…, N
-waiting for you in the outbox, N buyers left out…".
+are waiting for your Send in the Companion window, N buyers left out…".
 
 **Taking a deal back pulls its texts (2026-11-09).** One click on "Accepted,
 track as deal" queues the house to every buyer in the area, and Remove deal
@@ -10835,7 +10836,7 @@ From the 2026-11-23 audit (D3, D4, D5, D6, D8, D11, D12, nav-5). Display only: n
 - **Buyers tab.** It holds the dataroom button, the feedback page, "what buyers said it's worth", and per-buyer facts (`buyerFacts`). It makes one dataroom read when the tab opens. A deal opens on Buyers while under contract and on Overview once a buyer is found. A `?tab=` link still wins.
 - **A buyer's held reply (2026-12-05 audit, UX-2).** Needs Matt leaves buyers' drafts out on purpose (`shared/needs-matt.js`), and a buyer's held price pushback on the only live house deal showed nowhere. The Deals page now makes one read of the buyers' open drafts on their own (`GET /automations/conversation?party=investor&answers=1`, `needs-view.js HELD_BUYER_READ`; `store.listReplyDrafts` `party` and `answersOnly` on both backends, 200 a status). The outbox's location-wide list stops at the newest 50 a status, and agents' drafts fill it in about a day and a half, so a held buyer reply read from it fell out while still held (`ghl-broker/held-buyer-replies.test.mjs`). It puts each held buyer reply (`party` investor, `status` draft, no `outbound`) on the live deals that buyer is on, the one whose house the draft names when it names one (`needs-view.js heldBuyerDrafts`). A draft the machine started is not a reply: a blast it couldn't schedule (blasts or sends off, an emailed deal, a pre-sell, a hold) or a delivery retry waits as a buyer `draft` too, and never marks the deal. The row gets a "Buyer replied: held" pill in `NeedsPill`'s look (`HeldBuyerPill`, `ui.jsx`). The deal opens on Buyers, where the buyer has the same pill, what they wrote, why it's held, and the draft's own reply box (`DraftComposer`): nothing goes until Send, and Send is the outbox's, gates included. Display only: no gate or hold changed.
 - **No Save buttons.** Terms, buyer read, access, parties and walkthrough windows save on blur, and a pick or date saves on change (`messaging-app/src/deal-autosave.js`). Closing the modal saves what is still open. The clear and far-off (409) confirms still ask, and a no restores the field.
-- **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting in the outbox", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
+- **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting for your Send in the Companion window", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
 
 ### Buyer walkthrough (2026-09-29)
 
@@ -11211,19 +11212,22 @@ asks when or how they can see it, whatever the reply read it as, writes a
 #needs-matt ping opens "Call now: Rory wants to buy *9 Larchmont Pl*" or
 "…wants to see…", with the day they named. A held `wants_to_buy` reply is a
 call (`CALL_INTENTS`, shared/desk.js), like a walk ask: it goes to GHL's
-Manual Actions while `desk.ghlCalls` is on. The Desk that showed it as a Call
-row was retired on 2026-10-20; since 2026-12-05 any held buyer reply also
-shows on Deals ("Buyer replied: held" on the deal, and the reply box under the
-buyer on its Buyers tab). The reply itself still waits for you:
-`wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
+Manual Actions while `desk.ghlCalls` is on; buyers never land on Needs Matt.
+The Desk that showed it as a Call row was retired on 2026-10-20; since
+2026-12-05 any held buyer reply also shows on Deals ("Buyer replied: held" on
+the deal, and the reply box under the buyer on its Buyers tab). The reply
+itself still waits for you, in the Companion window or under the buyer on
+Deals: `wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
 
 **A partner they name.** "Send these to my partner Jo too, jo@…" or "add
 my acquisitions manager" (`buyerReferral`) writes a `referral_mentioned`
 event (party investor, `data.buyer`, the name, relation and the email or
-phone they gave, never their words). It makes a `referral` row, "Add to the
-buyer list: Jo (Rory's partner)" (shared/call-list.js), which pings Matt
-through GHL while `desk.ghlPings` is on; the event is on the buyer's record.
-The Desk that showed the row was retired on 2026-10-20. The bot never creates the contact or
+phone they gave, never their words). The pipeline read carries it as a
+`referral` row, "Add to the buyer list: Jo (Rory's partner)"
+(shared/call-list.js), which pings Matt through GHL while `desk.ghlPings` is
+on; the morning #daily post lists it under Referrals to reach, and the event
+is on the buyer's record in the Companion window. The Desk that showed the
+row was retired on 2026-10-20. The bot never creates the contact or
 texts them, and a reply that promises to is held. Their address is never
 saved as the buyer's own (`emailOwner` reads it as someone else's).
 

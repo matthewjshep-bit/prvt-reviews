@@ -249,7 +249,7 @@ export function LessonsBody({ data, onApply, onDigest, applying = "", digestBusy
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold">The digest the bot may carry</h3>
-              <p className="text-xs text-slate-500">Percentages only, no dollar figures. Saved here, then switched on per playbook under Conversation AI → agents → "Carry the lessons".</p>
+              <p className="text-xs text-slate-500">Percentages only, no dollar figures. Saved here, then switched on per playbook under More → Autopilot settings → Playbooks → "Carry the lessons".</p>
             </div>
             <button type="button" className={BTN} disabled={digestBusy || data.digestSaved === data.digest} onClick={() => onDigest?.(data.digest)}>
               {digestBusy ? <Loader2 size={13} className="animate-spin" /> : data.digestSaved === data.digest ? <Check size={13} /> : null}

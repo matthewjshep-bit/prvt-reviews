@@ -7,7 +7,7 @@ import { blastResultLine, pickFits } from "../MatchInvestorsModal.jsx";
 test("an app send says how many were queued, not undefined", () => {
   const line = blastResultLine({ ok: true, sendWith: "app", blastTag: "dispo-12-alder", queued: 4, drafted: 2, waiting: 1, dryRun: false });
   expect(line.text).not.toMatch(/undefined/);
-  expect(line.text).toBe("4 deal texts queued, going out over the sending hours; 2 waiting for you in the outbox; 1 of them held for a buyer's weekly limit.");
+  expect(line.text).toBe("4 deal texts queued, going out over the sending hours; 2 waiting for your Send in the Companion window; 1 of them held for a buyer's weekly limit.");
   expect(line.tone).toBe("ok");
 });
 

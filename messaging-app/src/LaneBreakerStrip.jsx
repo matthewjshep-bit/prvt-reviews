@@ -4,7 +4,7 @@
 // and nothing more of that kind sends by itself. "Let it send again" is
 // Matt's one click: the lane is judged afresh from then, and texts it held in
 // the last four days go back on their clock across the machine's day (older
-// ones stay in the Outbox for a hand Send). The click itself sends nothing.
+// ones stay drafts for a hand Send). The click itself sends nothing.
 // Shows nothing while no lane is stopped.
 
 import { useEffect, useState } from "react";
@@ -28,7 +28,7 @@ export function clearedLine(r = {}) {
   const waiting = released - back;
   const parts = [];
   if (back) parts.push(`${texts(back)} ${back === 1 ? "is" : "are"} back on the clock`);
-  if (waiting) parts.push(`${texts(waiting)} ${waiting === 1 ? "waits" : "wait"} in the Outbox for your Send`);
+  if (waiting) parts.push(`${texts(waiting)} ${waiting === 1 ? "waits" : "wait"} for your Send in the offer pane or the Companion window`);
   return parts.length ? `${parts.join("; ")}.` : "Cleared.";
 }
 
@@ -68,7 +68,7 @@ export default function LaneBreakerStrip() {
           <span className="font-semibold">Lane breaker</span>
           <span className="min-w-0 flex-1">{tripLine(t)} {t.at ? <span className="text-amber-700">({ago(t.at)})</span> : null}</span>
           <button type="button" className={BTN} disabled={busy === t.kind} onClick={() => clear(t.kind)}
-            title="The lane may send by itself again. Texts it held in the last four days go back on their clock; older ones wait in the Outbox. Nothing is sent by this click.">
+            title="The lane may send by itself again. Texts it held in the last four days go back on their clock; older ones wait for your Send in the offer pane or the Companion window. Nothing is sent by this click.">
             {busy === t.kind ? "Clearing…" : "Let it send again"}
           </button>
         </div>

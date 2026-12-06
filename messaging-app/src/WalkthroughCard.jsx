@@ -73,7 +73,7 @@ export default function WalkthroughCard({ offer, onUpdated }) {
   };
   const sendAsk = async () => {
     const r = await run(() => askAgentForWindow(offer.id, ask.text),
-      (x) => (x?.status === "scheduled" ? "Asked. It goes out at the next open minute." : `In the outbox as a draft${x?.reason ? ` (${x.reason})` : ""}.`));
+      (x) => (x?.status === "scheduled" ? "Asked. It goes out at the next open minute." : `A draft, waiting for your Send in the Companion window${x?.reason ? ` (${x.reason})` : ""}.`));
     if (r?.ok) { setAsk(null); onUpdated({ ...offer, deal: { ...deal, showing: { ...showing, agentAsk: { status: "asked", at: new Date().toISOString(), draftId: r.draftId } } } }); }
   };
   const setRsvp = async (contactId, name, status) => {

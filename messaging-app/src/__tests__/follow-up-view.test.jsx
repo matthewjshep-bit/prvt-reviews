@@ -43,9 +43,9 @@ test("the follow-up engine shows the sketch's blocks, the KPIs, and what each me
   expect(html).toContain("fires when the price watch sees a house we offered on drop");
 });
 
-test("the year to date says where the outbox's 180 days begin", () => {
+test("the year to date says where the 180 days of kept drafts begin", () => {
   const html = renderToStaticMarkup(<FollowUpBody data={page({ period: "ytd" })} now={NOW} />);
-  expect(html).toContain("the outbox keeps sent texts 180 days");
+  expect(html).toContain("sent drafts are kept 180 days");
   expect(html).toContain("counted from Apr 20");
 });
 

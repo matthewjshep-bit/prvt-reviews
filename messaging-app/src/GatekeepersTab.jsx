@@ -101,7 +101,7 @@ function SequencePanel({ onSettingsSaved }) {
         <div className="grid gap-2 sm:grid-cols-3">
           {check("enabled", "On", "Runs each weekday morning.")}
           {check("dryRun", "Dry run", "Says what it would import and write; writes nothing.")}
-          {check("autoSend", "Notes send themselves", "Off: every note waits in the outbox for your Send.")}
+          {check("autoSend", "Notes send themselves", "Off: every note waits for your Send in the Companion window.")}
         </div>
         <div className="grid gap-2 sm:grid-cols-4">
           {num("dailyNew", "New per day", 0, 100)}

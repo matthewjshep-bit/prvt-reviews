@@ -723,7 +723,7 @@ export default function AgentOutreach({ settings }) {
                   Apply "{data.tag}" tag (starts the outreach texts)
                 </label>
                 <label className="flex items-center gap-1.5 text-sm text-slate-700"
-                  title={autopilot?.firstTouchOn ? "Drafts land in the Conversation AI outbox; they send themselves only if that intent is on the allowlist" : "Turn on 'First text to new agents' on the agent playbook first"}>
+                  title={autopilot?.firstTouchOn ? "Drafts wait for your Send in the Companion window; they send themselves only if that intent is on the allowlist" : "Turn on 'First text to new agents' on the agent playbook first"}>
                   <input type="checkbox" checked={openWith} disabled={!autopilot?.firstTouchOn}
                     onChange={(e) => { setOpenWith(e.target.checked); if (e.target.checked) setApplyTag(false); }} />
                   Bot drafts the first text
