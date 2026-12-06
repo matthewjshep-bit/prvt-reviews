@@ -66,6 +66,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { store, offerWriteGeneration } from "../store.js";
 import { calculateOffers, effectiveSettings, fmtMoney, netComparison } from "../shared/offer-calc.js";
+import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
 import {
   SETTABLE_STATUSES, STATUS_HISTORY_PHRASE, STATUS_RANK, OPEN_STATUSES, isNegotiable, isExpired, isHot, offerHeat,
@@ -438,6 +439,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default function createOffersRouter({ resolveLocation, uploadDir, publicBaseUrl, dataroomBaseUrl = publicBaseUrl }) {
   const router = express.Router();
+  // API keys never leave the broker inside an offer (audit DM-7, 2026-12-05).
+  // An offer's calc.settings is a copy of the settings it was priced with,
+  // and older ones hold every key. Whatever a route here answers, the keys
+  // come off each calc.settings in it first (shared/settings-secrets.js);
+  // the stored document is never touched.
+  router.use((_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => json(scrubOfferSecrets(body));
+    next();
+  });
   // GET /?activity=1&next=1, the Offers page's load: a minute per location,
   // until any offer is written (ghl-broker/offers-list.js).
   const offersListCache = createOffersListCache({ generation: offerWriteGeneration });
@@ -884,8 +895,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // for each with `secrets` saying whether one is set and its last four
   // characters; PUT keeps the stored value wherever the form sent a blank.
   // `?reveal=1` returns them only for a location that has a location key
-  // configured (and therefore presented one to get this far).
-  const SECRET_FIELDS = ["aiApiKey", "apifyToken", "brickedApiKey", "compsApiKey", "rentcastApiKey", "googleApiKey", "captureToken", "githubToken", "slackBotToken", "tracerfyApiKey"];
+  // configured (and therefore presented one to get this far). The list is
+  // shared/settings-secrets.js, the same one every offer answer strips.
+  const SECRET_FIELDS = SECRET_SETTINGS_FIELDS;
   const locationHasKey = (locationId) => {
     try { return Boolean(JSON.parse(process.env.GHL_LOCATION_KEYS || "{}")[locationId]); } catch { return false; }
   };
@@ -1007,7 +1019,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       const calc = calculateOffers(req.body?.inputs || {}, { ...(saved || {}), ...(req.body?.settings || {}) });
-      res.json(calc);
+      // The answer IS a calc, so its settings sit at the top: no key in them.
+      res.json({ ...calc, settings: withoutSecrets(calc.settings) });
     } catch (err) { fail(res, err); }
   });
 
@@ -2406,9 +2419,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       : null;
     const uw = body.underwrite || kept;
     const model = underwriteModel({ model: uw?.model });
+    // The form's settings (or, on a re-price, the offer's own calc.settings)
+    // over today's saved ones, except the API keys: those only ever come
+    // from the saved settings (shared/settings-secrets.js, audit DM-7).
+    const priceWith = pricingSettings(saved, settingsOverride);
     const calc = model === "comps"
-      ? calculateOffers(inputs || {}, { ...(saved || {}), ...(settingsOverride || {}) })
-      : buildUnderwriteCalc({ model, deal: uw?.deal, inputs: inputs || {}, settings: { ...(saved || {}), ...(settingsOverride || {}) } });
+      ? calculateOffers(inputs || {}, priceWith)
+      : buildUnderwriteCalc({ model, deal: uw?.deal, inputs: inputs || {}, settings: priceWith });
 
     // A person's save on a sent offer that comes out above what the agent was
     // last sent (or the engine's walk-away) waits for them to say so
@@ -2537,7 +2554,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       validLabel: meta.validLabel,
       scope,
       snapshot,
-      calc,
+      // The settings it was priced with are kept, the API keys never
+      // (audit DM-7): a document is read by the browser, and a stale key on
+      // it is no use to anyone.
+      calc: { ...calc, settings: withoutSecrets(calc.settings) },
       // How it was priced: "income", "land" or "lot", absent for comps. On the lean
       // row so the machines that re-price houses can see to leave it alone.
       underwriteModel: model === "comps" ? undefined : model,
