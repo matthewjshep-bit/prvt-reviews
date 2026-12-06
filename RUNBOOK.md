@@ -654,7 +654,9 @@ unknown view under Luxury falls to Buyers, and `?view=buyers` anywhere opens
 it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
 no second copy of anything: the same rows off `GET /api/dispo/investors`, the
 same tier tabs, filters, search, inline buy-box editor, In their words,
-Sync, export and Tag & blast.
+Sync and export. No Tag & blast bar: the lane is called, one buyer at a time
+(2026-12-05; "The luxury lane is called, never mass-texted" under the buyer
+check-in).
 
 **Who is on it.** `luxuryBuyerFit` in `shared/luxury-buyers.js` (pure, tested)
 lists the evidence a buyer builds or buys land, each shown as a chip on the
@@ -10754,6 +10756,12 @@ public records (the luxury lane's research section above).
   ("a luxury-lane call: ring them, or send this one yourself") until Matt
   sends it. The bot still answers anyone who writes in, and a hand-sent text
   is Matt's.
+- **The tag-and-workflow blast keeps the same rules (2026-12-05).**
+  `POST /api/dispo/blast` without `sendWith: "app"` never tags a lane builder,
+  and on a luxury lot (`offerId` names one) it leaves off every luxury buyer
+  (`callOnlyBuyer`, their own words included). Each skip comes back
+  `skipped` with "a luxury-lane call", the way an opt-out does. Luxury →
+  Buyers shows no Tag & blast bar.
 
 **A pulse that drafts nothing gives the claim back.** It writes `pulse_voided`. The day's cap and the cadence ignore voided claims. A buyer tried today waits for tomorrow, because the day's dedupe key is spent.
 

@@ -51,6 +51,7 @@ import {
 } from "../ghl.js";
 import { bookDnd, optedOutContactIds } from "../opt-out.js";
 import { isBlockedBuyer } from "../shared/buyer-pulse.js";
+import { callOnlyBuyer, laneBuilder } from "../shared/luxury-buyers.js";
 import { allEventsSince } from "../contact-events.js";
 import { anthropicErrorToHttp } from "../rehab-scan.js";
 import { dealsByOf } from "../shared/contact-email.js";
@@ -1331,10 +1332,12 @@ export default function createDispoRouter({ resolveLocation }) {
       // The tag-and-workflow blast doesn't go through blastFromApp, so it asks
       // here. Only when it names a deal — a bare prefix blast isn't one deal's.
       const taggedOfferId = String(req.body?.offerId || "").slice(0, 64);
+      let luxuryLot = false;
       if (taggedOfferId) {
         const dealOffer = await store.getOffer(taggedOfferId).catch(() => null);
         const paused = dealOffer?.locationId === locationId ? dealOutreachPaused(dealOffer.deal) : null;
         if (paused) return res.status(409).json({ error: outreachPausedReason(paused, dealOffer.address), paused });
+        luxuryLot = dealOffer?.locationId === locationId && isLuxuryTarget({ asset: dealToQuery(dealOffer).asset });
       }
 
       const warnings = [];
@@ -1344,12 +1347,26 @@ export default function createDispoRouter({ resolveLocation }) {
       // read for the list) carries "wrong number" and "take me off".
       const optedOutIds = await optedOutContactIds({ store, locationId }).catch(() => null);
       const OPTED_OUT = "they opted out (text or email)";
+      // The luxury lane is called, one at a time (Matt, 2026-12-03), as the
+      // app-side blast already has it (dispo-autopilot.js queueBlastDrafts):
+      // a builder the lot finder brought in is never tagged into a blast, and
+      // a luxury lot's blast leaves off everyone on the Luxury → Buyers list
+      // (shared/luxury-buyers.js). A builder who came in the ordinary way
+      // still gets the land and teardown deals they buy.
+      const LUXURY_CALL = "a luxury-lane call";
       const results = await mapPool(contactIds, 2, async (contactId) => {
         try {
           const row = await store.getInvestor(locationId, contactId);
           if (!row) return { contactId, ok: false, error: "unknown investor" };
           if (isBlockedBuyer({ dnd: row.doc?.dnd, tags: row.doc?.tags || [] }) || optedOutIds?.has(contactId)) {
             return { contactId, ok: false, skipped: true, error: OPTED_OUT };
+          }
+          const inv = hydrate(row);
+          if (laneBuilder(inv)) return { contactId, ok: false, skipped: true, error: LUXURY_CALL };
+          if (luxuryLot) {
+            const readRow = await store.getInvestorRead?.(locationId, contactId).catch(() => null);
+            const read = readRow ? cleanRead(readRow.doc) : null;
+            if (callOnlyBuyer({ ...inv, markets: marketsFromTags(inv.tags), read })) return { contactId, ok: false, skipped: true, error: LUXURY_CALL };
           }
           if (dryRun) {
             return { contactId, ok: true, dryRun: true, name: row.name, lastBlastAt: row.lastBlastAt };
