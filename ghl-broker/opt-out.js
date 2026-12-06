@@ -30,6 +30,10 @@ const read = async (store, method, ...args) => (typeof store?.[method] === "func
 // The same, except that a read that fails throws: the check before a machine
 // send can tell "nothing on record" from "couldn't tell" (2026-12-05 audit, A5).
 const readOrThrow = async (store, method, ...args) => (typeof store?.[method] === "function" ? (await store[method](...args)) || [] : []);
+// What a machine send says when that check couldn't be made: the text waits
+// (reply-agent.js sendReplyDraft), the letter is held (routes/offers.js
+// sendOfferDocs, unattended).
+export const OPT_OUT_UNREAD_LINE = "couldn't check whether they opted out";
 
 /**
  * optedOutFor({ store, locationId, contactId, contact, readContact, events, optOutTags, exceptDraftId, strict })
@@ -40,8 +44,9 @@ const readOrThrow = async (store, method, ...args) => (typeof store?.[method] ==
  * contact: the timeline still answers). `events` adds what the caller already
  * read. `exceptDraftId` leaves out the draft being sent. Reads that fail read
  * as nothing; the send-time check behind every machine send asks again.
- * `strict` (that send-time check, for a text the machine started): a read
- * that fails throws instead, so the text waits rather than going unchecked.
+ * `strict` (that send-time check, for a text the machine started, and the
+ * letter that sends itself): a read that fails throws instead, so the send
+ * waits rather than going unchecked.
  */
 export async function optedOutFor({ store, locationId, contactId, contact = undefined, readContact = null, events = [], optOutTags = [], exceptDraftId = null, strict = false } = {}) {
   if (!contactId) return null;

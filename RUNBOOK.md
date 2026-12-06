@@ -2426,6 +2426,17 @@ they opted out"). It is never binned and never marked sent. An answer to
 their text that goes by itself, and anything you send, read a failed check
 as before.
 
+The written offer that sends itself (`sendOfferDocs` with `unattended`: a
+clean underwrite, the pending-send retry, the paper after a float, a
+promise) makes the same check strictly. A check that can't be read holds the
+letter ("couldn't check whether they opted out", `unread`) instead of
+sending it unchecked. The paper after a float gives its claim back and tries
+again on the next tick, as it does for a thread GHL wouldn't read; a letter
+waiting to send stays waiting, inside its week. A clean underwrite floats
+the number instead, and the promise driver marks its row "skipped" with the
+reason, as for any held letter. You pressing Send on the letter is not held
+by it.
+
 **A bot-off tag holds the emails too (2026-11-23 audit, FT-7).** `stop bot`
 is still not an opt-out, but the intro and check-in emails are the bot's:
 they skip a contact carrying a bot-off tag when queued ("bot is off for this

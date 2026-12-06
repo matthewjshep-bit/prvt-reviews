@@ -115,7 +115,7 @@ import {
   emailReplyText,
 } from "./ghl.js";
 import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX } from "./shared/opt-out.js";
-import { optedOutFor, recordOptOut, machineStarted } from "./opt-out.js";
+import { optedOutFor, recordOptOut, machineStarted, OPT_OUT_UNREAD_LINE } from "./opt-out.js";
 import { listJobs as listUnderwriteJobs } from "./auto-underwrite.js";
 import { endsWithQuestionToThem } from "./shared/promise-resolver.js";
 import { keepsOurWord } from "./shared/promise-owed.js";
@@ -8102,7 +8102,7 @@ const DEAL_TEXT_VOICE_KEYS = new Set(["a blank nobody filled"]);
 // scheduler's waits for a send GHL refused (SEND_RETRY_MINUTES, one count
 // with them), then comes back to you like any send that kept failing.
 // Nothing is binned and nothing is marked sent.
-export const OPT_OUT_UNREAD_LINE = "couldn't check whether they opted out";
+export { OPT_OUT_UNREAD_LINE };
 async function waitForOptOutCheck({ store, d, now }) {
   const ts = new Date(now).toISOString();
   const tries = Number(d.sendRetries) || 0;
