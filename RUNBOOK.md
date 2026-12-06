@@ -7112,7 +7112,10 @@ at all. Two faults, both fixed:
 - **Postgres in CI.** The backend job runs a `postgres:16`: it applies
   `schema.pg.sql` twice with psql (`ON_ERROR_STOP`), then runs
   `store-pg.test.mjs` with `DATABASE_URL` set (the lean row's ARV, the
-  pending-send read, names by id, a typed event read). Locally that file
+  pending-send read, names by id, a typed event read). Both steps run even
+  when an earlier step failed (`if: !cancelled()`, since 2026-12-05: a red
+  unit test had hidden them since 11-28); the job is still red if any step
+  failed. Locally that file
   skips its database tests without `DATABASE_URL`. Render still deploys on
   every push whether CI passed or not; switching its auto-deploy to "after
   CI checks pass" is a dashboard setting only Matt can change.
