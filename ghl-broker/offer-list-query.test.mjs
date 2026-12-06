@@ -130,6 +130,33 @@ test("an offer read off Postgres still knows its ARV, repairs, asking price and 
   assert.equal(hrow.draft, undefined);
 });
 
+// Lessons → "Houses we lost and what they went for" (shared/lost-by.js) reads
+// the lean rows GET /api/dashboard/lessons already loads. The price watch's
+// sale and the engine's walk-away live in priceWatch and pricing, which the
+// trim drops, so the table read every lost house as having no sale.
+test("a lean offer row keeps what the house sold for after we offered and the engine's walk-away", () => {
+  const full = { id: "o9", locationId: "loc", cashAmount: 280000, status: "passed", createdAt: "2026-09-01T00:00:00Z",
+    priceWatch: { listPrice: 349000, status: "SOLD", checkedAt: "2026-10-21T00:00:00Z", sold: { price: 318000, at: "2026-10-20" } },
+    pricing: { live: true, grade: "A", open: 280000, walkAway: 300000, investorPrice: 410000 } };
+  const row = toListOffer(leanOfferDoc(full));
+  assert.deepEqual(row.soldAfter, { price: 318000, at: "2026-10-20" });
+  assert.equal(row.engineWalkAway, 300000);
+  // Only those two: the rest of the watch and the engine's answer stay off the row.
+  assert.equal(row.priceWatch, undefined);
+  assert.equal(row.pricing, undefined);
+  assert.doesNotMatch(JSON.stringify(row), /410000|349000/);
+  // Postgres builds the same two keys in the projection.
+  const { text } = offerListQuery({ locationId: "loc", lean: true });
+  assert.match(text, /'soldAfter', doc #> '\{priceWatch,sold\}'/);
+  assert.match(text, /'engineWalkAway', doc #> '\{pricing,walkAway\}'/);
+  // A row with neither says nothing about them.
+  const plain = toListOffer(leanOfferDoc({ id: "o10", locationId: "loc", cashAmount: 250000, status: "sent" }));
+  assert.ok(!("soldAfter" in plain) && !("engineWalkAway" in plain));
+  // Re-trimming a row keeps them.
+  assert.deepEqual(toListOffer(row).soldAfter, row.soldAfter);
+  assert.equal(toListOffer(row).engineWalkAway, 300000);
+});
+
 test("the slice of calc a lean read keeps is an allowlist with nothing secret on it", () => {
   const lean = offerListQuery({ locationId: "loc", lean: true });
   assert.ok(lean.params.some((p) => p === LEAN_CALC_SETTINGS), "the settings keep-list is bound");

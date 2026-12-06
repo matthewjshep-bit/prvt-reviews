@@ -71,6 +71,28 @@ test("a lean offer row keeps its ARV on Postgres", { skip }, async () => {
   assert.doesNotMatch(JSON.stringify(row), /never-on-a-row|wholesaleFee/, "the trim is an allowlist");
 });
 
+// Lessons → "Houses we lost" (shared/lost-by.js) reads these two off lean rows.
+test("a lean offer row keeps what the house sold for and the engine's walk-away on Postgres, and only those", { skip }, async () => {
+  const s = await pg();
+  const id = crypto.randomUUID();
+  await s.createOffer({
+    id, locationId: LOC, contactId: "agent-lost", address: "Lost house on Postgres", cashAmount: 280000, status: "passed",
+    priceWatch: { listPrice: 349000, status: "SOLD", sold: { price: 318000, at: "2026-10-20" } },
+    pricing: { live: true, grade: "A", walkAway: 300000, investorPrice: 410000 },
+  });
+  const plain = crypto.randomUUID();
+  await s.createOffer({ id: plain, locationId: LOC, contactId: "agent-lost", address: "Plain house on Postgres", cashAmount: 250000, status: "sent" });
+  const rows = await s.listOffers(LOC, { limit: 50, lean: true });
+  const row = rows.find((o) => o.id === id);
+  assert.deepEqual(row.soldAfter, { price: 318000, at: "2026-10-20" });
+  assert.equal(row.engineWalkAway, 300000);
+  assert.equal(row.priceWatch, undefined);
+  assert.equal(row.pricing, undefined);
+  assert.doesNotMatch(JSON.stringify(row), /410000|349000/);
+  const other = rows.find((o) => o.id === plain);
+  assert.ok(!("soldAfter" in other) && !("engineWalkAway" in other));
+});
+
 test("the pending-send read finds what's waiting, on Postgres, and nothing else", { skip }, async () => {
   const s = await pg();
   const now = Date.now();

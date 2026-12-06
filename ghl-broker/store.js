@@ -181,6 +181,9 @@ export function updateReplyDraftIfQuery({ id, from, doc, at }) {
 // a few cash scalars. Without it every lean row lost its ARV, repairs, list
 // price and terms, and the bot's "show our work" never had a figure to show.
 // `draftInputs` is a held draft's figures (its own key: `draft` means draft).
+// `soldAfter` and `engineWalkAway` are the price watch's sale and the
+// engine's walk-away, for Lessons' "Houses we lost" (shared/lost-by.js), only
+// when there is one; never `priceWatch` or `pricing`, which machines read.
 function leanDocSql(ph) {
   const only = (path, keys) => `coalesce((select jsonb_object_agg(k, v)
              from jsonb_each(case when jsonb_typeof(doc #> '${path}') = 'object' then doc #> '${path}' end) as x(k, v)
@@ -191,6 +194,7 @@ function leanDocSql(ph) {
              doc #>> '{snapshot,comps,result,info,homeType}', doc #>> '{draft,subjectInfo,homeType}'))
         || jsonb_build_object('subjectLotSqft', (select case when v ~ '^[0-9]+([.][0-9]+)?$' then nullif(v::numeric, 0) end
              from (select coalesce(doc #>> '{snapshot,subjectInfo,lotSqft}', doc #>> '{draft,subjectInfo,lotSqft}') as v) lot))
+        || jsonb_strip_nulls(jsonb_build_object('soldAfter', doc #> '{priceWatch,sold}', 'engineWalkAway', doc #> '{pricing,walkAway}'))
         || jsonb_build_object('calc', jsonb_build_object(
              'inputs', doc #> '{calc,inputs}',
              'settings', ${only("{calc,settings}", LEAN_CALC_SETTINGS)}

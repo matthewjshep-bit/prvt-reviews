@@ -45,6 +45,7 @@ import { buildFlow, FLOW_STAGES } from "../shared/flow.js";
 import { buildDigest } from "../shared/digest.js";
 import { lessons, dealScorecard } from "../shared/post-mortem.js";
 import { calibrationReport } from "../shared/calibration.js";
+import { lostBy } from "../shared/lost-by.js";
 import { effectiveSettings } from "../shared/offer-calc.js";
 import { listPipelines, getContact, searchOpportunities } from "../ghl.js";
 import { mapPool } from "../map-pool.js";
@@ -327,7 +328,8 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const out = lessons({ postMortems: all, controls, settings });
       // Matt's own revisions of the machine's numbers (shared/calibration.js):
       // two more settings recommendations, or a note that there's not enough yet.
-      const calib = calibrationReport({ offers: await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []), settings });
+      const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
+      const calib = calibrationReport({ offers: book, settings });
       out.recommendations = [...out.recommendations, ...calib.recommendations];
       out.current = { ...out.current, underwriteCalibration: settings.underwriteCalibration || null };
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
@@ -335,6 +337,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         // Why buyers passed in the last 30 days, every deal, by the reason
         // their own words name (shared/funnel.js passThemes).
         passThemes: passThemes(deals, { days: 30 }),
+        // Houses we lost and what they went for (shared/lost-by.js): the sale
+        // or their number against ours, off the same lean rows. A report only.
+        lostBy: lostBy(book),
         calibration: { note: calib.note, sample: calib.sample },
         deals: all.map((pm) => ({ offerId: pm.offerId, address: pm.address, street: pm.street, hasPostMortem: Boolean(pm.analysis) || postMortems.includes(pm), generatedAt: pm.generatedAt || null, scorecard: pm.scorecard })),
         controls: controls.map((sc) => ({ offerId: sc.offerId, address: sc.address, street: sc.street, outcome: sc.outcome, scorecard: sc })),

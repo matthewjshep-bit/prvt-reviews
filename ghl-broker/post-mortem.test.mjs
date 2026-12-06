@@ -163,4 +163,22 @@ test("the lessons endpoint reads every deal on the location and names the line",
   assert.equal(r.json.secretsPresent.aiApiKey, false);
 });
 
+// Lessons → "Houses we lost and what they went for" (shared/lost-by.js), off
+// the lean offer rows the endpoint already reads for the calibration.
+test("the lessons endpoint shows a house we lost and what it sold for against the engine's walk-away", async () => {
+  const o = await store.createOffer({
+    id: crypto.randomUUID(), locationId: LOC, contactId: "agent-4", address: "Lost house one", cashAmount: 280000, status: "passed",
+    createdAt: "2026-09-01T18:00:00Z", sends: [{ ts: "2026-09-02T18:00:00Z" }],
+    statusHistory: [{ status: "sent", ts: "2026-09-02T18:00:00Z" }, { status: "passed", ts: "2026-09-10T18:00:00Z" }],
+    pricing: { live: true, grade: "A", open: 280000, walkAway: 300000 }, autoUnderwrite: { basis: "engine", grade: "A" },
+    priceWatch: { status: "SOLD", sold: { price: 318000, at: "2026-10-20" } },
+  });
+  const r = await req("GET", `/api/dashboard/lessons`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const row = r.json.lostBy.rows.find((x) => x.id === o.id);
+  assert.deepEqual(row, { id: o.id, ours: 300000, oursIs: "walk_away", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: "A" });
+  assert.equal(r.json.lostBy.n, r.json.lostBy.rows.length);
+  assert.ok(r.json.lostBy.byGrade.some((g) => g.grade === "A"));
+});
+
 test.after(() => { server.close(); });
