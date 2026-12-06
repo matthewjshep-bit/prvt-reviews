@@ -152,7 +152,7 @@ export function FollowUpCard({ config, patch }) {
                   </Toggle>
                   {/* Two switches is the guard, and the operator has to know
                       it is two: with the ladder on and the intent off, nudges
-                      draft into the outbox and never send. That is the
+                      are drafted and never send. That is the
                       shakedown mode, and it is worth saying so here. */}
                   {l.enabled && (
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${sending ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
@@ -172,7 +172,7 @@ export function FollowUpCard({ config, patch }) {
                     )}
                     {!sending && (
                       <p className="text-xs text-amber-700">
-                        These will wait in the outbox for you. To let them go on their own, tick
+                        These will wait for your Send in the offer pane or the Companion window. To let them go on their own, tick
                         {" "}<span className="font-medium">{INTENT_LABEL[party]?.[kind] || kind}</span> in the auto-send list under Playbooks.
                       </p>
                     )}
@@ -407,7 +407,7 @@ export function PersonaCard({ config, patch }) {
         </Field>
       </div>
       <div className="mt-3">
-        <Field label="If they ask whether it's a bot" hint="The bot never answers this itself: a text asking whether it's a bot or AI waits for you on the Desk, and no machine check-in goes to them for 30 days. Anything saved here is for you to send by hand.">
+        <Field label="If they ask whether it's a bot" hint="The bot never answers this itself: a text asking whether it's a bot or AI waits for you in their reply box (the offer pane or the Companion window), and no machine check-in goes to them for 30 days. Anything saved here is for you to send by hand.">
           <Text value={p.ifAskedIfBot} onChange={set("ifAskedIfBot")} placeholder="Your own answer, sent by you" />
         </Field>
       </div>
@@ -518,7 +518,7 @@ export function AnswersEditor({ config, patch }) {
   const update = (i, k, v) => patch({ answers: list.map((a, j) => (j === i ? { ...a, [k]: v } : a)) });
   return (
     <Section title="Answers you've given"
-      intro="Questions the bot couldn't answer, that you answered from Today. It answers these itself now. Add the ones you already know are coming: inspection window, earnest money, closing timeline, referrals. A dollar amount here still waits for you each time it is said.">
+      intro="Questions the bot couldn't answer, with the answer you gave. It answers these itself now. Add the ones you already know are coming: inspection window, earnest money, closing timeline, referrals. A dollar amount here still waits for you each time it is said.">
       <div className="space-y-3">
         {list.map((a, i) => (
           <div key={a.id || i} className="rounded-lg border border-slate-200 p-3">
@@ -642,7 +642,7 @@ export function AutoSendCard({ config, patch, version }) {
   const toggleChannel = (c) => (on) => set("channels")(on ? [...new Set([...a.channels, c])] : a.channels.filter((x) => x !== c));
   return (
     <Section title="When it sends on its own"
-      intro="A reply that lands two seconds after the text reads as a bot. Approved replies wait a few human minutes — your window to hold them from the outbox — and only inside the hours a person would be at their phone.">
+      intro="A reply that lands two seconds after the text reads as a bot. Approved replies wait a few human minutes — your window to Hold them in their reply box — and only inside the hours a person would be at their phone.">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Delay, at least (seconds)"><Text type="number" value={a.delayMinSec} onChange={(v) => set("delayMinSec")(Number(v))} /></Field>
         <Field label="Delay, at most (seconds)"><Text type="number" value={a.delayMaxSec} onChange={(v) => set("delayMaxSec")(Number(v))} /></Field>
@@ -868,7 +868,7 @@ export function CoachSettingsCard({ config, patch }) {
   const set = (k) => (v) => patch({ coach: { ...c, [k]: v } });
   return (
     <Section title="Nightly coach"
-      intro="Each evening it reads the drafts you edited, dismissed or answered yourself, and suggests what the bot should learn: a voice example in your words, a house rule, a line of standing instruction, or a bug to file. Suggestions wait on Today. Nothing changes until you press Apply, and it never touches amounts, fees, what the bot may commit to, or auto-send.">
+      intro="Each evening it reads the drafts you edited, dismissed or answered yourself, and suggests what the bot should learn: a voice example in your words, a house rule, a line of standing instruction, or a bug to file. Suggestions wait on More → Autopilot settings. Nothing changes until you press Apply, and it never touches amounts, fees, what the bot may commit to, or auto-send.">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex items-end pb-2"><Toggle checked={c.enabled} onChange={set("enabled")}>Run it every night</Toggle></div>
         <Field label="Hour (Pacific)" hint="After the 7pm audit. One model call a night, none on a quiet day.">
@@ -1080,7 +1080,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.realmCheck?.enabled} onChange={(v) => setPb({ realmCheck: { ...(pb.realmCheck || {}), enabled: v } })}>
                 <span className="font-semibold">Realm check when numbers land</span>
               </Toggle>
-              <p className={HINT}>When an auto-underwrite creates an offer for an agent, draft a text that floats the number as a soft one and asks if it's in the realm before the formal offer goes. It waits in the outbox like any reply; tick "floated our number" on the auto-send list to let it go by itself.</p>
+              <p className={HINT}>When an auto-underwrite creates an offer for an agent, draft a text that floats the number as a soft one and asks if it's in the realm before the formal offer goes. It waits in their reply box like any reply; tick "floated our number" on the auto-send list to let it go by itself.</p>
               {pb.realmCheck?.enabled && (() => {
                 const rc = pb.realmCheck || {};
                 const setRc = (next) => setPb({ realmCheck: { ...rc, ...next } });
@@ -1130,7 +1130,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                             , off-market, or a house the agent brought us
                           </label>
                         )}
-                        <p className={HINT}>Floats a range topped by our number and asks for their read (then for photos or a walkthrough video), and the machine sends no written offer, until we have their read and 8+ photos, a video, or someone has been. Your Approve on Today lifts it.</p>
+                        <p className={HINT}>Floats a range topped by our number and asks for their read (then for photos or a walkthrough video), and the machine sends no written offer, until we have their read and 8+ photos, a video, or someone has been. Your Approve on the offer, or a number you send or pin yourself, lifts it.</p>
                       </>
                     )}
                   </div>
@@ -1149,7 +1149,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                     % of theirs
                   </label>
                 )}
-                <p className={HINT}>On a listed house the first text floats our read and asks what the seller is hoping to get. When ours is far under their number (or the list price), no number goes: a polite "doesn't fit, send me other fixers", and a row on Today so you can price it by hand. Never marked passed.</p>
+                <p className={HINT}>On a listed house the first text floats our read and asks what the seller is hoping to get. When ours is far under their number (or the list price), no number goes: a polite "doesn't fit, send me other fixers", and the offer stays in Offers → Draft so you can price it by hand. Never marked passed.</p>
               </div>
             )}
             {party === "agent" && (

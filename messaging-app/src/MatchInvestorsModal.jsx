@@ -37,7 +37,7 @@ export function blastResultLine(r) {
     if (!queued && !drafted) return { text: `Nothing went out${r.reason ? `: ${r.reason}` : ", every buyer picked already has it or can't be texted"}.`, tone: "warn" };
     const parts = [
       queued && `${s(queued, "deal text", "deal texts")} queued, going out over the sending hours`,
-      drafted && `${drafted} waiting for you in the outbox${r.reason ? ` (${r.reason})` : ""}`,
+      drafted && `${drafted} waiting for your Send in the Companion window${r.reason ? ` (${r.reason})` : ""}`,
       waiting && `${waiting} of them held for a buyer's weekly limit`,
     ].filter(Boolean);
     return { text: `${parts.join("; ")}.`, tone: "ok" };

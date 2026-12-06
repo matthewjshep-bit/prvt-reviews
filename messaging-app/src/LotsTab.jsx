@@ -205,7 +205,7 @@ export default function LotsTab() {
           {check("enabled", "On", "Runs each weekday morning.")}
           {check("dryRun", "Dry run", "Counts the parcels and says who it would trace and text. Spends and writes nothing.")}
           {check("countyBuilders", "Builders from county deeds", "Also finds the companies that bought a lot in each pocket (King County deed records, free), before the finished house sells. Finds and looks them up only; imports follow the switches below.")}
-          {check("autoSend", "Texts send themselves", `Off: every text waits in the outbox for your Send.${sw.ownerSms ? "" : " The broker also needs OWNER_SMS_ENABLED before any owner text goes on its own."}`)}
+          {check("autoSend", "Texts send themselves", `Off: every text waits for your Send in the Companion window.${sw.ownerSms ? "" : " The broker also needs OWNER_SMS_ENABLED before any owner text goes on its own."}`)}
         </div>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <label className="text-xs font-semibold text-slate-600">Focus

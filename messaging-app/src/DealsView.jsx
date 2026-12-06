@@ -164,7 +164,7 @@ export function resumedLine(r) {
   }
   const parts = [
     r.queued && `${s(r.queued, "deal text", "deal texts")} queued, starting about 10 minutes from now (sending hours only)`,
-    r.drafted && `${s(r.drafted, "is", "are")} waiting for you in the outbox${r.reason ? ` (${r.reason})` : ""}`,
+    r.drafted && `${s(r.drafted, "is", "are")} waiting for your Send in the Companion window${r.reason ? ` (${r.reason})` : ""}`,
     r.dropped && `${s(r.dropped, "buyer", "buyers")} left out: passed, unsubscribed or no longer a fit`,
   ].filter(Boolean);
   return `${r.firstWave ? "First wave picked" : "Outreach is back on"}: ${parts.join("; ")}. The next wave counts from now.`;

@@ -708,8 +708,8 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="tier-one-settings">
         <h2 className="mb-1 text-sm font-bold">Tier 1 (GHL)</h2>
         <p className="mb-3 text-xs text-slate-500">
-          Today → Tier 1 reads GHL's Tier 1 stage and flags cards that probably aren't a live flip. Pass, Kick out and
-          a written offer you send move the GHL card already. These let the machine do it too. All off by default.
+          The 7am tier check reads GHL's Tier 1 stage and flags cards that probably aren't a live flip. A written offer
+          you send moves the GHL card already. These let the machine do it too. All off by default.
         </p>
         <label className="mb-2 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={tierOne.autoKick} onChange={(e) => setTierOne("autoKick")(e.target.checked)} />
@@ -760,8 +760,8 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         <h2 className="mb-1 text-sm font-bold">Today's calls in GHL</h2>
         <p className="mb-3 text-xs text-slate-500">
           At 8:30am Pacific on workdays the day's calls go to GHL's Manual Actions, and the urgent ones (a call we promised, an
-          agent asking to talk, a counter, partner terms, a missed call on a live house) follow as they come in until 5pm. A call
-          in GHL leaves Today; a counter or partner terms stay on Today for their buttons. Nothing is texted.
+          agent asking to talk, a counter, partner terms, a missed call on a live house) follow as they come in until 5pm. You dial
+          them there; a counter also keeps Hold ours / Meet / Walk in the offer pane. Nothing is texted.
         </p>
         <label className="mb-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={ghlCalls.enabled} onChange={(e) => setGhlCalls("enabled")(e.target.checked)} />
@@ -912,7 +912,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-1 text-sm font-bold">Line targets</h2>
         <p className="mb-3 text-xs text-slate-500">
-          What Reports → Line measures each station against. Targets only: nothing here sends, spends or changes an offer.
+          What More → Line measures each station against. Targets only: nothing here sends, spends or changes an offer.
         </p>
         <div className="grid grid-cols-2 gap-3">
           <Num label="New agents texted" suffix="a day" value={lineTargets.newAgentsPerDay} onChange={setLine("newAgentsPerDay")} />
@@ -1162,7 +1162,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </label>
           <p className="mb-2 mt-1 text-xs text-slate-500">
             When Bricked is sure of its ARV, priced the repairs from what the agent said, and the number is under the list cap, the
-            draft becomes an offer and goes out the way a clean underwrite does (Conversation AI → send offer). It's priced at the
+            draft becomes an offer and goes out the way a clean underwrite does (More → Autopilot settings → Playbooks: send the offer after a clean underwrite). It's priced at the
             share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
           </p>
           <label className="mb-2 flex items-center gap-2 text-sm">
@@ -1246,9 +1246,9 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </p>
         </div>
         <p className="mb-3 text-xs text-slate-400">
-          A draft carries the agent, the address and the listing's facts, and waits on Today as "Price it"; a skeleton
-          carries only the agent and the address. Mark either one "We passed" from its row and the bot tells them why
-          (Conversation AI → agent playbook). Nothing else is texted until you save a number. Re-run, Retry and the editor's Auto-underwrite still run the full machine.
+          A draft carries the agent, the address and the listing's facts, and waits in Offers → Draft (a day on, on GHL's
+          Needs Matt stage as "Price it"); a skeleton carries only the agent and the address. Mark either one "We passed"
+          from its row and the bot tells them why (More → Autopilot settings → Playbooks, agents). Nothing else is texted until you save a number. Re-run, Retry and the editor's Auto-underwrite still run the full machine.
         </p>
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <label className="block">
@@ -1305,8 +1305,8 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </div>
           <p className="mt-1 text-xs text-slate-400">
             Anything else an agent texts (a townhouse, a condo, land, or a kind not ticked here) is held before
-            comps are bought and shows on Today as "Not single-family" with Underwrite anyway / Pass on it. The
-            bot tells agents what we buy. A house Zillow can't type goes ahead. Mobile and manufactured homes
+            comps are bought and waits in Offers → Draft; the editor's Auto-underwrite prices it anyway, else it is
+            passed after a day. The bot tells agents what we buy. A house Zillow can't type goes ahead. Mobile and manufactured homes
             are never bought: they're passed at the next check and the bot says no when an agent asks.
           </p>
         </div>
@@ -1315,9 +1315,9 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-bold">Conversation AI</h2>
         <p className="text-xs text-slate-500">
-          The bot that answers inbound agent and investor texts lives on <strong>Autopilot → Bot</strong>: its voice,
+          The bot that answers inbound agent and investor texts lives on <strong>More → Autopilot settings</strong>: its voice,
           its rules, what it may send on its own and the off switch. What it texts agents and buyers unprompted is on
-          Autopilot → Agents and Investors. It still uses the Anthropic key above, saved here.
+          More → Agent texts and Investor texts. It still uses the Anthropic key above, saved here.
         </p>
       </section>
 
@@ -1368,7 +1368,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-bold">Nightly coach → GitHub</h2>
         <p className="mb-3 text-xs text-slate-500">
-          When the coach finds something only a code change can fix, "File for a fix" on Today opens a GitHub issue
+          When the coach finds something only a code change can fix, "File for a fix" on More → Autopilot settings opens a GitHub issue
           labelled <code>coach</code>, which the scheduled coding agent picks up. Use a fine-grained token limited to
           this one repository with Issues read/write and nothing else. Names are cut to first names, and phone numbers,
           emails and street addresses are removed before anything is sent.
@@ -1426,7 +1426,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
               </label>
               {(form.outreachAutopilot?.firstTouch || "app") === "app" && (
                 <p className="col-span-2 text-xs text-slate-500">
-                  The first texts and the follow-ups are written on the chart at the top of Autopilot → Agents.
+                  The first texts and the follow-ups are written on the chart at the top of More → Agent texts.
                 </p>
               )}
               {(form.outreachAutopilot?.firstTouch || "app") === "app" && <div className="col-span-2"><FirstTextSamples /></div>}
@@ -1558,7 +1558,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
                   Agents who have written back hear from us every few weeks — about a new distressed listing of theirs when there is one, the house
                   they had with us once its follow-ups end, or what's coming up. Agents who never answered hear only about a new listing of theirs,
                   and stop after a few with nothing back. Anyone another follow-up, a live offer, a deal or a waiting reply already has is left to it.
-                  Drafts land in the outbox until you let them send themselves.
+                  Drafts wait in their reply box (the offer pane or the Companion window) until you let them send themselves.
                 </span>
               </span>
             </label>
@@ -1590,7 +1590,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
                   <span>
                     Let them send themselves
                     <span className="block text-xs text-slate-500">
-                      A check-in that names no number and passes every check goes on its own, spread across the afternoon. Off: each waits in the outbox for you.
+                      A check-in that names no number and passes every check goes on its own, spread across the afternoon. Off: each waits for your Send in the offer pane or the Companion window.
                     </span>
                   </span>
                 </label>
@@ -1600,7 +1600,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
                   <span>
                     Let the thank-you after a close send itself
                     <span className="block text-xs text-slate-500">
-                      A few days after a deal of theirs closes, the agent is thanked and asked whether anything else like it has crossed their desk. Skipped when you already texted them since the close. Off: it waits in the outbox for you.
+                      A few days after a deal of theirs closes, the agent is thanked and asked whether anything else like it has crossed their desk. Skipped when you already texted them since the close. Off: it waits for your Send in the offer pane or the Companion window.
                     </span>
                   </span>
                 </label>
@@ -1616,7 +1616,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-1 text-sm font-bold">GHL pipeline mirror</h2>
         <p className="mb-3 text-xs text-slate-500">
-          The Pipeline tab is the truth. This writes it onto GHL's Opportunities board — one opportunity per property per side, in the
+          The app is the truth. This writes it onto GHL's Opportunities board — one opportunity per property per side, in the
           pipeline and stage you map each lane to — every fifteen minutes, one way. A stage dragged in GHL is overwritten next pass.
           Needs opportunities.readonly and opportunities.write on the Private Integration.
         </p>
@@ -1791,7 +1791,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.email?.draft !== false}
               onChange={(e) => setDispoAuto("email")({ ...(form.dispoAutopilot?.email || {}), draft: e.target.checked })} />
-            <span><span className="font-semibold">Email the deal to buyers with no phone</span><span className="block text-xs text-slate-500">A buyer who fits a wave but has only an email gets the deal by email: a subject line with what it is and the price, the same facts as the text, their package link. A buyer who asked for deals by email (Deals by email on their record) gets each deal by email as well as the text. They wait in the outbox for you.</span></span>
+            <span><span className="font-semibold">Email the deal to buyers with no phone</span><span className="block text-xs text-slate-500">A buyer who fits a wave but has only an email gets the deal by email: a subject line with what it is and the price, the same facts as the text, their package link. A buyer who asked for deals by email (Deals by email on their record) gets each deal by email as well as the text. They wait for your Send in the Companion window.</span></span>
           </label>
           <label className="flex items-start gap-2 text-sm pl-6">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.email?.autoSend)}
@@ -1800,7 +1800,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.dataroomOnPromote)} onChange={(e) => setDispoAuto("dataroomOnPromote")(e.target.checked)} />
-            <span><span className="font-semibold">Build the buyer package on promote</span><span className="block text-xs text-slate-500">When an offer becomes a deal, build its dataroom straight away, before any wave, so every "want the details?" has a package behind it. A deal still without one a day after contract shows on Today either way.</span></span>
+            <span><span className="font-semibold">Build the buyer package on promote</span><span className="block text-xs text-slate-500">When an offer becomes a deal, build its dataroom straight away, before any wave, so every "want the details?" has a package behind it. A deal still without one a day after contract shows as a deal leak on More → Line either way.</span></span>
           </label>
           {/* The buyer walkthrough (shared/showing.js). Asking isn't committing:
               a blast may ask on its own; confirming a buyer's time stays yours. */}
@@ -1827,7 +1827,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <label className="flex items-start gap-2 text-sm pl-6">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.autoSend)}
               onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), autoSend: e.target.checked })} />
-            <span><span className="font-semibold">Walkthrough texts send themselves</span><span className="block text-xs text-slate-500">Off: they wait in the outbox for you. Confirming a buyer's time is always yours.</span></span>
+            <span><span className="font-semibold">Walkthrough texts send themselves</span><span className="block text-xs text-slate-500">Off: they wait for your Send in the Companion window. Confirming a buyer's time is always yours.</span></span>
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.autoInvite)} onChange={(e) => setDispoAuto("autoInvite")(e.target.checked)} />
@@ -1864,7 +1864,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.enabled)} onChange={(e) => setPulse("enabled")(e.target.checked)} />
-            <span><span className="font-semibold">Draft pulse checks every workday at 11am</span><span className="block text-xs text-slate-500">They land in the Conversation AI outbox for you to read, edit and send.</span></span>
+            <span><span className="font-semibold">Draft pulse checks every workday at 11am</span><span className="block text-xs text-slate-500">They wait in the Companion window for you to read, edit and send.</span></span>
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.autoSend)} onChange={(e) => setPulse("autoSend")(e.target.checked)} />

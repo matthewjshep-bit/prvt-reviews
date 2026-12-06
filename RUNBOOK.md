@@ -7123,7 +7123,7 @@ at all. Two faults, both fixed:
 
 ## GHL pipeline mirror (Opportunities)
 
-Settings → "GHL pipeline mirror". The Pipeline tab stays the truth; this
+Settings → "GHL pipeline mirror". The app stays the truth (the Pipeline tab is gone); this
 projects it onto GHL's Opportunities board, one way, every fifteen minutes
 on the broker's tick (bounded to 60 writes a pass; "Sync now" runs up to
 200). Map each side to a GHL pipeline and each lane to a stage:
@@ -7997,10 +7997,10 @@ Without it the Status line still moves, and the run's `statusError` says
 The companion is a narrow app window that sits beside GoHighLevel and shows whoever is open there. When Matt opens a contact, or that contact's conversation, in GHL, the companion switches to that person. Nothing has to be clicked in the app.
 
 - **Page:** `/contact?location_id=…&key=…` (`messaging-app/src/CompanionView.jsx`).
-  - Top: the person's Desk pane, the same as on the Desk. It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
+  - Top: the person's contact pane, the same as in the Offers split (the Desk it came from was retired 2026-10-20). It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
   - Below that: their whole record (`ContactRecordBody` from `ContactDrawer.jsx`).
   - `?contact=` keeps the person across a reload.
-- **How to open it:** the **Companion** button in any app header (top right) opens it as a popup window.
+- **How to open it:** **More → Companion window** (the header's More menu, since 2026-11-23) opens it as a popup window.
 - **Following GHL:** the Chrome extension in `companion-extension/` does this.
   - It reads the GHL tab's **address only** (`shared/ghl-url.js`, synced into `companion-extension/shared/`). It never reads GHL page content.
   - Its host permissions limit it to GHL and `app.shepflips.com`.
@@ -8019,7 +8019,7 @@ The companion is a narrow app window that sits beside GoHighLevel and shows whoe
   1. The dot at the top of the companion. Grey means the extension isn't talking to that window: is the extension loaded, and is the window on a host listed in `companion-extension/manifest.json`? The GHL menu links serve the app from `monumental-biscochitos-35bbee.netlify.app`, so the companion opens there, not on app.shepflips.com. A new console host has to be added to `manifest.json` and to `COMPANION_URLS` in `background.js`, then the extension reloaded.
   2. Is the GHL tab on a contact page or a conversation page? A list view is no one.
   3. On a conversation page, an amber note means GHL didn't name a contact for it.
-- **Sends:** nothing new sends. The reply box and buttons go through the same gates as the Desk.
+- **Sends:** nothing new sends. The reply box and buttons go through the same gates as the Offers split.
 
 ## Agent Outreach
 
@@ -10947,14 +10947,19 @@ asks when or how they can see it, whatever the reply read it as, writes a
 `call_wanted` event with `callNow` (shared/call-words.js `callWanted`). The
 #needs-matt ping opens "Call now: Rory wants to buy *9 Larchmont Pl*" or
 "…wants to see…", with the day they named. A held `wants_to_buy` reply is a
-Call row on the Desk (`CALL_INTENTS`), like a walk ask. The reply itself
-still waits for you: `wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
+call (`CALL_INTENTS`), like a walk ask: it goes to GHL's Manual Actions
+when calls go there (`desk.ghlCalls`); buyers never land on Needs Matt (the
+Desk this used to name was retired 2026-10-20). The reply itself still waits
+for you, in the Companion window: `wants_to_buy` and `wants_walkthrough` stay
+`NEVER_AUTO`.
 
 **A partner they name.** "Send these to my partner Jo too, jo@…" or "add
 my acquisitions manager" (`buyerReferral`) writes a `referral_mentioned`
 event (party investor, `data.buyer`, the name, relation and the email or
-phone they gave, never their words). The Desk shows "Add to the buyer list:
-Jo (Rory's partner)" with the address. The bot never creates the contact or
+phone they gave, never their words). The pipeline read carries it as a
+`referral` row, "Add to the buyer list: Jo (Rory's partner)"; the morning
+#daily post lists it under Referrals to reach, and their record in the
+Companion window shows it. The bot never creates the contact or
 texts them, and a reply that promises to is held. Their address is never
 saved as the buyer's own (`emailOwner` reads it as someone else's).
 

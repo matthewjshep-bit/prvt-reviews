@@ -14,8 +14,8 @@ test("a stopped lane reads as which lane, why in counts, and how many texts went
 });
 
 test("after a click, the strip says how many texts went back on the clock and how many wait for Send", () => {
-  expect(clearedLine({ released: 5, rescheduled: 4 })).toBe("4 texts are back on the clock; 1 text waits in the Outbox for your Send.");
-  expect(clearedLine({ released: 1, rescheduled: 0 })).toBe("1 text waits in the Outbox for your Send.");
+  expect(clearedLine({ released: 5, rescheduled: 4 })).toBe("4 texts are back on the clock; 1 text waits for your Send in the offer pane or the Companion window.");
+  expect(clearedLine({ released: 1, rescheduled: 0 })).toBe("1 text waits for your Send in the offer pane or the Companion window.");
   expect(clearedLine({ released: 0, rescheduled: 0 })).toBe("Cleared.");
 });
 
