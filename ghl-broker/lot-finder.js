@@ -51,6 +51,7 @@ import {
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
 import { heldDraft } from "./shared/lane-breaker.js";
+import { agentNotBuyer } from "./shared/luxury-buyers.js";
 
 export const CURSOR_NAME = "lotFinder";
 export const SWEEP_HOUR = 10;              // Pacific; after the gatekeepers, with the outreach sweep
@@ -542,6 +543,14 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const config = conversationConfig(saved);
   const routing = config.routing || {};
   const theirsAlready = (c) => matchTagPatterns(c?.tags || [], [...(routing.agentTags || []), ...(routing.investorTags || [])])[0] || "";
+  // An agent, for the builder import: the routing's agent tags, as the owners
+  // above, and the Luxury → Buyers marks (a lot-listing-agent tag, a
+  // brokerage email; shared/luxury-buyers.js agentNotBuyer). A buyer already
+  // in the book is the builder, so the investor tags don't count here.
+  const agentAlready = (c) => {
+    const tag = matchTagPatterns(c?.tags || [], routing.agentTags || [])[0];
+    return tag ? `tagged "${tag}"` : agentNotBuyer({ tags: c?.tags || [], email: c?.email || "" });
+  };
   const findDup = deps.findDuplicateContact || ((args) => findDuplicateContact(client, locationId, args));
   const create = deps.createContact || ((body) => createContact(client, locationId, body));
   const tag = deps.addContactTags || ((id, tags) => addContactTags(client, id, tags));
@@ -614,6 +623,11 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     try {
       await sleep(150);
       const match = await findDup({ phone });
+      // A number GHL already has as an agent is never tagged a builder
+      // (2026-12-05): the row is skipped with the reason, as an owner's is.
+      const existing = match ? await read(match.id).catch(() => null) : null;
+      const agent = existing ? agentAlready(existing) : "";
+      if (agent) { out.builders.skipped++; await store.setLotBuilder(locationId, row.builderKey, { status: "skipped", doc: { ...d, why: `already in GHL as an agent (${agent})` } }); continue; }
       const city = String(d.address || "").split(",")[1]?.trim() || "";
       const tags = [...builderTags(pocket), `dispo-source-${bc.source || "county"}`, ...(d.via === "county" ? ["dispo-source-county-deeds"] : []), ...(city ? [`dispo-city-${citySlug(city)}`] : [])];
       let contactId = match?.id;

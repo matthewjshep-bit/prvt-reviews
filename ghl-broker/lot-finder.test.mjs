@@ -642,3 +642,43 @@ test("a builder found with no number gets one more look through the building per
   await runLotFinder({ client: {}, locationId: "L34", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
   assert.equal(asked.length, 0);
 });
+
+/* ---------- the 2026-12-05 audit: builder imports and builder traces ---------- */
+
+// Owner imports skip a contact GHL already has as an agent or a buyer; the
+// builder import tagged whatever contact matched the number, so a listing
+// agent (an agent-outreach tag, a brokerage email) could go into the buyer
+// book as a builder.
+test("a listing agent found in builder lookups is not tagged as a builder", async () => {
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const book = {
+      "+14255550101": { id: "c-outreach", tags: ["agent-outreach-test-batch"] },
+      "+14255550102": { id: "c-brokerage", tags: [], email: "someone@example-realty.test" },
+      "+14255550103": { id: "c-retired", tags: ["lot-listing-agent"] },
+      "+14255550104": { id: "c-buyer", tags: ["investor", "builder"] },
+    };
+    const byId = Object.fromEntries(Object.values(book).map((c) => [c.id, c]));
+    g.deps.findDuplicateContact = async ({ phone }) => (book[phone] ? { id: book[phone].id } : null);
+    g.deps.getContact = async (id) => byId[id] || null;
+    const row = (n) => ({ builderKey: `nb:${n}`, pocketId: "clyde-hill",
+      doc: { address: `${n} Summit Dr, Clyde Hill, WA 98004`, exitPrice: 4000000, reach: "builder", builderContact: { entity: `Summit ${n} LLC`, phone: `+1425555010${n}`, principal: "", source: "lni" } } });
+    await store.upsertLotBuilders("L40", [1, 2, 3, 4, 5].map(row));
+    for (const n of [1, 2, 3, 4, 5]) await store.setLotBuilder("L40", `nb:${n}`, { status: "new" });
+    const saved = { ...ON({ focus: "builders", traceDailyCap: 0 }), apifyToken: "" };
+    const out = await runLotFinder({ client: {}, locationId: "L40", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact: async () => null, ...g.deps }, now: T0 });
+    const builderTagged = g.tagged.filter((t) => t.tags.includes("builder")).map((t) => t.id).sort();
+    assert.deepEqual(builderTagged, ["c-1", "c-buyer"], "a buyer already in the book, and a new contact; never an agent");
+    assert.equal(out.builders.skipped, 3);
+    assert.equal(out.builders.updated, 1);
+    assert.equal(out.builders.created, 1);
+    const rows = new Map((await store.listLotBuilders("L40")).map((r) => [r.builderKey, r]));
+    for (const n of [1, 2, 3]) {
+      assert.equal(rows.get(`nb:${n}`).status, "skipped", `nb:${n}`);
+      assert.match(rows.get(`nb:${n}`).doc.why, /^already in GHL as an agent/, `nb:${n}`);
+    }
+    assert.equal(rows.get("nb:4").status, "imported");
+    assert.equal(rows.get("nb:5").status, "imported");
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; }
+});

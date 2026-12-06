@@ -556,8 +556,12 @@ the numbers before switching a pocket on.
    `builder`, `dispo-type-new-construction`, `dispo-source-builder-exits`,
    `dispo-source-<lni|county|trace>`, `lot-pocket-<id>` and `dispo-city-<city>`,
    contact = the principal, company = the entity. Someone already
-   in GHL as an agent or a buyer is left as they are. Dry unless
-   `OUTREACH_IMPORTS_ENABLED`, like every import.
+   in GHL as an agent or a buyer is left as they are. A builder's number
+   that GHL already has as an agent (the routing's agent tags,
+   `lot-listing-agent`, a brokerage email: `agentNotBuyer`) is never tagged a
+   builder: the row is `skipped`, "already in GHL as an agent (…)"
+   (2026-12-05). A buyer already in the book still gets the builder tags.
+   Dry unless `OUTREACH_IMPORTS_ENABLED`, like every import.
 5. **Texts**: the first text names the street and the neighborhood, never a
    number (Matt, 2026-11-23: no price band in the first text; eight variants,
    `OPEN_TEXTS`: who we are, the builders we work with, the address, one soft ask);
