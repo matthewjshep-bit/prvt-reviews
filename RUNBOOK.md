@@ -7821,7 +7821,9 @@ the profile's stop-bot tag as last seen in GHL, an unsubscribe). One
 person's reads, no GHL call. A moment carries no message words, phone,
 email or typed reason. `GET /api/offers?contact_id=&next=1` reads one person
 too (`attachNextFollowUpsFor`), and `GET /automations/conversation?contact_id=`
-returns that person's open drafts.
+returns that person's open drafts. `?party=investor&answers=1` returns the
+buyers' open drafts that answer something they wrote, none the machine
+started, up to 200 a status (Deals' "Buyer replied: held", 2026-12-05).
 
 **Fill it once.** Settings → *Contact record* → **Fill the record** walks
 every offer, deal, draft and dataroom invite in the app (no GHL calls), then
@@ -10685,10 +10687,13 @@ The Deals table's **Next** column shows the same item, with its due chip and `do
 An inspection period lapsed with no notice. The deal's one checklist row was an overdue "PSA signed", so the inspection never showed.
 
 - `inspection_deadline` (`shared/deal-checklist.js` `inspectionDecision`, built in `shared/pipeline.js`) fires on every live deal whose inspection item is open, dated, and 3 days or fewer away (`INSPECTION_WARN_DAYS`). It stays 2 days after the date (`INSPECTION_LAPSED_DAYS`), worded as ended.
+- **Past that, under contract (2026-12-05 audit, F1).** A $4M land deal sat 16 days past its date with the item open and no row. A deal still under contract now keeps the row (`lapsed`) until the inspection item is ticked or the deal moves on (Buyer found, Assigned, Closed, Fell through). Its detail asks "inspection date passed N days ago: extension on paper, or fell through?". Its title stays the one it had the day after the date, so a ping already claimed for it isn't sent again.
 - It fires beside the `closing_task_due` row, whatever else is overdue. When the inspection is itself the most urgent item, only this row shows.
 - Title: "Extend, re-trade or cancel 12 Elm St by Nov 12". Detail: when it ends, and whether a buyer is committed.
 - Severity is `now` from 1 day out, `soon` at 2 to 3 days. Ops: **Done** (`tick_task`, ticks the inspection item) and **Open the deal**.
 - It sits on the Desk under Needs you, folds with the deal's other rows, and pings like a checklist row when GHL pings are on. It does not go to the Needs Matt stage. Whether it should is Matt's call (open question 22 in the 2026-11-09 audit plan).
+
+**No closing date (2026-12-05 audit, F1).** `closing_soon` needs a closing date, so a live deal with none had no row. `closing_date_missing` ("12 Elm St has no closing date", severity `soon`, op **Open the deal**) fires on every live deal without one, except a short sale (`datesFrom.inspection` is `psa_short_sale`: its closing waits on the lienholder). It is a row in the pipeline's actions only: it isn't one of `URGENT_KINDS` (`shared/desk.js`), so it never reaches Today and never pings. The Deals list's Closing cell says "not set" in amber for a live deal with no date.
 
 #### Deal dates come from the paper, in Pacific days (2026-11-09)
 
@@ -10715,6 +10720,7 @@ Nothing moved a deal back when its committed buyer walked. It stayed Buyer found
 None of the committed buyers had a price on file, and the fee lesson compared the setting with itself.
 
 - **The outcome.** Moving a deal to Assigned or Closed in the Deals modal asks who bought it, what they paid in all, our fee (blank: the difference) and the date. `PATCH /:id/deal { outcome: { buyerContactId, buyerName, price, fee, closedAt } }` stores it on the offer as `deal.outcome` (no schema change). `outcome: null` takes it off. A price under 10,000 is refused as a typo. Nothing is guessed: a stage change with no outcome returns `askOutcome: true`, and a row's Mark closed says to record it. The stage event carries `price` and `fee`.
+- **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `DealsView.jsx`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **edit** on a sale recorded with no price, and to **Record who bought it**, which an Assigned or Closed deal with nothing recorded now shows. Nothing saves until a person presses Save.
 - **Pass codes.** `PATCH /:id/deal/feedback { contactId, code, to }` moves a buyer's reason to another code and keeps their words (`correctedFrom` says what it was). `{ contactId, code, remove: true }` takes it off. The buyer's own `reason` follows. The Buyers tab has **Fix a reason**.
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
@@ -10725,10 +10731,11 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 From the 2026-11-23 audit (D3, D4, D5, D6, D8, D11, D12, nav-5). Display only: nothing here sends.
 
 - **List.** The Buyers cell (`DispoCell`, `shared/deal-pulse.js dispoPulse`) reads: sent N, on it, interested, passed, walking, walked it, best number, and "last buyer move Nd ago" (amber after 3 days with no committed buyer). **Sent** is `deal.sends`, which `GET /api/offers/deals` adds from one grouped read (`store.dealSendCounts`, both backends): distinct buyers with `blast_sent` or `deal_hand_sent` on the offer. It never reads `deal.blasts[].count`, because that is what a blast queued, including one Matt stopped. **Best number**, most trusted first: the committed buyer's agreed price, then the highest agreed price from a buyer still in it, then `buyerRead.price`, then the highest price named in the cached `feedbackPackage`, with its age. The list never rebuilds the package. One "contract → buyer · fee" cell (`moneyLine`) replaces the three money columns. It is amber over `deal.ceilingAtPromote.noFee`.
-- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after), so it matches the pipeline row and Slack. It puts a chip on the row and a strip at the top of the deal: the date, whether a buyer is committed, sent/on it/interested/walked, pass reasons (one per buyer per code), and the price range buyers named. Its buttons tick the inspection item, open the feedback page, jump to the date, or open the fell-through form.
+- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after, and on past that while the deal is under contract and the item open, 2026-12-05), so it matches the pipeline row and Slack. It puts a chip on the row and a strip at the top of the deal: the date, whether a buyer is committed, sent/on it/interested/walked, pass reasons (one per buyer per code), and the price range buyers named. More than 2 days past the date its headline asks "Inspection date passed Nov 19, 16 days ago: extension on paper, or fell through?". Its buttons tick the inspection item, open the feedback page, jump to the date, or open the fell-through form.
 - **Promote.** Promoting from Offers opens the new deal (`DealsView focus`, `?deal_id=&confirm=1` on the standalone page) on Terms & paperwork, under a "Confirm the deal" card. The card shows the fee (amber when it is the Settings default), the dates with `datesNote`, kind and access, and the promote's warnings.
 - **Tiles.** The KPI tiles count only the lane on screen (`dealsBook`). The standalone /deals page still shows every kind, on purpose.
 - **Buyers tab.** It holds the dataroom button, the feedback page, "what buyers said it's worth", and per-buyer facts (`buyerFacts`). It makes one dataroom read when the tab opens. A deal opens on Buyers while under contract and on Overview once a buyer is found. A `?tab=` link still wins.
+- **A buyer's held reply (2026-12-05 audit, UX-2).** Needs Matt leaves buyers' drafts out on purpose (`shared/needs-matt.js`), and a buyer's held price pushback on the only live house deal showed nowhere. The Deals page now makes one read of the buyers' open drafts on their own (`GET /automations/conversation?party=investor&answers=1`, `needs-view.js HELD_BUYER_READ`; `store.listReplyDrafts` `party` and `answersOnly` on both backends, 200 a status). The outbox's location-wide list stops at the newest 50 a status, and agents' drafts fill it in about a day and a half, so a held buyer reply read from it fell out while still held (`ghl-broker/held-buyer-replies.test.mjs`). It puts each held buyer reply (`party` investor, `status` draft, no `outbound`) on the live deals that buyer is on, the one whose house the draft names when it names one (`needs-view.js heldBuyerDrafts`). A draft the machine started is not a reply: a blast it couldn't schedule (blasts or sends off, an emailed deal, a pre-sell, a hold) or a delivery retry waits as a buyer `draft` too, and never marks the deal. The row gets a "Buyer replied: held" pill in `NeedsPill`'s look (`HeldBuyerPill`, `ui.jsx`). The deal opens on Buyers, where the buyer has the same pill, what they wrote, why it's held, and the draft's own reply box (`DraftComposer`): nothing goes until Send, and Send is the outbox's, gates included. Display only: no gate or hold changed.
 - **No Save buttons.** Terms, buyer read, access, parties and walkthrough windows save on blur, and a pick or date saves on change (`messaging-app/src/deal-autosave.js`). Closing the modal saves what is still open. The clear and far-off (409) confirms still ask, and a no restores the field.
 - **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting in the outbox", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
 
@@ -11105,14 +11112,20 @@ asks when or how they can see it, whatever the reply read it as, writes a
 `call_wanted` event with `callNow` (shared/call-words.js `callWanted`). The
 #needs-matt ping opens "Call now: Rory wants to buy *9 Larchmont Pl*" or
 "…wants to see…", with the day they named. A held `wants_to_buy` reply is a
-Call row on the Desk (`CALL_INTENTS`), like a walk ask. The reply itself
-still waits for you: `wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
+call (`CALL_INTENTS`, shared/desk.js), like a walk ask: it goes to GHL's
+Manual Actions while `desk.ghlCalls` is on. The Desk that showed it as a Call
+row was retired on 2026-10-20; since 2026-12-05 any held buyer reply also
+shows on Deals ("Buyer replied: held" on the deal, and the reply box under the
+buyer on its Buyers tab). The reply itself still waits for you:
+`wants_to_buy` and `wants_walkthrough` stay `NEVER_AUTO`.
 
 **A partner they name.** "Send these to my partner Jo too, jo@…" or "add
 my acquisitions manager" (`buyerReferral`) writes a `referral_mentioned`
 event (party investor, `data.buyer`, the name, relation and the email or
-phone they gave, never their words). The Desk shows "Add to the buyer list:
-Jo (Rory's partner)" with the address. The bot never creates the contact or
+phone they gave, never their words). It makes a `referral` row, "Add to the
+buyer list: Jo (Rory's partner)" (shared/call-list.js), which pings Matt
+through GHL while `desk.ghlPings` is on; the event is on the buyer's record.
+The Desk that showed the row was retired on 2026-10-20. The bot never creates the contact or
 texts them, and a reply that promises to is held. Their address is never
 saved as the buyer's own (`emailOwner` reads it as someone else's).
 

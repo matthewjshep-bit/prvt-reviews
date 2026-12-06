@@ -98,6 +98,7 @@ export const ACTION_KINDS = [
   { key: "handoff",           label: "One click from you" },
   { key: "investor_price_agreed", label: "Prices the machine agreed" },
   { key: "closing_soon",      label: "Closing" },
+  { key: "closing_date_missing", label: "No closing date" },
   { key: "closing_task_due",  label: "Closing checklist" },
   { key: "inspection_deadline", label: "Inspection ending: go, re-trade or cancel" },
   { key: "hot_stalled",       label: "Price agreed, gone quiet" },
@@ -552,14 +553,27 @@ export function buildPipeline({
           detail: dd.stage.replace(/_/g, " "),
           ops: [{ key: "mark_closed", label: "Mark closed", intent: "primary" }, { key: "open_deals", label: "Open the deal", intent: "secondary" }, { key: "fell_through", label: "Fell through", intent: "danger" }] }));
       }
+      // No closing date at all (2026-12-05 audit, F1): the row above never
+      // fires, so nothing asked. Not a short sale's, which waits on the
+      // lienholder. Shown, never sent: not one of desk.js URGENT_KINDS, so it
+      // never pings.
+      if (dd.closingInDays == null && o.deal.datesFrom?.inspection !== "psa_short_sale") {
+        card.actionIds.push(push({ ...base, kind: "closing_date_missing", severity: "soon",
+          title: `${card.address} has no closing date`,
+          detail: `${dd.stage.replace(/_/g, " ")} · set it from the signed paper on the deal's Terms & paperwork`,
+          ops: [{ key: "open_deals", label: "Open the deal", intent: "primary" }] }));
+      }
       // The inspection decision (shared/deal-checklist.js inspectionDecision):
       // its own row from three days out, whatever else on the checklist is
-      // late, because it's the one date that costs the earnest money.
+      // late, because it's the one date that costs the earnest money. Under
+      // contract it stays past the date until the item is ticked (`lapsed`),
+      // with the same title, so a ping claimed for it isn't sent again.
       const insp = inspectionDecision(o.deal, { now });
       if (insp) {
         const street = String(card.address || "").split(",")[0].trim() || "the house";
         const committed = dd.investors.some((i) => i.state === "committed");
-        const when = insp.dueDays < 0 ? `ended ${insp.dueDays === -1 ? "yesterday" : `${-insp.dueDays} days ago`}`
+        const when = insp.lapsed ? `date passed ${-insp.dueDays} days ago: extension on paper, or fell through?`
+          : insp.dueDays < 0 ? `ended ${insp.dueDays === -1 ? "yesterday" : `${-insp.dueDays} days ago`}`
           : insp.dueDays === 0 ? "ends today" : insp.dueDays === 1 ? "ends tomorrow" : `ends in ${insp.dueDays} days`;
         card.actionIds.push(push({ ...base, kind: "inspection_deadline", severity: insp.dueDays <= 1 ? "now" : "soon",
           title: insp.dueDays < 0 ? `Extend, re-trade or cancel ${street}: inspection ended ${insp.label}` : `Extend, re-trade or cancel ${street} by ${insp.label}`,
