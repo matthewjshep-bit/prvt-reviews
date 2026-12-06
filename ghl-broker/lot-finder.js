@@ -506,7 +506,12 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const all = await store.listLotOwners(locationId, { limit: 20000 });
   const fresh = all.filter((r) => byPocket.get(r.pocketId)?.enabled);
   // 0 = no cap (Matt, 2026-11-23: "no cap pls"; the outreach cap works the same way).
-  const room = f.traceDailyCap > 0 ? Math.max(0, f.traceDailyCap - tracesToday) : Infinity;
+  // What the builder lookups traced above came out of the same day's cap.
+  const room = f.traceDailyCap > 0 ? Math.max(0, traceRoom) : Infinity;
+  // Every trace today, builders' and owners', is on the cursor's count
+  // (2026-12-05: with no owner trace the builders' were left off it, so a
+  // second run the same day started the cap again).
+  const tracedBefore = tracesToday + out.builderLookups.traced;
   const toTrace = buildersOnly ? [] : pickToTrace(fresh, { cap: room });
   if (buildersOnly) out.traced.stopped = OWNERS_PAUSED;
   else if (dryRun) out.traced.would = toTrace.length;
@@ -514,9 +519,9 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   else if (f.traceVia === "batch") {
     // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
     await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out });
-    await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracesToday + (out.traced.submitted || 0) } } }).catch(() => {});
+    await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore + (out.traced.submitted || 0) } } }).catch(() => {});
   } else {
-    let n = tracesToday;
+    let n = tracedBefore;
     for (const row of toTrace) {
       try {
         const t = await traceOwner({ row, apiKey: traceKey, fetchFn });
@@ -537,7 +542,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     }
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n } } }).catch(() => {});
   }
-  if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns } }).catch(() => {});
+  if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore } } }).catch(() => {});
 
   // 3. Into GHL, the day's reachable owners. Dry unless both gates are open.
   const config = conversationConfig(saved);

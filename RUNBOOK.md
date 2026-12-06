@@ -545,7 +545,10 @@ the numbers before switching a pocket on.
    Laurelhurst 47; across the ten King County pockets the deeds named 255
    builder groups the Zillow rows never had. On the Buyers tab a lot buy
    shows "building now" and counts as "lots bought, not sold yet".
-3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run):
+3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run;
+   the builder lookups' traces count toward the same cap, on the cursor's
+   `traces` count, so a second run the same day can't start it again;
+   2026-12-05):
    Tracerfy's instant lookup (`TRACERFY_API_KEY`, or `tracerfyApiKey` in
    Settings; about 5 credits = 10¢ a hit, a miss free), a person by name, an
    entity by the address. Kept: cells only, not on a do-not-call list, from

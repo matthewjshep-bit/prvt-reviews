@@ -682,3 +682,32 @@ test("a listing agent found in builder lookups is not tagged as a builder", asyn
     assert.equal(rows.get("nb:5").status, "imported");
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; }
 });
+
+// The day's trace cap was worked out per run, and with no owner trace the
+// cursor kept the old count: a second run the same day traced builders again.
+test("builder skip traces count toward the daily trace cap", async () => {
+  const g = ghl();
+  const asked = [];
+  let n = 0;
+  const resolveBuilderContact = async ({ address, allowTrace }) => {
+    asked.push({ address, allowTrace });
+    return allowTrace ? { entity: "", phone: `+1206555${String(++n).padStart(4, "0")}`, principal: "Pat Example", source: "trace", credits: 2 } : { entity: "", phone: "", principal: "", source: "none" };
+  };
+  const row = (k) => ({ builderKey: `nb:${k}`, pocketId: "clyde-hill", doc: { address: `${k} Birch Ln, Clyde Hill, WA 98004`, exitPrice: 4000000, builder: "", reach: "none" } });
+  const saved = { ...ON({ focus: "builders", traceDailyCap: 2 }), apifyToken: "" };
+  await store.upsertLotBuilders("L41", ["a1", "a2", "a3"].map(row));
+  const first = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 });
+  assert.equal(first.builderLookups.traced, 2, "the day's cap");
+  assert.equal(asked.filter((a) => a.allowTrace).length, 2);
+  // Run now again, the same day, with new builders to look up.
+  asked.length = 0;
+  await store.upsertLotBuilders("L41", ["b1", "b2"].map(row));
+  const second = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 3600000 });
+  assert.equal(second.builderLookups.traced, 0, "the cap is spent for today");
+  assert.ok(asked.length > 0 && asked.every((a) => a.allowTrace === false), JSON.stringify(asked));
+  // Tomorrow the cap is fresh.
+  asked.length = 0;
+  await store.upsertLotBuilders("L41", ["c1"].map(row));
+  const third = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
+  assert.equal(third.builderLookups.traced, 1);
+});
