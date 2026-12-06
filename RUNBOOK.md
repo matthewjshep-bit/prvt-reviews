@@ -7428,12 +7428,19 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   `wasSent`, and each stage counts only when its own time is in the window.
   What they did with it (countered, accepted, passed, gone, no reply, we
   passed) counts only on an offer that was sent; a house we passed on before
-  our number went is `passedUnsent`, said on the page. "Did the follow-ups
+  our number went is `passedUnsent`, said on the page. The rates are not
+  those counts divided (2026-12-05: an offer sent before the window that
+  ended inside it was divided by this window's sends, so dead of sent read
+  116% and accepted of countered 167%). They are on `funnel.cohort`: the
+  offers sent in the window and what became of each by its end, one outcome
+  per offer (accepted or a deal, else dead, else open), so none passes 100%.
+  The tab's Countered and Accepted tiles show those, "of the offers sent in
+  this window"; the bars still count each stage on its own date. "Did the follow-ups
   work" reads the outbox rows that went (`followUpsFromOutbox`), not the
   sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
   `eventsTruncated` when the replies were more than one read holds.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
-`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`.
+`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`.
 
 **Talked, and useful replies (2026-10-15).** Of every step on the line, a
 phone call best predicts a contract, and the river had no station for it.
