@@ -605,7 +605,10 @@ words), which ends the finder's texts. Since the Desk is retired, Matt hears
 it in **Slack `#needs-matt`** (`owner_answered`, an @-mention: first name, the
 street, "answered — call"; one ping a person a Pacific day however many texts
 they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
-the Luxury page lists them under **Owners who answered**. "Worth way more than
+the Luxury page lists them under **Owners who answered** until Matt has made
+them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
+he made himself; 2026-12-05). The bot filing their own number as "countered",
+or their "no" as "passed", leaves them on the list. "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
 number to an owner** (2026-11-24): owners count as priced by hand for the
 reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft

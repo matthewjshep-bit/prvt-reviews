@@ -711,3 +711,43 @@ test("builder skip traces count toward the daily trace cap", async () => {
   const third = await runLotFinder({ client: {}, locationId: "L41", saved, store, deps: { fetch: fetchStub(PHONES), resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
   assert.equal(third.builderLookups.traced, 1);
 });
+
+// The 2026-12-05 audit: the bot filed an owner's own number as "countered"
+// on the machine's unpriced lot offer, and an owner's "no" as "passed", and
+// either one read as Matt's lot offer, so the owner dropped off the list Matt
+// calls from. Only what Matt drove counts: a number of his, an offer he
+// sent, or a pass he made himself.
+test("an owner who names their price stays on Owners who answered", async () => {
+  const { ownersWhoAnswered } = await import("./lot-finder.js");
+  const L = "L42";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Cedar Ct`, source: "conversation", ref: `ra-${contactId}`, dedupeKey: `lot_owner_replied:ra-${contactId}` });
+  const lotOffer = (contactId, minutes, over = {}) => store.createOffer({ locationId: L, contactId, address: `${minutes} Cedar Ct, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT, ...over });
+  const statusEvent = (contactId, offer, type, source, minutes) => recordEvent({ store, locationId: L, contactId, party: "agent", type, at: at(minutes),
+    address: offer.address, offerId: offer.id, source, ref: offer.id, dedupeKey: `${type}:${offer.id}:${source}` });
+
+  // Named their price: the bot filed it as their counter, with no number of ours.
+  await replied("c-named", 10);
+  await lotOffer("c-named", 10, { status: "countered", statusHistory: [{ status: "countered", ts: at(9), amount: 2400000 }], counter: { amount: 2400000, at: at(9), source: "conversation" } });
+  // Said no: the bot filed it as their pass.
+  await replied("c-no", 20);
+  const no = await lotOffer("c-no", 20, { status: "passed", statusHistory: [{ status: "passed", ts: at(19) }] });
+  await statusEvent("c-no", no, "offer_passed", "conversation", 19);
+  // The nightly sweep closed the machine's unpriced offer.
+  await replied("c-swept", 30);
+  await lotOffer("c-swept", 30, { status: "we_passed", retired: { at: at(29), by: "conversation", reason: "our reply passed on the house" } });
+  // Matt's own: their no marked by him, his own pass, a number he sent.
+  await replied("c-matt-they", 40);
+  const theirs = await lotOffer("c-matt-they", 40, { status: "passed", statusHistory: [{ status: "passed", ts: at(39) }] });
+  await statusEvent("c-matt-they", theirs, "offer_passed", "operator", 39);
+  await replied("c-matt-we", 50);
+  const ours = await lotOffer("c-matt-we", 50, { status: "we_passed", statusHistory: [{ status: "we_passed", ts: at(49) }] });
+  await statusEvent("c-matt-we", ours, "offer_we_passed", "operator", 49);
+  await replied("c-priced", 60);
+  await lotOffer("c-priced", 60, { status: "sent", cashAmount: 2100000 });
+
+  const rows = await ownersWhoAnswered({ store, locationId: L, now: T0 });
+  assert.deepEqual(rows.map((r) => r.contactId), ["c-named", "c-no", "c-swept"]);
+});

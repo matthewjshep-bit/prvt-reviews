@@ -316,7 +316,8 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * The Luxury page's "Owners who answered": every homeowner the lot finder
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
- * for the window, then one offer read and one profile read per person shown.
+ * for the window, then one offer read and one profile read per person shown,
+ * and their pass events when an offer of theirs is passed.
  */
 export async function ownersWhoAnswered({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
@@ -328,7 +329,11 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
       store.getContactProfile?.(locationId, r.contactId).catch(() => null),
     ]);
-    if (hasLotOffer(offers)) continue;
+    // Who wrote a pass (Matt, or the conversation): read only when there is one.
+    const passes = (offers || []).some((o) => ["passed", "we_passed"].includes(o?.status))
+      ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
+      : [];
+    if (hasLotOffer(offers, { events: passes })) continue;
     out.push({ ...r, name: String(profile?.name || "").trim() });
   }
   return out;
