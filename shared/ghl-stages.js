@@ -652,19 +652,21 @@ export function planStageMoves({ acq = null, opportunities = [], offers = [], la
 }
 
 /**
- * boardCounts({ acq, opportunities }) → { tier2, tier1, offerOut, contract, old, closed }
+ * boardCounts({ acq, opportunities }) → { tier2, tier1, offerOut, contract, needsMatt, old, closed }
  *
- * Open cards per kept stage; `old` is every open card still in a stage that's going away.
+ * Open cards per kept stage, and on Needs Matt (Matt's own queue, never a
+ * leftover: audit 2026-12-05); `old` is every open card still in a stage
+ * that's going away.
  */
 export function boardCounts({ acq = null, opportunities = [] } = {}) {
-  const out = { tier2: 0, tier1: 0, offerOut: 0, contract: 0, old: 0, closed: 0 };
+  const out = { tier2: 0, tier1: 0, offerOut: 0, contract: 0, needsMatt: 0, old: 0, closed: 0 };
   if (!acq?.id) return out;
   const keys = stageKeys(acq);
   for (const o of opportunities || []) {
     if (o?.pipelineId && o.pipelineId !== acq.id) continue;
     if (String(o.status || "open") !== "open") { out.closed++; continue; }
     const k = stageKeyOf(keys, o.pipelineStageId);
-    if (CARD_STAGES.includes(k)) out[k]++;
+    if (CARD_STAGES.includes(k) || k === "needsMatt") out[k]++;
     else out.old++;
   }
   return out;

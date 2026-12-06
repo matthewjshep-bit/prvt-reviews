@@ -4777,6 +4777,9 @@ out. Rules: `shared/ghl-stages.js` (`targetStage`, `planCard`, `planStageMoves`)
 - **Tier 1 Pass / Kick out** set the offer and hand the card to the rule.
 - **Report:** `GET /api/dashboard/ghl/pipeline` (Offers page strip): GHL
   counts per stage, offer counts per stage, and what would move. Read-only.
+  A card on Needs Matt counts as `needsMatt` (2026-12-05; it used to read as
+  "in old stages"), and the strip's Needs Matt cell opens the Needs you
+  filter. `old` is only the stages that go away.
 - **Switch:** Settings → "GHL pipeline follows the offers"
   (`ghlStages.mode`, **off**). The old 7am report is the same plan.
 - The board finder (`acquisitionsPipeline`) needs only Tier 1 and Tier 2, so

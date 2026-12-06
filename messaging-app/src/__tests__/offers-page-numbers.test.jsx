@@ -12,6 +12,7 @@ import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import OffersHistory from "../OffersHistory.jsx";
+import PipelineStrip from "../PipelineStrip.jsx";
 
 const DAY = 86400000;
 const ago = (d) => new Date(Date.now() - d * DAY).toISOString();
@@ -47,4 +48,12 @@ test("Live deals shows the fees at stake beside the count, the same sum Deals ca
     row("deal-closed", { status: "accepted", deal: { stage: "closed", assignmentFee: 30000 } }),
   ]);
   expect(html).toContain("2 · $200K fees");
+});
+
+test("Needs Matt cards are counted as Needs Matt, not old stages", () => {
+  const data = { ok: true, mode: "on", ghl: { tier2: 5, tier1: 2, offerOut: 3, contract: 1, needsMatt: 4, old: 1, closed: 0 }, plan: { counts: {} } };
+  const html = renderToStaticMarkup(<PipelineStrip initialData={data} onNeeds={() => {}} />);
+  expect(html).toMatch(/<button[^>]*title="[^"]*Needs Matt[^"]*"[^>]*>.*?Needs Matt.*?>4</);
+  expect(html).toContain("1 in old stages");
+  expect(html).not.toContain("5 in old stages");
 });

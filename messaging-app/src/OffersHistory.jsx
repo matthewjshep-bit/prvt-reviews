@@ -891,7 +891,8 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
         <KpiRow items={kpis} />
       </div>
 
-      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter} />
+      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter}
+        onNeeds={() => { setQ(""); setFilter("needs"); }} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {stageChips}
