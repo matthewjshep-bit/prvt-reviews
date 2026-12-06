@@ -345,7 +345,7 @@ export function FollowUpBody({ data, now = Date.now(), pick = null, onBucket = n
         { label: "Agents responded", value: k.reached ? `${n(k.responded)} · ${k.respondedPct ?? 0}%` : n(k.responded), hint: "Of those agents, how many wrote or called back" },
         { label: "Follow-ups sent", value: k.sent ? `${n(k.sent)} · ${k.repliedPct ?? 0}% replied · ${n(k.stopped ?? 0)} stopped (${k.stoppedPct ?? 0}%)` : n(k.sent), hint: "Every follow-up the app sent in the period. Replied: they answered within 72 hours, before our next text. Stopped: that answer was a STOP, counted apart and never as a reply" },
         { label: "Scheduled ahead", value: n((k.queued || 0) + (k.planned || 0)), hint: `${n(k.queued)} queued (written, with a send time) · ${n(k.planned)} planned (the next sweep's own plan)` },
-        { label: "Waiting on you", value: n(k.waitingOnYou), hint: "Machine follow-ups written and held for you to send or dismiss" },
+        { label: "Held machine follow-ups", value: n(k.waitingOnYou), hint: "Waiting on you: machine follow-ups written and held for you to send or dismiss" },
         { label: "Live offers, nothing scheduled", value: n(k.nothingScheduled), hint: "An open offer whose next follow-up is none — the Line's leak" },
       ]} />
 

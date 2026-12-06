@@ -784,6 +784,18 @@ const pgStore = {
     );
     return rows.map((r) => r.doc);
   },
+  // How many, with no limit: the held-replies count (audit 2026-12-05: the
+  // outbox list stops at 50 a status, and the count read off it stopped
+  // there too). `status` and `contactId` narrow as in listReplyDrafts.
+  async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+    const params = [locationId];
+    let where = "";
+    if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
+    else if (status && !Array.isArray(status)) { params.push(status); where += ` and status = $${params.length}`; }
+    if (contactId) { params.push(contactId); where += ` and contact_id = $${params.length}`; }
+    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}`, params);
+    return Number(rows[0]?.n) || 0;
+  },
   // The send ledger: each row trimmed in SQL to what says what went, when, to
   // whom and by which mechanism (draftLedgerRow is the file backend's twin).
   // Reports → Follow-up reads a year of these; whole drafts carry the prompt
@@ -2390,6 +2402,14 @@ const fileStore = (() => {
         .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
         .slice(0, limit);
+    },
+    async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+      ensure();
+      return Object.values(data.replyDrafts)
+        .filter((d) => d.locationId === locationId)
+        .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
+        .filter((d) => !contactId || d.contactId === contactId)
+        .length;
     },
     async listReplyDraftLedger(locationId, { status = null, since = null, limit = 20000 } = {}) {
       ensure();

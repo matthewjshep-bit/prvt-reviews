@@ -22,6 +22,34 @@ import {
 } from "./ConversationPlaybooks.jsx";
 import { IntentPill, PartyPill, ago } from "./ConversationOutbox.jsx";
 
+/**
+ * heldReplies(outbox) → { held, scheduled } — from the outbox's `counts`
+ * (every row; audit 2026-12-05: the list stops at 50 a status, and this
+ * line counted the list), else from the list as before.
+ */
+export function heldReplies(r = {}) {
+  const c = r?.counts;
+  if (c && Number.isFinite(c.draft) && Number.isFinite(c.scheduled)) return { held: c.draft, scheduled: c.scheduled };
+  const list = r?.drafts || [];
+  return { held: list.filter((d) => d?.status === "draft").length, scheduled: list.filter((d) => d?.status === "scheduled").length };
+}
+
+/**
+ * historyKpis({ totals, days, graduation }) → the history tiles. `pending`
+ * counts draft, scheduled and sending (draftStats), so its tile is
+ * "Not sent yet", not "held": the line above calls only drafts held.
+ */
+export function historyKpis({ totals, days, graduation } = {}) {
+  const t = totals || {};
+  return [
+    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
+    { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
+    { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
+    { label: `Not sent yet · ${days}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
+    { label: "Ready to promote", value: graduation ? graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
+  ];
+}
+
 // How many replies are held. There is no Today to open (2026-10-20): the
 // nightly check sends a clean one, closes one with nothing to say, and puts
 // a call in GHL; the rest wait for their own clocks.
@@ -29,14 +57,15 @@ function DraftsWaiting({ refreshKey }) {
   const [n, setN] = useState(null);
   useEffect(() => {
     let live = true;
-    getReplyDrafts().then((r) => { if (live) setN((r.drafts || []).length); }).catch(() => {});
+    getReplyDrafts().then((r) => { if (live) setN(heldReplies(r)); }).catch(() => {});
     return () => { live = false; };
   }, [refreshKey]);
   if (n == null) return null;
+  const later = n.scheduled ? ` · ${n.scheduled} set to send themselves` : "";
   return (
     <div className="flex items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm">
-      {n ? <span><b>{n}</b> repl{n === 1 ? "y" : "ies"} held — the nightly check sends, closes or hands each one to GHL</span>
-        : <span className="text-slate-500">Nothing held — every inbound text has been answered or is being drafted.</span>}
+      {n.held ? <span><b>{n.held}</b> held repl{n.held === 1 ? "y" : "ies"} — the nightly check sends, closes or hands each one to GHL{later}</span>
+        : <span className="text-slate-500">No held replies — every inbound text has been answered or is being drafted{later}.</span>}
     </div>
   );
 }
@@ -136,14 +165,7 @@ export default function ConversationAi({ settings }) {
   if (error && !form) return <ErrorBar>{error}</ErrorBar>;
   if (!form) return <SkeletonRows cols={4} rows={4} />;
 
-  const t = history?.stats?.totals || {};
-  const kpis = [
-    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
-    { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
-    { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
-    { label: "Waiting on you", value: t.pending ?? "—" },
-    { label: "Ready to promote", value: history?.graduation ? history.graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
-  ];
+  const kpis = historyKpis({ totals: history?.stats?.totals, days, graduation: history?.graduation });
 
   return (
     <div className="space-y-4">

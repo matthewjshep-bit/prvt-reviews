@@ -3089,7 +3089,11 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   passed, gone, no reply after the follow-ups, or a deal that fell through —
   Matt: no reply counts as passed). A row a newer one on the house replaced
   is in no stage. All offers, Off-market, No follow-up and AI review sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot. The
+  under "Other". The page opens on Hot, or Draft when nothing is hot. Until
+  you click a column (2026-12-05, `defaultSortFor`), Draft reads oldest paper
+  first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
+  long, "hot 6w"), and Needs you the house the bot passes soonest first
+  (`passAt`), then the longest on the list (`landedAt`). Display only. The
   board's lanes sit under the same three headers. The agent's GHL card
   follows the stage — see "The pipeline".
 - Changing a status in the table shows "updates on reload" rather than a
@@ -4837,6 +4841,9 @@ out. Rules: `shared/ghl-stages.js` (`targetStage`, `planCard`, `planStageMoves`)
 - **Tier 1 Pass / Kick out** set the offer and hand the card to the rule.
 - **Report:** `GET /api/dashboard/ghl/pipeline` (Offers page strip): GHL
   counts per stage, offer counts per stage, and what would move. Read-only.
+  A card on Needs Matt counts as `needsMatt` (2026-12-05; it used to read as
+  "in old stages"), and the strip's Needs Matt cell opens the Needs you
+  filter. `old` is only the stages that go away.
 - **Switch:** Settings → "GHL pipeline follows the offers"
   (`ghlStages.mode`, **off**). The old 7am report is the same plan.
 - The board finder (`acquisitionsPipeline`) needs only Tier 1 and Tier 2, so
@@ -7539,8 +7546,22 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   work" reads the outbox rows that went (`followUpsFromOutbox`), not the
   sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
   `eventsTruncated` when the replies were more than one read holds.
+- **The Offers page's tiles (2026-12-05).** Reply rate is answered
+  (countered, passed, accepted) of the current non-draft offers that
+  `wasSent`; it read 35% for 64% while it counted every house we passed on
+  before our number went. Live deals says the count and the fees on them,
+  "2 · $200K fees" (the sum Deals calls `potentialFees`).
+- **Each "waiting on you" says what it counts (2026-12-05).** Follow-up's
+  tile is **Held machine follow-ups**. Autopilot → Advanced says **N held
+  replies** (outbox drafts waiting on a person) and how many are set to send
+  themselves, from the outbox's `counts: { draft, scheduled }`
+  (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
+  and the line used to count the list). Its history tile is **Not sent yet ·
+  30d**: it counts drafts, scheduled and sending replies, so it is not called
+  held. The Needs you chip counts agents on Needs Matt with a row on the page.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
-`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`.
+`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`;
+`GET /api/offers/automations/conversation` → `counts`.
 
 **Talked, and useful replies (2026-10-15).** Of every step on the line, a
 phone call best predicts a contract, and the river had no station for it.
@@ -7766,7 +7787,7 @@ Hover the pill for the job's last run.
 - Agents reached out to / responded: Flow's own first-text cohort (`buildFlow().cohort`).
 - Follow-ups sent, with the replied share and the stopped count and share.
 - Scheduled ahead: queued plus planned.
-- Waiting on you.
+- Held machine follow-ups: the ones waiting on you.
 - Live offers with nothing scheduled: `offerLeaks`, the Line's own count.
 
 Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanisms[]`.

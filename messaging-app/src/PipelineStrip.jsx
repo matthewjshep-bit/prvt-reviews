@@ -3,7 +3,9 @@
 // below (where each house is). The app row is the page's own counts and
 // switches the tab; the GHL row is read from the broker
 // (GET /api/dashboard/ghl/pipeline) and says what would move when GHL
-// doesn't follow the offers yet.
+// doesn't follow the offers yet. Needs Matt is Matt's own queue, counted as
+// itself (audit 2026-12-05: it read as "N in old stages"); its cell opens
+// the Needs you filter (`onNeeds`).
 
 import { useEffect, useState } from "react";
 import { getGhlPipeline } from "./api.js";
@@ -28,10 +30,12 @@ function Cell({ label, value, title, active, onClick }) {
     : <div className={cls} title={title}>{body}</div>;
 }
 
-export default function PipelineStrip({ offerCounts = {}, stage, onStage }) {
-  const [data, setData] = useState(null);
+// `initialData`: a read handed in (the tests' static render).
+export default function PipelineStrip({ offerCounts = {}, stage, onStage, onNeeds = null, initialData = null }) {
+  const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (initialData) return undefined;
     let live = true;
     getGhlPipeline().then((d) => { if (live) setData(d); }).catch((e) => { if (live) setError(e.message || "couldn't read GHL"); });
     return () => { live = false; };
@@ -51,6 +55,8 @@ export default function PipelineStrip({ offerCounts = {}, stage, onStage }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-16 text-[11px] font-semibold uppercase tracking-wide text-slate-500">GHL</span>
         {GHL_STAGES.map((s) => <Cell key={s.key} label={s.label} title={s.title} value={ghl ? ghl[s.key] : null} />)}
+        <Cell label="Needs Matt" title={`On GHL's Needs Matt stage: only you can do these${onNeeds ? " (show them)" : ""}`}
+          value={ghl ? ghl.needsMatt : null} active={stage === "needs"} onClick={onNeeds} />
         <span className="ml-auto max-w-full text-xs text-slate-500">{note}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">

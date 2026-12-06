@@ -110,6 +110,20 @@ test("a typed event read on Postgres keeps the newest and only the types asked f
   assert.equal(rows.truncated, true);
 });
 
+// Audit 2026-12-05: Autopilot's held-replies count stopped at the list's 50.
+// It counts every draft in LOC, so it runs before the party read below adds three.
+test("the held-reply count on Postgres counts every row, past the list's limit", { skip }, async () => {
+  const s = await pg();
+  const mk = (status, contactId) => s.createReplyDraft({ locationId: LOC, contactId, status, reply: "made-up words" });
+  for (let i = 0; i < 4; i++) await mk("draft", `held-${i}`);
+  await mk("scheduled", "held-0");
+  await mk("sent", "held-1");
+  assert.equal((await s.listReplyDrafts(LOC, { status: "draft", limit: 2 })).length, 2);
+  assert.equal(await s.countReplyDrafts(LOC, { status: "draft" }), 4);
+  assert.equal(await s.countReplyDrafts(LOC, { status: ["draft", "scheduled"] }), 5);
+  assert.equal(await s.countReplyDrafts(LOC, { status: "draft", contactId: "held-0" }), 1);
+});
+
 // 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
 // has the file store's twin); a blast the machine couldn't schedule is not one.
 test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
