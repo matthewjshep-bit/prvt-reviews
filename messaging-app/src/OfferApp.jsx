@@ -413,8 +413,8 @@ export default function OfferApp() {
           </div>
         )}
         {view === "agents" && <AgentsTab settings={settings} onSettingsSaved={(s) => setSettings(s)} />}
-        {view === "gatekeepers" && <GatekeepersTab />}
-        {view === "lots" && <LotsTab />}
+        {view === "gatekeepers" && <GatekeepersTab onSettingsSaved={(s) => setSettings(s)} />}
+        {view === "lots" && <LotsTab onSettingsSaved={(s) => setSettings(s)} />}
         {view === "investors" && <InvestorsTab settings={settings} onSettingsSaved={(s) => setSettings(s)} />}
         {view === "lessons" && <LessonsTab onSettingsSaved={(s) => setSettings(s)} />}
         {view === "flow" && <FlowView />}

@@ -734,12 +734,38 @@ export function repliesByOwner(events = []) {
   return [...by.values()].map(({ streetAt, ...r }) => r).sort((a, b) => b.at.localeCompare(a.at));
 }
 
+// The statuses only an offer Matt sent reaches.
+const MATT_SENT = new Set(["sent", "accepted"]);
+
 /**
- * hasLotOffer(offers) → true when Matt has made the owner a luxury-lot offer:
- * one with a number on it, or one that moved past a draft (sent, passed…).
- * A draft the machine held with no number is still his to price.
+ * hasLotOffer(offers, { events }) → true when Matt has made the owner a
+ * luxury-lot offer: one with a number on it, one he sent (sent, accepted, a
+ * deal), or a pass he made himself. A draft the machine held with no number
+ * is still his to price, and so is one the conversation moved (2026-12-05:
+ * an owner's own number, filed "countered" by the bot with no number of
+ * ours, and an owner's "no", filed "passed", took them off the list Matt
+ * calls from). `events` are the owner's offer_passed / offer_we_passed rows:
+ * a pass the conversation wrote (source "conversation") isn't his, nor is a
+ * we_passed the machine closed out (`retired`). A pass with no writer on
+ * record counts as his, as before.
  */
-export function hasLotOffer(offers = []) {
-  return (offers || []).some((o) => o && isLuxuryLot(o)
-    && (Number(o.cashAmount) > 0 || !["draft", "new"].includes(effectiveStatus(o))));
+export function hasLotOffer(offers = [], { events = [] } = {}) {
+  // Who wrote each offer's pass: the newest offer_<status> event on it.
+  const passBy = (o, status) => {
+    let best = null;
+    for (const e of events || []) {
+      if (e?.offerId !== o.id || e.type !== `offer_${status}`) continue;
+      if (!best || String(e.at || "") > String(best.at || "")) best = e;
+    }
+    return best?.source || "";
+  };
+  return (offers || []).some((o) => {
+    if (!o || !isLuxuryLot(o)) return false;
+    if (Number(o.cashAmount) > 0 || o.deal) return true;
+    const status = effectiveStatus(o);
+    if (MATT_SENT.has(status)) return true;
+    if (status === "we_passed") return !o.retired && passBy(o, status) !== "conversation";
+    if (status === "passed") return passBy(o, status) !== "conversation";
+    return false;
+  });
 }

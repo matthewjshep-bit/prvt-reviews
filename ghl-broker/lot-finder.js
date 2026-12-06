@@ -51,6 +51,7 @@ import {
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
 import { heldDraft } from "./shared/lane-breaker.js";
+import { agentNotBuyer } from "./shared/luxury-buyers.js";
 
 export const CURSOR_NAME = "lotFinder";
 export const SWEEP_HOUR = 10;              // Pacific; after the gatekeepers, with the outreach sweep
@@ -315,7 +316,8 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * The Luxury page's "Owners who answered": every homeowner the lot finder
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
- * for the window, then one offer read and one profile read per person shown.
+ * for the window, then one offer read and one profile read per person shown,
+ * and their pass events when an offer of theirs is passed.
  */
 export async function ownersWhoAnswered({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
@@ -327,7 +329,11 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
       store.getContactProfile?.(locationId, r.contactId).catch(() => null),
     ]);
-    if (hasLotOffer(offers)) continue;
+    // Who wrote a pass (Matt, or the conversation): read only when there is one.
+    const passes = (offers || []).some((o) => ["passed", "we_passed"].includes(o?.status))
+      ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
+      : [];
+    if (hasLotOffer(offers, { events: passes })) continue;
     out.push({ ...r, name: String(profile?.name || "").trim() });
   }
   return out;
@@ -505,7 +511,12 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const all = await store.listLotOwners(locationId, { limit: 20000 });
   const fresh = all.filter((r) => byPocket.get(r.pocketId)?.enabled);
   // 0 = no cap (Matt, 2026-11-23: "no cap pls"; the outreach cap works the same way).
-  const room = f.traceDailyCap > 0 ? Math.max(0, f.traceDailyCap - tracesToday) : Infinity;
+  // What the builder lookups traced above came out of the same day's cap.
+  const room = f.traceDailyCap > 0 ? Math.max(0, traceRoom) : Infinity;
+  // Every trace today, builders' and owners', is on the cursor's count
+  // (2026-12-05: with no owner trace the builders' were left off it, so a
+  // second run the same day started the cap again).
+  const tracedBefore = tracesToday + out.builderLookups.traced;
   const toTrace = buildersOnly ? [] : pickToTrace(fresh, { cap: room });
   if (buildersOnly) out.traced.stopped = OWNERS_PAUSED;
   else if (dryRun) out.traced.would = toTrace.length;
@@ -513,9 +524,9 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   else if (f.traceVia === "batch") {
     // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
     await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out });
-    await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracesToday + (out.traced.submitted || 0) } } }).catch(() => {});
+    await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore + (out.traced.submitted || 0) } } }).catch(() => {});
   } else {
-    let n = tracesToday;
+    let n = tracedBefore;
     for (const row of toTrace) {
       try {
         const t = await traceOwner({ row, apiKey: traceKey, fetchFn });
@@ -536,12 +547,20 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     }
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n } } }).catch(() => {});
   }
-  if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns } }).catch(() => {});
+  if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore } } }).catch(() => {});
 
   // 3. Into GHL, the day's reachable owners. Dry unless both gates are open.
   const config = conversationConfig(saved);
   const routing = config.routing || {};
   const theirsAlready = (c) => matchTagPatterns(c?.tags || [], [...(routing.agentTags || []), ...(routing.investorTags || [])])[0] || "";
+  // An agent, for the builder import: the routing's agent tags, as the owners
+  // above, and the Luxury → Buyers marks (a lot-listing-agent tag, a
+  // brokerage email; shared/luxury-buyers.js agentNotBuyer). A buyer already
+  // in the book is the builder, so the investor tags don't count here.
+  const agentAlready = (c) => {
+    const tag = matchTagPatterns(c?.tags || [], routing.agentTags || [])[0];
+    return tag ? `tagged "${tag}"` : agentNotBuyer({ tags: c?.tags || [], email: c?.email || "" });
+  };
   const findDup = deps.findDuplicateContact || ((args) => findDuplicateContact(client, locationId, args));
   const create = deps.createContact || ((body) => createContact(client, locationId, body));
   const tag = deps.addContactTags || ((id, tags) => addContactTags(client, id, tags));
@@ -614,6 +633,11 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     try {
       await sleep(150);
       const match = await findDup({ phone });
+      // A number GHL already has as an agent is never tagged a builder
+      // (2026-12-05): the row is skipped with the reason, as an owner's is.
+      const existing = match ? await read(match.id).catch(() => null) : null;
+      const agent = existing ? agentAlready(existing) : "";
+      if (agent) { out.builders.skipped++; await store.setLotBuilder(locationId, row.builderKey, { status: "skipped", doc: { ...d, why: `already in GHL as an agent (${agent})` } }); continue; }
       const city = String(d.address || "").split(",")[1]?.trim() || "";
       const tags = [...builderTags(pocket), `dispo-source-${bc.source || "county"}`, ...(d.via === "county" ? ["dispo-source-county-deeds"] : []), ...(city ? [`dispo-city-${citySlug(city)}`] : [])];
       let contactId = match?.id;

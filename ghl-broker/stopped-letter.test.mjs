@@ -59,3 +59,51 @@ test("no letter goes by itself on a house the agent said is not a project", asyn
   assert.equal(r.held, true);
   assert.match(r.reason, /isn't a project/);
 });
+
+/* ---------- the opt-out check can't be read (the 2026-12-05 audit, A5) ---------- */
+
+// GHL answers a 500 for the contact itself; everything else as `client` does.
+const contactDown = {
+  call: async (p, o = {}) => {
+    if (!o.method && /^\/contacts\/[^/?]+$/.test(p)) throw Object.assign(new Error("GHL GET contact -> 500"), { status: 500 });
+    return client.call(p, o);
+  },
+};
+const downDeps = router.conversationDepsFor({ locationId: LOC, client: contactDown, saved: {} });
+const unreadHouse = async (contactId) => store.createOffer({
+  id: crypto.randomUUID(), locationId: LOC, contactId, contactName: "Agent",
+  address: "3 Pine St, Seattle, WA 98101", cashAmount: 300000, calc: { settings: {}, inputs: {}, offers: {} },
+  createdAt: new Date().toISOString(), status: "new", statusHistory: [],
+});
+
+test("an offer letter does not send itself when the opt-out check cannot be read", async () => {
+  await unreadHouse("agent-u");
+  const before = ghl.length;
+  // GHL can't say whether they turned on DND or carry a do-not-text tag.
+  const r1 = await downDeps.sendOfferDocs({ contactId: "agent-u", addressHint: "3 Pine St", transcript: "", unattended: true });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.held, true);
+  assert.equal(r1.unread, true, "a check that wasn't made, not an opt-out");
+  assert.equal(r1.reason, "couldn't check whether they opted out");
+
+  // The store can't say whether they asked to be taken off the list.
+  const real = store.listContactEvents;
+  store.listContactEvents = async function (locationId, contactId, opts = {}) {
+    if ((opts.types || []).join() === "unsubscribed") throw new Error("the database had a bad moment");
+    return real.call(this, locationId, contactId, opts);
+  };
+  try {
+    const r2 = await deps.sendOfferDocs({ contactId: "agent-u", addressHint: "3 Pine St", transcript: "", unattended: true });
+    assert.equal(r2.ok, false);
+    assert.equal(r2.held, true);
+    assert.equal(r2.unread, true);
+    assert.equal(r2.reason, "couldn't check whether they opted out");
+  } finally { store.listContactEvents = real; }
+  assert.equal(ghl.slice(before).some(([, p]) => p.startsWith("/conversations/messages")), false, "nothing went to GHL");
+});
+
+test("a person pressing the letter is not held when GHL can't read the contact, as before", async () => {
+  const r = await downDeps.sendOfferDocs({ contactId: "agent-u", addressHint: "3 Pine St", transcript: "" });
+  assert.notEqual(r.reason, "couldn't check whether they opted out");
+  assert.equal(r.unread, undefined);
+});

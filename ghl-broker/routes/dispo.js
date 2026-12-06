@@ -3,7 +3,7 @@
 // plain English, edit a buy box back into GHL, match an under-contract deal to
 // a ranked shortlist, and tag the shortlist so a GHL workflow blasts it.
 //
-//   GET    /api/dispo/investors                     the local book + sync status
+//   GET    /api/dispo/investors                     the local book + sync status (kept a minute)
 //   POST   /api/dispo/sync                          re-pull tagged contacts from GHL
 //   GET    /api/dispo/investors/:contactId          one investor + their deal history
 //   PUT    /api/dispo/investors/:contactId/buybox   write changed buy-box fields to GHL
@@ -33,11 +33,12 @@ import { WA_CITY_COORDS } from "../shared/wa-city-coords.js";
 import { purchaseEvents } from "../buyer-import.js";
 import { DISPO_IMPORTS_ENABLED, previewCsv, startImport, getImportJob, publicImportJob, cancelImport } from "../dispo-import.js";
 import { FACT_KEYS, factsAsCustom, factsEmpty } from "../shared/contact-record.js";
-import { buyboxCustom, investorProfileText, refreshInvestorRow } from "../investor-row.js";
+import { buyboxCustom, investorProfileText, refreshInvestorRow, bookVersion, bookChanged } from "../investor-row.js";
 import { CURSOR_NAME as BOOK_SYNC_CURSOR } from "../investor-sync.js";
 import { cleanRead, fieldsEmpty, lastSaidAt, readSearchText, readsCsv } from "../shared/investor-read.js";
 import { startInvestorReads, getReadJob, publicReadJob, planReads, investorReadSettings, CURSOR_NAME as READS_CURSOR } from "../investor-read.js";
 import { store } from "../store.js";
+import { createMemo, heavyGate, settingsSig } from "../read-memo.js";
 import { mapPool } from "../map-pool.js";
 import { queueBlastDrafts, normalizeDispoAutopilot, catchUpDue, blastChannel, blastChannels, resumePulledBack, sampleBlastTexts } from "../dispo-autopilot.js";
 import { planBuyerPulse, startBuyerPulse, previewBuyerPulse, getBuyerPulseJob, CURSOR_NAME as PULSE_CURSOR } from "../buyer-pulse.js";
@@ -51,6 +52,7 @@ import {
 } from "../ghl.js";
 import { bookDnd, optedOutContactIds } from "../opt-out.js";
 import { isBlockedBuyer } from "../shared/buyer-pulse.js";
+import { callOnlyBuyer, laneBuilder } from "../shared/luxury-buyers.js";
 import { allEventsSince } from "../contact-events.js";
 import { anthropicErrorToHttp } from "../rehab-scan.js";
 import { dealsByOf } from "../shared/contact-email.js";
@@ -118,6 +120,19 @@ export default function createDispoRouter({ resolveLocation }) {
   };
 
   const getSettings = async (locationId) => (await store.getOfferSettings(locationId)) || {};
+
+  // A write that changes what Buyers shows (GET /investors). As it answers,
+  // after its writes, the kept page starts over (investor-row.js
+  // bookChanged), so Matt's own change is on the next open. Reads that
+  // happen to be POSTs (search, match, rank, the previews) leave it kept.
+  const bookWrite = (req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      try { bookChanged(resolveLocation(req).locationId); } catch { /* no location, nothing kept */ }
+      return json(body);
+    };
+    next();
+  };
 
   // The tag patterns as configured — may contain wildcards.
   const dispoTagPatterns = (saved) => {
@@ -380,47 +395,68 @@ export default function createDispoRouter({ resolveLocation }) {
 
   /* ---------- read ---------- */
 
+  // Buyers (this page, and Luxury's landing) since 2026-12-05: kept a minute
+  // a location and filter, one compute at a time with Line, Follow-up and
+  // Flow (read-memo.js heavyGate). Every open read the whole book, two
+  // 20,000-event reads, every unsubscribe and a 50,000-event purchase read,
+  // and answered about 4MB: the class of read behind the 11-17 to 12-01
+  // outage. A settings save, a write on this page (bookWrite), a row
+  // re-rendered from the record (a fact added on a buyer's row), and an
+  // import or a read of threads moving on start it over. Anything else (a
+  // buyer's status on a deal, the bot's texts) shows within the minute.
+  // ?fresh=1 takes only a page made after it asked.
+  const buyersMemo = createMemo({ ttlMs: 60000, gate: heavyGate });
+  const jobPrint = (job, ...counts) => (job ? [job.id, job.status, ...counts.map((k) => job[k] ?? "")].join(":") : "");
   router.get("/investors", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
-      // Stamped per investor rather than left to the client: only the server
-      // can see the deals and the timeline, and the browse table filters and
-      // sorts on them without a second round trip.
-      const investors = await scoredBook(locationId, { status: req.query.status || null });
-      const reads = await readsByContact(locationId);
-      const tally = (pick) => investors.filter((i) => i.status !== "archived")
-        .reduce((a, i) => { for (const k of pick(i)) a[k] = (a[k] || 0) + 1; return a; }, {});
-      res.json({
-        ok: true,
-        investors: investors.map((i) => ({ ...slim(i), ...readSlim(reads.get(i.contactId)) })),
-        counts: {
-          total: investors.length,
-          // Investors with something on file in their own words.
-          withWords: investors.filter((i) => readHasWords(reads.get(i.contactId))).length,
-          active: investors.filter((i) => i.status !== "archived").length,
-          documented: investors.filter((i) => !buyboxIsEmpty(i.buybox)).length,
-          needsBuybox: investors.filter((i) => buyboxIsEmpty(i.buybox)).length,
-          onLiveDeal: investors.filter((i) => i.onLiveDeal).length,
-          replied: investors.filter((i) => replyState(i) === "replied").length,
-          awaiting: investors.filter((i) => replyState(i) === "awaiting").length,
-          neverContacted: investors.filter((i) => replyState(i) === "never").length,
-          relationships: tally((i) => [i.relationship]),
-          regions: tally((i) => i.markets.regions),
-          cities: tally((i) => i.markets.cities),
-          types: tally((i) => i.markets.types),
-          withFlips: investors.filter((i) => i.flips).length,
-          tiers: tally((i) => [i.tier]),
-        },
-        syncedAt: investors.reduce(
-          (max, i) => (String(i.syncedAt || "") > String(max || "") ? i.syncedAt : max),
-          null
-        ),
-        tags: dispoTagPatterns(await getSettings(locationId)),
-        // The nightly re-read (investor-sync.js): when it last ran and what it found.
-        nightlySync: (await store.getJobCursor?.(locationId, BOOK_SYNC_CURSOR).catch(() => null))?.doc?.last || null,
-      });
+      const status = req.query.status || null;
+      const saved = await getSettings(locationId);
+      const sig = [settingsSig(saved), bookVersion(locationId),
+        jobPrint(getImportJob(locationId), "done"), jobPrint(getReadJob(locationId), "read", "empty")].join("|");
+      const body = await buyersMemo.get(`${locationId}|${status ?? ""}`, () => buyersPage(locationId, { status, saved }),
+        { sig, fresh: req.query.fresh === "1" });
+      res.json(body);
     } catch (err) { fail(res, err); }
   });
+  async function buyersPage(locationId, { status, saved }) {
+    // Stamped per investor rather than left to the client: only the server
+    // can see the deals and the timeline, and the browse table filters and
+    // sorts on them without a second round trip.
+    const investors = await scoredBook(locationId, { status });
+    const reads = await readsByContact(locationId);
+    const tally = (pick) => investors.filter((i) => i.status !== "archived")
+      .reduce((a, i) => { for (const k of pick(i)) a[k] = (a[k] || 0) + 1; return a; }, {});
+    return {
+      ok: true,
+      investors: investors.map((i) => ({ ...slim(i), ...readSlim(reads.get(i.contactId)) })),
+      counts: {
+        total: investors.length,
+        // Investors with something on file in their own words.
+        withWords: investors.filter((i) => readHasWords(reads.get(i.contactId))).length,
+        active: investors.filter((i) => i.status !== "archived").length,
+        documented: investors.filter((i) => !buyboxIsEmpty(i.buybox)).length,
+        needsBuybox: investors.filter((i) => buyboxIsEmpty(i.buybox)).length,
+        onLiveDeal: investors.filter((i) => i.onLiveDeal).length,
+        replied: investors.filter((i) => replyState(i) === "replied").length,
+        awaiting: investors.filter((i) => replyState(i) === "awaiting").length,
+        neverContacted: investors.filter((i) => replyState(i) === "never").length,
+        relationships: tally((i) => [i.relationship]),
+        regions: tally((i) => i.markets.regions),
+        cities: tally((i) => i.markets.cities),
+        types: tally((i) => i.markets.types),
+        withFlips: investors.filter((i) => i.flips).length,
+        tiers: tally((i) => [i.tier]),
+      },
+      syncedAt: investors.reduce(
+        (max, i) => (String(i.syncedAt || "") > String(max || "") ? i.syncedAt : max),
+        null
+      ),
+      tags: dispoTagPatterns(saved),
+      // The nightly re-read (investor-sync.js): when it last ran and what it found.
+      nightlySync: (await store.getJobCursor?.(locationId, BOOK_SYNC_CURSOR).catch(() => null))?.doc?.last || null,
+    };
+  }
 
   router.get("/investors/:contactId", async (req, res) => {
     try {
@@ -611,6 +647,7 @@ export default function createDispoRouter({ resolveLocation }) {
     } else {
       removed = await store.deleteMissingInvestors(locationId, rows.map((r) => r.contactId));
     }
+    bookChanged(locationId);
 
     return {
       synced: rows.length, created, updated, removed, truncated,
@@ -649,7 +686,7 @@ export default function createDispoRouter({ resolveLocation }) {
   // Reads made elsewhere (the 2026-11-02 backfill of every thread since June),
   // loaded as they are. Each is cleaned to the read's shape; only contacts in
   // the book are taken. A dry run counts.
-  router.post("/reads/import", async (req, res) => {
+  router.post("/reads/import", bookWrite, async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
       const list = Array.isArray(req.body?.reads) ? req.body.reads : [];
@@ -736,7 +773,7 @@ export default function createDispoRouter({ resolveLocation }) {
     return raw;
   }
 
-  router.put("/investors/:contactId/buybox", async (req, res) => {
+  router.put("/investors/:contactId/buybox", bookWrite, async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
       const contactId = req.params.contactId;
@@ -821,7 +858,7 @@ export default function createDispoRouter({ resolveLocation }) {
   // one (a "dispo-*" pattern), they're tagged agent as well. The record's
   // party stays "agent" (contact-record.js staysAgent). Pressing it twice
   // writes nothing new.
-  router.post("/investors/:contactId/add-to-buyers", async (req, res) => {
+  router.post("/investors/:contactId/add-to-buyers", bookWrite, async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
       const contactId = String(req.params.contactId || "").trim().slice(0, 64);
@@ -896,7 +933,7 @@ export default function createDispoRouter({ resolveLocation }) {
     } catch (err) { fail(res, err); }
   });
 
-  router.post("/investors/:contactId/status", async (req, res) => {
+  router.post("/investors/:contactId/status", bookWrite, async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
       const status = String(req.body?.status || "").trim();
@@ -1046,7 +1083,7 @@ export default function createDispoRouter({ resolveLocation }) {
     } catch (err) { fail(res, err); }
   });
 
-  router.post("/import", async (req, res) => {
+  router.post("/import", bookWrite, async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
       const job = startImport({
@@ -1080,7 +1117,7 @@ export default function createDispoRouter({ resolveLocation }) {
   // Records each financed property on the contact's timeline. Dedupe-keyed
   // per property + recording date, so re-posting a list adds nothing. The
   // retag script posts here because only the broker can reach the database.
-  router.post("/purchases", async (req, res) => {
+  router.post("/purchases", bookWrite, async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
       const buyers = (Array.isArray(req.body?.buyers) ? req.body.buyers : []).slice(0, 500);
@@ -1287,7 +1324,7 @@ export default function createDispoRouter({ resolveLocation }) {
   // Bulk-apply a GHL tag to a shortlist so a workflow can text/email them the
   // deal. Same double gate as the agent-outreach import: live only when the
   // caller explicitly asks AND the server allows it.
-  router.post("/blast", async (req, res) => {
+  router.post("/blast", bookWrite, async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
       const contactIds = Array.isArray(req.body?.contactIds) ? req.body.contactIds.slice(0, 200) : [];
@@ -1331,10 +1368,12 @@ export default function createDispoRouter({ resolveLocation }) {
       // The tag-and-workflow blast doesn't go through blastFromApp, so it asks
       // here. Only when it names a deal — a bare prefix blast isn't one deal's.
       const taggedOfferId = String(req.body?.offerId || "").slice(0, 64);
+      let luxuryLot = false;
       if (taggedOfferId) {
         const dealOffer = await store.getOffer(taggedOfferId).catch(() => null);
         const paused = dealOffer?.locationId === locationId ? dealOutreachPaused(dealOffer.deal) : null;
         if (paused) return res.status(409).json({ error: outreachPausedReason(paused, dealOffer.address), paused });
+        luxuryLot = dealOffer?.locationId === locationId && isLuxuryTarget({ asset: dealToQuery(dealOffer).asset });
       }
 
       const warnings = [];
@@ -1344,12 +1383,26 @@ export default function createDispoRouter({ resolveLocation }) {
       // read for the list) carries "wrong number" and "take me off".
       const optedOutIds = await optedOutContactIds({ store, locationId }).catch(() => null);
       const OPTED_OUT = "they opted out (text or email)";
+      // The luxury lane is called, one at a time (Matt, 2026-12-03), as the
+      // app-side blast already has it (dispo-autopilot.js queueBlastDrafts):
+      // a builder the lot finder brought in is never tagged into a blast, and
+      // a luxury lot's blast leaves off everyone on the Luxury → Buyers list
+      // (shared/luxury-buyers.js). A builder who came in the ordinary way
+      // still gets the land and teardown deals they buy.
+      const LUXURY_CALL = "a luxury-lane call";
       const results = await mapPool(contactIds, 2, async (contactId) => {
         try {
           const row = await store.getInvestor(locationId, contactId);
           if (!row) return { contactId, ok: false, error: "unknown investor" };
           if (isBlockedBuyer({ dnd: row.doc?.dnd, tags: row.doc?.tags || [] }) || optedOutIds?.has(contactId)) {
             return { contactId, ok: false, skipped: true, error: OPTED_OUT };
+          }
+          const inv = hydrate(row);
+          if (laneBuilder(inv)) return { contactId, ok: false, skipped: true, error: LUXURY_CALL };
+          if (luxuryLot) {
+            const readRow = await store.getInvestorRead?.(locationId, contactId).catch(() => null);
+            const read = readRow ? cleanRead(readRow.doc) : null;
+            if (callOnlyBuyer({ ...inv, markets: marketsFromTags(inv.tags), read })) return { contactId, ok: false, skipped: true, error: LUXURY_CALL };
           }
           if (dryRun) {
             return { contactId, ok: true, dryRun: true, name: row.name, lastBlastAt: row.lastBlastAt };
