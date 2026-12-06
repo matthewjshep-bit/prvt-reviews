@@ -1888,22 +1888,32 @@ The data was stored and nothing read it.
 
 - **Read.** `lostBy` (`shared/lost-by.js`) over the lean offer rows
   `GET /api/dashboard/lessons` already reads for the calibration (no new
-  read), served as `lostBy`. One row per house where every offer that went
-  out (`wasSent`) ended dead (`passed`, `we_passed`, `unavailable`,
-  `no_response`) and none became a deal (a deal that fell through is the
-  post-mortems'). A house still open on any row, or one whose number never
-  went out, is not counted.
-  - *Ours*: the engine's walk-away (`pricing.walkAway`) where it recorded
-    one, else `cashAmount`, on the row whose number moved last (`pricedAt`).
+  read), served as `lostBy`. One row per house where our number went out
+  (`wasSent`), every offer that went out ended dead (`passed`, `we_passed`,
+  `unavailable`, `no_response`) and none became a deal (a deal that fell
+  through is the post-mortems'). A house is still open, and not counted,
+  while any row on it is not dead and either went out or carries the
+  agent's number: a `countered` row counts sent or not, because the bot
+  files their number as a counter on a row whose number never went
+  (offer-stage.js). A `new` row priced again that never went out, with
+  nothing from the agent, does not hold it open. A house whose number never
+  went out is not counted.
+  - *Ours*: the higher of the engine's walk-away (`pricing.walkAway`) and
+    `cashAmount`, on the row whose number moved last (`pricedAt`). A hand
+    revise keeps `pricing.walkAway` when it raises the offer over it, and
+    then the offer is the most we would pay.
   - *Theirs*: what it sold for after we offered (`priceWatch.sold`), else the
     agent's own number, whichever they said last: a counter (`counter`, or a
     `countered` history row with an amount) or a pass note that opens
     "Their number ($X)" (the note reply-agent.js files when it passes on a
     counter). A house with neither is left out.
-  - `gapPct` = (theirs − ours) / ours. The summary: `n`, `within5Pct`,
-    `within10Pct` (a gap at or under 5% / 10%, a sale under ours included),
-    `medianGapPct`, `atOrUnder`; `byMonth` (the month our number went out)
-    and `byGrade` (the engine's grade, where the engine priced it).
+  - `gapPct` = (theirs − ours) / ours. The summary: `n`; `within5` /
+    `within10` and their shares `within5Pct` / `within10Pct`, the houses
+    lost by a margin (theirs over ours by more than 0 and no more than 5% /
+    10%); `medianGapPct`; `atOrUnder`, the houses that went at or under ours
+    (in neither band: a sale far under ours is no close miss); `byMonth`
+    (the month our number went out) and `byGrade` (the engine's grade,
+    where the engine priced it).
 - **Lean rows carry two more keys** for it: `soldAfter` (`priceWatch.sold`)
   and `engineWalkAway` (`pricing.walkAway`), only when there is one. Both
   backends: `leanDocSql` (`jsonb_strip_nulls`) and `leanOfferDoc`, kept by

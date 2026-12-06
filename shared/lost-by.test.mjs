@@ -65,7 +65,7 @@ test("the agent's number is whichever they said last: a counter, or the number i
   assert.deepEqual([lostBy([counterOnly]).rows[0].theirs, lostBy([counterOnly]).rows[0].source], [345000, "counter"]);
 });
 
-test("our number is the engine's walk-away where it recorded one, else the cash offer", () => {
+test("our number is the engine's walk-away where it recorded one over the cash offer, else the cash offer", () => {
   const engine = lost("o1", { cashAmount: 280000, engineWalkAway: 300000, autoUnderwrite: { basis: "engine", grade: "A" }, ...sold(309000) });
   const r = lostBy([engine]);
   assert.equal(r.rows[0].ours, 300000);
@@ -108,14 +108,61 @@ test("the summary counts within 5% and 10%, the median gap, and splits by month 
     lost("d", { ...sold(285000), engineWalkAway: 300000, autoUnderwrite: { basis: "engine", grade: "A" } }), // −5%
   ]);
   assert.equal(r.n, 4);
-  assert.equal(r.within5, 2);
-  assert.equal(r.within10, 3);
-  assert.equal(r.within5Pct, 50);
-  assert.equal(r.within10Pct, 75);
+  // The bands count a gap over ours by no more than 5% / 10%: d went 5% under
+  // ours, so it is in atOrUnder and in neither band.
+  assert.equal(r.within5, 1);
+  assert.equal(r.within10, 2);
+  assert.equal(r.within5Pct, 25);
+  assert.equal(r.within10Pct, 50);
   assert.equal(r.medianGapPct, 4.5);
   assert.equal(r.atOrUnder, 1);
   assert.deepEqual(r.sources, { sold: 4, counter: 0, pass_note: 0 });
-  assert.deepEqual(r.byMonth.map((m) => [m.month, m.n, m.within10]), [["2026-09", 3, 3], ["2026-10", 1, 0]]);
+  assert.deepEqual(r.byMonth.map((m) => [m.month, m.n, m.within10]), [["2026-09", 3, 2], ["2026-10", 1, 0]]);
   assert.deepEqual(r.byGrade.map((g) => [g.grade, g.n, g.medianGapPct]), [["A", 1, -5]]);
   assert.deepEqual(r.rows.map((x) => x.id), ["a", "d", "b", "c"], "closest first, over or under");
+});
+
+// Review, 2026-12-05: three ways the first cut misread a house.
+
+test("a house that sold far under our number is not counted as a close miss", () => {
+  const r = lostBy([lost("o1", sold(225000))]); // 25% under ours
+  assert.equal(r.rows[0].gapPct, -25);
+  assert.equal(r.within5, 0, "a sale 25% under ours is not within 5%");
+  assert.equal(r.within10, 0);
+  assert.equal(r.within5Pct, 0);
+  assert.equal(r.within10Pct, 0);
+  assert.equal(r.atOrUnder, 1, "it went at or under our number");
+  // At our number exactly: lost to something other than price, not by a margin.
+  const atOurs = lostBy([lost("o2", sold(300000))]);
+  assert.deepEqual([atOurs.within5, atOurs.within10, atOurs.atOrUnder], [0, 0, 1]);
+});
+
+test("a house the agent is still countering on a row we never sent is not lost", () => {
+  // The bot files the agent's number as a counter even on a row whose number
+  // never went out (offer-stage.js), so that row fails wasSent and is still live.
+  const deadSent = lost("o1", { address: "House C", ...sold(318000) });
+  const theirCounter = {
+    id: "o2", address: "House C", cashAmount: 300000, status: "countered", createdAt: "2026-09-12T18:00:00Z", statusAt: "2026-09-14T18:00:00Z",
+    counter: { amount: 330000, at: "2026-09-14T18:00:00Z" },
+    statusHistory: [{ status: "countered", amount: 330000, ts: "2026-09-14T18:00:00Z" }],
+  };
+  assert.equal(lostBy([deadSent, theirCounter]).n, 0);
+  // A row priced again that never went out, with nothing from the agent on it,
+  // says nothing to them: it does not hold the house open.
+  const unsentReprice = { id: "o3", address: "House C", cashAmount: 310000, status: "new", createdAt: "2026-09-12T18:00:00Z" };
+  assert.equal(lostBy([deadSent, unsentReprice]).n, 1);
+  // A number we only texted is out, and holds it open until it dies.
+  const floated = { ...unsentReprice, floatSentAt: "2026-09-13T18:00:00Z" };
+  assert.equal(lostBy([deadSent, floated]).n, 0);
+});
+
+test("an offer raised by hand above the engine's walk-away is measured from the raised number", () => {
+  // A hand revise keeps pricing.walkAway ({...existing, ...fresh}) when Matt
+  // raises the cash offer over it: our offer was above what it sold for.
+  const r = lostBy([lost("o1", { cashAmount: 320000, engineWalkAway: 300000, ...sold(318000) })]);
+  assert.equal(r.rows[0].ours, 320000);
+  assert.equal(r.rows[0].oursIs, "offer");
+  assert.equal(r.rows[0].gapPct, -0.6);
+  assert.equal(r.within10, 0, "it went under our number, so it was not lost on price");
+  assert.equal(r.atOrUnder, 1);
 });

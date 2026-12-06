@@ -46,6 +46,17 @@ const saleOf = (o) => {
   return num(s?.price) ? { amount: num(s.price), at: ms(s.at) } : null;
 };
 
+// A row that keeps the house open: not dead, and either our number went out on
+// it or the agent's number is on it. The bot files the agent's number as a
+// counter even on a row whose number never went out (offer-stage.js), so a
+// countered row is open whether or not it was sent. A row priced again that
+// never went out and has nothing from the agent says nothing to them, and the
+// review queue leaves old ones lying, so it does not hold a house open.
+const keepsOpen = (o) => {
+  const s = effectiveStatus(o);
+  return !DEAD_STATUSES.has(s) && (wasSent(o) || s === "countered");
+};
+
 // The agent's own number on the house: the newest counter amount or pass-note
 // figure across its rows, whichever was said last.
 function agentsNumber(rows) {
@@ -63,10 +74,15 @@ function agentsNumber(rows) {
   return said.sort((a, b) => b.at - a.at)[0] || null;
 }
 
+// Lost by a margin: theirs over ours by no more than `pct`. A house that went
+// at or under our number was not lost on price and is counted in atOrUnder
+// alone, so a sale far under ours never reads as a close miss.
+const lostWithin = (pct) => (i) => i.gapPct > 0 && i.gapPct <= pct;
+
 function summarize(items) {
   const n = items.length;
-  const within5 = items.filter((i) => i.gapPct <= 5).length;
-  const within10 = items.filter((i) => i.gapPct <= 10).length;
+  const within5 = items.filter(lostWithin(5)).length;
+  const within10 = items.filter(lostWithin(10)).length;
   return {
     n, within5, within10, within5Pct: share(within5, n), within10Pct: share(within10, n),
     medianGapPct: median(items.map((i) => i.gapPct)),
@@ -89,13 +105,18 @@ const groupBy = (items, key) => {
 /**
  * lostBy(offers) → { ...summary, sources, byMonth, byGrade, rows }
  *
- * One row per house we lost: every offer on it that went out ended dead
- * (they passed, we passed, gone, no reply) and none became a deal (a deal that
- * fell through is the post-mortems'). A house still open on any row is not
- * lost yet, and a house whose number never went out is not counted.
+ * One row per house we lost: our number went out on it, every offer on it
+ * that went out ended dead (they passed, we passed, gone, no reply), and none
+ * became a deal (a deal that fell through is the post-mortems'). A house is
+ * still open, and not counted, while any row on it is not dead and either our
+ * number went out on it or the agent's number is on it (a counter, sent or
+ * not). A row priced again that never went out, with nothing from the agent,
+ * does not hold it open. A house whose number never went out is not counted.
  *
- *   ours    our walk-away where the engine recorded one (`oursIs: "walk_away"`),
- *           else the cash offer (`"offer"`), on the row whose number moved last
+ *   ours    the higher of the engine's walk-away (`oursIs: "walk_away"`) and
+ *           the cash offer (`"offer"`), on the row whose number moved last: a
+ *           hand revise keeps the engine's walk-away when it raises the offer
+ *           over it, and then the offer is the most we were willing to pay
  *   theirs  what it sold for after we offered (`source: "sold"`), else the
  *           agent's own number: a counter (`"counter"`) or a pass note that
  *           opens "Their number ($X)" (`"pass_note"`), whichever came last
@@ -103,9 +124,11 @@ const groupBy = (items, key) => {
  *           for no more than ours
  *
  * A house with neither a sale nor a number of theirs is left out. The
- * summary (n, within5Pct, within10Pct, medianGapPct, atOrUnder) is given for
- * all of them, by the month our number went out, and by the engine's grade
- * where the engine priced it. Rows come closest first.
+ * summary: n; within5 / within10 (and their shares of n), the houses lost by
+ * a margin, theirs over ours by no more than 5% / 10%; medianGapPct; and
+ * atOrUnder, the houses that went at or under ours (in neither band). It is
+ * given for all of them, by the month our number went out, and by the
+ * engine's grade where the engine priced it. Rows come closest first.
  */
 export function lostBy(offers = []) {
   const houses = new Map();
@@ -118,19 +141,20 @@ export function lostBy(offers = []) {
 
   const items = [];
   for (const rows of houses.values()) {
-    if (rows.some((o) => o.deal)) continue;
+    if (rows.some((o) => o.deal) || rows.some(keepsOpen)) continue;
     const out = rows.filter(wasSent);
-    if (!out.length || out.some((o) => !DEAD_STATUSES.has(effectiveStatus(o)))) continue;
+    if (!out.length) continue;
     const last = [...out].sort((a, b) => pricedAt(b) - pricedAt(a))[0];
     const walk = num(last.engineWalkAway ?? last.pricing?.walkAway);
-    const ours = walk || num(last.cashAmount);
+    const cash = num(last.cashAmount);
+    const ours = Math.max(walk, cash);
     if (!ours) continue;
     const sold = rows.map(saleOf).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
     const theirs = sold ? { ...sold, source: "sold" } : agentsNumber(out);
     if (!theirs) continue;
     const when = sentAt(last);
     items.push({
-      id: last.id, ours, oursIs: walk ? "walk_away" : "offer", theirs: theirs.amount, source: theirs.source,
+      id: last.id, ours, oursIs: walk && walk >= cash ? "walk_away" : "offer", theirs: theirs.amount, source: theirs.source,
       gapPct: round1(((theirs.amount - ours) / ours) * 100),
       month: when ? new Date(when).toISOString().slice(0, 7) : null,
       grade: (last.autoUnderwrite?.basis === "engine" ? last.autoUnderwrite.grade : null) || last.pricing?.grade || null,
