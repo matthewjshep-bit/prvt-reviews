@@ -436,7 +436,7 @@ test("the Offers strip lists a stopped lane and Matt's click clears it without s
 
   const app = express();
   app.use(express.json());
-  app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation: () => ({ locationId: L, client: ghl }), getSettings: async () => ({}) }));
+  app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation: () => ({ locationId: L, client: ghl }), getSettings: async () => ({}), deps: { now: () => NOW + 60000 } }));
   const server = app.listen(0);
   const B = `http://127.0.0.1:${server.address().port}`;
   try {
