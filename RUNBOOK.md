@@ -590,7 +590,9 @@ don't fit are left out of the system prompt (`buildSystemPrompt({ lane })`),
 the range-only float and the "a person prices it" line are off for them, and
 the agent instructions (buy box, focus rule) are replaced. **The reply waits
 for Matt** (`decideAutoSend` code `owner_lane`) unless `lotFinder.bot` is
-`send`; `off` hands the thread off with no draft. Every inbound from one writes
+`send`; `off` hands the thread off with no draft. The conversation audit never
+sends it as a holding reply, at 7pm or by day (`releaseForAudit`,
+`releasableHeld`; 2026-12-05). Every inbound from one writes
 `lot_owner_replied` (with the street our first text was about, never their
 words), which ends the finder's texts. Since the Desk is retired, Matt hears
 it in **Slack `#needs-matt`** (`owner_answered`, an @-mention: first name, the
