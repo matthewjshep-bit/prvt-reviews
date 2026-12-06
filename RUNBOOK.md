@@ -10158,7 +10158,7 @@ the deal. Now (`resumeDealOutreach` in `routes/offers.js`, `resumeWave` in
   stopped. A `{stopped: false}` call on a live deal sends nothing.
 
 The pane says what came back: "Outreach is back on: N deal texts queued…, N
-waiting for you in the outbox, N buyers left out…".
+are waiting for your Send in the Companion window, N buyers left out…".
 
 **Taking a deal back pulls its texts (2026-11-09).** One click on "Accepted,
 track as deal" queues the house to every buyer in the area, and Remove deal
@@ -10579,7 +10579,7 @@ From the 2026-11-23 audit (D3, D4, D5, D6, D8, D11, D12, nav-5). Display only: n
 - **Tiles.** The KPI tiles count only the lane on screen (`dealsBook`). The standalone /deals page still shows every kind, on purpose.
 - **Buyers tab.** It holds the dataroom button, the feedback page, "what buyers said it's worth", and per-buyer facts (`buyerFacts`). It makes one dataroom read when the tab opens. A deal opens on Buyers while under contract and on Overview once a buyer is found. A `?tab=` link still wins.
 - **No Save buttons.** Terms, buyer read, access, parties and walkthrough windows save on blur, and a pick or date saves on change (`messaging-app/src/deal-autosave.js`). Closing the modal saves what is still open. The clear and far-off (409) confirms still ask, and a no restores the field.
-- **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting in the outbox", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
+- **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting for your Send in the Companion window", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
 
 ### Buyer walkthrough (2026-09-29)
 
