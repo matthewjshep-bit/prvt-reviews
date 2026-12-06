@@ -3268,7 +3268,8 @@ pulled whole tables to keep a handful of rows:
 - **Names for a few contacts** come from `store.contactNamesByIds(locationId,
   ids)`: the investor book's name, then the contact record's. Flow used to
   read the whole investor book (about 3.5MB) on every thirty-second poll for
-  them; Today's `namesFor` read 5,000 contact records.
+  them; Today's `namesFor` read 5,000 contact records. Since 2026-12-05
+  Today's own name map and its own-contact check read this way too.
 - **Typed event reads across a location** ("every stop since 1970", a year of
   lead events) have their own index, `contact_events_loc_type_at_idx` on
   `(location_id, type, at desc)`. Additive; the first boot that applies it
@@ -7136,6 +7137,23 @@ at all. Two faults, both fixed:
     tick's Today read. The agent check-in plan the nightly audit makes
     without GHL is kept apart from the one the pages share. The Activity
     tab's GHL scan runs 3 at a time.
+  - **Buyers too (2026-12-05).** `GET /api/dispo/investors` (Dispositions,
+    and Luxury → Buyers, which opens on it) read the whole book, two
+    20,000-event reads, every unsubscribe and a 50,000-event purchase read
+    on every open, and answered about 4MB. It is kept 60 seconds a location
+    and filter, behind the same `heavyGate`, and `?fresh=1` works as above.
+    A settings save, a write on the page (Sync and the nightly sync, Tag &
+    blast, archive, a buy-box edit, Add to buyers, a buyer import,
+    purchases, imported reads), a fact that re-renders a buyer's row
+    (`bookChanged` in ghl-broker/investor-row.js) and an import or a
+    thread read moving on each start it over, so Matt's own change is on
+    the next open. A buyer's status on a deal, the bot's texts and an
+    opt-out show within the minute. Tag & blast and the waves check
+    opt-outs fresh when they send, never off this page.
+  - Today's compute (`pipelineFor`, which the tick's jobs share) reads the
+    names of the contacts its rows name by id (`contactNamesByIds`, 5,000
+    ids a read), and finds our own contact from those, instead of reading
+    the whole book every tick.
   - Check after a deploy: open Reports → Line twice quickly; the broker's
     log shows no error and `GET /` keeps answering.
 - **One retry and one rate limit for every GHL call (2026-11-09,
