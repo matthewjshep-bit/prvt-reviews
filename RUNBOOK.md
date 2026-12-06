@@ -2095,7 +2095,9 @@ one of the opt-out words (`stop`, `unsubscribe`, `remove`, `cancel`, `quit`,
 `end`) or contains one of the phrases (`wrong number`, `do not text`, …) gets
 **silence** — no goodbye, no confirmation — plus the opt-out tags (`stop bot`,
 `dnc` on the starter) and any reply counting down to that contact is
-cancelled. No model call is made. The model can also read an opt-out the
+cancelled. No model call is made. "Wrong person", "wrong guy" or "wrong
+Matt" said to us ends the same way as "wrong number" (2026-12-05,
+`saysWrongPerson`). The model can also read an opt-out the
 words missed ("lose my number", plain anger); it ends the same way. Point a
 GHL workflow at the tag to set DND. Since 2026-11-09 an opt-out on any
 channel stops every machine text and email for good: what counts, and what
@@ -2489,6 +2491,25 @@ three):
   ("wrong number").
 - A one-word keyword ("stop", "remove", "end"...) counts when it opens a text
   of three words or fewer ("STOP", "Stop texting me").
+- **Wrong person** (2026-12-05 audit: agents who told us we had the wrong
+  person were drafted small talk and stayed in the check-in pool).
+  `saysWrongPerson` in `shared/opt-out.js`, read by the reply agent before
+  any model call, gets what "wrong number" gets: no reply, the opt-out tags,
+  the `unsubscribed` event, so the machine starts nothing more for them.
+  Only when it is all they said, across the burst: "wrong person / guy / gal
+  / lady / Matt", or "you have / you've got / you texted / this is the wrong
+  person", with nothing around it but a sorry, lol, haha, my bad, thanks or
+  who is this ("Wrong person, sorry", "Sorry wrong guy", "I think you have
+  the wrong person", "Wrong Matt lol"). Not "not the wrong person", a
+  question ("do you have the wrong person?"), or their own slip ("I sent
+  that to the wrong person"). Like "wrong number", it also silences an agent
+  who meant that their own text to us was misdirected. Not while opt-outs
+  are switched off. It is not read back over old threads
+  (`optOutInTranscript`), so it doesn't move the STOP counts.
+  With more said it is a **maybe**, below (`wrongPersonMaybe`, review
+  2026-12-05): "Wrong guy for that one, call Jim", "Wrong person, it's my
+  partner's listing", "you have the wrong guy for that one but I can help"
+  are working agents pointing us elsewhere, so they are never silenced.
 - **A maybe.** A longer text that opens with one ("Stop, not interested") is
   drafted by the model and held for you, with no tag and no silence:
   "this may be an opt-out: press Opt out if it is". **Opt out** on that row
@@ -6026,6 +6047,14 @@ The verdicts, in order:
   `promise_due` text from the last 3 days already asked. Their answer lands
   as an `agent_estimate`, the reply agent's own re-run rule
   (`rerunHeld`) or the next night's **rerun** finishes it.
+  **One ask per agent at a time (2026-12-05 audit).** On 12-02 one agent
+  got two asks about two houses two minutes apart, and twelve sibling asks
+  were drafted and superseded. The sweep goes newest house first; once an
+  ask about one of their houses is claimed, queued or sent, an ask about
+  another of their houses waits, unclaimed, until they write back (or a week
+  passes): "one ask at a time — we asked about … and are waiting on their
+  answer" (`askOutElsewhere`, checked in `carryOutHeldVerdict`, so the
+  promise driver's asks wait the same way).
 - **wait**: asked under a week ago — nothing.
 - **yours**: a structural flag, an address we couldn't place, a run that
   stopped early, their numbers that didn't clear it either.
@@ -8980,6 +9009,15 @@ and none of those is a house.
   through.
 - **The weekly deal-source check-in** carries "check-in N of 6" and the words
   they offered in ("I'll keep you in mind for any fixers", `dealSourceWords`).
+  It starts only when they offer to send us houses (`offersToSendDeals`).
+  "Off market" or "first look" counts only with an offer in the same
+  sentence ("I'll send you my off-market listings", "add you to my list for
+  first look deals", "put you on my off market list"), never on its own:
+  agents echo our check-in's words in a no ("nothing now, off-market ones
+  hardly come my way", 2026-12-05 audit). A no in that sentence ("I don't
+  send off market deals") stops it, unless a "but" turns it round ("Not
+  adding anything new, but I'll send off market ones your way"). A reply
+  read as a rejection never starts it.
 - **Referrals to reach** in the morning post (#daily): someone an agent named
   for a house, by their first name and brokerage, and whose referral it was,
   by first name. Never a phone or an email. The bot never contacts them.

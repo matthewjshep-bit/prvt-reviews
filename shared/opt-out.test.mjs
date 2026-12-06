@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { optedOut, dndOn, BLOCK_TAG_RX, OPT_OUT_EVENT, promisesToStop, optOutTagsOf, optedOutLine } from "./opt-out.js";
+import { optedOut, dndOn, BLOCK_TAG_RX, OPT_OUT_EVENT, promisesToStop, optOutTagsOf, optedOutLine, saysWrongPerson, wrongPersonMaybe } from "./opt-out.js";
 import { BLOCK_TAG_RX as PULSE_BLOCK_TAG_RX } from "./agent-pulse.js";
 import { isBlockedBuyer } from "./buyer-pulse.js";
 
@@ -75,5 +75,38 @@ test("our reply that takes a buyer off one area's list, or off one house, isn't 
   for (const t of ["I'll take you off.", "Understood, I'll take you off our list, sorry for the bother.", "I'll remove you from our texting list right away.",
     "No problem, I'll remove you", "Done, I took you off the list."]) {
     assert.equal(promisesToStop(t), true, t);
+  }
+});
+
+test("'wrong person' said to us is read; 'not the wrong person', a question, or their own slip is not", () => {
+  for (const t of ["Wrong person, sorry", "wrong person", "Sorry wrong guy", "Wrong Matt", "Hi! Wrong person", "I think you have the wrong person",
+    "You've got the wrong guy", "you texted the wrong person", "This is the wrong person", "You\u2019re texting the wrong lady"]) {
+    assert.equal(saysWrongPerson(t), true, t);
+  }
+  for (const t of ["Not the wrong person, I just need a day", "Oops, I sent that photo to the wrong person", "Do you have the wrong person?",
+    "Wrong person?", "You don't have the wrong person", "The seller picked the wrong guy to list it", "wrong number", "", "Sounds good"]) {
+    assert.equal(saysWrongPerson(t), false, t);
+  }
+});
+
+// Review, 2026-12-05: a referral or a wrong listing from a real agent is not
+// "leave me alone". Only "wrong person" on its own, or with a sorry, lol,
+// thanks or who is this, is silenced; with anything more it is a maybe: the
+// model drafts it and it waits for Matt with the Opt out button.
+test("an agent who says wrong person for that one and points us elsewhere is not silenced; the reply waits for Matt", () => {
+  const referrals = ["Haha you have the wrong guy for that one but I can help", "Wrong person to ask, my partner Jim handles that one",
+    "You have the wrong person for 123 Main, that's my colleague's listing", "Wrong person, it's my partner's listing", "Wrong guy for that one, call Jim"];
+  for (const t of referrals) {
+    assert.equal(saysWrongPerson(t), false, t);
+    assert.equal(wrongPersonMaybe(t), true, t);
+  }
+  for (const t of ["Wrong person lol", "Sorry, wrong person. Who is this?", "Haha wrong guy, my bad", "wrong person, thanks", "Wrong person\nSorry",
+    "Wrong person \u{1F602}", "Oops! You have the wrong person, good luck"]) {
+    assert.equal(saysWrongPerson(t), true, t);
+    assert.equal(wrongPersonMaybe(t), false, `${t}: silenced, not a maybe`);
+  }
+  for (const t of ["Not the wrong person, I just need a day", "Oops, I sent that photo to the wrong person", "Do you have the wrong person?", "Wrong person?",
+    "You don't have the wrong person", "The seller picked the wrong guy to list it", "", "Sounds good"]) {
+    assert.equal(wrongPersonMaybe(t), false, t);
   }
 });
