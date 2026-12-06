@@ -8517,6 +8517,19 @@ listing come back, and the agent is tried the next day. `agent_pulse_texted`
 is written when a check-in actually sends, and is what the cadence and the
 unanswered counts read.
 
+**A history it couldn't read plans nothing (2026-12-05 audit, A4).** The plan
+reads three slices of the timeline: 130 days of events, 400 days of the
+check-in ledger, and the lead check-ins. Until then a read that failed came
+back empty, and a read cut at its 100,000-row ceiling lost the newest rows
+(it pages oldest first), so everyone checked in on lately looked due again.
+Now the plan says so (`historyUnread`, `truncated`) and the run fails before
+it claims anyone ("the check-in history couldn't be read in full, so nobody
+was planned"). The daily gate tries again 20 minutes later, at most four
+tries a day inside the window, and a failed try sends nothing. The pages that
+show the plan (`GET /api/outreach/pulse`, Line, Follow-up) still show it,
+with `truncated`. If the ledger ever outgrows the ceiling, the check-in stops
+until the read pages newest first; the cursor's `error` says why.
+
 **A claim a restart dropped comes back (2026-10-16).** A deploy restarts the
 broker while check-in drafts are still queued in memory; those never settle,
 so their claims were never voided, and an unvoided claim reads as "checked in

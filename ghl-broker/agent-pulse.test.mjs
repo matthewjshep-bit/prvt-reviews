@@ -617,3 +617,89 @@ test("a failed Zillow read sends no focus ping", async () => {
   assert.equal(calls.length, 0, "a broker that can't read Zillow texts none of them");
   assert.match(none.focus.error, /can't read Zillow/);
 });
+
+/* ---------- a history read that fails plans nothing (the 2026-12-05 audit, A4) ---------- */
+
+// An engaged agent the check-in texted yesterday: not due for three weeks,
+// but only the ledger says so.
+const TUE_NOON_PT = Date.parse("2026-09-29T19:05:00Z");
+const checkedInYesterday = async (loc, id, now = TUE_NOON_PT) => {
+  await store.upsertContactProfile(loc, id, { party: "agent", name: "Agent" });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "text_summary", at: new Date(now - 40 * DAY).toISOString(),
+    source: "conversation", dedupeKey: `ts:${id}`, data: { inbound: "nothing right now, maybe next month" } });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "agent_pulse_sent", at: new Date(now - DAY).toISOString(),
+    source: "sweep", dedupeKey: `agent_pulse_sent:${id}:yesterday`, data: { segment: "engaged", reason: "general" } });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "agent_pulse_texted", at: new Date(now - DAY + 3600000).toISOString(),
+    source: "sweep", dedupeKey: `agent_pulse_texted:${id}:yesterday` });
+};
+// The store, except that the check-in ledger read fails, or comes back cut short.
+const ledgerDown = () => {
+  const s = Object.create(store);
+  s.listContactEventsPage = async function (locationId, since, opts = {}) {
+    if ((opts.types || []).includes("agent_pulse_sent")) throw new Error("the database had a bad moment");
+    return store.listContactEventsPage(locationId, since, opts);
+  };
+  return s;
+};
+const ledgerCutShort = () => {
+  const s = Object.create(store);
+  s.listContactEventsPage = undefined;
+  s.listContactEventsSince = async function (locationId, since, opts = {}) {
+    const rows = await store.listContactEventsSince(locationId, since, opts);
+    if ((opts.types || []).includes("agent_pulse_sent")) rows.truncated = true;
+    return rows;
+  };
+  return s;
+};
+
+test("check-ins are not planned from an empty history when the read fails", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-unread";
+  await checkedInYesterday(loc, "ag-h1");
+  assert.equal((await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: TUE_NOON_PT })).picks.length, 0, "read whole, they're not due");
+
+  const started = [];
+  const deps = { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } };
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerDown(), deps, now: TUE_NOON_PT }), true);
+  await settle();
+  assert.deepEqual(started, [], "nobody is checked in on from a history that wasn't read");
+  const today = (await store.listContactEvents(loc, "ag-h1", { types: ["agent_pulse_sent"], limit: 10 })).filter((e) => e.at === new Date(TUE_NOON_PT).toISOString());
+  assert.equal(today.length, 0, "and nobody is claimed");
+  const cursor = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(cursor.failed, true, "the run failed, so the daily gate tries again");
+  assert.match(cursor.error, /check-in history couldn't be read/);
+
+  // The gate's next try, the read whole again: it plans, and they're still not due.
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store, deps, now: TUE_NOON_PT + 25 * 60000 }), true, "tried again");
+  await settle();
+  assert.deepEqual(started, []);
+  const again = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(again.failed, false, again.error);
+  assert.equal(again.tries, 2);
+});
+
+test("a check-in history that keeps failing is tried at most four times a day", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-unread-cap";
+  await checkedInYesterday(loc, "ag-h2");
+  const deps = { getContact: reachable, startProactive: async () => { throw new Error("must not start"); } };
+  const went = [];
+  for (let i = 0; i < 6; i++) {
+    went.push(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerDown(), deps, now: TUE_NOON_PT + i * 25 * 60000 }));
+    await settle();
+  }
+  assert.deepEqual(went, [true, true, true, true, false, false]);
+});
+
+test("check-ins are not planned from a history read that was cut short", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-cut";
+  await checkedInYesterday(loc, "ag-h3");
+  const started = [];
+  const job = startAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerCutShort(), now: TUE_NOON_PT,
+    deps: { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } } });
+  await settle();
+  assert.equal(job.status, "error");
+  assert.match(job.error, /check-in history couldn't be read/);
+  assert.deepEqual(started, []);
+});

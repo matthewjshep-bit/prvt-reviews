@@ -167,7 +167,7 @@ export function housesFrom(offers = [], events = [], now = Date.now()) {
  * of the book.
  */
 /**
- * loadPulseAgents({ locationId, saved, store, now }) → { agents, settings, config, oa, houses, ledgerRead, evRead }
+ * loadPulseAgents({ locationId, saved, store, now }) → { agents, settings, config, oa, houses, ledgerRead, evRead, historyUnread, historyTruncated }
  *
  * Every agent the app knows (contact profiles, listing agents, anyone we
  * made an offer to, Tier 2/3 cards, and any agent who has written back),
@@ -189,13 +189,16 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
   // The stop events come with no time window (ghl-broker/bot-hold.js): the
   // pulse's own read keeps 130 days, and a stop pressed in May still holds.
   // Not caught — a plan that can't tell who is stopped texts no one.
+  // The timeline and ledger reads that fail come back empty and `unread`:
+  // the run won't plan from them (planAgentPulse `historyUnread`).
+  const unread = () => ({ events: [], unread: true });
   const [allProfiles, offers, evRead, ledgerRead, openDrafts, recentDrafts, threadDrafts, inbound, listings, stops, leadRead] = await Promise.all([
     // Every profile in one read: agents, buyers, and the ones an event wrote
     // with no party, which an offer contact may have (2026-10-16).
     store.listContactProfiles(locationId, { limit: 20000 }).catch(() => []),
     store.listOffers(locationId, { limit: 5000, lean: true }).catch(() => []),
-    allEventsSince(store, locationId, iso(now - EVENTS_DAYS * DAY_MS), { types: AGENT_PULSE_EVENT_TYPES }, { ceiling: 100000 }).catch(() => ({ events: [] })),
-    allEventsSince(store, locationId, iso(now - LEDGER_DAYS * DAY_MS), { types: AGENT_PULSE_LEDGER_TYPES }, { ceiling: 100000 }).catch(() => ({ events: [] })),
+    allEventsSince(store, locationId, iso(now - EVENTS_DAYS * DAY_MS), { types: AGENT_PULSE_EVENT_TYPES }, { ceiling: 100000 }).catch(unread),
+    allEventsSince(store, locationId, iso(now - LEDGER_DAYS * DAY_MS), { types: AGENT_PULSE_LEDGER_TYPES }, { ceiling: 100000 }).catch(unread),
     store.listReplyDrafts(locationId, { status: ["draft", "scheduled"], limit: 5000 }).catch(() => []),
     store.listReplyDrafts(locationId, { since: iso(now - 4 * DAY_MS), limit: 2000 }).catch(() => []),
     // The thread behind an open offer, read the way the Offers column reads
@@ -211,7 +214,7 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
     // A lead they told us the timing of is booked up to thirteen months out
     // (shared/follow-up.js detectLeadTiming): further back than the window
     // above, so the check-in on its day still has them.
-    allEventsSince(store, locationId, iso(now - (LEAD_MAX_DAYS + LEAD_STALE_DAYS) * DAY_MS), { types: ["checkin_requested", "checkin_sent"] }, { ceiling: 100000 }).catch(() => ({ events: [] })),
+    allEventsSince(store, locationId, iso(now - (LEAD_MAX_DAYS + LEAD_STALE_DAYS) * DAY_MS), { types: ["checkin_requested", "checkin_sent"] }, { ceiling: 100000 }).catch(unread),
   ]);
   // Every agent's opening listing, to tell the houses they brought us from
   // the ones we texted them about (shared/lead-source.js).
@@ -309,11 +312,15 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
       joinedByReply: repliers.has(id),
     });
   }
-  return { agents, settings, config, oa, houses, ledgerRead, evRead, offerContacts };
+  // What the plan must not be made from: a history read that failed, or one
+  // cut at its ceiling (oldest first, so the newest texts are what's lost).
+  const historyReads = [evRead, ledgerRead, leadRead];
+  return { agents, settings, config, oa, houses, ledgerRead, evRead, offerContacts,
+    historyUnread: historyReads.some((r) => r.unread), historyTruncated: historyReads.some((r) => r.truncated) };
 }
 
 export async function planAgentPulse({ locationId, saved = {}, store = defaultStore, now = Date.now(), workflows = null, tierCards = null }) {
-  const { agents, settings, config, oa, houses, ledgerRead, evRead, offerContacts } = await loadPulseAgents({ locationId, saved, store, now, tierCards });
+  const { agents, settings, config, oa, houses, ledgerRead, offerContacts, historyUnread, historyTruncated } = await loadPulseAgents({ locationId, saved, store, now, tierCards });
 
   // The day's cap is the DAY's: a retry, or a second press of Run now, only
   // gets the seats still empty. A voided claim gave its seat back.
@@ -334,8 +341,17 @@ export async function planAgentPulse({ locationId, saved = {}, store = defaultSt
   // Repliers in the pool by their reply alone with no join day on record:
   // the run writes one for each (agent_pulse_joined), so their spread holds.
   const unjoined = agents.filter((a) => a.joinedByReply && !a.joinedAt).map((a) => a.contactId);
-  return { ...plan, counts: { ...plan.counts, offerContacts }, settings, drips, claimedToday, seats, unjoined, tierCardsRead: tierCards instanceof Map, truncated: Boolean(evRead.truncated || ledgerRead.truncated) };
+  return { ...plan, counts: { ...plan.counts, offerContacts }, settings, drips, claimedToday, seats, unjoined, tierCardsRead: tierCards instanceof Map,
+    historyUnread: Boolean(historyUnread), truncated: Boolean(historyTruncated) };
 }
+
+// The run's word when the plan's history wasn't read whole (the 2026-12-05
+// audit, A4). Until then a ledger or timeline read that failed came back
+// empty and a cut-short one lost the newest texts: everyone checked in on
+// lately looked due again. Now the run fails instead of planning, and the
+// daily gate tries again (daily-gate.js: 20 minutes apart, at most four a
+// day, inside the window). Nobody is claimed and nothing is drafted.
+export const HISTORY_UNREAD_LINE = "the check-in history couldn't be read in full, so nobody was planned; the daily run tries again";
 
 /* ---------- the plan in its own process ---------- */
 
@@ -593,6 +609,7 @@ export function startAgentPulse({
     // A restart's dropped claims give their agents back first.
     if (!dryRun) job.recovered = (await voidDroppedClaims({ store, locationId, now }).catch(() => ({ voided: 0 }))).voided;
     const plan = await planAgentPulseFor({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
+    if (plan.historyUnread || plan.truncated) throw new Error(`${HISTORY_UNREAD_LINE} (${plan.historyUnread ? "a read failed" : "a read was cut short"})`);
     const picks = limit != null ? plan.picks.slice(0, Math.max(0, Math.round(Number(limit)) || 0)) : plan.picks;
     job.counts = plan.counts;
     job.picked = picks.length;
