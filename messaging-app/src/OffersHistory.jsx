@@ -23,7 +23,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileText, MoreHorizontal, Penci
 import { fmtMoney } from "@shared/offer-calc.js";
 import { assetLabel, normalizeAsset } from "@shared/asset-type.js";
 import { annotateCurrent, houseKey } from "@shared/current-offer.js";
-import { floatedAt } from "@shared/offer-stage.js";
+import { floatedAt, wasSent } from "@shared/offer-stage.js";
+import { shortMoney } from "@shared/deal-pulse.js";
 import {
   OFFER_STATUS, OFFER_STATUS_KEYS, effectiveStatus, isAiGenerated, needsAiReview,
   toListOffer,
@@ -578,15 +579,22 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   // Reply rate: of everything that actually went out, how much came back with
   // an answer of any kind. "No response" is a non-reply, so it sits in the
   // denominator only — which is the point of tracking it separately.
-  const delivered = real.filter((o) => effectiveStatus(o) !== "new").length;
-  const replied = real.filter((o) => ["countered", "passed", "accepted"].includes(effectiveStatus(o))).length;
-  const liveDeals = real.filter((o) => o.deal && LIVE_STAGES.has(o.deal.stage)).length;
+  // Sent is the house rule, wasSent (RUNBOOK "Counting what happened"): a
+  // house we passed on before our number went was never in front of them
+  // (audit 2026-12-05: 466 such rows read the rate as 35% for 64%).
+  const sentRows = real.filter(wasSent);
+  const delivered = sentRows.length;
+  const replied = sentRows.filter((o) => ["countered", "passed", "accepted"].includes(effectiveStatus(o))).length;
+  const liveRows = real.filter((o) => o.deal && LIVE_STAGES.has(o.deal.stage));
+  // The fees at stake: the sum Deals calls potentialFees (dealsBook).
+  const liveFees = liveRows.reduce((s, o) => s + (Number(o.deal.assignmentFee) || 0), 0);
   const kpis = [
     { label: "Offers (30d)", value: recent, hint: "Non-draft offers created in the last 30 days" },
     { label: "Draft", value: unsentRows.length ? `${unsentRows.length} · oldest ${Math.max(0, Math.floor((Date.now() - oldestWait) / 86400000))}d` : 0,
       hint: "Priced, our number not out yet — every agent should have our number on file" },
     { label: "Reply rate", value: delivered ? `${Math.round((replied / delivered) * 100)}%` : "—", hint: `${replied} answered of ${delivered} sent` },
-    { label: "Live deals", value: liveDeals, hint: "Under contract, buyer found, or assigned" },
+    { label: "Live deals", value: liveFees ? `${liveRows.length} · ${shortMoney(liveFees)} fees` : liveRows.length,
+      hint: "Under contract, buyer found, or assigned, and the assignment fees on them" },
   ];
 
   // Group offers by agent. First appearance orders the groups, so they inherit

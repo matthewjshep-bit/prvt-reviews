@@ -7427,6 +7427,11 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   work" reads the outbox rows that went (`followUpsFromOutbox`), not the
   sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
   `eventsTruncated` when the replies were more than one read holds.
+- **The Offers page's tiles (2026-12-05).** Reply rate is answered
+  (countered, passed, accepted) of the current non-draft offers that
+  `wasSent`; it read 35% for 64% while it counted every house we passed on
+  before our number went. Live deals says the count and the fees on them,
+  "2 · $200K fees" (the sum Deals calls `potentialFees`).
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
 `GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`.
 
