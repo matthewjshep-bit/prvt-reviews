@@ -7071,6 +7071,18 @@ at all. Two faults, both fixed:
   stand in for today's. The list is `shared/settings-secrets.js`, the same
   one Settings masks. Old documents are not rewritten: their keys stay in
   the database until Matt decides to scrub them.
+- **A Settings save never undoes Lots or Gatekeepers** (2026-12-05). Lots,
+  Gatekeepers and the Autopilot charts save their part with
+  `PATCH /api/offers/settings` (`outreachAutopilot`, `dispoAutopilot`,
+  `lotFinder`, `keyHealth`). More → Settings and New Offer's "Save as default
+  template" `PUT` the whole blob, and send `loaded`, the copy they were built
+  from. In those four sections the PUT writes only what changed from
+  `loaded`; every other value keeps what is stored now. So a Settings page
+  opened before Lots saved can't turn owner texting back on. Lots and
+  Gatekeepers also hand their save to the app, so Settings opens on the new
+  copy, and New Offer reads settings fresh before it saves. A PUT without
+  `loaded` (a tab still on an older build) writes the sections as sent.
+  Tests: `ghl-broker/settings-stale-save.test.mjs`.
 - **A lean offer read is the same on both backends** (2026-10-07). The
   Postgres lean projection (`leanDocSql` in `store.js`) keeps the list fields
   plus an ALLOWLISTED slice of `calc`: inputs, `LEAN_CALC_SETTINGS`
