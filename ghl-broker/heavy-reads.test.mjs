@@ -8,6 +8,11 @@
 // all of Today for their switch pills; and each tick read Today three or four
 // times over. On the JSON store, through the real routers.
 //
+// 2026-12-05: the same book, again. Buyers (Luxury's landing and the
+// Dispositions page) read every investor, two 20,000-event reads, every
+// unsubscribe and a 50,000-event purchase read on every open, and answered
+// about 4MB.
+//
 //   node --test heavy-reads.test.mjs
 
 import fs from "node:fs";
@@ -24,6 +29,8 @@ const { default: express } = await import("express");
 const { store } = await import("./store.js");
 const { default: createDashboardRouter } = await import("./routes/dashboard.js");
 const { default: createOutreachRouter } = await import("./routes/outreach.js");
+const { default: createDispoRouter } = await import("./routes/dispo.js");
+const { learnFacts } = await import("./contact-record.js");
 const { _resetPulsePlans } = await import("./pulse-plans.js");
 const { createMemo, createGate, settingsSig } = await import("./read-memo.js");
 
@@ -35,6 +42,7 @@ const app = express();
 app.use(express.json());
 app.use("/api/dashboard", dashboard);
 app.use("/api/outreach", createOutreachRouter({ resolveLocation }));
+app.use("/api/dispo", createDispoRouter({ resolveLocation }));
 const server = app.listen(0);
 const B = `http://127.0.0.1:${server.address().port}`;
 await store.init();
@@ -43,6 +51,10 @@ test.after(() => server.close());
 const DAY = 86400000;
 const ago = (d) => new Date(Date.now() - d * DAY).toISOString();
 const get = async (p) => { const r = await fetch(`${B}${p}`); const j = await r.json(); assert.equal(r.status, 200, j.error); return j; };
+const post = async (p, body, method = "POST") => {
+  const r = await fetch(`${B}${p}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json(); assert.equal(r.status, 200, j.error); return j;
+};
 
 // Count calls to store methods while `fn` runs. `slowMs` makes each counted
 // read take that long, the way a real database does, so requests overlap.
@@ -124,6 +136,48 @@ test("the tick's jobs share one Today read", async () => {
   assert.equal(n.listInvestors, 1, "ghl-calls, needs-matt and slack read Today once a tick");
   const fresh = await counting(["listInvestors"], () => get("/api/dashboard/pipeline"));
   assert.equal(fresh.listInvestors, 1, "GET /pipeline stays fresh on every poll");
+});
+
+test("opening Buyers twice reads the book once", async () => {
+  await store.upsertInvestors(LOC, [{ contactId: "buyer-21", name: "Robin Invented", doc: { name: "Robin Invented", tags: ["investor", "dispo-city-kent"] } }]);
+  let first;
+  const n = await counting(["listInvestors"], async () => {
+    const [a, b] = await Promise.all([get("/api/dispo/investors"), get("/api/dispo/investors")]);
+    assert.deepEqual(a, b, "two opens at once share one compute");
+    assert.ok(a.investors.some((i) => i.contactId === "buyer-21"));
+    first = a;
+    assert.deepEqual(await get("/api/dispo/investors"), a, "kept a minute");
+  }, { slowMs: 100 });
+  assert.equal(n.listInvestors, 1, "one read of the book for three opens");
+  // The same page as before: every key the table and the counts read.
+  assert.deepEqual(Object.keys(first).sort(), ["counts", "investors", "nightlySync", "ok", "syncedAt", "tags"]);
+  const archivedOnly = await counting(["listInvestors"], () => get("/api/dispo/investors?status=archived"));
+  assert.equal(archivedOnly.listInvestors, 1, "another filter is its own page");
+});
+
+test("a buyer tagged on Dispositions shows on the next open", async () => {
+  const before = await get("/api/dispo/investors");
+  assert.ok(!before.investors.some((i) => i.contactId === "agent-22"));
+  const real = client.call;
+  client.call = async (p, opts) => {
+    if (p === "/contacts/agent-22" && !opts?.method) return { contact: { id: "agent-22", firstName: "Sage", lastName: "Invented", tags: ["agent"] } };
+    if (p === "/contacts/agent-22/tags") return { tags: opts?.body?.tags || [] };
+    return {};
+  };
+  try { await post("/api/dispo/investors/agent-22/add-to-buyers", { areas: "Kent" }); }
+  finally { client.call = real; }
+  const tagged = await get("/api/dispo/investors");
+  assert.ok(tagged.investors.some((i) => i.contactId === "agent-22"), "the buyer Matt just tagged is on the page");
+  assert.ok(tagged.counts.total > before.counts.total, "and in the counts");
+
+  await post("/api/dispo/investors/agent-22/status", { status: "archived" });
+  const archived = await get("/api/dispo/investors");
+  assert.equal(archived.investors.find((i) => i.contactId === "agent-22").status, "archived", "archiving shows on the next open");
+
+  // A buy-box fact from the buyer's own row (it saves through the contact record).
+  await learnFacts({ store, locationId: LOC, contactId: "agent-22", party: "investor", facts: [{ key: "buybox_areas", value: "Auburn", source: "operator" }] });
+  const told = await get("/api/dispo/investors");
+  assert.match(JSON.stringify(told.investors.find((i) => i.contactId === "agent-22").buybox), /Auburn/, "a fact Matt adds shows on the next open");
 });
 
 test("a contact GHL has no record of isn't asked about again on every Today read, and the ask is one quick try", async () => {
