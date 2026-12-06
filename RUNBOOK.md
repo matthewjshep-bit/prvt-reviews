@@ -7444,8 +7444,9 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   replies** (outbox drafts waiting on a person) and how many are set to send
   themselves, from the outbox's `counts: { draft, scheduled }`
   (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
-  and the line used to count the list). Its history tile is **Held replies ·
-  30d**. The Needs you chip counts agents on Needs Matt with a row on the page.
+  and the line used to count the list). Its history tile is **Not sent yet ·
+  30d**: it counts drafts, scheduled and sending replies, so it is not called
+  held. The Needs you chip counts agents on Needs Matt with a row on the page.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
 `GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`;
 `GET /api/offers/automations/conversation` → `counts`.

@@ -34,6 +34,22 @@ export function heldReplies(r = {}) {
   return { held: list.filter((d) => d?.status === "draft").length, scheduled: list.filter((d) => d?.status === "scheduled").length };
 }
 
+/**
+ * historyKpis({ totals, days, graduation }) → the history tiles. `pending`
+ * counts draft, scheduled and sending (draftStats), so its tile is
+ * "Not sent yet", not "held": the line above calls only drafts held.
+ */
+export function historyKpis({ totals, days, graduation } = {}) {
+  const t = totals || {};
+  return [
+    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
+    { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
+    { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
+    { label: `Not sent yet · ${days}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
+    { label: "Ready to promote", value: graduation ? graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
+  ];
+}
+
 // How many replies are held. There is no Today to open (2026-10-20): the
 // nightly check sends a clean one, closes one with nothing to say, and puts
 // a call in GHL; the rest wait for their own clocks.
@@ -149,14 +165,7 @@ export default function ConversationAi({ settings }) {
   if (error && !form) return <ErrorBar>{error}</ErrorBar>;
   if (!form) return <SkeletonRows cols={4} rows={4} />;
 
-  const t = history?.stats?.totals || {};
-  const kpis = [
-    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
-    { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
-    { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
-    { label: `Held replies · ${days}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
-    { label: "Ready to promote", value: history?.graduation ? history.graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
-  ];
+  const kpis = historyKpis({ totals: history?.stats?.totals, days, graduation: history?.graduation });
 
   return (
     <div className="space-y-4">
