@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPipeline, draftOfferId, daysUntilYmd, ACTION_KINDS } from "./pipeline.js";
 import { normalizeConversationAi } from "./conversation-ai.js";
+import { urgentReasons } from "./desk.js";
 
 const NOW = Date.parse("2026-09-08T18:00:00.000Z");
 const D = (n) => new Date(NOW - n * 86400000).toISOString();
@@ -869,6 +870,50 @@ test("an inspection that is the next thing to chase is one row, not two", () => 
   const checklist = { items: [...items, { id: "inspection", gate: "under_contract", label: "Inspection / feasibility done or waived", owner: "us", rule: { from: "inspection", days: 0 } }] };
   const r = build({ offers: [deal({}, { inspectionDate: ymd(2), checklist })] });
   assert.deepEqual(kinds(r).filter((k) => k === "inspection_deadline" || k === "closing_task_due"), ["inspection_deadline"]);
+});
+
+// 2026-12-05 audit (F1): a land deal sat 16 days past its inspection date,
+// the inspection item open and no closing date, and nothing asked about it:
+// the inspection row stopped two days after the date, and the closing row
+// needs a closing date.
+test("a live deal past its inspection date keeps asking for a decision", () => {
+  const r = build({ offers: [deal({}, { inspectionDate: ymd(-16) })] });
+  const insp = r.actions.find((a) => a.kind === "inspection_deadline");
+  assert.ok(insp, kinds(r).join(","));
+  assert.equal(insp.severity, "now");
+  assert.equal(insp.detail, "inspection date passed 16 days ago: extension on paper, or fell through? · no committed buyer yet");
+  assert.deepEqual(insp.ops.map((o) => o.key), ["tick_task", "open_deals"]);
+  // The title is the one it had the day after the date, so a ping already
+  // claimed for it is never sent again.
+  const dayAfter = build({ offers: [deal({}, { inspectionDate: ymd(-16) })], now: NOW - 15 * 86400000 }).actions.find((a) => a.kind === "inspection_deadline");
+  assert.equal(insp.title, "Extend, re-trade or cancel 12 Elm St: inspection ended Aug 23");
+  assert.equal(dayAfter.title, insp.title);
+  // Until the inspection item is ticked, or the deal moves on or ends.
+  const ticked = { items: [{ id: "inspection", gate: "under_contract", label: "Inspection", owner: "us", rule: { from: "inspection", days: 0 }, done: true }] };
+  assert.equal(kinds(build({ offers: [deal({}, { inspectionDate: ymd(-16), checklist: ticked })] })).includes("inspection_deadline"), false);
+  for (const stage of ["buyer_found", "assigned", "closed", "fell_through"]) {
+    assert.equal(kinds(build({ offers: [deal({}, { stage, inspectionDate: ymd(-16) })] })).includes("inspection_deadline"), false, stage);
+  }
+});
+
+test("a live deal with no closing date asks for one", () => {
+  const r = build({ offers: [deal()] });
+  const a = r.actions.find((x) => x.kind === "closing_date_missing");
+  assert.ok(a, kinds(r).join(","));
+  assert.equal(a.title, "12 Elm St, Renton, WA has no closing date");
+  assert.equal(a.detail, "under contract · set it from the signed paper on the deal's Terms & paperwork");
+  assert.equal(a.severity, "soon");
+  assert.deepEqual(a.ops.map((o) => o.key), ["open_deals"]);
+  assert.ok(kinds(build({ offers: [deal({}, { stage: "assigned" })] })).includes("closing_date_missing"));
+  // A date on it, a deal that's over, or a short sale (its closing waits on
+  // the lienholder's approval): nothing to ask.
+  assert.equal(kinds(build({ offers: [deal({}, { closingDate: ymd(20) })] })).includes("closing_date_missing"), false);
+  for (const stage of ["closed", "fell_through"]) {
+    assert.equal(kinds(build({ offers: [deal({}, { stage })] })).includes("closing_date_missing"), false, stage);
+  }
+  assert.equal(kinds(build({ offers: [deal({}, { datesFrom: { inspection: "psa_short_sale", closing: "", earnest: "" } })] })).includes("closing_date_missing"), false);
+  // Shown, never sent: it isn't one of the rows that ping Matt or go to GHL.
+  assert.deepEqual(urgentReasons([a]), []);
 });
 
 /* ---------- underwrites that never ran (2026-09-29) ---------- */

@@ -49,7 +49,7 @@ import {
 // Stage vocabulary and the pill live in ui.jsx so History can render a stage
 // without importing from a sibling view. Re-exported here for the modules that
 // already reach for them through DealsView.
-export { DEAL_STAGES, STAGE, StagePill, DealModal, InvestorSummary, DispoCell, MoneyCell, InspectionCallStrip, ConfirmDealCard };
+export { DEAL_STAGES, STAGE, StagePill, DealModal, InvestorSummary, DispoCell, MoneyCell, InspectionCallStrip, ConfirmDealCard, ClosingCell };
 const TERMINAL = new Set(["closed", "fell_through"]);
 
 const STATUS_DOT = {
@@ -99,6 +99,24 @@ function dateInfo(ymdStr) {
 // means the contingency has expired.
 const closingSub = (days) => (days > 0 ? `in ${days}d` : days === 0 ? "today" : `${-days}d overdue`);
 const inspectionSub = (days) => (days > 0 ? `in ${days}d` : days === 0 ? "today" : "ended");
+
+// The list's Closing cell. A live deal with no closing date says "not set",
+// the Confirm card's words (2026-12-05 audit, F1: a $4M deal had none and
+// nothing asked for one).
+function ClosingCell({ deal: d }) {
+  const closing = dateInfo(d.closingDate);
+  const over = TERMINAL.has(d.stage);
+  if (!closing) {
+    return over ? <span className="text-slate-400">—</span>
+      : <span className="text-amber-800" title="No closing date: set it from the signed paper on Terms & paperwork">not set</span>;
+  }
+  return (
+    <span className={closing.days < 0 && !over ? "font-semibold text-red-600" : ""}>
+      {closing.label}
+      <span className="ml-1 text-xs text-slate-400">{over ? "" : closingSub(closing.days)}</span>
+    </span>
+  );
+}
 
 // "15k" is 15,000 here as it is on the broker (shared/money.js).
 const num = (v) => parseMoney(v) || 0;
@@ -1413,7 +1431,6 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
               <tbody>
                 {shown.map((o) => {
                   const d = o.deal;
-                  const closing = dateInfo(d.closingDate);
                   const inspection = dateInfo(d.inspectionDate);
                   const cl = TERMINAL.has(d.stage) ? null : resolveChecklist(d);
                   const clDone = cl ? cl.items.filter((i) => i.done).length : 0;
@@ -1445,14 +1462,7 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
                         ) : <span className="text-slate-400">—</span>}
                         {!TERMINAL.has(d.stage) && <div><InspectionCallStrip deal={d} compact /></div>}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5">
-                        {closing ? (
-                          <span className={closing.days < 0 && !TERMINAL.has(d.stage) ? "font-semibold text-red-600" : ""}>
-                            {closing.label}
-                            <span className="ml-1 text-xs text-slate-400">{TERMINAL.has(d.stage) ? "" : closingSub(closing.days)}</span>
-                          </span>
-                        ) : <span className="text-slate-400">—</span>}
-                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5"><ClosingCell deal={d} /></td>
                       <td className="max-w-[18rem] px-4 py-2.5">
                         {/* The closing checklist's next thing to chase (shared/deal-checklist.js). */}
                         {cl?.next ? (
