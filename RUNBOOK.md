@@ -11151,8 +11151,9 @@ Vite alias. Nothing is written straight into `ghl-broker/shared/`: the county
 lookup (`us-counties.js` and the data file it reads beside itself,
 `us-counties.json`) was, until 2026-12-05; both now live in `shared/` and the
 sync copies the JSON as-is, without the banner. `ghl-broker/shared-copies.test.mjs`
-fails on any file there with no `shared/` source, not in the sync list, or not
-matching its source.
+fails on any file git tracks there with no `shared/` source, not in the sync
+list, or not matching its source. It reads the tracked list (`git ls-files`), so
+an untracked `.DS_Store` or editor swap file in the folder doesn't trip it.
 
 Two of them are load-bearing for the auto-underwrite and are easy to forget:
 

@@ -4,11 +4,14 @@
 // us-counties.js and its data file were written straight into the broker's
 // vendored folder in August: no /shared source and not in
 // scripts/sync-shared.mjs, so CI's "copies are in sync" check (sync, then
-// git diff) never looked at them. Reads files only; no network, no port.
+// git diff) never looked at them. It checks the files git tracks there, the
+// ones that deploy and that CI's check covers, so a Finder .DS_Store or an
+// editor's swap file on Matt's Mac can't turn it red. No network, no port.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,7 +23,10 @@ const syncScript = fs.readFileSync(path.join(root, "scripts", "sync-shared.mjs")
 const BANNER = /^\/\/ AUTO-GENERATED COPY of \/shared[^\n]*\n\/\/ Edit \/shared\/[^\n]*\n\n/;
 
 test("a file hand-written in the broker's shared folder fails, so the next sync can't skip or lose it", () => {
-  const files = fs.readdirSync(vendored).filter((f) => fs.statSync(path.join(vendored, f)).isFile());
+  const files = execFileSync("git", ["ls-files", "--", "ghl-broker/shared"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .map((f) => path.relative(vendored, path.join(root, f)));
   assert.ok(files.length > 0);
   for (const f of files) {
     assert.ok(fs.existsSync(path.join(source, f)), `${f} has a source in /shared`);
