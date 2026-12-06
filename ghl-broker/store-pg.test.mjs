@@ -111,6 +111,7 @@ test("a typed event read on Postgres keeps the newest and only the types asked f
 });
 
 // Audit 2026-12-05: Autopilot's held-replies count stopped at the list's 50.
+// It counts every draft in LOC, so it runs before the party read below adds three.
 test("the held-reply count on Postgres counts every row, past the list's limit", { skip }, async () => {
   const s = await pg();
   const mk = (status, contactId) => s.createReplyDraft({ locationId: LOC, contactId, status, reply: "made-up words" });
@@ -121,6 +122,20 @@ test("the held-reply count on Postgres counts every row, past the list's limit",
   assert.equal(await s.countReplyDrafts(LOC, { status: "draft" }), 4);
   assert.equal(await s.countReplyDrafts(LOC, { status: ["draft", "scheduled"] }), 5);
   assert.equal(await s.countReplyDrafts(LOC, { status: "draft", contactId: "held-0" }), 1);
+});
+
+// 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
+// has the file store's twin); a blast the machine couldn't schedule is not one.
+test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
+  const s = await pg();
+  const base = { locationId: LOC, status: "draft", channel: "sms", reply: "", intent: "question", flags: [], actions: [] };
+  const held = await s.createReplyDraft({ ...base, contactId: "buyer-held", party: "investor", inbound: "Would you take 380?", intent: "price_pushback" });
+  const blast = await s.createReplyDraft({ ...base, contactId: "buyer-blast", party: "investor", inbound: "", intent: "blast_open", outbound: { kind: "blast_open", offerId: "o1" } });
+  await s.createReplyDraft({ ...base, contactId: "agent-open", party: "agent", inbound: "Still interested?" });
+  const buyers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", limit: 5 });
+  assert.deepEqual(new Set(buyers.map((d) => d.id)), new Set([held.id, blast.id]));
+  const answers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", answersOnly: true, limit: 5 });
+  assert.deepEqual(answers.map((d) => d.id), [held.id]);
 });
 
 test.after(async () => {

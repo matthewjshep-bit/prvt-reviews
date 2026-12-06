@@ -4684,6 +4684,31 @@ test("a never-auto intent's reply passes the gates as locked-but-clean, and the 
   assert.equal(releaseForAudit({ auto: { send: false, code: "gates", reason: "needs a person: names 500k" }, gate: dirty, draft, deps: { releaseHeld: true } }).send, false);
 });
 
+// The 2026-12-05 audit: an owner on a luxury lot is Matt's to answer
+// (Autopilot → Lots: the bot drafts, you send), but owner_lane was held for a
+// person and not on the never-release list, so the 7pm audit sent a clean
+// owner draft as "a holding reply".
+test("a lot owner's reply is never sent by the audit", async () => {
+  const { releaseForAudit, decideAutoSend } = await import("./reply-agent.js");
+  const { releasableHeld } = await import("./shared/conversation-audit.js");
+  const gateOk = { ok: true, flags: [] };
+  const cfg = { enabled: true, parties: { agent: { autoSend: { enabled: true, intents: ["question"] } } }, autoSend: { channels: ["sms"] } };
+  const held = decideAutoSend({ gate: gateOk, party: "agent", intent: "question", config: cfg, sendsEnabled: true, lane: "owner", laneBot: "draft" });
+  assert.equal(held.code, "owner_lane");
+  const draft = { party: "agent", intent: "question", reply: "Thanks for getting back to me. Happy to talk whenever suits you.", needsHuman: false };
+  // The audit's redraft, at 7pm and by day.
+  assert.equal(releaseForAudit({ auto: held, gate: gateOk, draft, deps: { releaseHeld: true } }).send, false, "not at 7pm");
+  assert.equal(releaseForAudit({ auto: held, gate: gateOk, draft, deps: { releaseHeld: true, releaseByDay: true, releaseOther: true } }).send, false, "not by day");
+  // The audit's release of the held draft as it stands.
+  const now = Date.parse("2026-12-03T03:00:00Z");
+  const row = { ...draft, status: "draft", gateClean: true, autoSendable: true, createdAt: new Date(now - 3 * 3600000).toISOString(),
+    autoSend: { decided: false, reason: held.reason }, flags: [] };
+  assert.equal(releasableHeld(row, { loose: true, mode: "night", now }), false, "the 7pm audit leaves it for Matt");
+  assert.equal(releasableHeld(row, { loose: true, mode: "day", releaseMinAgeMin: 0, releaseOther: true, now }), false, "so does the daytime pass");
+  // Autopilot → Lots set to let the bot send: no hold, nothing for the audit to release.
+  assert.equal(decideAutoSend({ gate: gateOk, party: "agent", intent: "question", config: cfg, sendsEnabled: true, lane: "owner", laneBot: "send" }).send, true);
+});
+
 test("a counter the daytime pass redrafts still waits for Matt — by day a person's call is never released", async () => {
   const { releaseForAudit } = await import("./reply-agent.js");
   const locked = { ok: false, flags: ["a counter is a person's call"], locked: "a counter is a person's call", clean: true };
@@ -6117,6 +6142,54 @@ test("an agent who offers deals again after the check-ins ended gets them again;
   assert.equal((await run(ended)).length, 1, "a new chain starts");
   const running = [{ type: "checkin_requested", at: iso(2 * 86400000), data: { kind: "source", dueAt: iso(-5 * 86400000), left: 3 } }];
   assert.equal((await run(running)).length, 0, "the chain already running keeps its own clock");
+});
+
+// 2026-12-05 audit: our check-ins ask about off-market houses, so agents echo
+// the words when they say no ("nothing now, off-market ones hardly come my
+// way"). The bare phrase tagged them deal-source and
+// booked six weekly texts. Only an offer to send us houses starts the chain.
+const dealSourceAfter = async (message, intent = "investor_open") => {
+  _resetJobs();
+  const { client, tags } = ghlStubFor(["agent"]);
+  const store = fakeStore();
+  const { job } = await startReply({
+    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", message,
+    deps: { draft: async () => ({ ...DRAFT, intent, confidence: "high", reply: "Appreciate it." }) },
+  });
+  for (let i = 0; i < 40 && job.status === "running"; i++) await settle();
+  assert.equal(job.status, "done", job.error);
+  const booked = (await store.listContactEvents("LOC", "c1", { types: ["checkin_requested"] })).filter((e) => e.data?.kind === "source");
+  return { booked: booked.length, tagged: tags.some(([m, t]) => m === "POST" && t.includes("deal-source")) };
+};
+
+test("an agent who says they rarely get off-market deals is not put on the weekly deal-source texts", async () => {
+  for (const no of [
+    "Nothing yet. Off market flips hardly ever come my way, will holler if one does.",
+    "not today; I seldom see off-market fixers; will let you know",
+    "Not at the moment, no first look stuff coming up either",
+    "I don't send off market deals to investors, sorry",
+    "Don't think I'll send you any off market ones, they go to my team",
+  ]) {
+    assert.deepEqual(await dealSourceAfter(no), { booked: 0, tagged: false }, no);
+  }
+  assert.deepEqual(await dealSourceAfter("Seller went another way. I'll send you my off-market listings though", "rejection"), { booked: 0, tagged: false },
+    "never under a rejection");
+});
+
+test("an agent who says 'I'll send you my off-market listings' still starts the weekly deal-source texts", async () => {
+  assert.deepEqual(await dealSourceAfter("Nothing now but I'll send you my off-market listings"), { booked: 1, tagged: true });
+  assert.deepEqual(await dealSourceAfter("Happy to add you to my list for first look deals"), { booked: 1, tagged: true });
+  // Review, 2026-12-05: "add" inside "address" or "adding" is not a no, and
+  // a list can have a two-word name.
+  for (const yes of [
+    "Not sure the address, I'll send you my off-market listings",
+    "Not adding anything new, but I'll send off market ones your way",
+    "I'll add you to my off market list",
+    "Happy to add you to our first look list",
+    "I'll put you on my off market list",
+  ]) {
+    assert.deepEqual(await dealSourceAfter(yes), { booked: 1, tagged: true }, yes);
+  }
 });
 
 // Off-market (shared/off-market.js): an ask that actually went is written
@@ -10295,4 +10368,64 @@ test("an agent who says no to any other text of ours isn't taken off for it", as
   await settle();
   assert.equal(called, true, "the model reads it");
   assert.notEqual(job.intent, "opt_out");
+});
+
+// 2026-12-05 audit: agents who told us we had the wrong person were drafted
+// small talk (one draft answered about a house), and stayed in the
+// machine's follow-up and check-in pool. "Wrong number" already got silence,
+// the opt-out tags and the opt-out record; "wrong person" gets the same.
+import { optedOutFor } from "./opt-out.js";
+const wrongPersonRun = async (message) => {
+  _resetJobs();
+  const { client, tags } = ghlStubFor(["agent"]);
+  const store = fakeStore();
+  let called = false;
+  const { job } = await startReply({ client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", message,
+    deps: { draft: async () => { called = true; return { ...DRAFT, intent: "small_talk", reply: "Sounds good, thanks." }; } } });
+  for (let i = 0; i < 40 && job.status === "running"; i++) await settle();
+  assert.equal(job.status, "done", job.error);
+  return { job, store, tags, called };
+};
+test("an agent who says we have the wrong person gets no reply and no more check-ins", async () => {
+  for (const message of ["Wrong person, sorry", "Wrong Matt", "Sorry wrong person", "I think you have the wrong person", "You've got the wrong guy"]) {
+    const { job, store, tags, called } = await wrongPersonRun(message);
+    assert.equal(called, false, `${message}: no model call`);
+    assert.equal(job.intent, "opt_out", message);
+    assert.equal((await store.getReplyDraft(job.draftId)).reply, "", `${message}: nothing drafted to send`);
+    assert.ok(tags.some(([m, t]) => m === "POST" && t.includes("dnc")), `${message}: the opt-out tags, as for a wrong number`);
+    assert.ok(await optedOutFor({ store, locationId: "LOC", contactId: "c1" }), `${message}: the machine starts nothing more for them`);
+  }
+  const { client } = ghlStubFor(["agent"]);
+  const preview = await previewConversation({ client, locationId: "LOC", saved: STARTER_SAVED, store: fakeStore(), contactId: "c1", message: "Wrong person, sorry",
+    deps: { draft: async () => ({ ...DRAFT, intent: "small_talk" }) } });
+  assert.equal(preview.optOut, true, "the try-it panel reads it the same way");
+});
+
+test("'not the wrong person', a question, or their own text sent to the wrong person is read by the model as any reply", async () => {
+  for (const message of ["Not the wrong person, I just need a day to look", "Oops, I sent that photo to the wrong person", "Do you have the wrong person?",
+    "Wrong guy for that one, call Jim"]) {
+    const { job, called } = await wrongPersonRun(message);
+    assert.equal(called, true, `${message}: the model reads it`);
+    assert.notEqual(job.intent, "opt_out", message);
+  }
+});
+
+// Review, 2026-12-05: "wrong person" with more after it is often a referral
+// or a wrong listing from a working agent. Not silenced and not tagged: the
+// model drafts it and it waits for Matt with the Opt out button, the way
+// "Stop, not interested" does.
+test("an agent who says we have the wrong person for that one and points us elsewhere gets a draft held for Matt, not silence", async () => {
+  for (const message of ["Haha you have the wrong guy for that one but I can help", "Wrong person to ask, my partner Jim handles that one",
+    "You have the wrong person for 123 Main, that's my colleague's listing", "Wrong person, it's my partner's listing", "Wrong guy for that one, call Jim"]) {
+    const { job, store, tags, called } = await wrongPersonRun(message);
+    assert.equal(called, true, `${message}: the model reads it`);
+    assert.notEqual(job.intent, "opt_out", message);
+    assert.ok(!tags.some(([m, t]) => m === "POST" && t.includes("dnc")), `${message}: no opt-out tags`);
+    assert.equal((await store.listContactEvents("LOC", "c1", { types: ["unsubscribed"] })).length, 0, `${message}: no opt-out record`);
+    const d = await store.getReplyDraft(job.draftId);
+    assert.equal(d.optOutMaybe, true, `${message}: held for Matt with the Opt out button`);
+    assert.equal(d.needsHuman, true, message);
+  }
+  const { job, store } = await wrongPersonRun("Not the wrong person, I just need a day to look");
+  assert.notEqual((await store.getReplyDraft(job.draftId)).optOutMaybe, true, "'not the wrong person' is not held as a maybe");
 });

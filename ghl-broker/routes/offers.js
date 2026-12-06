@@ -66,6 +66,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { store, offerWriteGeneration } from "../store.js";
 import { calculateOffers, effectiveSettings, fmtMoney, netComparison } from "../shared/offer-calc.js";
+import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
 import {
   SETTABLE_STATUSES, STATUS_HISTORY_PHRASE, STATUS_RANK, OPEN_STATUSES, isNegotiable, isExpired, isHot, offerHeat,
@@ -90,7 +91,7 @@ import { scrubMessage } from "../app-errors.js";
 import { dueStep } from "../shared/follow-up.js";
 import { holdFor, botEventsByContact } from "../bot-hold.js";
 import { holdLine, botHold, paceOf } from "../shared/bot-hold.js";
-import { optedOutFor } from "../opt-out.js";
+import { optedOutFor, OPT_OUT_UNREAD_LINE } from "../opt-out.js";
 import { optOutTagsOf, optedOutLine } from "../shared/opt-out.js";
 import { autoAcceptCeiling } from "../shared/auto-accept.js";
 import { buyerCeiling, normalizeFellThroughCode, FELL_THROUGH_LABEL } from "../shared/post-mortem.js";
@@ -438,6 +439,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default function createOffersRouter({ resolveLocation, uploadDir, publicBaseUrl, dataroomBaseUrl = publicBaseUrl }) {
   const router = express.Router();
+  // API keys never leave the broker inside an offer (audit DM-7, 2026-12-05).
+  // An offer's calc.settings is a copy of the settings it was priced with,
+  // and older ones hold every key. Whatever a route here answers, the keys
+  // come off each calc.settings in it first (shared/settings-secrets.js);
+  // the stored document is never touched.
+  router.use((_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => json(scrubOfferSecrets(body));
+    next();
+  });
   // GET /?activity=1&next=1, the Offers page's load: a minute per location,
   // until any offer is written (ghl-broker/offers-list.js).
   const offersListCache = createOffersListCache({ generation: offerWriteGeneration });
@@ -884,8 +895,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // for each with `secrets` saying whether one is set and its last four
   // characters; PUT keeps the stored value wherever the form sent a blank.
   // `?reveal=1` returns them only for a location that has a location key
-  // configured (and therefore presented one to get this far).
-  const SECRET_FIELDS = ["aiApiKey", "apifyToken", "brickedApiKey", "compsApiKey", "rentcastApiKey", "googleApiKey", "captureToken", "githubToken", "slackBotToken", "tracerfyApiKey"];
+  // configured (and therefore presented one to get this far). The list is
+  // shared/settings-secrets.js, the same one every offer answer strips.
+  const SECRET_FIELDS = SECRET_SETTINGS_FIELDS;
   const locationHasKey = (locationId) => {
     try { return Boolean(JSON.parse(process.env.GHL_LOCATION_KEYS || "{}")[locationId]); } catch { return false; }
   };
@@ -914,7 +926,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   router.put("/settings", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
-      const { location_id, ...body } = req.body || {};
+      const { location_id, loaded, ...body } = req.body || {};
       // The Conversation AI blob is written ONLY by PUT /automations/conversation/config. A
       // Settings form loaded before the tab saved would otherwise carry the
       // old copy back over it — so whatever this request says, the stored
@@ -924,6 +936,17 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A blank secret means "leave it": the form never saw the real one.
       for (const k of SECRET_FIELDS) {
         if (!String(incoming[k] || "").trim() && current?.[k]) incoming[k] = current[k];
+      }
+      // The sections other pages save through PATCH (Lots, Gatekeepers, the
+      // Autopilot charts; PATCHABLE below) take only what this form changed
+      // from `loaded`, the copy it was built from (2026-12-05): a Settings
+      // page opened before Lots saved can't put the old lotFinder back. A
+      // request without `loaded` (a tab on an older build) writes them as sent.
+      if (isPlain(loaded)) {
+        for (const k of PATCHABLE) {
+          const v = keepUnedited(loaded[k], k in incoming ? incoming[k] : loaded[k], current?.[k]);
+          if (v === undefined) delete incoming[k]; else incoming[k] = v;
+        }
       }
       const settings = effectiveSettings({ ...incoming, conversationAi: current?.conversationAi || null });
       await store.saveOfferSettings(locationId, settings);
@@ -943,6 +966,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   const mergeInto = (base, patch) => {
     const out = isPlain(base) ? { ...base } : {};
     for (const [k, v] of Object.entries(patch)) out[k] = isPlain(v) ? mergeInto(out[k], v) : v;
+    return out;
+  };
+  // For PUT: what the form loaded, what it sends, what is stored now. A value
+  // the form left as it loaded keeps the stored one; a value it changed (or
+  // took out) is written. Objects go key by key; a list is one value.
+  const keepUnedited = (loadedV, sent, stored) => {
+    if (JSON.stringify(sent) === JSON.stringify(loadedV)) return stored;
+    if (!isPlain(sent) || !isPlain(loadedV)) return sent;
+    const out = isPlain(stored) ? { ...stored } : {};
+    for (const k of new Set([...Object.keys(loadedV), ...Object.keys(sent)])) {
+      const v = keepUnedited(loadedV[k], sent[k], out[k]);
+      if (v === undefined) delete out[k]; else out[k] = v;
+    }
     return out;
   };
 
@@ -1007,7 +1043,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       const calc = calculateOffers(req.body?.inputs || {}, { ...(saved || {}), ...(req.body?.settings || {}) });
-      res.json(calc);
+      // The answer IS a calc, so its settings sit at the top: no key in them.
+      res.json({ ...calc, settings: withoutSecrets(calc.settings) });
     } catch (err) { fail(res, err); }
   });
 
@@ -2406,9 +2443,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       : null;
     const uw = body.underwrite || kept;
     const model = underwriteModel({ model: uw?.model });
+    // The form's settings (or, on a re-price, the offer's own calc.settings)
+    // over today's saved ones, except the API keys: those only ever come
+    // from the saved settings (shared/settings-secrets.js, audit DM-7).
+    const priceWith = pricingSettings(saved, settingsOverride);
     const calc = model === "comps"
-      ? calculateOffers(inputs || {}, { ...(saved || {}), ...(settingsOverride || {}) })
-      : buildUnderwriteCalc({ model, deal: uw?.deal, inputs: inputs || {}, settings: { ...(saved || {}), ...(settingsOverride || {}) } });
+      ? calculateOffers(inputs || {}, priceWith)
+      : buildUnderwriteCalc({ model, deal: uw?.deal, inputs: inputs || {}, settings: priceWith });
 
     // A person's save on a sent offer that comes out above what the agent was
     // last sent (or the engine's walk-away) waits for them to say so
@@ -2537,7 +2578,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       validLabel: meta.validLabel,
       scope,
       snapshot,
-      calc,
+      // The settings it was priced with are kept, the API keys never
+      // (audit DM-7): a document is read by the browser, and a stale key on
+      // it is no use to anyone.
+      calc: { ...calc, settings: withoutSecrets(calc.settings) },
       // How it was priced: "income", "land" or "lot", absent for comps. On the lean
       // row so the machines that re-price houses can see to leave it alone.
       underwriteModel: model === "comps" ? undefined : model,
@@ -5689,6 +5733,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if ((await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id, now })).held) continue;
       const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, addressHint: offer.address, unattended: true });
       if (r.ok && r.dryRun) continue;
+      // Its opt-out check couldn't be read (GHL or the store had a bad moment):
+      // it stays pending, and its week runs.
+      if (!r.ok && r.unread) continue;
       if (r.ok) {
         await clear();
         if (!r.unchanged) {
@@ -5782,7 +5829,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // Read again: the send wrote its ledger onto the offer.
       const after = await store.getOffer(offer.id);
       // A thread GHL wouldn't read is a hiccup, not an answer: try again next tick.
-      const retry = !r.ok && /couldn't read the thread/.test(String(r.reason || ""));
+      // So is an opt-out check that couldn't be read (`unread`, 2026-12-05).
+      const retry = !r.ok && (r.unread || /couldn't read the thread/.test(String(r.reason || "")));
       if (after) {
         const { paperAfterFloat: _claim, ...rest } = after;
         await store.updateOffer(after.id, retry ? rest : { ...rest, paperAfterFloat: { ...claim, status, ...(r.reason ? { reason: dealStr(r.reason, 160) } : {}), channels: r.channels || [] } });
@@ -6434,8 +6482,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const fresh = (await store.getOfferSettings(locationId)) || saved || {};
       // They opted out, by text or email (Matt, 2026-11-09): no letter goes
       // by itself on either channel. A person pressing Send still sends it.
+      // A check that can't be read (GHL or the store had a bad moment) holds
+      // it too, as `unread` (the 2026-12-05 audit, A5): until then a failed
+      // read counted as "not opted out" and the letter went unchecked. The
+      // runners that retry a hiccup try it again on a later tick.
       if (unattended) {
-        const off = await optedOutFor({ store, locationId, contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(conversationConfig(fresh)) }).catch(() => null);
+        let unread = false;
+        const off = await optedOutFor({ store, locationId, contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(conversationConfig(fresh)), strict: true })
+          .catch(() => { unread = true; return null; });
+        if (unread) return { ok: false, held: true, unread: true, reason: OPT_OUT_UNREAD_LINE };
         if (off) return { ok: false, held: true, stopped: true, reason: optedOutLine(off) };
       }
       const so = conversationConfig(fresh).parties.agent.sendOffer;
@@ -7309,10 +7364,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // ?contact_id=: one person's open drafts (the Offers work pane). The
       // location's list stops at 50 a status, so theirs could be missing.
       const contactId = String(req.query.contact_id || "").slice(0, 64) || null;
+      // ?party=investor&answers=1: the buyers' open drafts that answer
+      // something they wrote, none the machine started (Deals' "Buyer
+      // replied: held", 2026-12-05). Agents' drafts fill the 50 in about a
+      // day and a half; read on their own, 200 a status, a held buyer stays.
+      const party = ["agent", "investor"].includes(String(req.query.party || "")) ? String(req.query.party) : null;
+      const answersOnly = /^(1|true|yes)$/i.test(String(req.query.answers || ""));
+      const narrow = { ...(contactId ? { contactId } : {}), ...(party ? { party } : {}), ...(answersOnly ? { answersOnly } : {}) };
+      const limit = party ? 200 : 50;
       const drafts = [
-        ...(await store.listReplyDrafts(locationId, { status: "draft", limit: 50, ...(contactId ? { contactId } : {}) })),
-        ...(await store.listReplyDrafts(locationId, { status: "scheduled", limit: 50, ...(contactId ? { contactId } : {}) })),
-      ].filter((d) => !contactId || d?.contactId === contactId)
+        ...(await store.listReplyDrafts(locationId, { status: "draft", limit, ...narrow })),
+        ...(await store.listReplyDrafts(locationId, { status: "scheduled", limit, ...narrow })),
+      ].filter((d) => (!contactId || d?.contactId === contactId) && (!party || d?.party === party)
+          && (!answersOnly || !(d?.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound))))
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       // How many there really are: the list stops at 50 a status, and
       // Autopilot's held-replies line counted the list (audit 2026-12-05).

@@ -16,7 +16,7 @@ import { blankIncomeDeal } from "@shared/income-underwrite.js";
 import { blankLandDeal } from "@shared/land-underwrite.js";
 import { lotDealFromSubject } from "@shared/lot-underwrite.js";
 import {
-  addContactNote, cancelUnderwrite, getContactDetail, getContactNotes, getOffer, getUnderwrite,
+  addContactNote, cancelUnderwrite, getContactDetail, getContactNotes, getOffer, getSettings, getUnderwrite,
   ghlContactUrl, listDatarooms, listOffers, previewDocument, promoteDeal, publishOffer, runUnderwrite, brickedRead, saveDraft,
   saveOfferWorkspace, saveSettings, searchContacts, setOfferStatus, suggestAddresses, updateDataroom,
   updateOffer, zillowUrl,
@@ -933,7 +933,10 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       const template = letterTerms
         .map((r) => ({ label: r.label.trim(), value: r.value.trim() }))
         .filter((r) => r.label && r.value);
-      const r = await saveSettings({ ...settings, letterTermsTemplate: template });
+      // Built on a fresh read, never the copy the app opened with: that one
+      // would put back whatever Lots, Gatekeepers or Settings saved since.
+      const cur = await getSettings();
+      const r = await saveSettings({ ...cur, letterTermsTemplate: template }, { loaded: cur });
       onSettingsSaved?.(r.settings);
       setTplSaved(true);
       setTimeout(() => setTplSaved(false), 2500);

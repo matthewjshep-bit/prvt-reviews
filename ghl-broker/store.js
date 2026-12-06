@@ -760,7 +760,12 @@ const pgStore = {
   // hide a reply that is due now.
   // `intent` narrows to one intent ("opt_out": every opt-out the reply agent
   // handled, ghl-broker/opt-out.js), so an old one isn't lost behind newer rows.
-  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, limit = 100 } = {}) {
+  // `party` narrows to one side ("investor": the buyers), and `answersOnly`
+  // to drafts answering something they wrote: none the machine started (an
+  // `outbound` object, such as a blast it couldn't schedule). Deals reads the
+  // buyers' held replies this way (2026-12-05), so fifty newer agents' drafts
+  // can't hide one.
+  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
@@ -769,6 +774,8 @@ const pgStore = {
     if (since) { params.push(since); where += ` and created_at >= $${params.length}`; }
     if (dueBy) { params.push(dueBy); where += ` and (doc->>'sendAt') <= $${params.length}`; }
     if (intent) { params.push(intent); where += ` and (doc->>'intent') = $${params.length}`; }
+    if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
+    if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
     params.push(limit);
     const { rows } = await query(
       `select doc from reply_drafts where location_id = $1${where}
@@ -2382,7 +2389,7 @@ const fileStore = (() => {
       persist();
       return full;
     },
-    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, limit = 100 } = {}) {
+    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
         .filter((d) => d.locationId === locationId)
@@ -2391,6 +2398,8 @@ const fileStore = (() => {
         .filter((d) => !since || (d.createdAt || "") >= since)
         .filter((d) => !dueBy || (d.sendAt && String(d.sendAt) <= dueBy))
         .filter((d) => !intent || d.intent === intent)
+        .filter((d) => !party || d.party === party)
+        .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
         .slice(0, limit);
     },

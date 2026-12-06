@@ -545,6 +545,34 @@ export function latestInbound(drafts = [], events = []) {
   return ts.length ? Math.max(...ts) : null;
 }
 
+/**
+ * askOutElsewhere({ offer, drafts, events, now }) → { address, at } | null
+ *
+ * One take_ask per agent at a time (2026-12-02: one agent got two asks about
+ * two houses two minutes apart, and twelve sibling asks were drafted and
+ * superseded). The ask about another house of theirs still waiting on their
+ * answer: a take_ask queued or sent inside ASK_WAIT_DAYS, or one claimed in
+ * the last ASK_IN_FLIGHT_HOURS whose draft may not be written yet, with
+ * nothing from them since. Pure.
+ */
+export const ASK_IN_FLIGHT_HOURS = 6;
+const ASK_OUT = new Set(["draft", "scheduled", "sending", "sent"]);
+export function askOutElsewhere({ offer = null, drafts = [], events = [], now = Date.now() } = {}) {
+  const address = String(offer?.address || "").trim();
+  const elsewhere = (x) => !(x.offerId && x.offerId === offer?.id) && !(address && x.address && sameStreet(x.address, address));
+  const lastIn = latestInbound(drafts, events);
+  const asks = [
+    ...(drafts || []).filter((d) => d?.outbound?.kind === "take_ask" && ASK_OUT.has(d.status)).map((d) => ({
+      address: d.outbound?.address || d.propertyAddress || "", offerId: d.outbound?.offerId || null,
+      at: (d.status === "sent" ? ms(d.sentAt) ?? ms(d.updatedAt) : null) ?? ms(d.createdAt), within: ASK_WAIT_DAYS * DAY_MS })),
+    ...(events || []).filter((e) => e?.type === "audit_action" && e.data?.kind === "held_ask").map((e) => ({
+      address: e.address || "", offerId: e.offerId || null, at: ms(e.at), within: ASK_IN_FLIGHT_HOURS * 3600000 })),
+  ];
+  const open = asks.filter((x) => x.at != null && now - x.at <= x.within && (lastIn == null || lastIn < x.at) && elsewhere(x))
+    .sort((a, b) => b.at - a.at)[0];
+  return open ? { address: open.address, at: new Date(open.at).toISOString() } : null;
+}
+
 // When our ask for their numbers on this house went out, if it did. A
 // claimed ask can still have been held and dismissed without going.
 function askSentAt(drafts = [], about = () => true) {

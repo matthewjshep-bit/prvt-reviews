@@ -169,3 +169,52 @@ export const LAST_WORD_TEXT_RX = /\btake you off my list\b/i;
 export function noToTakingYouOff(text = "") {
   return NO_TO_LAST_WORD_RX.test(String(text || "").replace(/[\u2018\u2019]/g, "'"));
 }
+
+// "Wrong person" (2026-12-05 audit): agents who told us we had the wrong
+// person were drafted small talk, and stayed in the machine's
+// follow-up and check-in pool. It gets what "wrong number" gets: silence,
+// the opt-out tags, the opt-out record. Only when it is all they said: the
+// statement ("Wrong person", "Wrong Matt", "I think you have the wrong
+// person", "you texted the wrong guy") with nothing around it but a sorry,
+// lol, my bad, thanks or who is this. Never "not the wrong person", a
+// question ("do you have the wrong person?"), or their own slip ("I sent
+// that to the wrong person").
+//
+// With more said it is a maybe, like "Stop, not interested" (review,
+// 2026-12-05): "Wrong guy for that one, call Jim", "Wrong person, it's my
+// partner's listing", "you have the wrong guy for that one but I can help"
+// are working agents pointing us somewhere. The model drafts it and it waits
+// for Matt with the Opt out button; no tag, no silence.
+const WRONG_WHO = String.raw`wrong\s+(?:person|guy|gal|lady|matt|matthew)\b`;
+// What may sit around it and still be all they said.
+const COURTESY = String.raw`(?:(?:so\s+|very\s+)?sorry(?:\s+about\s+that)?|my\s+bad|my\s+apologies|apologies|oops|whoops|oh|ah|(?:hi|hey|hello)(?:\s+(?:there|matt|matthew))?|um+|uh+|lol|lmao|ha(?:ha)*|hah|thanks?(?:\s+though)?|thank\s+you|thx|ty|no\s+worries|good\s+luck|take\s+care|who\s+is\s+this\s*\?|who'?s\s+this\s*\?|who\s+are\s+you\s*\?|who\s+is\s+this|who'?s\s+this)`;
+// Said to us, somewhere in a sentence: one that opens with it ("Sorry wrong
+// guy, ..."), or that says we have, texted or reached the wrong person.
+const WRONG_PERSON_RX = new RegExp([
+  String.raw`^\W*(?:(?:${COURTESY}|i\s+think|pretty\s+sure|this\s+is|you'?ve\s+got|you\s+have|you\s+got)[\s,.!-]+)*(?:the\s+|a\s+)?${WRONG_WHO}`,
+  String.raw`\b(?:you|u)(?:'ve|\s+have)?\s+(?:got|reached|texted|contacted|messaged|emailed|called)\s+(?:the\s+|a\s+)?${WRONG_WHO}`,
+  String.raw`\b(?:you|u)(?:'re|\s+are)\s+(?:texting|messaging|contacting|emailing)\s+(?:the\s+|a\s+)?${WRONG_WHO}`,
+  String.raw`\b(?:you|u)\s+(?:have|got)\s+(?:the\s+|a\s+)?${WRONG_WHO}`,
+].join("|"), "i");
+// The statement on its own: an optional "I think" / "pretty sure", then
+// "you have / you've got / you texted / you're texting / this is", then the
+// wrong person.
+const WRONG_PERSON_ALONE = String.raw`(?:(?:i\s+think|i\s+believe|pretty\s+sure)\s+)?(?:(?:(?:you|u)(?:'ve|\s+have)?\s+(?:got|reached|texted|contacted|messaged|emailed|called)|(?:you|u)(?:'re|\s+are)\s+(?:texting|messaging|contacting|emailing)|(?:you|u)\s+(?:have|got)|this\s+is)\s+)?(?:the\s+|a\s+)?${WRONG_WHO}`;
+// Between the pieces, anything but a letter, a digit or a question mark:
+// commas, stops, line breaks, emoji. "Wrong person?" asks, it doesn't say.
+const GAP = String.raw`[^\p{L}\p{N}?]*`;
+const WRONG_PERSON_ONLY_RX = new RegExp(String.raw`^${GAP}(?:(?:${COURTESY}|${WRONG_PERSON_ALONE})(?![\p{L}\p{N}'])${GAP})+$`, "iu");
+const WRONG_PERSON_IN_RX = new RegExp(WRONG_PERSON_ALONE, "i");
+const plain = (text) => String(text || "").replace(/[\u2018\u2019]/g, "'").trim();
+
+/** True when "wrong person" (or wrong guy, wrong Matt) is all they said: silence, as for "wrong number". */
+export function saysWrongPerson(text = "") {
+  const t = plain(text);
+  return t.length <= 160 && WRONG_PERSON_IN_RX.test(t) && WRONG_PERSON_ONLY_RX.test(t);
+}
+
+/** True when they say we have the wrong person and say more ("Wrong guy for that one, call Jim"): held for Matt, never silenced. */
+export function wrongPersonMaybe(text = "") {
+  const t = plain(text);
+  return !saysWrongPerson(t) && t.split(/(?<=[.!?\n])\s*/).some((s) => WRONG_PERSON_RX.test(s.trim()) && !/\?\s*$/.test(s.trim()));
+}
