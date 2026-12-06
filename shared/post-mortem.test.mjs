@@ -325,3 +325,21 @@ test("buyers still naming the street after a cut deepen it; cut houses that sold
   const lighter = lessons({ postMortems: [], controls: [soldCut(1), soldCut(2)], settings: on }).recommendations.find((x) => x.id === "site_cut_lighter");
   assert.equal(lighter.suggestedSettings.underwriteChecks.site.busyRoadPct, -4);
 });
+
+// 2026-12-05 audit: the auto-written digest said "deals that fell through
+// asked buyers for 58.5% of ARV; deals that sold asked 63.5%" while the
+// metric itself said it did not separate the two (sold deals asked MORE), so
+// the line read as "asking more sells".
+test("the digest does not compare groups the metric cannot tell apart", () => {
+  const pms = [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: SETTINGS }));
+  const sold = [vashon, snohomish, vashon].map((offer) => dealScorecard({ offer, settings: SETTINGS }));
+  const failedAt = (pcts) => pms.map((pm, i) => ({ ...pm, scorecard: { ...pm.scorecard, buyerPctOfArv: pcts[i] } }));
+  const soldAt = (pcts) => sold.map((x, i) => ({ ...x, buyerPctOfArv: pcts[i] }));
+  const blurred = lessons({ postMortems: failedAt([57, 58.5, 60]), controls: soldAt([62, 63.5, 65]), settings: SETTINGS });
+  assert.equal(blurred.metrics.find((m) => m.key === "buyerPctOfArv").separates, false);
+  assert.doesNotMatch(blurred.digest, /fell through asked buyers/);
+  // When it does tell them apart, the line stays.
+  const apart = lessons({ postMortems: failedAt([70, 72, 74]), controls: soldAt([60, 62, 64]), settings: SETTINGS });
+  assert.equal(apart.metrics.find((m) => m.key === "buyerPctOfArv").separates, true);
+  assert.match(apart.digest, /Deals that fell through asked buyers for 72% of ARV; deals that sold asked 62%\./);
+});
