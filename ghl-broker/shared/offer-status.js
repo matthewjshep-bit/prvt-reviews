@@ -968,6 +968,10 @@ export function leanOfferDoc(doc) {
   // A held draft has no calc; its figures sit on the draft. Its own key,
   // never `draft` — isDraftOffer reads that.
   out.draftInputs = doc.draft?.inputs ?? null;
+  // The sale after we offered and the engine's walk-away (shared/lost-by.js),
+  // only when there is one: the SQL strips the nulls.
+  if (doc.priceWatch?.sold != null) out.soldAfter = doc.priceWatch.sold;
+  if (doc.pricing?.walkAway != null) out.engineWalkAway = doc.pricing.walkAway;
   return out;
 }
 
@@ -1025,6 +1029,14 @@ export function toListOffer(offer) {
   // over it; a plain row can say it without reading the timeline.
   if (!row.leadSource && offer?.leadSource?.source) row.leadSource = offer.leadSource;
   else if (!row.leadSource && offer?.autoUnderwrite?.leadSource) row.leadSource = { source: String(offer.autoUnderwrite.leadSource) };
+  // soldAfter / engineWalkAway  what the house sold for after we offered (the
+  //              price watch) and the engine's walk-away on it, for Lessons'
+  //              "Houses we lost" (shared/lost-by.js). Their own keys, never
+  //              priceWatch or pricing: the machines read those off a row.
+  const sold = offer?.soldAfter || offer?.priceWatch?.sold || null;
+  if (Number(sold?.price) > 0) row.soldAfter = { price: Math.round(Number(sold.price)), at: sold.at || null };
+  const walk = Number(offer?.engineWalkAway ?? offer?.pricing?.walkAway) || 0;
+  if (walk > 0) row.engineWalkAway = Math.round(walk);
   row.listOnly = true;
   return row;
 }

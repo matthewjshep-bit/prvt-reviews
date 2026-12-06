@@ -986,6 +986,7 @@ it until the shadow runner lands.
   and the dead ones on the buyers' ARV and rehab (10% or more under?).
 - **The price watch keeps sale prices.** `fetchZillowListings` keeps `lastSoldPrice` / `lastSoldDate`,
   and `priceWatch.sold` is recorded only for a sale on or after the offer was made (`soldOf`).
+  Lessons reads it too, for every house we lost (*Houses we lost and what they went for*, below).
 
 **Every conversation, read (Phase 2b, 2026-11-04).** "Read every agent and investor conversation that
 moved, each night" (`pricingV2.reads`, off).
@@ -1902,6 +1903,51 @@ far off it was.
   run. `job.calibration` says what it did.
 - **Check it.** Lessons shows the rows or the note. After Apply, a new
   underwrite's ARV basis and warnings name the calibration.
+
+### Houses we lost and what they went for (2026-12-05)
+
+Whether we lose houses on price (within 5–10% of our number: money left at
+the walk-away) or on supply (far past it: the effort belongs in sourcing).
+The data was stored and nothing read it.
+
+- **Read.** `lostBy` (`shared/lost-by.js`) over the lean offer rows
+  `GET /api/dashboard/lessons` already reads for the calibration (no new
+  read), served as `lostBy`. One row per house where our number went out
+  (`wasSent`), every offer that went out ended dead (`passed`, `we_passed`,
+  `unavailable`, `no_response`) and none became a deal (a deal that fell
+  through is the post-mortems'). A house is still open, and not counted,
+  while any row on it is not dead and either went out or carries the
+  agent's number: a `countered` row counts sent or not, because the bot
+  files their number as a counter on a row whose number never went
+  (offer-stage.js). A `new` row priced again that never went out, with
+  nothing from the agent, does not hold it open. A house whose number never
+  went out is not counted.
+  - *Ours*: the higher of the engine's walk-away (`pricing.walkAway`) and
+    `cashAmount`, on the row whose number moved last (`pricedAt`). A hand
+    revise keeps `pricing.walkAway` when it raises the offer over it, and
+    then the offer is the most we would pay.
+  - *Theirs*: what it sold for after we offered (`priceWatch.sold`), else the
+    agent's own number, whichever they said last: a counter (`counter`, or a
+    `countered` history row with an amount) or a pass note that opens
+    "Their number ($X)" (the note reply-agent.js files when it passes on a
+    counter). A house with neither is left out.
+  - `gapPct` = (theirs − ours) / ours. The summary: `n`; `within5` /
+    `within10` and their shares `within5Pct` / `within10Pct`, the houses
+    lost by a margin (theirs over ours by more than 0 and no more than 5% /
+    10%); `medianGapPct`; `atOrUnder`, the houses that went at or under ours
+    (in neither band: a sale far under ours is no close miss); `byMonth`
+    (the month our number went out) and `byGrade` (the engine's grade,
+    where the engine priced it).
+- **Lean rows carry two more keys** for it: `soldAfter` (`priceWatch.sold`)
+  and `engineWalkAway` (`pricing.walkAway`), only when there is one. Both
+  backends: `leanDocSql` (`jsonb_strip_nulls`) and `leanOfferDoc`, kept by
+  `toListOffer`. Never `priceWatch` or `pricing` themselves: machines read
+  those off a row.
+- **Shown.** Lessons → *Houses we lost and what they went for*: the summary
+  line, by month and by grade, then one row per house closest first (offer id
+  link, our number, theirs, gap, source).
+- **Report only.** It never moves the counter band, a price or a setting, and
+  nothing but Lessons reads it.
 
 ### Subject Property
 
@@ -7164,7 +7210,9 @@ at all. Two faults, both fixed:
   lean row on prod lost its ARV, repairs, list price and terms, and the bot's
   show-our-work never had a figure. `leanOfferDoc` (`shared/offer-status.js`)
   is its JS twin: the file store runs it, so tests trim like prod. Change one,
-  change the other. Rows carry `row.math` (compactMath).
+  change the other. Rows carry `row.math` (compactMath), and since
+  2026-12-05 `soldAfter` and `engineWalkAway` when the offer has them
+  (Lessons' *Houses we lost*).
 - **Every daily sweep has a durable cursor** (`job_cursors`): follow-up,
   outreach, dispo second wave, the GHL mirror, and now the nightly
   enrichment sweep (`enrichNightly`) — a redeploy inside the trigger hour no

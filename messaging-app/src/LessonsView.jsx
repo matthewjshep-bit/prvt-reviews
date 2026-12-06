@@ -9,7 +9,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Wand2 } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
-import { getDashboardLessons, getPricingScorecard, getSettings, saveSettings } from "./api.js";
+import { getDashboardLessons, getPricingScorecard, getSettings, saveSettings, offerEditorUrl } from "./api.js";
 import { BTN, BTN_PRIMARY, ErrorBar, KpiRow, SkeletonRows } from "./ui.jsx";
 
 const pctText = (n) => (n == null ? "—" : `${Math.round(n * 10) / 10}%`);
@@ -133,6 +133,65 @@ export function PassThemes({ themes = [] }) {
 }
 
 /**
+ * Houses we lost and what they went for (shared/lost-by.js): what each sold for after we offered,
+ * else the agent's own number, against ours, so a loss reads as price (theirs over ours by 5–10%
+ * or less) or supply (far past it). A house that went at or under ours is in neither band. A read:
+ * it moves no price, counter band or setting. Exported for tests.
+ */
+const LOST_SOURCE = { sold: "Sold for", counter: "Their counter", pass_note: "Their number (pass note)" };
+const gapText = (n) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`);
+const monthText = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const lostLine = (s) => `${s.n} · ${s.within10Pct ?? 0}% lost by 10% or less · median ${gapText(s.medianGapPct)}`;
+
+export function LostBy({ data }) {
+  if (!data) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4" data-testid="lost-by">
+      <h3 className="mb-1 text-sm font-bold">Houses we lost and what they went for</h3>
+      <p className="mb-2 text-xs text-slate-500">
+        Ours is the higher of the engine&apos;s walk-away and the offer. Theirs is what the house sold for after we offered, else the agent&apos;s own number. Lost by 5% or 10% or less counts only houses that went over ours; one that went at or under ours is counted on its own. Read only: nothing here moves a price, the counter band or a setting.
+      </p>
+      {!data.n ? (
+        <p className="text-sm text-slate-500">No house we lost has a sale or a number of theirs on record yet.</p>
+      ) : (
+        <>
+          <p className="text-sm text-slate-700">
+            {`${data.n} house${data.n === 1 ? "" : "s"} · ${data.within5} lost by 5% or less (${data.within5Pct}%) · ${data.within10} by 10% or less (${data.within10Pct}%) · median gap ${gapText(data.medianGapPct)}`}
+            {data.atOrUnder ? ` · ${data.atOrUnder} went at or under our number` : ""}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            By the month our number went out: {data.byMonth.map((m) => `${monthText(m.month)} ${lostLine(m)}`).join("; ")}.
+          </p>
+          {data.byGrade?.length ? (
+            <p className="mt-0.5 text-xs text-slate-500">By engine grade: {data.byGrade.map((g) => `${g.grade} ${lostLine(g)}`).join("; ")}.</p>
+          ) : null}
+          <div className="mt-3 max-h-96 overflow-auto">
+            <table className="w-full min-w-[520px] text-left text-sm">
+              <thead className="text-xs uppercase tracking-wide text-slate-500">
+                <tr><th className="py-1">Offer</th><th>Our number</th><th>Theirs</th><th>Gap</th><th>Source</th></tr>
+              </thead>
+              <tbody>
+                {data.rows.map((r) => (
+                  <tr key={r.id} className="border-t border-slate-100">
+                    <td className="py-1">
+                      <a href={offerEditorUrl(r.id)} target="_blank" rel="noreferrer" title={r.id} className="font-mono text-xs text-blue-700 hover:underline">{String(r.id).slice(0, 8)}</a>
+                    </td>
+                    <td className="tabular-nums">{fmtMoney(r.ours)}{r.oursIs === "walk_away" ? <span className="text-xs text-slate-500"> walk-away</span> : null}</td>
+                    <td className="tabular-nums">{fmtMoney(r.theirs)}</td>
+                    <td className={`tabular-nums ${r.gapPct > 0 && r.gapPct <= 10 ? "font-semibold text-slate-900" : ""}`}>{gapText(r.gapPct)}</td>
+                    <td className="text-xs text-slate-600">{LOST_SOURCE[r.source] || r.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The recommendation cards. Exported so a test can render them from a
  * fixture; `onApply` / `onDigest` are the two writes.
  */
@@ -141,6 +200,7 @@ export function LessonsBody({ data, onApply, onDigest, applying = "", digestBusy
   return (
     <div className="space-y-4">
       <PassThemes themes={data.passThemes || []} />
+      <LostBy data={data.lostBy} />
       <div className="text-xs text-slate-500">
         {data.sample.failed} fell through ({data.sample.failedDeals.join(", ") || "none"}) · {data.sample.controls} sold or found a buyer ({data.sample.controlDeals.join(", ") || "none"})
       </div>

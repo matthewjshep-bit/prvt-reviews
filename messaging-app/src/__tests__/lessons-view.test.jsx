@@ -2,7 +2,8 @@ import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildPostMortem, dealScorecard, lessons } from "@shared/post-mortem.js";
-import { LessonsBody, EngineScorecard } from "../LessonsView.jsx";
+import { LessonsBody, EngineScorecard, LostBy } from "../LessonsView.jsx";
+import { lostBy } from "@shared/lost-by.js";
 import { scorecard } from "@shared/price-scorecard.js";
 import { PostMortemBody } from "../PostMortemView.jsx";
 
@@ -98,4 +99,34 @@ test("the engine's scorecard says how many grade-B numbers would have gone out a
   expect(html).toContain("Grade B at the lower open: 2 priced, 1 would have gone out, 0 went, opening at 90% of your number (1 with yours).");
   const none = renderToStaticMarkup(<EngineScorecard data={{ switches: { shadow: true }, records: 1, card: scorecard([b(1, undefined)], { now }) }} />);
   expect(none).not.toContain("Grade B at the lower open");
+});
+
+// 2026-12-05: the houses we lost, against what they sold for or the agent's own number (shared/lost-by.js).
+test("the lessons block shows the houses we lost, how close we were, and links each offer", () => {
+  const out = (id, over) => ({ id, cashAmount: 300000, status: "passed", createdAt: "2026-09-01T18:00:00Z", sends: [{ ts: "2026-09-02T18:00:00Z" }],
+    statusHistory: [{ status: "sent", ts: "2026-09-02T18:00:00Z" }, { status: "passed", ts: "2026-09-10T18:00:00Z" }], ...over });
+  const report = lostBy([
+    out("lost0001", { soldAfter: { price: 318000, at: "2026-10-20" } }),
+    out("lost0002", { cashAmount: 280000, engineWalkAway: 300000, autoUnderwrite: { basis: "engine", grade: "A" },
+      statusNote: "Their number ($390,000) is more than 10% over the most we'd pay ($300,000) — filed as a pass." }),
+  ]);
+  const base = lessons({ postMortems: [], controls: [], settings });
+  const html = renderToStaticMarkup(<LessonsBody data={{ ...base, lostBy: report, digestSaved: "" }} />);
+  expect(html).toContain("Houses we lost and what they went for");
+  expect(html).toContain("2 houses · 0 lost by 5% or less (0%) · 1 by 10% or less (50%) · median gap +18%");
+  expect(html).toContain("Sep 2026 2 · 50% lost by 10% or less · median +18%");
+  expect(html).toContain("By engine grade: A 1 · 0% lost by 10% or less · median +30%");
+  expect(html).toContain("Ours is the higher of the engine&#x27;s walk-away and the offer.");
+  expect(html).toContain("offer_id=lost0001");
+  expect(html).toContain("$318,000");
+  expect(html).toContain("+6%");
+  expect(html).toContain("Sold for");
+  expect(html).toContain("walk-away");
+  expect(html).toContain("Their number (pass note)");
+  // A sale far under ours is no close miss: in neither band, counted as gone at or under ours.
+  const under = renderToStaticMarkup(<LostBy data={lostBy([out("lost0003", { soldAfter: { price: 225000, at: "2026-10-20" } })])} />);
+  expect(under).toContain("1 house · 0 lost by 5% or less (0%) · 0 by 10% or less (0%) · median gap −25% · 1 went at or under our number");
+  const none = renderToStaticMarkup(<LostBy data={lostBy([])} />);
+  expect(none).toContain("No house we lost has a sale or a number of theirs on record yet.");
+  expect(renderToStaticMarkup(<LessonsBody data={{ ...base, digestSaved: "" }} />)).not.toContain("Houses we lost");
 });
