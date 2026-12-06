@@ -54,6 +54,10 @@ const EVENTS_DAYS = 130;
 // Per agent with an open offer, as many as the Offers column reads.
 const THREAD_DRAFTS = 20;
 const LEDGER_DAYS = 400;
+// Each history read's ceiling (contact-events.js allEventsSince pages oldest
+// first up to it). A read cut at it fails the run (HISTORY_UNREAD_LINE); the
+// plan says how close each read came (`historyRows`).
+const HISTORY_CEILING = 100000;
 const EPOCH = "1970-01-01T00:00:00.000Z";
 const iso = (ms) => new Date(ms).toISOString();
 const pacificDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(ms));
@@ -169,7 +173,7 @@ export function housesFrom(offers = [], events = [], now = Date.now()) {
  * of the book.
  */
 /**
- * loadPulseAgents({ locationId, saved, store, now }) → { agents, settings, config, oa, houses, ledgerRead, evRead, historyUnread, historyTruncated }
+ * loadPulseAgents({ locationId, saved, store, now }) → { agents, settings, config, oa, houses, ledgerRead, evRead, historyUnread, historyTruncated, historyRows }
  *
  * Every agent the app knows (contact profiles, listing agents, anyone we
  * made an offer to, Tier 2/3 cards, and any agent who has written back),
@@ -199,8 +203,8 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
     // with no party, which an offer contact may have (2026-10-16).
     store.listContactProfiles(locationId, { limit: 20000 }).catch(() => []),
     store.listOffers(locationId, { limit: 5000, lean: true }).catch(() => []),
-    allEventsSince(store, locationId, iso(now - EVENTS_DAYS * DAY_MS), { types: AGENT_PULSE_EVENT_TYPES }, { ceiling: 100000 }).catch(unread),
-    allEventsSince(store, locationId, iso(now - LEDGER_DAYS * DAY_MS), { types: AGENT_PULSE_LEDGER_TYPES }, { ceiling: 100000 }).catch(unread),
+    allEventsSince(store, locationId, iso(now - EVENTS_DAYS * DAY_MS), { types: AGENT_PULSE_EVENT_TYPES }, { ceiling: HISTORY_CEILING }).catch(unread),
+    allEventsSince(store, locationId, iso(now - LEDGER_DAYS * DAY_MS), { types: AGENT_PULSE_LEDGER_TYPES }, { ceiling: HISTORY_CEILING }).catch(unread),
     store.listReplyDrafts(locationId, { status: ["draft", "scheduled"], limit: 5000 }).catch(() => []),
     store.listReplyDrafts(locationId, { since: iso(now - 4 * DAY_MS), limit: 2000 }).catch(() => []),
     // The thread behind an open offer, read the way the Offers column reads
@@ -216,7 +220,7 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
     // A lead they told us the timing of is booked up to thirteen months out
     // (shared/follow-up.js detectLeadTiming): further back than the window
     // above, so the check-in on its day still has them.
-    allEventsSince(store, locationId, iso(now - (LEAD_MAX_DAYS + LEAD_STALE_DAYS) * DAY_MS), { types: ["checkin_requested", "checkin_sent"] }, { ceiling: 100000 }).catch(unread),
+    allEventsSince(store, locationId, iso(now - (LEAD_MAX_DAYS + LEAD_STALE_DAYS) * DAY_MS), { types: ["checkin_requested", "checkin_sent"] }, { ceiling: HISTORY_CEILING }).catch(unread),
     // Their phone's strikes and all-clears (shared/delivery.js), with no time
     // window and the newest kept, as the send-time check reads them
     // (reply-agent.js deadNumberFor). A read that fails is "not dead", as
@@ -326,13 +330,17 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
   }
   // What the plan must not be made from: a history read that failed, or one
   // cut at its ceiling (oldest first, so the newest texts are what's lost).
+  // And how many rows each came back with, against the ceiling: the 400 days
+  // of ledger grow with every check-in, and a read that reaches the ceiling
+  // stops the run (the 2026-12-05 review), so the headroom shows first.
   const historyReads = [evRead, ledgerRead, leadRead];
+  const historyRows = { events: (evRead.events || []).length, ledger: (ledgerRead.events || []).length, leads: (leadRead.events || []).length, ceiling: HISTORY_CEILING };
   return { agents, settings, config, oa, houses, ledgerRead, evRead, offerContacts,
-    historyUnread: historyReads.some((r) => r.unread), historyTruncated: historyReads.some((r) => r.truncated) };
+    historyUnread: historyReads.some((r) => r.unread), historyTruncated: historyReads.some((r) => r.truncated), historyRows };
 }
 
 export async function planAgentPulse({ locationId, saved = {}, store = defaultStore, now = Date.now(), workflows = null, tierCards = null }) {
-  const { agents, settings, config, oa, houses, ledgerRead, offerContacts, historyUnread, historyTruncated } = await loadPulseAgents({ locationId, saved, store, now, tierCards });
+  const { agents, settings, config, oa, houses, ledgerRead, offerContacts, historyUnread, historyTruncated, historyRows } = await loadPulseAgents({ locationId, saved, store, now, tierCards });
 
   // The day's cap is the DAY's: a retry, or a second press of Run now, only
   // gets the seats still empty. A voided claim gave its seat back.
@@ -354,7 +362,7 @@ export async function planAgentPulse({ locationId, saved = {}, store = defaultSt
   // the run writes one for each (agent_pulse_joined), so their spread holds.
   const unjoined = agents.filter((a) => a.joinedByReply && !a.joinedAt).map((a) => a.contactId);
   return { ...plan, counts: { ...plan.counts, offerContacts }, settings, drips, claimedToday, seats, unjoined, tierCardsRead: tierCards instanceof Map,
-    historyUnread: Boolean(historyUnread), truncated: Boolean(historyTruncated) };
+    historyUnread: Boolean(historyUnread), truncated: Boolean(historyTruncated), historyRows };
 }
 
 // The run's word when the plan's history wasn't read whole (the 2026-12-05
@@ -621,6 +629,7 @@ export function startAgentPulse({
     // A restart's dropped claims give their agents back first.
     if (!dryRun) job.recovered = (await voidDroppedClaims({ store, locationId, now }).catch(() => ({ voided: 0 }))).voided;
     const plan = await planAgentPulseFor({ locationId, saved, store, now, workflows: await pulseWorkflows(client, locationId, deps), tierCards: await pulseTierCards(client, locationId, deps) });
+    job.historyRows = plan.historyRows || null;
     if (plan.historyUnread || plan.truncated) throw new Error(`${HISTORY_UNREAD_LINE} (${plan.historyUnread ? "a read failed" : "a read was cut short"})`);
     const picks = limit != null ? plan.picks.slice(0, Math.max(0, Math.round(Number(limit)) || 0)) : plan.picks;
     job.counts = plan.counts;
@@ -744,7 +753,7 @@ export async function maybeRunAgentPulse({ client, locationId, saved = {}, store
     client, locationId, saved, store, sendsEnabled, deps, trigger: "daily", now,
     onDone: (job) => closeDailyRun({ store, locationId, cursorName: CURSOR_NAME, failed: job.status === "error", error: job.error,
       last: { id: job.id, status: job.status, picked: job.picked, started: job.started, skipped: job.skipped, finishedAt: job.finishedAt,
-        due: job.counts?.due || null, dueNoSeat: job.counts?.dueNoSeat ?? null } }),
+        due: job.counts?.due || null, dueNoSeat: job.counts?.dueNoSeat ?? null, historyRows: job.historyRows || null } }),
   });
   return true;
 }

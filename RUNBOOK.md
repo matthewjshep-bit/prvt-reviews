@@ -8547,6 +8547,20 @@ show the plan (`GET /api/outreach/pulse`, Line, Follow-up) still show it,
 with `truncated`. If the ledger ever outgrows the ceiling, the check-in stops
 until the read pages newest first; the cursor's `error` says why.
 
+How close each read is shows before it gets there: `historyRows` (`events`,
+`ledger`, `leads`, and the `ceiling`) on `GET /api/outreach/pulse` and on the
+daily run's cursor (`last.historyRows`, written by a run that failed too).
+The ledger grows with every check-in (sent, texted, voided, pinged, skipped),
+so at a few hundred rows a day the 400 days can pass 100,000. Before that,
+the read has to change: page newest first and keep the newest rows (as
+`store.listContactEventsSince` does), and fail only when the cut reaches a
+row the plan still needs. The cadence clocks need only the last few months,
+but two answers need the whole 400 days: a check-in wait that never ends
+(`checkInWait` `permanent`, a homeowner) and the unanswered count behind
+`cold_dropped`. A cut that drops their oldest rows would text someone the
+plan had stopped, so those need a read of their own (per contact, with no
+row ceiling) before the cut is allowed.
+
 **A claim a restart dropped comes back (2026-10-16).** A deploy restarts the
 broker while check-in drafts are still queued in memory; those never settle,
 so their claims were never voided, and an unvoided claim reads as "checked in

@@ -644,8 +644,10 @@ const ledgerDown = () => {
 const ledgerCutShort = () => {
   const s = Object.create(store);
   s.listContactEventsPage = undefined;
+  // A copy: the store's own `truncated` is read-only, and setting it would
+  // throw (a read that failed, not one cut short).
   s.listContactEventsSince = async function (locationId, since, opts = {}) {
-    const rows = await store.listContactEventsSince(locationId, since, opts);
+    const rows = [...await store.listContactEventsSince(locationId, since, opts)];
     if ((opts.types || []).includes("agent_pulse_sent")) rows.truncated = true;
     return rows;
   };
@@ -701,7 +703,27 @@ test("check-ins are not planned from a history read that was cut short", async (
   await settle();
   assert.equal(job.status, "error");
   assert.match(job.error, /check-in history couldn't be read/);
+  assert.match(job.error, /a read was cut short/);
   assert.deepEqual(started, []);
+});
+
+// The reads page oldest first under a 100,000-row ceiling: how close each one
+// is shows before it's reached, on the plan and on the daily run's cursor.
+test("the check-in plan says how many rows each history read came back with, against its ceiling", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-rows";
+  await checkedInYesterday(loc, "ag-h4");
+  const rows = { events: 1, ledger: 2, leads: 0, ceiling: 100000 };
+  const plan = await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: TUE_NOON_PT });
+  assert.deepEqual(plan.historyRows, rows);
+
+  // A daily run that failed on a cut-short read leaves them on its cursor.
+  const deps = { getContact: reachable, startProactive: async () => { throw new Error("must not start"); } };
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerCutShort(), deps, now: TUE_NOON_PT }), true);
+  await settle();
+  const cursor = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(cursor.failed, true);
+  assert.deepEqual(cursor.last.historyRows, rows);
 });
 
 /* ---------- a dead number is out of the plan (the 2026-12-05 audit, OF-12) ---------- */
