@@ -20,7 +20,9 @@ import { LANE_KINDS } from "../shared/lane-breaker.js";
 
 const fail = (res, err) => res.status(err?.http || 500).json({ error: err?.message || String(err) });
 
-export default function createLaneBreakerRouter({ resolveLocation, store = defaultStore, getSettings = (loc) => store.getOfferSettings(loc) } = {}) {
+// `deps.now` is the clock a test pins (the wall clock in the broker), so a
+// held draft's four days are counted from the test's day, not today's.
+export default function createLaneBreakerRouter({ resolveLocation, store = defaultStore, getSettings = (loc) => store.getOfferSettings(loc), deps = {} } = {}) {
   const router = express.Router();
 
   router.get("/", async (req, res) => {
@@ -38,7 +40,8 @@ export default function createLaneBreakerRouter({ resolveLocation, store = defau
       if (!LANE_KINDS.includes(kind)) return res.status(400).json({ error: "which lane? kind must be one the breaker watches" });
       const backOnClock = req.body?.backOnClock === true;
       const saved = backOnClock ? (await getSettings(locationId)) || {} : null;
-      const r = await clearLane({ store, locationId, kind, backOnClock, saved });
+      const now = typeof deps.now === "function" ? deps.now() : Date.now();
+      const r = await clearLane({ store, locationId, kind, now, backOnClock, saved });
       console.log(`lane breaker ${locationId}: ${kind} cleared by hand (${r.released} held draft(s) unflagged, ${r.rescheduled} back on their clock, none sent now)`);
       res.json({ ok: true, ...r });
     } catch (err) { fail(res, err); }

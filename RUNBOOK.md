@@ -2413,6 +2413,30 @@ dismissed at the send (`dismissedBy: "opt_out"`, "they opted out, not sent").
 Nothing sets DND in GHL on the other channel: that would block your own
 texts.
 
+**A check that can't be read waits (2026-12-05 audit, A5).** At the send,
+`sendReplyDraft` reads their GHL contact (DND and tags), the page's opt-out
+tags and the store's opt-out record (`optedOutFor`). Until then a read that
+failed counted as "not opted out" and the text went. Now a text or email the
+machine started (`machineStarted` in ghl-broker/opt-out.js) whose check
+can't be made is not sent: it stays scheduled and is tried again after the
+waits the scheduler uses for a send GHL refused (`SEND_RETRY_MINUTES`: 10,
+30, then 60 minutes, counted in the same `sendRetries`). After the last wait
+it comes back to the outbox for your Send ("held: couldn't check whether
+they opted out"). It is never binned and never marked sent. An answer to
+their text that goes by itself, and anything you send, read a failed check
+as before.
+
+The written offer that sends itself (`sendOfferDocs` with `unattended`: a
+clean underwrite, the pending-send retry, the paper after a float, a
+promise) makes the same check strictly. A check that can't be read holds the
+letter ("couldn't check whether they opted out", `unread`) instead of
+sending it unchecked. The paper after a float gives its claim back and tries
+again on the next tick, as it does for a thread GHL wouldn't read; a letter
+waiting to send stays waiting, inside its week. A clean underwrite floats
+the number instead, and the promise driver marks its row "skipped" with the
+reason, as for any held letter. You pressing Send on the letter is not held
+by it.
+
 **A bot-off tag holds the emails too (2026-11-23 audit, FT-7).** `stop bot`
 is still not an opt-out, but the intro and check-in emails are the bot's:
 they skip a contact carrying a bot-off tag when queued ("bot is off for this
@@ -6546,6 +6570,8 @@ come back dead. `ghl-broker/delivery-watch.js` reads it back. Pure rules:
   redrafts or resends it.
 - **A dead number** (`numberDead`: one 30005 or 30006, or two 30003s, because
   30003 is sometimes temporary): nothing the machine starts is texted to them.
+  The agent check-in's plan counts them as stopped ("their number came back
+  dead", since 2026-12-05), so they are no longer claimed every day.
   `startProactive` and `runProactive` stand down (`handsOffReason` with
   `deadNumber`), and a scheduled machine text or deal text is dismissed at
   send with "their number came back dead — not sent" (a float you pressed
@@ -7036,10 +7062,32 @@ at all. Two faults, both fixed:
   `?reveal=1` returns them only for a location with a `GHL_LOCATION_KEYS`
   entry (which the request had to present). To read a token off prod for
   debugging, set a location key first.
+- **Nor inside an offer (2026-12-05, audit DM-7).** An offer's
+  `calc.settings` is a copy of the settings it was priced with, and every
+  offer written before this date carries the keys in it. Every answer from
+  `/api/offers` takes them off any `calc.settings` it holds (`GET /:id`, the
+  list, every route that echoes an offer, `/calculate` and `/preview`). A new
+  or re-priced offer is stored without them, and a re-price takes its keys
+  from the saved settings only, never from the offer, so a stale key can't
+  stand in for today's. The list is `shared/settings-secrets.js`, the same
+  one Settings masks. Old documents are not rewritten: their keys stay in
+  the database until Matt decides to scrub them.
+- **A Settings save never undoes Lots or Gatekeepers** (2026-12-05). Lots,
+  Gatekeepers and the Autopilot charts save their part with
+  `PATCH /api/offers/settings` (`outreachAutopilot`, `dispoAutopilot`,
+  `lotFinder`, `keyHealth`). More → Settings and New Offer's "Save as default
+  template" `PUT` the whole blob, and send `loaded`, the copy they were built
+  from. In those four sections the PUT writes only what changed from
+  `loaded`; every other value keeps what is stored now. So a Settings page
+  opened before Lots saved can't turn owner texting back on. Lots and
+  Gatekeepers also hand their save to the app, so Settings opens on the new
+  copy, and New Offer reads settings fresh before it saves. A PUT without
+  `loaded` (a tab still on an older build) writes the sections as sent.
+  Tests: `ghl-broker/settings-stale-save.test.mjs`.
 - **A lean offer read is the same on both backends** (2026-10-07). The
   Postgres lean projection (`leanDocSql` in `store.js`) keeps the list fields
   plus an ALLOWLISTED slice of `calc`: inputs, `LEAN_CALC_SETTINGS`
-  (`calc.settings` holds API keys, so never a denylist) and
+  (an older `calc.settings` holds API keys, so never a denylist) and
   `LEAN_CASH_FIELDS`. It also keeps a held draft's inputs. Before this, every
   lean row on prod lost its ARV, repairs, list price and terms, and the bot's
   show-our-work never had a figure. `leanOfferDoc` (`shared/offer-status.js`)
@@ -7130,7 +7178,10 @@ at all. Two faults, both fixed:
 - **Postgres in CI.** The backend job runs a `postgres:16`: it applies
   `schema.pg.sql` twice with psql (`ON_ERROR_STOP`), then runs
   `store-pg.test.mjs` with `DATABASE_URL` set (the lean row's ARV, the
-  pending-send read, names by id, a typed event read). Locally that file
+  pending-send read, names by id, a typed event read). Both steps run even
+  when an earlier step failed (`if: !cancelled()`, since 2026-12-05: a red
+  unit test had hidden them since 11-28); the job is still red if any step
+  failed. Locally that file
   skips its database tests without `DATABASE_URL`. Render still deploys on
   every push whether CI passed or not; switching its auto-deploy to "after
   CI checks pass" is a dashboard setting only Matt can change.
@@ -8503,7 +8554,11 @@ runs it) owns an agent when nothing else does:
   - a thread you picked up in the last 3 days.
 
   Opted out, a do-not-text or bot-off tag, a stop on the whole thread, or
-  sounding annoyed stops it altogether.
+  sounding annoyed stops it altogether. So does a dead number (`numberDead`
+  over their `send_failed` and `phone_ok` events, read with no time window
+  as the send-time check reads them), until a text of ours reaches them
+  after all (2026-12-05 audit, OF-12: until then they were planned, claimed
+  and voided again every day).
 - **The text** (prompt case `agent_pulse`) names a listing by street, city and
   days on market, never its price. It never says a number or a link, and
   `onlyFloats` holds any draft that does. No agent, cold or known, gets a
@@ -8521,6 +8576,33 @@ is voided (`agent_pulse_voided`, and `listing_ping_voided`): the seat and the
 listing come back, and the agent is tried the next day. `agent_pulse_texted`
 is written when a check-in actually sends, and is what the cadence and the
 unanswered counts read.
+
+**A history it couldn't read plans nothing (2026-12-05 audit, A4).** The plan
+reads three slices of the timeline: 130 days of events, 400 days of the
+check-in ledger, and the lead check-ins. Until then a read that failed came
+back empty, and a read cut at its 100,000-row ceiling lost the newest rows
+(it pages oldest first), so everyone checked in on lately looked due again.
+Now the plan says so (`historyUnread`, `truncated`) and the run fails before
+it claims anyone ("the check-in history couldn't be read in full, so nobody
+was planned"). The daily gate tries again 20 minutes later, at most four
+tries a day inside the window, and a failed try sends nothing. The pages that
+show the plan (`GET /api/outreach/pulse`, Line, Follow-up) still show it,
+with `truncated`. If the ledger ever outgrows the ceiling, the check-in stops
+until the read pages newest first; the cursor's `error` says why.
+
+How close each read is shows before it gets there: `historyRows` (`events`,
+`ledger`, `leads`, and the `ceiling`) on `GET /api/outreach/pulse` and on the
+daily run's cursor (`last.historyRows`, written by a run that failed too).
+The ledger grows with every check-in (sent, texted, voided, pinged, skipped),
+so at a few hundred rows a day the 400 days can pass 100,000. Before that,
+the read has to change: page newest first and keep the newest rows (as
+`store.listContactEventsSince` does), and fail only when the cut reaches a
+row the plan still needs. The cadence clocks need only the last few months,
+but two answers need the whole 400 days: a check-in wait that never ends
+(`checkInWait` `permanent`, a homeowner) and the unanswered count behind
+`cold_dropped`. A cut that drops their oldest rows would text someone the
+plan had stopped, so those need a read of their own (per contact, with no
+row ceiling) before the cut is allowed.
 
 **A claim a restart dropped comes back (2026-10-16).** A deploy restarts the
 broker while check-in drafts are still queued in memory; those never settle,
@@ -11162,7 +11244,13 @@ Notes for whoever maintains this:
 template schema), run `node scripts/sync-shared.mjs` to refresh the vendored
 copies in `ghl-broker/shared/` and `cardgen/shared/`, then redeploy the
 affected service. The frontend imports `shared/` directly via the `@shared`
-Vite alias.
+Vite alias. Nothing is written straight into `ghl-broker/shared/`: the county
+lookup (`us-counties.js` and the data file it reads beside itself,
+`us-counties.json`) was, until 2026-12-05; both now live in `shared/` and the
+sync copies the JSON as-is, without the banner. `ghl-broker/shared-copies.test.mjs`
+fails on any file git tracks there with no `shared/` source, not in the sync
+list, or not matching its source. It reads the tracked list (`git ls-files`), so
+an untracked `.DS_Store` or editor swap file in the folder doesn't trip it.
 
 Two of them are load-bearing for the auto-underwrite and are easy to forget:
 

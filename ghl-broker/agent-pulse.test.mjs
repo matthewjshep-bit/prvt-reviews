@@ -617,3 +617,142 @@ test("a failed Zillow read sends no focus ping", async () => {
   assert.equal(calls.length, 0, "a broker that can't read Zillow texts none of them");
   assert.match(none.focus.error, /can't read Zillow/);
 });
+
+/* ---------- a history read that fails plans nothing (the 2026-12-05 audit, A4) ---------- */
+
+// An engaged agent the check-in texted yesterday: not due for three weeks,
+// but only the ledger says so.
+const TUE_NOON_PT = Date.parse("2026-09-29T19:05:00Z");
+const checkedInYesterday = async (loc, id, now = TUE_NOON_PT) => {
+  await store.upsertContactProfile(loc, id, { party: "agent", name: "Agent" });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "text_summary", at: new Date(now - 40 * DAY).toISOString(),
+    source: "conversation", dedupeKey: `ts:${id}`, data: { inbound: "nothing right now, maybe next month" } });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "agent_pulse_sent", at: new Date(now - DAY).toISOString(),
+    source: "sweep", dedupeKey: `agent_pulse_sent:${id}:yesterday`, data: { segment: "engaged", reason: "general" } });
+  await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "agent_pulse_texted", at: new Date(now - DAY + 3600000).toISOString(),
+    source: "sweep", dedupeKey: `agent_pulse_texted:${id}:yesterday` });
+};
+// The store, except that the check-in ledger read fails, or comes back cut short.
+const ledgerDown = () => {
+  const s = Object.create(store);
+  s.listContactEventsPage = async function (locationId, since, opts = {}) {
+    if ((opts.types || []).includes("agent_pulse_sent")) throw new Error("the database had a bad moment");
+    return store.listContactEventsPage(locationId, since, opts);
+  };
+  return s;
+};
+const ledgerCutShort = () => {
+  const s = Object.create(store);
+  s.listContactEventsPage = undefined;
+  // A copy: the store's own `truncated` is read-only, and setting it would
+  // throw (a read that failed, not one cut short).
+  s.listContactEventsSince = async function (locationId, since, opts = {}) {
+    const rows = [...await store.listContactEventsSince(locationId, since, opts)];
+    if ((opts.types || []).includes("agent_pulse_sent")) rows.truncated = true;
+    return rows;
+  };
+  return s;
+};
+
+test("check-ins are not planned from an empty history when the read fails", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-unread";
+  await checkedInYesterday(loc, "ag-h1");
+  assert.equal((await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: TUE_NOON_PT })).picks.length, 0, "read whole, they're not due");
+
+  const started = [];
+  const deps = { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } };
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerDown(), deps, now: TUE_NOON_PT }), true);
+  await settle();
+  assert.deepEqual(started, [], "nobody is checked in on from a history that wasn't read");
+  const today = (await store.listContactEvents(loc, "ag-h1", { types: ["agent_pulse_sent"], limit: 10 })).filter((e) => e.at === new Date(TUE_NOON_PT).toISOString());
+  assert.equal(today.length, 0, "and nobody is claimed");
+  const cursor = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(cursor.failed, true, "the run failed, so the daily gate tries again");
+  assert.match(cursor.error, /check-in history couldn't be read/);
+
+  // The gate's next try, the read whole again: it plans, and they're still not due.
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store, deps, now: TUE_NOON_PT + 25 * 60000 }), true, "tried again");
+  await settle();
+  assert.deepEqual(started, []);
+  const again = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(again.failed, false, again.error);
+  assert.equal(again.tries, 2);
+});
+
+test("a check-in history that keeps failing is tried at most four times a day", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-unread-cap";
+  await checkedInYesterday(loc, "ag-h2");
+  const deps = { getContact: reachable, startProactive: async () => { throw new Error("must not start"); } };
+  const went = [];
+  for (let i = 0; i < 6; i++) {
+    went.push(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerDown(), deps, now: TUE_NOON_PT + i * 25 * 60000 }));
+    await settle();
+  }
+  assert.deepEqual(went, [true, true, true, true, false, false]);
+});
+
+test("check-ins are not planned from a history read that was cut short", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-cut";
+  await checkedInYesterday(loc, "ag-h3");
+  const started = [];
+  const job = startAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerCutShort(), now: TUE_NOON_PT,
+    deps: { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } } });
+  await settle();
+  assert.equal(job.status, "error");
+  assert.match(job.error, /check-in history couldn't be read/);
+  assert.match(job.error, /a read was cut short/);
+  assert.deepEqual(started, []);
+});
+
+// The reads page oldest first under a 100,000-row ceiling: how close each one
+// is shows before it's reached, on the plan and on the daily run's cursor.
+test("the check-in plan says how many rows each history read came back with, against its ceiling", async () => {
+  _resetJobs();
+  const loc = "loc-ap-history-rows";
+  await checkedInYesterday(loc, "ag-h4");
+  const rows = { events: 1, ledger: 2, leads: 0, ceiling: 100000 };
+  const plan = await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: TUE_NOON_PT });
+  assert.deepEqual(plan.historyRows, rows);
+
+  // A daily run that failed on a cut-short read leaves them on its cursor.
+  const deps = { getContact: reachable, startProactive: async () => { throw new Error("must not start"); } };
+  assert.equal(await maybeRunAgentPulse({ client, locationId: loc, saved: savedWith(), store: ledgerCutShort(), deps, now: TUE_NOON_PT }), true);
+  await settle();
+  const cursor = (await store.getJobCursor(loc, CURSOR_NAME)).doc;
+  assert.equal(cursor.failed, true);
+  assert.deepEqual(cursor.last.historyRows, rows);
+});
+
+/* ---------- a dead number is out of the plan (the 2026-12-05 audit, OF-12) ---------- */
+
+test("an agent with a dead number is not planned for a check-in", async () => {
+  _resetJobs();
+  const loc = "loc-ap-dead-number";
+  await repliedAgent(loc, "ag-d1");
+  await repliedAgent(loc, "ag-d2");
+  // The delivery check's word, older than the plan's 130 days of timeline:
+  // the send-time check (reply-agent.js deadNumberFor) reads it with no window.
+  await recordEvent({ store, locationId: loc, contactId: "ag-d1", party: "agent", type: "send_failed", at: new Date(Date.now() - 200 * DAY).toISOString(),
+    source: "delivery", dedupeKey: "send_failed:m-dead-1", data: { code: 30005, class: "dead_number", channel: "sms", kind: "agent_pulse" } });
+  const plan = await planAgentPulse({ locationId: loc, saved: savedWith(), store });
+  assert.deepEqual(plan.picks.map((p) => p.contactId), ["ag-d2"]);
+  assert.equal(plan.counts.stopped["their number came back dead"], 1, JSON.stringify(plan.counts.stopped));
+
+  const started = [];
+  const job = startAgentPulse({ client, locationId: loc, saved: savedWith(), store,
+    deps: { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.deepEqual(started, ["ag-d2"]);
+  const events = await store.listContactEvents(loc, "ag-d1", { limit: 50 });
+  assert.equal(events.some((e) => e.type === "agent_pulse_sent" || e.type === "agent_pulse_voided"), false, "never claimed, so nothing to void");
+
+  // A text that reached them after all (phone_ok) clears it, as it does at the send.
+  await recordEvent({ store, locationId: loc, contactId: "ag-d1", party: "agent", type: "phone_ok", at: new Date(Date.now() - 100 * DAY).toISOString(),
+    source: "delivery", dedupeKey: "phone_ok:ag-d1" });
+  const later = await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: Date.now() + 2 * DAY });
+  assert.ok(later.picks.some((p) => p.contactId === "ag-d1"), JSON.stringify(later.counts.stopped));
+});
