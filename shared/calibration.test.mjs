@@ -114,3 +114,33 @@ test("the lean row Lessons reads carries the publish record", async () => {
   const publishedFrom = { source: "bricked", arv: [600000, 600000], repairs: [70000, 120000], sqft: 1500, yearBuilt: 1940 };
   assert.deepEqual(toListOffer({ id: "x", status: "new", autoUnderwrite: { skeleton: true }, publishedFrom }).publishedFrom, publishedFrom);
 });
+
+// 2026-12-05 audit: a person's revision saved a rehab of eight quadrillion
+// dollars with the price zeroed, then the offer was marked passed. It counted
+// as a raise and was the fifth point in its era, so the $33/sqft floor
+// recommendation existed only because of it.
+test("a typo'd rehab does not become a calibration point", () => {
+  const sane = [40, 45, 50, 55].map((psf, i) => revised(i, { repairs: [30000, psf * 1800], sqft: 1800, yearBuilt: 1985 + i }));
+  const typo = revised(9, { arv: [760000, 760000], repairs: [750, 8000050000075500], sqft: 1800, yearBuilt: 1990 });
+  typo.revisions[0].to = 0;
+  const r = calibrationReport({ offers: [...sane, typo] });
+  assert.equal(r.sample.revisions, 4, "four real corrections, not five");
+  assert.equal(r.recommendations.find((x) => x.id === "rehab_psf_floor"), undefined, r.recommendations.map((x) => x.title).join("; "));
+  assert.match(r.note, /4 of 5/);
+
+  // Each bad sign alone keeps a revision out: rehab over the ARV, rehab over $2M, the price zeroed.
+  const fifth = (over) => { const o = revised(8, { repairs: [30000, 90000], sqft: 1800, yearBuilt: 1990, ...over }); return o; };
+  const overArv = fifth({ arv: [400000, 400000], repairs: [30000, 450000] });
+  const overCap = fifth({ arv: [3500000, 3500000], repairs: [30000, 2500000] });
+  const zeroed = fifth({}); zeroed.revisions[0].to = 0;
+  for (const bad of [overArv, overCap, zeroed]) assert.equal(calibrationReport({ offers: [...sane, bad] }).sample.revisions, 4, JSON.stringify(bad.revisions[0]));
+  // A good fifth still makes the floor.
+  assert.ok(calibrationReport({ offers: [...sane, fifth({})] }).recommendations.find((x) => x.id === "rehab_psf_floor"));
+
+  // A bad last revision falls back to his last good one on the same offer.
+  const fixedLater = revised(7, { repairs: [30000, 90000], sqft: 1800, yearBuilt: 1990 });
+  fixedLater.revisions.push({ ...fixedLater.revisions[0], ts: "2026-11-03T18:00:00Z", repairs: [90000, 8000050000075500], to: 0 });
+  const r2 = calibrationReport({ offers: [...sane, fixedLater] });
+  assert.equal(r2.sample.revisions, 5);
+  assert.ok(r2.recommendations.find((x) => x.id === "rehab_psf_floor").evidence.every((e) => !/8,000,050/.test(e)));
+});

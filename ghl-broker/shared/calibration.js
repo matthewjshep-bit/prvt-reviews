@@ -124,14 +124,28 @@ export function publishedFromOf({ held = {}, offer = {}, at = new Date().toISOSt
   };
 }
 
+// A rehab no house carries: over its ARV, or over this. The save takes any
+// number, and one typo'd revision (rehab $8,000,050,000,075,500, the price
+// zeroed, then passed; 2026-11-03) was the fifth point of an era and made a
+// floor recommendation on its own (audit 2026-12-05).
+export const CALIBRATION_REPAIRS_MAX = 2000000;
+const believable = (r) => {
+  if (!r) return false;
+  if ("to" in r && !(num(r.to) > 0)) return false; // the price zeroed: not a read of the house
+  const rehab = Array.isArray(r.repairs) ? Math.max(num(r.repairs[0]), num(r.repairs[1])) : 0;
+  const arv = Array.isArray(r.arv) ? num(r.arv[1]) || num(r.arv[0]) : 0;
+  return rehab <= CALIBRATION_REPAIRS_MAX && !(arv > 0 && rehab > arv);
+};
+
 // One offer's correction: the machine's figures before Matt's first revision
 // (or what it read when he published its draft), his after the last one.
-// Only a person's revisions, on an auto-underwrite. Bricked's ARV is not the
-// comps path's, so it never teaches the ARV haircut, which only that path uses.
+// Only a person's revisions, on an auto-underwrite, and only believable ones
+// (`believable`). Bricked's ARV is not the comps path's, so it never teaches
+// the ARV haircut, which only that path uses.
 function correctionOf(o) {
   if (!o?.autoUnderwrite) return null;
-  const mine = (o.revisions || []).filter((r) => r?.by === "you" && (Array.isArray(r.arv) || Array.isArray(r.repairs)));
-  const pub = o.publishedFrom && (Array.isArray(o.publishedFrom.arv) || Array.isArray(o.publishedFrom.repairs)) ? o.publishedFrom : null;
+  const mine = (o.revisions || []).filter((r) => r?.by === "you" && (Array.isArray(r.arv) || Array.isArray(r.repairs)) && believable(r));
+  const pub = o.publishedFrom && (Array.isArray(o.publishedFrom.arv) || Array.isArray(o.publishedFrom.repairs)) && believable(o.publishedFrom) ? o.publishedFrom : null;
   if (!mine.length && !pub) return null;
   const first = pub || mine[0], last = mine.at(-1) || pub;
   const pair = (k) => {
