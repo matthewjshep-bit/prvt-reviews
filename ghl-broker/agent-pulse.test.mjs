@@ -703,3 +703,34 @@ test("check-ins are not planned from a history read that was cut short", async (
   assert.match(job.error, /check-in history couldn't be read/);
   assert.deepEqual(started, []);
 });
+
+/* ---------- a dead number is out of the plan (the 2026-12-05 audit, OF-12) ---------- */
+
+test("an agent with a dead number is not planned for a check-in", async () => {
+  _resetJobs();
+  const loc = "loc-ap-dead-number";
+  await repliedAgent(loc, "ag-d1");
+  await repliedAgent(loc, "ag-d2");
+  // The delivery check's word, older than the plan's 130 days of timeline:
+  // the send-time check (reply-agent.js deadNumberFor) reads it with no window.
+  await recordEvent({ store, locationId: loc, contactId: "ag-d1", party: "agent", type: "send_failed", at: new Date(Date.now() - 200 * DAY).toISOString(),
+    source: "delivery", dedupeKey: "send_failed:m-dead-1", data: { code: 30005, class: "dead_number", channel: "sms", kind: "agent_pulse" } });
+  const plan = await planAgentPulse({ locationId: loc, saved: savedWith(), store });
+  assert.deepEqual(plan.picks.map((p) => p.contactId), ["ag-d2"]);
+  assert.equal(plan.counts.stopped["their number came back dead"], 1, JSON.stringify(plan.counts.stopped));
+
+  const started = [];
+  const job = startAgentPulse({ client, locationId: loc, saved: savedWith(), store,
+    deps: { getContact: reachable, startProactive: async (args) => { started.push(args.contactId); return { job: { id: "j", draftId: "d" } }; } } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.deepEqual(started, ["ag-d2"]);
+  const events = await store.listContactEvents(loc, "ag-d1", { limit: 50 });
+  assert.equal(events.some((e) => e.type === "agent_pulse_sent" || e.type === "agent_pulse_voided"), false, "never claimed, so nothing to void");
+
+  // A text that reached them after all (phone_ok) clears it, as it does at the send.
+  await recordEvent({ store, locationId: loc, contactId: "ag-d1", party: "agent", type: "phone_ok", at: new Date(Date.now() - 100 * DAY).toISOString(),
+    source: "delivery", dedupeKey: "phone_ok:ag-d1" });
+  const later = await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: Date.now() + 2 * DAY });
+  assert.ok(later.picks.some((p) => p.contactId === "ag-d1"), JSON.stringify(later.counts.stopped));
+});

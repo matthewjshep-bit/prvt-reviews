@@ -6558,6 +6558,8 @@ come back dead. `ghl-broker/delivery-watch.js` reads it back. Pure rules:
   redrafts or resends it.
 - **A dead number** (`numberDead`: one 30005 or 30006, or two 30003s, because
   30003 is sometimes temporary): nothing the machine starts is texted to them.
+  The agent check-in's plan counts them as stopped ("their number came back
+  dead", since 2026-12-05), so they are no longer claimed every day.
   `startProactive` and `runProactive` stand down (`handsOffReason` with
   `deadNumber`), and a scheduled machine text or deal text is dismissed at
   send with "their number came back dead — not sent" (a float you pressed
@@ -8498,7 +8500,11 @@ runs it) owns an agent when nothing else does:
   - a thread you picked up in the last 3 days.
 
   Opted out, a do-not-text or bot-off tag, a stop on the whole thread, or
-  sounding annoyed stops it altogether.
+  sounding annoyed stops it altogether. So does a dead number (`numberDead`
+  over their `send_failed` and `phone_ok` events, read with no time window
+  as the send-time check reads them), until a text of ours reaches them
+  after all (2026-12-05 audit, OF-12: until then they were planned, claimed
+  and voided again every day).
 - **The text** (prompt case `agent_pulse`) names a listing by street, city and
   days on market, never its price. It never says a number or a link, and
   `onlyFloats` holds any draft that does. No agent, cold or known, gets a

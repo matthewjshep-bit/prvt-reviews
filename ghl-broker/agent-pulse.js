@@ -45,6 +45,7 @@ import { leadSourcesFor } from "./shared/lead-source.js";
 import { selfNames, isSelfName } from "./shared/self-contact.js";
 import { LEAD_MAX_DAYS, LEAD_STALE_DAYS } from "./shared/follow-up.js";
 import { openerVariant } from "./shared/outreach-opener.js";
+import { PHONE_EVENT_TYPES } from "./shared/delivery.js";
 
 export const CURSOR_NAME = "agentPulse";
 export const WINDOW_HOURS = 5;
@@ -53,6 +54,7 @@ const EVENTS_DAYS = 130;
 // Per agent with an open offer, as many as the Offers column reads.
 const THREAD_DRAFTS = 20;
 const LEDGER_DAYS = 400;
+const EPOCH = "1970-01-01T00:00:00.000Z";
 const iso = (ms) => new Date(ms).toISOString();
 const pacificDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(ms));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -192,7 +194,7 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
   // The timeline and ledger reads that fail come back empty and `unread`:
   // the run won't plan from them (planAgentPulse `historyUnread`).
   const unread = () => ({ events: [], unread: true });
-  const [allProfiles, offers, evRead, ledgerRead, openDrafts, recentDrafts, threadDrafts, inbound, listings, stops, leadRead] = await Promise.all([
+  const [allProfiles, offers, evRead, ledgerRead, openDrafts, recentDrafts, threadDrafts, inbound, listings, stops, leadRead, phone] = await Promise.all([
     // Every profile in one read: agents, buyers, and the ones an event wrote
     // with no party, which an offer contact may have (2026-10-16).
     store.listContactProfiles(locationId, { limit: 20000 }).catch(() => []),
@@ -215,6 +217,13 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
     // (shared/follow-up.js detectLeadTiming): further back than the window
     // above, so the check-in on its day still has them.
     allEventsSince(store, locationId, iso(now - (LEAD_MAX_DAYS + LEAD_STALE_DAYS) * DAY_MS), { types: ["checkin_requested", "checkin_sent"] }, { ceiling: 100000 }).catch(unread),
+    // Their phone's strikes and all-clears (shared/delivery.js), with no time
+    // window and the newest kept, as the send-time check reads them
+    // (reply-agent.js deadNumberFor). A read that fails is "not dead", as
+    // there: the claim's own check still stands behind it.
+    typeof store.listContactEventsSince === "function"
+      ? store.listContactEventsSince(locationId, EPOCH, { types: [...PHONE_EVENT_TYPES], limit: 20000 }).catch(() => [])
+      : [],
   ]);
   // Every agent's opening listing, to tell the houses they brought us from
   // the ones we texted them about (shared/lead-source.js).
@@ -241,6 +250,7 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
   const inboundRow = new Map((inbound || []).filter((r) => r?.contactId).map((r) => [r.contactId, r]));
   const listingsBy = byContact(listings);
   const hooksBy = byContact(hooks);
+  const phoneBy = byContact(phone);
   const profiles = (allProfiles || []).filter((p) => p?.party === "agent");
   const investors = (allProfiles || []).filter((p) => p?.party === "investor");
   // An agent's own profile, or one with no party yet (an offer contact whose
@@ -310,6 +320,8 @@ export async function loadPulseAgents({ locationId, saved = {}, store = defaultS
       // Joined by a reply and not yet written down: the planner counts today.
       joinedAt: inboundRow.get(id)?.data?.joinedAt || joinedBy.get(id) || null,
       joinedByReply: repliers.has(id),
+      // A dead number is stopped in the plan (shared/agent-pulse.js evaluateAgent).
+      phoneEvents: phoneBy.get(id) || [],
     });
   }
   // What the plan must not be made from: a history read that failed, or one
