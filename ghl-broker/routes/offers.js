@@ -914,7 +914,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   router.put("/settings", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
-      const { location_id, ...body } = req.body || {};
+      const { location_id, loaded, ...body } = req.body || {};
       // The Conversation AI blob is written ONLY by PUT /automations/conversation/config. A
       // Settings form loaded before the tab saved would otherwise carry the
       // old copy back over it — so whatever this request says, the stored
@@ -924,6 +924,17 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A blank secret means "leave it": the form never saw the real one.
       for (const k of SECRET_FIELDS) {
         if (!String(incoming[k] || "").trim() && current?.[k]) incoming[k] = current[k];
+      }
+      // The sections other pages save through PATCH (Lots, Gatekeepers, the
+      // Autopilot charts; PATCHABLE below) take only what this form changed
+      // from `loaded`, the copy it was built from (2026-12-05): a Settings
+      // page opened before Lots saved can't put the old lotFinder back. A
+      // request without `loaded` (a tab on an older build) writes them as sent.
+      if (isPlain(loaded)) {
+        for (const k of PATCHABLE) {
+          const v = keepUnedited(loaded[k], k in incoming ? incoming[k] : loaded[k], current?.[k]);
+          if (v === undefined) delete incoming[k]; else incoming[k] = v;
+        }
       }
       const settings = effectiveSettings({ ...incoming, conversationAi: current?.conversationAi || null });
       await store.saveOfferSettings(locationId, settings);
@@ -943,6 +954,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   const mergeInto = (base, patch) => {
     const out = isPlain(base) ? { ...base } : {};
     for (const [k, v] of Object.entries(patch)) out[k] = isPlain(v) ? mergeInto(out[k], v) : v;
+    return out;
+  };
+  // For PUT: what the form loaded, what it sends, what is stored now. A value
+  // the form left as it loaded keeps the stored one; a value it changed (or
+  // took out) is written. Objects go key by key; a list is one value.
+  const keepUnedited = (loadedV, sent, stored) => {
+    if (JSON.stringify(sent) === JSON.stringify(loadedV)) return stored;
+    if (!isPlain(sent) || !isPlain(loadedV)) return sent;
+    const out = isPlain(stored) ? { ...stored } : {};
+    for (const k of new Set([...Object.keys(loadedV), ...Object.keys(sent)])) {
+      const v = keepUnedited(loadedV[k], sent[k], out[k]);
+      if (v === undefined) delete out[k]; else out[k] = v;
+    }
     return out;
   };
 
