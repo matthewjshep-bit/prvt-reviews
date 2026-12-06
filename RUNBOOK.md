@@ -545,7 +545,10 @@ the numbers before switching a pocket on.
    Laurelhurst 47; across the ten King County pockets the deeds named 255
    builder groups the Zillow rows never had. On the Buyers tab a lot buy
    shows "building now" and counts as "lots bought, not sold yet".
-3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run):
+3. **Skip trace** (`traceDailyCap` a day, default 25, never on a dry run;
+   the builder lookups' traces count toward the same cap, on the cursor's
+   `traces` count, so a second run the same day can't start it again;
+   2026-12-05):
    Tracerfy's instant lookup (`TRACERFY_API_KEY`, or `tracerfyApiKey` in
    Settings; about 5 credits = 10¢ a hit, a miss free), a person by name, an
    entity by the address. Kept: cells only, not on a do-not-call list, from
@@ -556,8 +559,12 @@ the numbers before switching a pocket on.
    `builder`, `dispo-type-new-construction`, `dispo-source-builder-exits`,
    `dispo-source-<lni|county|trace>`, `lot-pocket-<id>` and `dispo-city-<city>`,
    contact = the principal, company = the entity. Someone already
-   in GHL as an agent or a buyer is left as they are. Dry unless
-   `OUTREACH_IMPORTS_ENABLED`, like every import.
+   in GHL as an agent or a buyer is left as they are. A builder's number
+   that GHL already has as an agent (the routing's agent tags,
+   `lot-listing-agent`, a brokerage email: `agentNotBuyer`) is never tagged a
+   builder: the row is `skipped`, "already in GHL as an agent (…)"
+   (2026-12-05). A buyer already in the book still gets the builder tags.
+   Dry unless `OUTREACH_IMPORTS_ENABLED`, like every import.
 5. **Texts**: the first text names the street and the neighborhood, never a
    number (Matt, 2026-11-23: no price band in the first text; eight variants,
    `OPEN_TEXTS`: who we are, the builders we work with, the address, one soft ask);
@@ -590,13 +597,18 @@ don't fit are left out of the system prompt (`buildSystemPrompt({ lane })`),
 the range-only float and the "a person prices it" line are off for them, and
 the agent instructions (buy box, focus rule) are replaced. **The reply waits
 for Matt** (`decideAutoSend` code `owner_lane`) unless `lotFinder.bot` is
-`send`; `off` hands the thread off with no draft. Every inbound from one writes
+`send`; `off` hands the thread off with no draft. The conversation audit never
+sends it as a holding reply, at 7pm or by day (`releaseForAudit`,
+`releasableHeld`; 2026-12-05). Every inbound from one writes
 `lot_owner_replied` (with the street our first text was about, never their
 words), which ends the finder's texts. Since the Desk is retired, Matt hears
 it in **Slack `#needs-matt`** (`owner_answered`, an @-mention: first name, the
 street, "answered — call"; one ping a person a Pacific day however many texts
 they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
-the Luxury page lists them under **Owners who answered**. "Worth way more than
+the Luxury page lists them under **Owners who answered** until Matt has made
+them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
+he made himself; 2026-12-05). The bot filing their own number as "countered",
+or their "no" as "passed", leaves them on the list. "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
 number to an owner** (2026-11-24): owners count as priced by hand for the
 reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft
@@ -654,7 +666,9 @@ unknown view under Luxury falls to Buyers, and `?view=buyers` anywhere opens
 it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
 no second copy of anything: the same rows off `GET /api/dispo/investors`, the
 same tier tabs, filters, search, inline buy-box editor, In their words,
-Sync, export and Tag & blast.
+Sync and export. No Tag & blast bar: the lane is called, one buyer at a time
+(2026-12-05; "The luxury lane is called, never mass-texted" under the buyer
+check-in).
 
 **Who is on it.** `luxuryBuyerFit` in `shared/luxury-buyers.js` (pure, tested)
 lists the evidence a buyer builds or buys land, each shown as a chip on the
@@ -10854,6 +10868,12 @@ public records (the luxury lane's research section above).
   ("a luxury-lane call: ring them, or send this one yourself") until Matt
   sends it. The bot still answers anyone who writes in, and a hand-sent text
   is Matt's.
+- **The tag-and-workflow blast keeps the same rules (2026-12-05).**
+  `POST /api/dispo/blast` without `sendWith: "app"` never tags a lane builder,
+  and on a luxury lot (`offerId` names one) it leaves off every luxury buyer
+  (`callOnlyBuyer`, their own words included). Each skip comes back
+  `skipped` with "a luxury-lane call", the way an opt-out does. Luxury →
+  Buyers shows no Tag & blast bar.
 
 **A pulse that drafts nothing gives the claim back.** It writes `pulse_voided`. The day's cap and the cadence ignore voided claims. A buyer tried today waits for tomorrow, because the day's dedupe key is spent.
 

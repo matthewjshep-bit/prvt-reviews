@@ -939,7 +939,10 @@ export default function Dispositions({ lane = "" }) {
       )}
 
       {/* ---- blast bar ---- */}
-      {selected.size > 0 && (
+      {/* Not on Luxury → Buyers: the luxury lane is called, one buyer at a
+          time (Matt, 2026-12-03), and the broker leaves its builders off a
+          tag blast anyway (routes/dispo.js). */}
+      {selected.size > 0 && !lanePage && (
         <div className="sticky top-14 z-20 rounded-xl border border-slate-300 bg-white p-3 shadow-sm">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm font-semibold">{selected.size} selected</span>

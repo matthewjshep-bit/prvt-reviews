@@ -92,7 +92,7 @@ import { batcherFor } from "./draft-batch.js";
 import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX } from "./shared/offer-status.js";
 import { signedContractIn, themLines, paperworkSignal } from "./shared/contract-signed.js";
 import { sameStreet, sameHouse } from "./shared/us-address.js";
-import { releasableHeld } from "./shared/conversation-audit.js";
+import { releasableHeld, OWNER_LANE_WAITS } from "./shared/conversation-audit.js";
 import { addressKey as propertyKey } from "./shared/us-address.js";
 import { findOrCreateCustomFieldByKey, updateContact } from "./ghl.js";
 import { matchTagPatterns } from "./conversation-party.js";
@@ -1397,7 +1397,7 @@ export function humanActiveLine(h) {
 export function decideAutoSend({ gate, party = "agent", intent = "other", channel = "sms", config, sendsEnabled = false, humanActive = null, hold = null, lane = "", laneBot = "draft" }) {
   // A homeowner on a luxury lot (shared/lot-finder.js): the bot writes the
   // reply, and it waits for Matt unless Autopilot → Lots says the bot may send.
-  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: "an owner's reply waits for you (Autopilot → Lots: the bot drafts, you send)" };
+  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Autopilot → Lots: the bot drafts, you send)` };
   // You stopped the bot on them (shared/bot-hold.js): their text gets a
   // draft, and the draft waits for you. First, so nothing below — the gates
   // passing, a guard, the audit — reads as "it could have gone".
@@ -1449,7 +1449,9 @@ export function releaseForAudit({ auto, gate, draft, deps }) {
   if (!deps?.releaseHeld || auto?.send) return auto;
   // A paper hold (stale_number) and their number inside our range (in_range)
   // are number questions, like the gates: never released as "a holding reply".
-  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range"].includes(auto.code)) return auto;
+  // Nor is a homeowner's reply on a luxury lot (owner_lane): it waits for
+  // Matt until Autopilot → Lots lets the bot send (2026-12-05).
+  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range", "owner_lane"].includes(auto.code)) return auto;
   // A counter that names more than our number is never "a holding reply".
   if (gate?.overOffer?.length) return auto;
   // "Locked but clean" is how the gates report a never-auto intent whose
