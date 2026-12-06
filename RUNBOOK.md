@@ -7061,10 +7061,20 @@ at all. Two faults, both fixed:
   `?reveal=1` returns them only for a location with a `GHL_LOCATION_KEYS`
   entry (which the request had to present). To read a token off prod for
   debugging, set a location key first.
+- **Nor inside an offer (2026-12-05, audit DM-7).** An offer's
+  `calc.settings` is a copy of the settings it was priced with, and every
+  offer written before this date carries the keys in it. Every answer from
+  `/api/offers` takes them off any `calc.settings` it holds (`GET /:id`, the
+  list, every route that echoes an offer, `/calculate` and `/preview`). A new
+  or re-priced offer is stored without them, and a re-price takes its keys
+  from the saved settings only, never from the offer, so a stale key can't
+  stand in for today's. The list is `shared/settings-secrets.js`, the same
+  one Settings masks. Old documents are not rewritten: their keys stay in
+  the database until Matt decides to scrub them.
 - **A lean offer read is the same on both backends** (2026-10-07). The
   Postgres lean projection (`leanDocSql` in `store.js`) keeps the list fields
   plus an ALLOWLISTED slice of `calc`: inputs, `LEAN_CALC_SETTINGS`
-  (`calc.settings` holds API keys, so never a denylist) and
+  (an older `calc.settings` holds API keys, so never a denylist) and
   `LEAN_CASH_FIELDS`. It also keeps a held draft's inputs. Before this, every
   lean row on prod lost its ARV, repairs, list price and terms, and the bot's
   show-our-work never had a figure. `leanOfferDoc` (`shared/offer-status.js`)
