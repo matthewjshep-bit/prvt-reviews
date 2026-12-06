@@ -114,3 +114,66 @@ test("the lean row Lessons reads carries the publish record", async () => {
   const publishedFrom = { source: "bricked", arv: [600000, 600000], repairs: [70000, 120000], sqft: 1500, yearBuilt: 1940 };
   assert.deepEqual(toListOffer({ id: "x", status: "new", autoUnderwrite: { skeleton: true }, publishedFrom }).publishedFrom, publishedFrom);
 });
+
+// 2026-12-05 audit: a person's revision saved a rehab of eight quadrillion
+// dollars with the price zeroed, then the offer was marked passed. It counted
+// as a raise and was the fifth point in its era, so the $33/sqft floor
+// recommendation existed only because of it.
+test("a typo'd rehab does not become a calibration point", () => {
+  const sane = [40, 45, 50, 55].map((psf, i) => revised(i, { repairs: [30000, psf * 1800], sqft: 1800, yearBuilt: 1985 + i }));
+  const typo = revised(9, { arv: [760000, 760000], repairs: [750, 8000050000075500], sqft: 1800, yearBuilt: 1990 });
+  typo.revisions[0].to = 0;
+  const r = calibrationReport({ offers: [...sane, typo] });
+  assert.equal(r.sample.revisions, 4, "four real corrections, not five");
+  assert.equal(r.recommendations.find((x) => x.id === "rehab_psf_floor"), undefined, r.recommendations.map((x) => x.title).join("; "));
+  assert.match(r.note, /4 of 5/);
+
+  // Each bad sign alone keeps a revision out: rehab over the ARV, rehab over $2M, the price zeroed.
+  const fifth = (over) => { const o = revised(8, { repairs: [30000, 90000], sqft: 1800, yearBuilt: 1990, ...over }); return o; };
+  const overArv = fifth({ arv: [400000, 400000], repairs: [30000, 450000] });
+  const overCap = fifth({ arv: [3500000, 3500000], repairs: [30000, 2500000] });
+  const zeroed = fifth({}); zeroed.revisions[0].to = 0;
+  for (const bad of [overArv, overCap, zeroed]) assert.equal(calibrationReport({ offers: [...sane, bad] }).sample.revisions, 4, JSON.stringify(bad.revisions[0]));
+  // A good fifth still makes the floor.
+  assert.ok(calibrationReport({ offers: [...sane, fifth({})] }).recommendations.find((x) => x.id === "rehab_psf_floor"));
+
+  // A bad last revision falls back to his last good one on the same offer.
+  const fixedLater = revised(7, { repairs: [30000, 90000], sqft: 1800, yearBuilt: 1990 });
+  fixedLater.revisions.push({ ...fixedLater.revisions[0], ts: "2026-11-03T18:00:00Z", repairs: [90000, 8000050000075500], to: 0 });
+  const r2 = calibrationReport({ offers: [...sane, fixedLater] });
+  assert.equal(r2.sample.revisions, 5);
+  assert.ok(r2.recommendations.find((x) => x.id === "rehab_psf_floor").evidence.every((e) => !/8,000,050/.test(e)));
+});
+
+// Review of the fix above: dropping a whole revision when either side of it
+// was bad moved where the correction starts and ends. The start is the
+// machine's read and the end is his last believable figure; a bad revision in
+// between changes neither.
+const resaved = (i, steps, { sqft = 1500, yearBuilt = 1930 + i } = {}) => {
+  const o = revised(i, { sqft, yearBuilt });
+  o.revisions = steps.map(([repairs, to], k) => ({ ...o.revisions[0], ts: `2026-11-0${k + 1}T18:00:00Z`, arv: [600000, 600000], repairs, to }));
+  return o;
+};
+const oldHouses = [60, 65, 70, 75].map((psf, i) => revised(10 + i, { arv: [600000, 600000], repairs: [30000, psf * 1500], sqft: 1500, yearBuilt: 1935 + i }));
+
+test("a typo his next save corrected still counts the corrected rehab", () => {
+  const corrected = resaved(1, [[[40000, 60000], 300000], [[60000, 8000050000075500], 300000], [[8000050000075500, 120000], 300000]]);
+  const r = calibrationReport({ offers: [corrected, ...oldHouses] });
+  assert.equal(r.sample.revisions, 5);
+  const rec = r.recommendations.find((x) => x.id === "rehab_psf_floor");
+  assert.ok(rec, r.note);
+  assert.ok(rec.evidence.some((e) => /rehab \$40,000 → \$120,000/.test(e)), rec.evidence.join(" | "));
+  assert.deepEqual(rec.suggestedSettings.underwriteCalibration.rehabFloorPsf, [{ beforeYear: 1950, psf: 65 }], "his $80/sqft, not the stale $40");
+});
+
+test("a first save with the price zeroed still starts from the machine's rehab", () => {
+  const zeroedFirst = resaved(1, [[[40000, 150000], 0], [[150000, 150000], 300000]]);
+  const r = calibrationReport({ offers: [zeroedFirst, ...oldHouses] });
+  const rec = r.recommendations.find((x) => x.id === "rehab_psf_floor");
+  assert.ok(rec, r.note);
+  assert.ok(rec.evidence.some((e) => /you raised the rehab on 5 of 5/.test(e)), rec.evidence.join(" | "));
+  assert.ok(rec.evidence.some((e) => /rehab \$40,000 → \$150,000/.test(e)), "the machine's $40,000, not his own $150,000");
+  // A machine read that is itself not believable leaves the offer out; the start never moves to a later save.
+  const badStart = resaved(1, [[[8000050000075500, 150000], 300000], [[150000, 160000], 300000]]);
+  assert.equal(calibrationReport({ offers: [badStart, ...oldHouses] }).sample.revisions, 4);
+});

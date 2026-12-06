@@ -25,8 +25,8 @@ const COLUMNS = [
   { key: "stopped", label: "STOP", hint: "They asked us to stop inside 72 hours" },
   { key: "talked", label: "Talked", hint: "A real call inside 14 days" },
   { key: "house", label: "House named", hint: "They named a house, or someone with one, inside 14 days" },
-  { key: "offer", label: "Offer", hint: "An offer on a house that came through outreach, inside 30 days" },
-  { key: "deal", label: "Deal", hint: "That offer became a deal" },
+  { key: "offer", label: "Offer", hint: "Our number went out on a house that came through outreach, inside 30 days" },
+  { key: "deal", label: "Deal", hint: "That offer is a deal, live or closed (not one that fell through)" },
 ];
 
 /**

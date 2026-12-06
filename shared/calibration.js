@@ -121,19 +121,42 @@ export function publishedFromOf({ held = {}, offer = {}, at = new Date().toISOSt
   };
 }
 
+// A rehab no house carries: over its ARV, or over this. The save takes any
+// number, and one typo'd revision (rehab $8,000,050,000,075,500, the price
+// zeroed, then passed; 2026-11-03) was the fifth point of an era and made a
+// floor recommendation on its own (audit 2026-12-05).
+export const CALIBRATION_REPAIRS_MAX = 2000000;
+// One side of a [from, to] record: 0 the figures it started from, 1 where it
+// ended. Only the side calibration reads is judged, so a typo on one side of a
+// revision does not throw out the good figure on its other side.
+const sideBelievable = (r, side) => {
+  const rehab = Array.isArray(r?.repairs) ? num(r.repairs[side]) : 0;
+  const arv = Array.isArray(r?.arv) ? num(r.arv[side]) : 0;
+  return rehab <= CALIBRATION_REPAIRS_MAX && !(arv > 0 && rehab > arv);
+};
+// Where a correction can end: his own figures are believable and the price
+// is above 0 (a zeroed price is not a read of the house). The publish record
+// has no price of its own.
+const endsBelievably = (r) => sideBelievable(r, 1) && (!("to" in r) || num(r.to) > 0);
+
 // One offer's correction: the machine's figures before Matt's first revision
-// (or what it read when he published its draft), his after the last one.
-// Only a person's revisions, on an auto-underwrite. Bricked's ARV is not the
-// comps path's, so it never teaches the ARV haircut, which only that path uses.
+// (or what it read when he published its draft), his after the last
+// believable one. Only a person's revisions, on an auto-underwrite. The start
+// never moves: when the machine's read is not believable, the offer is left
+// out. The end is his last revision that `endsBelievably`, else the publish
+// record; with neither, the offer is left out. Bricked's ARV is not the comps
+// path's, so it never teaches the ARV haircut, which only that path uses.
 function correctionOf(o) {
   if (!o?.autoUnderwrite) return null;
   const mine = (o.revisions || []).filter((r) => r?.by === "you" && (Array.isArray(r.arv) || Array.isArray(r.repairs)));
   const pub = o.publishedFrom && (Array.isArray(o.publishedFrom.arv) || Array.isArray(o.publishedFrom.repairs)) ? o.publishedFrom : null;
-  if (!mine.length && !pub) return null;
-  const first = pub || mine[0], last = mine.at(-1) || pub;
+  const first = pub || mine[0];
+  if (!first || !sideBelievable(first, 0)) return null;
+  const last = [...mine].reverse().find(endsBelievably) || (pub && endsBelievably(pub) ? pub : null);
+  if (!last) return null;
   const pair = (k) => {
     const a = Array.isArray(first[k]) ? round(first[k][0]) : 0;
-    const b = Array.isArray(last[k]) ? round(last[k][1]) : Array.isArray(first[k]) ? round(first[k][1]) : 0;
+    const b = Array.isArray(last[k]) ? round(last[k][1]) : Array.isArray(first[k]) && endsBelievably(first) ? round(first[k][1]) : 0;
     return a > 0 && b > 0 ? [a, b] : null;
   };
   const sqft = round(last.sqft || first.sqft);

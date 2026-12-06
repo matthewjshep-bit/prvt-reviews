@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Power } from "lucide-react";
 import { INTENT_LABEL, PARTY_LABEL, normalizeConversationAi, starterConfig } from "@shared/conversation-ai.js";
-import { VERDICT_LABEL } from "@shared/graduation.js";
+import { VERDICT_LABEL, readSpanNote } from "@shared/graduation.js";
 import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings, listOffers, listWorkflows, saveConversationAi, setConversationEnabled } from "./api.js";
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
 import { fmtMoney } from "@shared/offer-calc.js";
@@ -35,17 +35,20 @@ export function heldReplies(r = {}) {
 }
 
 /**
- * historyKpis({ totals, days, graduation }) → the history tiles. `pending`
+ * historyKpis({ totals, days, graduation, span }) → the history tiles. `pending`
  * counts draft, scheduled and sending (draftStats), so its tile is
  * "Not sent yet", not "held": the line above calls only drafts held.
  */
-export function historyKpis({ totals, days, graduation } = {}) {
+export function historyKpis({ totals, days, graduation, span } = {}) {
   const t = totals || {};
+  // A capped read covers its newest days only: both dated tiles say which,
+  // since both count the same rows (2026-12-05).
+  const shown = span?.capped ? span.days : days;
   return [
-    { label: `Drafts · ${days}d`, value: t.total ?? "—" },
+    { label: `Drafts · ${shown}d`, value: t.total ?? "—", hint: readSpanNote(span) || undefined },
     { label: "Sent itself", value: t.autoSent ?? "—", hint: "Replies that went out with nobody reading them" },
     { label: "Sent as written", value: t.sent ? `${Math.round(((t.sentUnedited || 0) / t.sent) * 100)}%` : "—", hint: "Of the replies a person sent, how many they didn't edit" },
-    { label: `Not sent yet · ${days}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
+    { label: `Not sent yet · ${shown}d`, value: t.pending ?? "—", hint: "Replies drafted in the period not yet sent, dismissed or closed: held for you, or counting down to send" },
     { label: "Ready to promote", value: graduation ? graduation.ready : "—", hint: "Intents a person has sent as written often enough to send themselves" },
   ];
 }
@@ -165,7 +168,7 @@ export default function ConversationAi({ settings }) {
   if (error && !form) return <ErrorBar>{error}</ErrorBar>;
   if (!form) return <SkeletonRows cols={4} rows={4} />;
 
-  const kpis = historyKpis({ totals: history?.stats?.totals, days, graduation: history?.graduation });
+  const kpis = historyKpis({ totals: history?.stats?.totals, days, graduation: history?.graduation, span: history?.span });
 
   return (
     <div className="space-y-4">
@@ -313,7 +316,7 @@ const outcomeOf = (d) => {
   return [d.heldAt ? "held, waiting" : "waiting", "text-amber-700"];
 };
 
-function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }) {
+export function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }) {
   const [party, setParty] = useState("all");
   if (!history) return <Section title="History"><SkeletonRows cols={5} rows={3} /></Section>;
   const rows = (history.drafts || []).filter((d) => party === "all" || (d.party || "agent") === party);
@@ -329,6 +332,11 @@ function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }
           <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
         </select>
       </div>
+      {history.span?.capped && (
+        <p className="mb-3 text-xs text-amber-700">
+          Showing the {readSpanNote(history.span)}. The drafts, counts and verdicts below cover those days, not the {days} you picked.
+        </p>
+      )}
 
       {graduation && (
         <div className="mb-4 grid gap-3 lg:grid-cols-2">

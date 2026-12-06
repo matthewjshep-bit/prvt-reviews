@@ -1883,6 +1883,16 @@ far off it was.
   With fewer, Lessons says "Not enough of your revisions yet to calibrate:
   N of 5" (`calibration.note`). Apply works as for every other row; it saves
   the whole `underwriteCalibration` block.
+  A figure that is not a read of the house is left out: a rehab over the ARV
+  or over $2M (`CALIBRATION_REPAIRS_MAX`), or an end on a revision whose price
+  was zeroed (`to` 0). The save takes any number, and one typo'd rehab
+  (2026-11-03) was once the fifth point of its era and made a floor on its
+  own. Only the side calibration reads is judged. The start (the publish
+  record, else his first revision's "from") never moves: when the machine's
+  read there is not believable, the offer is left out. The end is his last
+  revision whose own figures are believable and whose price is above 0, else
+  the publish record, so a typo his next save corrected still counts the
+  corrected rehab.
 - **Applied.** `settings.underwriteCalibration = { rehabFloorPsf: [{beforeYear,
   psf}], arvHaircutPct }`, absent by default (`effectiveSettings` leaves it
   absent; absent changes nothing). When set, the underwriter takes the haircut
@@ -2381,6 +2391,18 @@ many a person then sent **as written**. Read it the other way round now that
 auto-send ships on: an intent whose sent-as-written rate is poor is one to
 untick. Counters, calls, showings, proof of funds and buying decisions stay
 yours for good, whatever the numbers say.
+
+The history (`GET /api/offers/automations/conversation/history`) and the
+autopilot card's ready count (`autopilot.readyToGraduate`, 14 days) read the
+newest 1,000 drafts of their window, and at about 310 drafts a day that is
+three or four days, not the window asked for. Each says so (2026-12-05):
+the response carries `span` (`autopilot.graduationSpan` on the card)
+`{ n, limit, capped, from, days }` (`readSpan`, `shared/graduation.js`), the
+tab's Drafts and Not sent yet tiles name those days ("Drafts · 3.5d", not
+"30d"), the History section reads "last 3.5 days only: capped at 1,000
+drafts", and the card says "nothing new to promote in the last 3.5
+days only". Display only: the caps are where they were, and the verdicts are
+still worked out on the rows read.
 
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored
@@ -7542,7 +7564,14 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   `wasSent`, and each stage counts only when its own time is in the window.
   What they did with it (countered, accepted, passed, gone, no reply, we
   passed) counts only on an offer that was sent; a house we passed on before
-  our number went is `passedUnsent`, said on the page. "Did the follow-ups
+  our number went is `passedUnsent`, said on the page. The rates are not
+  those counts divided (2026-12-05: an offer sent before the window that
+  ended inside it was divided by this window's sends, so dead of sent read
+  116% and accepted of countered 167%). They are on `funnel.cohort`: the
+  offers sent in the window and what became of each by its end, one outcome
+  per offer (accepted or a deal, else dead, else open), so none passes 100%.
+  The tab's Countered and Accepted tiles show those, "of the offers sent in
+  this window"; the bars still count each stage on its own date. "Did the follow-ups
   work" reads the outbox rows that went (`followUpsFromOutbox`), not the
   sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
   `eventsTruncated` when the replies were more than one read holds.
@@ -7560,7 +7589,7 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   30d**: it counts drafts, scheduled and sending replies, so it is not called
   held. The Needs you chip counts agents on Needs Matt with a row on the page.
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
-`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `followUps[].stopped`;
+`GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`;
 `GET /api/offers/automations/conversation` → `counts`.
 
 **Talked, and useful replies (2026-10-15).** Of every step on the line, a
@@ -7795,7 +7824,7 @@ Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanism
 **Text scoreboard (2026-11-09).** Which first text, follow-up and check-in wins. Nothing said: the recent-lister first texts ran about 11% opt-outs and no houses, and only a hand read found it. Report only: nothing retires a text or changes a setting.
 - **What each send records.** `outreach_sent` carries `standard: { set, index, templateHash }` when one of Matt's fixed texts went (`templateHash` is a fingerprint of the unfilled text, `shared/outreach-scorecard.js`, so a rewritten text scores apart). A cold agent's follow-up writes `outreach_nudge_sent { step, set, index, templateHash }` when it actually goes (the sweep's `follow_up_sent` is a claim). A check-in's `agent_pulse_texted` carries `standard` and `detailKind` when the draft has one (last words, street, listing, personal, past deal, town, none; the check-in composer fills it). The outbox ledger keeps `outbound.standard` and `detailKind`, so texts sent before these stamps (and follow-ups from before `outreach_nudge_sent`) are read back from the outbox rows still kept, within the read's 120 days.
 - **The nightly read.** `ghl-broker/outreach-scorecard.js` on the tick at 4am Pacific (cursor `outreachScorecard`, written before the run; a failed or vanished run retried for three hours, at most 3 tries; once a night). It reads 150 days of events, the sent outbox, the offer book and the outreach hooks once, and keeps the card on the cursor (`doc.last.card`). It sends nothing and spends nothing, so it has no switch.
-- **The card** (`buildOutreachScorecard`). Texts sent 7 or more days ago (newer ones are counted as "left out", not as unanswered), grouped by text (its fingerprint, else its set and place, else "written by the model" or the GHL workflow), opening move, length, county, day sent, who sent it, follow-up step, and what a check-in named. Per group: sent, a useful reply in 3 and 7 days, a STOP within 72 hours, a real call within 14 days, a house named within 14 days, an offer (lead source hook or agent brought) within 30 days, and a deal. Each answer goes to the last text we sent them before it. A STOP is stopped, not replied. Groups under 30 sends are greyed.
+- **The card** (`buildOutreachScorecard`). Texts sent 7 or more days ago (newer ones are counted as "left out", not as unanswered), grouped by text (its fingerprint, else its set and place, else "written by the model" or the GHL workflow), opening move, length, county, day sent, who sent it, follow-up step, and what a check-in named. Per group: sent, a useful reply in 3 and 7 days, a STOP within 72 hours, a real call within 14 days, a house named within 14 days, an offer (lead source hook or agent brought) whose number went out (`wasSent`, `shared/offer-stage.js`) within 30 days, dated when it went, and a deal still live or closed (never one that fell through; a draft or an unpriced row is not an offer, 2026-12-05). Each answer goes to the last text we sent them before it. A STOP is stopped, not replied. Groups under 30 sends are greyed.
 - **Where it shows.** Reports → Follow-up (follow-ups first) and Autopilot → Agents ("How these texts did", first texts first), from `GET /api/dashboard/outreach-scorecard`, which only reads the kept card.
 Check: `GET /api/dashboard/outreach-scorecard` → `card.kinds.first_text.dims.template`.
 

@@ -22,6 +22,8 @@
 import { optOutInTranscript, CONVERSATION_AI_DEFAULTS } from "./conversation-ai.js";
 import { usefulReply } from "./flow.js";
 import { realCall } from "./talked-to.js";
+import { wasSent, sentAt } from "./offer-stage.js";
+import { LIVE_DEAL_STAGES } from "./offer-status.js";
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -185,7 +187,10 @@ export function sendsFrom({ events = [], ledger = [] } = {}) {
  *   talks    a real call (shared/talked-to.js realCall)
  *   houses   a house or someone with one they named
  *   offers   an offer on a house that came through outreach (the lead-source
- *            annotation: hook or agent_brought), with whether it became a deal
+ *            annotation: hook or agent_brought) whose number went out
+ *            (offer-stage.js wasSent), dated when it went, with whether it
+ *            is a deal still live or closed. A draft, an unpriced row and a
+ *            deal that fell through were counted until 2026-12-05.
  */
 export function outcomesFrom({ events = [], offers = [] } = {}) {
   const inbound = [], talks = [], houses = [];
@@ -209,10 +214,12 @@ export function outcomesFrom({ events = [], offers = [] } = {}) {
   }
   const deals = [];
   for (const o of offers || []) {
-    const t = ms(o?.createdAt);
     const src = o?.leadSource?.source;
-    if (!o?.contactId || t == null || (src !== "hook" && src !== "agent_brought")) continue;
-    deals.push({ contactId: o.contactId, at: t, deal: Boolean(o.deal) });
+    if (!o?.contactId || (src !== "hook" && src !== "agent_brought") || !wasSent(o)) continue;
+    const t = sentAt(o);
+    if (t == null) continue;
+    const stage = o.deal?.stage;
+    deals.push({ contactId: o.contactId, at: t, deal: Boolean(o.deal) && (LIVE_DEAL_STAGES.has(stage) || stage === "closed") });
   }
   return { inbound, talks, houses, offers: deals };
 }
