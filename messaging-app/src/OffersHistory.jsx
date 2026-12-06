@@ -53,7 +53,7 @@ import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
 import NextFollowUp, { groupNext, nextSortKey } from "./NextFollowUp.jsx";
-import { TABS, SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince } from "./offer-tabs.js";
+import { TABS, SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
 import { attachNeeds, needsCounts } from "./needs-view.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
@@ -131,6 +131,10 @@ const SORTS = {
   next: { natural: "asc", of: nextSortKey },
   // Not sent: the offer that has waited longest for paper first.
   waiting: { natural: "asc", of: waitingSince },
+  // Hot: the newest heat first. Needs you: the soonest pass, then the
+  // longest on the list (offer-tabs.js defaultSortFor).
+  heat: { natural: "desc", of: heatedAt },
+  needs: { natural: "asc", of: needsOrder },
 };
 
 // One agent, one group. Offers with no contact record still collapse together
@@ -559,8 +563,9 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   // ones you folded, not the ones you opened.
   const autoOpen = view === "hot" || view === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
-  // Draft reads oldest first until you click a column.
-  const sortBy = view === "draft" && sort.key === "date" && sort.dir === "desc" ? { key: "waiting", dir: "asc" } : sort;
+  // Draft, Hot and Needs you read in their own order until you click a
+  // column (defaultSortFor): oldest paper, newest heat, soonest pass.
+  const sortBy = (sort.key === "date" && sort.dir === "desc" && defaultSortFor(view)) || sort;
   // Sorted BEFORE grouping, which is what makes the groups follow the sort:
   // an agent lands wherever their leading offer lands, exactly as they used to
   // land by their most recent one (see the grouping note below).

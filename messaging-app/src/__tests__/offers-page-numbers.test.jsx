@@ -13,6 +13,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import OffersHistory from "../OffersHistory.jsx";
 import PipelineStrip from "../PipelineStrip.jsx";
+import { defaultSortFor, heatedAt, needsOrder } from "../offer-tabs.js";
+import { compareBy } from "../ui.jsx";
 
 const DAY = 86400000;
 const ago = (d) => new Date(Date.now() - d * DAY).toISOString();
@@ -48,6 +50,36 @@ test("Live deals shows the fees at stake beside the count, the same sum Deals ca
     row("deal-closed", { status: "accepted", deal: { stage: "closed", assignmentFee: 30000 } }),
   ]);
   expect(html).toContain("2 · $200K fees");
+});
+
+test("Hot reads the newest heat first and says how long each has been hot", () => {
+  const html = render([
+    // Made two days ago, flagged six weeks ago.
+    row("hot-long-ago", { status: "sent", sends: sentOk(), createdAt: ago(2), hot: { at: ago(43), by: "operator" } }),
+    // Made two months ago, flagged yesterday.
+    row("hot-yesterday", { status: "sent", sends: sentOk(), createdAt: ago(60), hot: { at: ago(1.2), by: "operator" } }),
+  ]);
+  expect(order(html)).toEqual(["hot-yesterday", "hot-long-ago"]);
+  expect(html).toContain("hot 6w");
+  expect(html).toContain("hot 1d");
+});
+
+test("Needs you reads the house the bot passes soonest first, then the one longest on the list", () => {
+  const rows = [
+    row("no-pass-new", { status: "sent", needsMatt: { kind: "yes", landedAt: ago(1) } }),
+    row("passes-later", { status: "draft", needsMatt: { kind: "price", landedAt: ago(2), passAt: ahead(30) } }),
+    row("no-pass-old", { status: "sent", needsMatt: { kind: "paper", landedAt: ago(5) } }),
+    row("passes-soon", { status: "draft", needsMatt: { kind: "price", landedAt: ago(3), passAt: ahead(2) } }),
+  ];
+  const sort = defaultSortFor("needs");
+  expect(sort).toEqual({ key: "needs", dir: "asc" });
+  const sorted = [...rows].sort(compareBy(sort.key, sort.dir, (o) => needsOrder(o)));
+  expect(sorted.map((o) => o.id)).toEqual(["passes-soon", "passes-later", "no-pass-old", "no-pass-new"]);
+  // The other views keep their own order; Hot reads heat, newest first.
+  expect(defaultSortFor("hot")).toEqual({ key: "heat", dir: "desc" });
+  expect(defaultSortFor("draft")).toEqual({ key: "waiting", dir: "asc" });
+  expect(defaultSortFor("sent")).toBe(null);
+  expect(heatedAt(row("cold", { status: "sent", sends: sentOk() }))).toBe(null);
 });
 
 test("Needs Matt cards are counted as Needs Matt, not old stages", () => {

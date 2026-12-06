@@ -3030,7 +3030,11 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   passed, gone, no reply after the follow-ups, or a deal that fell through —
   Matt: no reply counts as passed). A row a newer one on the house replaced
   is in no stage. All offers, Off-market, No follow-up and AI review sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot. The
+  under "Other". The page opens on Hot, or Draft when nothing is hot. Until
+  you click a column (2026-12-05, `defaultSortFor`), Draft reads oldest paper
+  first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
+  long, "hot 6w"), and Needs you the house the bot passes soonest first
+  (`passAt`), then the longest on the list (`landedAt`). Display only. The
   board's lanes sit under the same three headers. The agent's GHL card
   follows the stage — see "The pipeline".
 - Changing a status in the table shows "updates on reload" rather than a
