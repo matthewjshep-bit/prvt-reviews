@@ -1869,11 +1869,16 @@ far off it was.
   With fewer, Lessons says "Not enough of your revisions yet to calibrate:
   N of 5" (`calibration.note`). Apply works as for every other row; it saves
   the whole `underwriteCalibration` block.
-  A revision that is not a read of the house is left out: the price zeroed
-  (`to` 0), or a rehab over the ARV or over $2M (`CALIBRATION_REPAIRS_MAX`).
-  The save takes any number, and one typo'd rehab (2026-11-03) was once the
-  fifth point of its era and made a floor on its own. When an offer's last
-  revision is left out, his last believable one stands.
+  A figure that is not a read of the house is left out: a rehab over the ARV
+  or over $2M (`CALIBRATION_REPAIRS_MAX`), or an end on a revision whose price
+  was zeroed (`to` 0). The save takes any number, and one typo'd rehab
+  (2026-11-03) was once the fifth point of its era and made a floor on its
+  own. Only the side calibration reads is judged. The start (the publish
+  record, else his first revision's "from") never moves: when the machine's
+  read there is not believable, the offer is left out. The end is his last
+  revision whose own figures are believable and whose price is above 0, else
+  the publish record, so a typo his next save corrected still counts the
+  corrected rehab.
 - **Applied.** `settings.underwriteCalibration = { rehabFloorPsf: [{beforeYear,
   psf}], arvHaircutPct }`, absent by default (`effectiveSettings` leaves it
   absent; absent changes nothing). When set, the underwriter takes the haircut
