@@ -2413,6 +2413,19 @@ dismissed at the send (`dismissedBy: "opt_out"`, "they opted out, not sent").
 Nothing sets DND in GHL on the other channel: that would block your own
 texts.
 
+**A check that can't be read waits (2026-12-05 audit, A5).** At the send,
+`sendReplyDraft` reads their GHL contact (DND and tags), the page's opt-out
+tags and the store's opt-out record (`optedOutFor`). Until then a read that
+failed counted as "not opted out" and the text went. Now a text or email the
+machine started (`machineStarted` in ghl-broker/opt-out.js) whose check
+can't be made is not sent: it stays scheduled and is tried again after the
+waits the scheduler uses for a send GHL refused (`SEND_RETRY_MINUTES`: 10,
+30, then 60 minutes, counted in the same `sendRetries`). After the last wait
+it comes back to the outbox for your Send ("held: couldn't check whether
+they opted out"). It is never binned and never marked sent. An answer to
+their text that goes by itself, and anything you send, read a failed check
+as before.
+
 **A bot-off tag holds the emails too (2026-11-23 audit, FT-7).** `stop bot`
 is still not an opt-out, but the intro and check-in emails are the bot's:
 they skip a contact carrying a bot-off tag when queued ("bot is off for this
