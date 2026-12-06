@@ -19,7 +19,7 @@
 // agent their take on ARV and repairs and underwrite using that."
 
 import { store as defaultStore } from "./store.js";
-import { triageHeldUnderwrite, retireNote, knownCitiesFrom, passReasonInWords } from "./shared/held-underwrites.js";
+import { triageHeldUnderwrite, retireNote, knownCitiesFrom, passReasonInWords, askOutElsewhere } from "./shared/held-underwrites.js";
 import { aiHoldReasons, isAiGenerated, effectiveStatus } from "./shared/offer-status.js";
 import { auditDedupeKey } from "./shared/conversation-audit.js";
 import { conversationConfig, startProactive as defaultStartProactive, stopMachineTextsForOffer, machineMayStartFor } from "./reply-agent.js";
@@ -77,6 +77,17 @@ export async function carryOutHeldVerdict({ client, locationId, saved = {}, stor
     const mayStart = typeof deps.machineMayStart === "function" ? deps.machineMayStart : machineMayStartFor;
     const gate = await mayStart({ store, locationId, contactId, kind: "take_ask", address: o.address || "", now }).catch(() => ({ ok: true }));
     if (gate && gate.ok === false && gate.rule === "live_thread") return { status: "skipped", reason: gate.reason, jobId: null };
+    // One ask per agent at a time, about their newest house (the sweep goes
+    // newest first): an ask about another house still waiting on their answer
+    // holds this one, unclaimed, for a later night (askOutElsewhere).
+    const [drafts, events] = await Promise.all([
+      store.listReplyDrafts(locationId, { contactId, limit: 40 }).catch(() => []),
+      store.listContactEvents(locationId, contactId, { limit: 300 }).catch(() => []),
+    ]);
+    const other = askOutElsewhere({ offer: o, drafts: drafts || [], events: events || [], now });
+    if (other) {
+      return { status: "skipped", reason: `one ask at a time — we asked about ${String(other.address || "another house").split(",")[0].trim()} and are waiting on their answer`, jobId: null };
+    }
   }
   const c = await recordEvent({
     store, locationId, contactId, party: "agent", type: "audit_action", at: iso(now), address: o.address || "", offerId: o.id,

@@ -114,7 +114,7 @@ import {
   getContact, createContactNote, addContactTags, removeContactTags, sendSms, sendEmail, smsUnsubscribed, emailUnsubscribed, DND_TAG,
   emailReplyText,
 } from "./ghl.js";
-import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX } from "./shared/opt-out.js";
+import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX, saysWrongPerson, wrongPersonMaybe } from "./shared/opt-out.js";
 import { optedOutFor, recordOptOut, machineStarted } from "./opt-out.js";
 import { listJobs as listUnderwriteJobs } from "./auto-underwrite.js";
 import { endsWithQuestionToThem } from "./shared/promise-resolver.js";
@@ -5218,7 +5218,13 @@ async function runReply(job, ctx) {
   const ownWords = (t) => (job.channel === "email" ? emailReplyText(t) : String(t || ""));
   const theirTexts = isCall ? [] : [...(job.burst || []), job.message].map(ownWords);
   const optOutText = theirTexts.find((t) => detectOptOut(t, cfg.optOut));
-  if (optOutText != null) {
+  // "Wrong person" / "wrong Matt" ends the way "wrong number" does: silence,
+  // the opt-out tags and the record (shared/opt-out.js saysWrongPerson,
+  // 2026-12-05 audit), when it is all they said across the burst. With more
+  // said ("Wrong guy for that one, call Jim") it is a maybe, below. Not while
+  // opt-outs are switched off.
+  const wrongPerson = optOutText == null && Boolean(cfg.optOut?.enabled) && theirTexts.length > 0 && saysWrongPerson(theirTexts.join("\n"));
+  if (optOutText != null || wrongPerson) {
     job.phase = "reading";
     const a = await assembleConversation({
       client, locationId, saved, store, contactId: job.contactId, message: job.message, channel: job.channel,
@@ -5227,7 +5233,8 @@ async function runReply(job, ctx) {
     job.party = a.party;
     job.partySource = a.partySource;
     job.contactName = a.contactName;
-    await handleOptOut(job, { ...ctx, config: cfg, party: a.party, partySource: a.partySource, matchedTags: a.matchedTags, confidence: "high", reason: "an opt-out keyword",
+    await handleOptOut(job, { ...ctx, config: cfg, party: a.party, partySource: a.partySource, matchedTags: a.matchedTags, confidence: "high",
+      reason: wrongPerson ? "they said we have the wrong person" : "an opt-out keyword",
       via: job.channel === "email" ? "email" : "sms_keyword", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
     return;
   }
@@ -5249,10 +5256,12 @@ async function runReply(job, ctx) {
       reason: "they said no to \"should I take you off my list\"", via: "sms_keyword", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
     return;
   }
-  // A longer text that opens with a keyword ("Stop, not interested"): the
-  // model reads it, and whatever it drafts waits for you with an Opt out
-  // button. No tag, no silence, never sent by itself.
-  const maybeOptOut = theirTexts.some((t) => optOutMaybe(t, cfg.optOut));
+  // A longer text that opens with a keyword ("Stop, not interested"), or
+  // "wrong person" with more said ("Wrong person, it's my partner's
+  // listing"): the model reads it, and whatever it drafts waits for you with
+  // an Opt out button. No tag, no silence, never sent by itself.
+  const maybeOptOut = theirTexts.some((t) => optOutMaybe(t, cfg.optOut))
+    || (Boolean(cfg.optOut?.enabled) && theirTexts.length > 0 && wrongPersonMaybe(theirTexts.join("\n")));
 
   /* --- 1. who and what --- */
   job.phase = "reading";
@@ -7337,7 +7346,9 @@ async function runReply(job, ctx) {
         data: { kind: "date", phrase: ask.phrase, dueAt: ask.dueAt },
       }).catch(() => {});
     }
-    if (offersToSendDeals(job.message)) {
+    // Never under a no (2026-12-05 audit): "seller went another way" is not
+    // an agent offering to send us houses, whatever else the text says.
+    if (draft.intent !== "rejection" && offersToSendDeals(job.message)) {
       checkInBooked = true;
       await addContactTags(client, job.contactId, ["deal-source"]).catch((e) => warnings.push(`tag: ${e.message}`));
       // A chain already running is left to run. Until 2026-09-29 the key was
@@ -7959,7 +7970,9 @@ export async function previewConversation({
   if (!String(message || "").trim() && !nAttachments) throw Object.assign(new Error("message required"), { http: 400 });
   const warnings = [];
   const cfg = conversationConfig(saved);
-  const isOptOut = detectOptOut(message, cfg.optOut);
+  const keyword = detectOptOut(message, cfg.optOut);
+  const wrongPerson = !keyword && Boolean(cfg.optOut?.enabled) && saysWrongPerson(message);
+  const isOptOut = keyword || wrongPerson;
   const a = await assembleConversation({
     client, locationId, saved, store, contactId, message, channel, explicitParty, fakeThread, fakeParty, now, warnings,
     aiApiKey, classify: deps.classify || classifyParty, light: isOptOut,
@@ -7978,7 +7991,7 @@ export async function previewConversation({
     autoSend: { would: false, reason: "an opt-out gets no reply", sendAt: null },
     actions: { auto: confidence === "high" ? optOutActions(config.optOut) : [], suggested: confidence === "high" ? [] : optOutActions(config.optOut) },
   });
-  if (isOptOut) return optOutView("high", "an opt-out keyword — silence, then the opt-out actions");
+  if (isOptOut) return optOutView("high", `${wrongPerson ? "they said we have the wrong person" : "an opt-out keyword"} — silence, then the opt-out actions`);
   const handsOff = handsOffReason(a);
   if (handsOff) {
     return { ...base, held: true, reason: `${handsOff} — nothing would be drafted` };
