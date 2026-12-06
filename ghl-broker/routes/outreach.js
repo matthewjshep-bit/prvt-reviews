@@ -1765,6 +1765,9 @@ export default function createOutreachRouter({ resolveLocation, firstTouch = nul
       const cursor = await store.getJobCursor?.(locationId, AGENT_PULSE_CURSOR).catch(() => null);
       res.json({
         ok: true, settings: plan.settings, counts: plan.counts, claimedToday: plan.claimedToday, seats: plan.seats, truncated: plan.truncated,
+        // Whether the plan's history was read whole, and how many rows each
+        // read came back with against its ceiling (agent-pulse.js historyRows).
+        historyUnread: Boolean(plan.historyUnread), historyRows: plan.historyRows || null,
         picks: plan.picks.map((p) => ({ contactId: p.contactId, name: p.name, segment: p.segment, reason: p.reason, address: p.subject?.address || "", subject: p.subject })),
         sendsEnabled: PULSE_SENDS_LIVE, tz: WORK_TZ, tierCardsRead: plan.tierCardsRead,
         // ?agents=1: one line per agent (no names) — what the check-in will do and when.

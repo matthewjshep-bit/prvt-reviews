@@ -91,7 +91,7 @@ import { scrubMessage } from "../app-errors.js";
 import { dueStep } from "../shared/follow-up.js";
 import { holdFor, botEventsByContact } from "../bot-hold.js";
 import { holdLine, botHold, paceOf } from "../shared/bot-hold.js";
-import { optedOutFor } from "../opt-out.js";
+import { optedOutFor, OPT_OUT_UNREAD_LINE } from "../opt-out.js";
 import { optOutTagsOf, optedOutLine } from "../shared/opt-out.js";
 import { autoAcceptCeiling } from "../shared/auto-accept.js";
 import { buyerCeiling, normalizeFellThroughCode, FELL_THROUGH_LABEL } from "../shared/post-mortem.js";
@@ -5709,6 +5709,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if ((await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id, now })).held) continue;
       const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, addressHint: offer.address, unattended: true });
       if (r.ok && r.dryRun) continue;
+      // Its opt-out check couldn't be read (GHL or the store had a bad moment):
+      // it stays pending, and its week runs.
+      if (!r.ok && r.unread) continue;
       if (r.ok) {
         await clear();
         if (!r.unchanged) {
@@ -5802,7 +5805,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // Read again: the send wrote its ledger onto the offer.
       const after = await store.getOffer(offer.id);
       // A thread GHL wouldn't read is a hiccup, not an answer: try again next tick.
-      const retry = !r.ok && /couldn't read the thread/.test(String(r.reason || ""));
+      // So is an opt-out check that couldn't be read (`unread`, 2026-12-05).
+      const retry = !r.ok && (r.unread || /couldn't read the thread/.test(String(r.reason || "")));
       if (after) {
         const { paperAfterFloat: _claim, ...rest } = after;
         await store.updateOffer(after.id, retry ? rest : { ...rest, paperAfterFloat: { ...claim, status, ...(r.reason ? { reason: dealStr(r.reason, 160) } : {}), channels: r.channels || [] } });
@@ -6454,8 +6458,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const fresh = (await store.getOfferSettings(locationId)) || saved || {};
       // They opted out, by text or email (Matt, 2026-11-09): no letter goes
       // by itself on either channel. A person pressing Send still sends it.
+      // A check that can't be read (GHL or the store had a bad moment) holds
+      // it too, as `unread` (the 2026-12-05 audit, A5): until then a failed
+      // read counted as "not opted out" and the letter went unchecked. The
+      // runners that retry a hiccup try it again on a later tick.
       if (unattended) {
-        const off = await optedOutFor({ store, locationId, contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(conversationConfig(fresh)) }).catch(() => null);
+        let unread = false;
+        const off = await optedOutFor({ store, locationId, contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(conversationConfig(fresh)), strict: true })
+          .catch(() => { unread = true; return null; });
+        if (unread) return { ok: false, held: true, unread: true, reason: OPT_OUT_UNREAD_LINE };
         if (off) return { ok: false, held: true, stopped: true, reason: optedOutLine(off) };
       }
       const so = conversationConfig(fresh).parties.agent.sendOffer;
