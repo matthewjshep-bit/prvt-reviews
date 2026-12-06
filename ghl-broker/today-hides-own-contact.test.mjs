@@ -60,3 +60,15 @@ test("your own contact's drafts, offers and last night's rows stay off Today, an
   const yours = r.actions.filter((a) => a.group === "yours");
   assert.equal(r.counts.actions.byGroup.yours, yours.length, "the count matches what's shown");
 });
+
+// 2026-12-05: Today reads names by id instead of the whole buyer book. A
+// contact only the book names as you is still you.
+test("your own contact that only the buyer book names stays off Today", async () => {
+  await store.upsertInvestors(LOC, [{ contactId: "me-in-the-book", name: "Pat Operator", doc: { name: "Pat Operator", tags: ["investor"] } }]);
+  await store.createReplyDraft({ locationId: LOC, contactId: "me-in-the-book", contactName: "", party: "investor", intent: "small_talk", status: "draft", inbound: "test", reply: "Hi!" });
+  const r = await (await fetch(`${B}/api/dashboard/pipeline`)).json();
+  assert.equal(r.ok, true, r.error);
+  assert.ok(!r.drafts.some((d) => d.contactId === "me-in-the-book"), "a draft to yourself is not waiting on you");
+  assert.ok(!r.actions.some((a) => a.contactId === "me-in-the-book"), "no row on Today is about you");
+  assert.ok(r.drafts.some((d) => d.contactId === "agent"), "everyone else's still are");
+});

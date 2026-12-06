@@ -3244,7 +3244,8 @@ pulled whole tables to keep a handful of rows:
 - **Names for a few contacts** come from `store.contactNamesByIds(locationId,
   ids)`: the investor book's name, then the contact record's. Flow used to
   read the whole investor book (about 3.5MB) on every thirty-second poll for
-  them; Today's `namesFor` read 5,000 contact records.
+  them; Today's `namesFor` read 5,000 contact records. Since 2026-12-05
+  Today's own name map and its own-contact check read this way too.
 - **Typed event reads across a location** ("every stop since 1970", a year of
   lead events) have their own index, `contact_events_loc_type_at_idx` on
   `(location_id, type, at desc)`. Additive; the first boot that applies it
@@ -7101,6 +7102,10 @@ at all. Two faults, both fixed:
     the next open. A buyer's status on a deal, the bot's texts and an
     opt-out show within the minute. Tag & blast and the waves check
     opt-outs fresh when they send, never off this page.
+  - Today's compute (`pipelineFor`, which the tick's jobs share) reads the
+    names of the contacts its rows name by id (`contactNamesByIds`, 5,000
+    ids a read), and finds our own contact from those, instead of reading
+    the whole book every tick.
   - Check after a deploy: open Reports → Line twice quickly; the broker's
     log shows no error and `GET /` keeps answering.
 - **One retry and one rate limit for every GHL call (2026-11-09,

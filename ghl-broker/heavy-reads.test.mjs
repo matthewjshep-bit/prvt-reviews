@@ -11,7 +11,7 @@
 // 2026-12-05: the same book, again. Buyers (Luxury's landing and the
 // Dispositions page) read every investor, two 20,000-event reads, every
 // unsubscribe and a 50,000-event purchase read on every open, and answered
-// about 4MB.
+// about 4MB; Today read the whole book every tick for a name map.
 //
 //   node --test heavy-reads.test.mjs
 
@@ -129,13 +129,30 @@ test("Flow reads its few missing names by id, never the whole investor book", as
 });
 
 test("the tick's jobs share one Today read", async () => {
-  const n = await counting(["listInvestors"], async () => {
+  const one = await counting(["listOffers"], () => dashboard.pipelineFor({ locationId: LOC, client }));
+  assert.ok(one.listOffers >= 1);
+  const n = await counting(["listOffers"], async () => {
     await Promise.all([dashboard.pipelineForTick({ locationId: LOC, client }), dashboard.pipelineForTick({ locationId: LOC, client })]);
     await dashboard.pipelineForTick({ locationId: LOC, client });
   });
-  assert.equal(n.listInvestors, 1, "ghl-calls, needs-matt and slack read Today once a tick");
-  const fresh = await counting(["listInvestors"], () => get("/api/dashboard/pipeline"));
-  assert.equal(fresh.listInvestors, 1, "GET /pipeline stays fresh on every poll");
+  assert.equal(n.listOffers, one.listOffers, "ghl-calls, needs-matt and slack read Today once a tick");
+  const fresh = await counting(["listOffers"], () => get("/api/dashboard/pipeline"));
+  assert.equal(fresh.listOffers, one.listOffers, "GET /pipeline stays fresh on every poll");
+});
+
+test("Today names the buyers on a deal by their ids, and never reads the whole buyer book", async () => {
+  await store.upsertInvestors(LOC, [{ contactId: "buyer-31", name: "Quinn Invented", doc: { name: "Quinn Invented", tags: ["investor"] } }]);
+  const offer = await store.createOffer({ id: crypto.randomUUID(), locationId: LOC, contactId: "agent-31", contactName: "Lee Invented", address: "7 Fernhollow Ct, Kent, WA 98031",
+    status: "accepted", cashAmount: 300000, statusHistory: [], createdAt: ago(10),
+    deal: { stage: "under_contract", investors: [{ contactId: "buyer-31", status: "evaluating", addedAt: ago(1) }], stageHistory: [], createdAt: ago(2) } });
+  const n = await counting(["listInvestors", "contactNamesByIds"], async () => {
+    const read = await dashboard.pipelineFor({ locationId: LOC, client });
+    const card = read.cards.find((c) => c.offerId === offer.id);
+    assert.ok(card?.deal, "the deal is on the board");
+    assert.deepEqual(card.deal.investors.map((i) => [i.contactId, i.name]), [["buyer-31", "Quinn Invented"]], "the buyer still has their name");
+  });
+  assert.equal(n.listInvestors, 0, "the names it needs, by id");
+  assert.ok(n.contactNamesByIds >= 1);
 });
 
 test("opening Buyers twice reads the book once", async () => {
