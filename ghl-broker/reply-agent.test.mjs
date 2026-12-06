@@ -4684,6 +4684,31 @@ test("a never-auto intent's reply passes the gates as locked-but-clean, and the 
   assert.equal(releaseForAudit({ auto: { send: false, code: "gates", reason: "needs a person: names 500k" }, gate: dirty, draft, deps: { releaseHeld: true } }).send, false);
 });
 
+// The 2026-12-05 audit: an owner on a luxury lot is Matt's to answer
+// (Autopilot → Lots: the bot drafts, you send), but owner_lane was held for a
+// person and not on the never-release list, so the 7pm audit sent a clean
+// owner draft as "a holding reply".
+test("a lot owner's reply is never sent by the audit", async () => {
+  const { releaseForAudit, decideAutoSend } = await import("./reply-agent.js");
+  const { releasableHeld } = await import("./shared/conversation-audit.js");
+  const gateOk = { ok: true, flags: [] };
+  const cfg = { enabled: true, parties: { agent: { autoSend: { enabled: true, intents: ["question"] } } }, autoSend: { channels: ["sms"] } };
+  const held = decideAutoSend({ gate: gateOk, party: "agent", intent: "question", config: cfg, sendsEnabled: true, lane: "owner", laneBot: "draft" });
+  assert.equal(held.code, "owner_lane");
+  const draft = { party: "agent", intent: "question", reply: "Thanks for getting back to me. Happy to talk whenever suits you.", needsHuman: false };
+  // The audit's redraft, at 7pm and by day.
+  assert.equal(releaseForAudit({ auto: held, gate: gateOk, draft, deps: { releaseHeld: true } }).send, false, "not at 7pm");
+  assert.equal(releaseForAudit({ auto: held, gate: gateOk, draft, deps: { releaseHeld: true, releaseByDay: true, releaseOther: true } }).send, false, "not by day");
+  // The audit's release of the held draft as it stands.
+  const now = Date.parse("2026-12-03T03:00:00Z");
+  const row = { ...draft, status: "draft", gateClean: true, autoSendable: true, createdAt: new Date(now - 3 * 3600000).toISOString(),
+    autoSend: { decided: false, reason: held.reason }, flags: [] };
+  assert.equal(releasableHeld(row, { loose: true, mode: "night", now }), false, "the 7pm audit leaves it for Matt");
+  assert.equal(releasableHeld(row, { loose: true, mode: "day", releaseMinAgeMin: 0, releaseOther: true, now }), false, "so does the daytime pass");
+  // Autopilot → Lots set to let the bot send: no hold, nothing for the audit to release.
+  assert.equal(decideAutoSend({ gate: gateOk, party: "agent", intent: "question", config: cfg, sendsEnabled: true, lane: "owner", laneBot: "send" }).send, true);
+});
+
 test("a counter the daytime pass redrafts still waits for Matt — by day a person's call is never released", async () => {
   const { releaseForAudit } = await import("./reply-agent.js");
   const locked = { ok: false, flags: ["a counter is a person's call"], locked: "a counter is a person's call", clean: true };

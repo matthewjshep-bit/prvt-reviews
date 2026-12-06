@@ -92,7 +92,7 @@ import { batcherFor } from "./draft-batch.js";
 import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX } from "./shared/offer-status.js";
 import { signedContractIn, themLines, paperworkSignal } from "./shared/contract-signed.js";
 import { sameStreet, sameHouse } from "./shared/us-address.js";
-import { releasableHeld } from "./shared/conversation-audit.js";
+import { releasableHeld, OWNER_LANE_WAITS } from "./shared/conversation-audit.js";
 import { addressKey as propertyKey } from "./shared/us-address.js";
 import { findOrCreateCustomFieldByKey, updateContact } from "./ghl.js";
 import { matchTagPatterns } from "./conversation-party.js";
@@ -115,7 +115,7 @@ import {
   emailReplyText,
 } from "./ghl.js";
 import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX, saysWrongPerson, wrongPersonMaybe } from "./shared/opt-out.js";
-import { optedOutFor, recordOptOut, machineStarted } from "./opt-out.js";
+import { optedOutFor, recordOptOut, machineStarted, OPT_OUT_UNREAD_LINE } from "./opt-out.js";
 import { listJobs as listUnderwriteJobs } from "./auto-underwrite.js";
 import { endsWithQuestionToThem } from "./shared/promise-resolver.js";
 import { keepsOurWord } from "./shared/promise-owed.js";
@@ -130,7 +130,7 @@ import {
 } from "./conversation-prompt.js";
 import { carrierFlags, coldBuyerFlags } from "./shared/carrier-words.js";
 import { planActions, runActions } from "./conversation-actions.js";
-import { pickDelayMs, nextSendTime, spreadAcrossDay, isWeekend, machineHours } from "./conversation-scheduler.js";
+import { pickDelayMs, nextSendTime, spreadAcrossDay, isWeekend, machineHours, SEND_RETRY_MINUTES } from "./conversation-scheduler.js";
 import { SERVICE_KINDS } from "./shared/follow-up.js";
 import { machineWorkday } from "./shared/follow-up-engine.js";
 import { refreshBlastText, refreshBundleText, defaultDataroomBaseUrl } from "./blast-refresh.js";
@@ -1397,7 +1397,7 @@ export function humanActiveLine(h) {
 export function decideAutoSend({ gate, party = "agent", intent = "other", channel = "sms", config, sendsEnabled = false, humanActive = null, hold = null, lane = "", laneBot = "draft" }) {
   // A homeowner on a luxury lot (shared/lot-finder.js): the bot writes the
   // reply, and it waits for Matt unless Autopilot → Lots says the bot may send.
-  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: "an owner's reply waits for you (Autopilot → Lots: the bot drafts, you send)" };
+  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Autopilot → Lots: the bot drafts, you send)` };
   // You stopped the bot on them (shared/bot-hold.js): their text gets a
   // draft, and the draft waits for you. First, so nothing below — the gates
   // passing, a guard, the audit — reads as "it could have gone".
@@ -1449,7 +1449,9 @@ export function releaseForAudit({ auto, gate, draft, deps }) {
   if (!deps?.releaseHeld || auto?.send) return auto;
   // A paper hold (stale_number) and their number inside our range (in_range)
   // are number questions, like the gates: never released as "a holding reply".
-  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range"].includes(auto.code)) return auto;
+  // Nor is a homeowner's reply on a luxury lot (owner_lane): it waits for
+  // Matt until Autopilot → Lots lets the bot send (2026-12-05).
+  if (!HELD_FOR_A_PERSON.has(auto?.code) || ["gates", "stale_number", "in_range", "owner_lane"].includes(auto.code)) return auto;
   // A counter that names more than our number is never "a holding reply".
   if (gate?.overOffer?.length) return auto;
   // "Locked but clean" is how the gates report a never-auto intent whose
@@ -8108,6 +8110,30 @@ export async function voiceLastLook({ store, locationId, d, body, liveThread = n
 }
 const DEAL_TEXT_VOICE_KEYS = new Set(["a blank nobody filled"]);
 
+// The DND and opt-out check before a text the machine started couldn't be
+// made: GHL or the store had a bad moment (the 2026-12-05 audit, A5). Until
+// then a failed read counted as "not opted out" and the text went. It never
+// goes unchecked now: it stays scheduled and is tried again after the
+// scheduler's waits for a send GHL refused (SEND_RETRY_MINUTES, one count
+// with them), then comes back to you like any send that kept failing.
+// Nothing is binned and nothing is marked sent.
+export { OPT_OUT_UNREAD_LINE };
+async function waitForOptOutCheck({ store, d, now }) {
+  const ts = new Date(now).toISOString();
+  const tries = Number(d.sendRetries) || 0;
+  if (tries < SEND_RETRY_MINUTES.length) {
+    const sendAt = new Date(now + SEND_RETRY_MINUTES[tries] * 60000).toISOString();
+    await store.updateReplyDraft(d.id, { ...d, status: "scheduled", sendAt, sendingAt: null, sendRetries: tries + 1, updatedAt: ts });
+    return { ok: true, skipped: `${OPT_OUT_UNREAD_LINE}: tries again in ${SEND_RETRY_MINUTES[tries]} min`, sendAt };
+  }
+  await store.updateReplyDraft(d.id, {
+    ...d, status: "draft", sendAt: null, sendingAt: null, heldAt: ts, updatedAt: ts,
+    flags: [...(d.flags || []), `held: ${OPT_OUT_UNREAD_LINE}`],
+    autoSend: { ...(d.autoSend || {}), decided: false, reason: `${OPT_OUT_UNREAD_LINE}: it waits for you` },
+  });
+  return { ok: true, skipped: OPT_OUT_UNREAD_LINE, held: true };
+}
+
 export async function sendReplyDraft({ client, store, locationId, draftId, text, live, auto = false, reason = null, readThread = readRecentThread, now = Date.now(), dataroomBaseUrl = defaultDataroomBaseUrl(), cardBaseUrl = defaultCardBaseUrl() }) {
   const d = await store.getReplyDraft(draftId);
   if (!d || d.locationId !== locationId) throw Object.assign(new Error("no such draft"), { http: 404 });
@@ -8339,7 +8365,12 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
   // "has unsubscribed" and the row would come back as "Needs you" for a text
   // nobody can send. Dismissed instead, and the contact is flagged.
   if (auto) {
-    const contact = await getContact(client, d.contactId).catch(() => null);
+    // A text the machine started waits when any read below fails
+    // (waitForOptOutCheck); anything else reads a failed read as before.
+    const machine = machineStarted(d);
+    let unread = false;
+    const contact = await getContact(client, d.contactId).catch(() => { unread = true; return null; });
+    if (machine && unread) return waitForOptOutCheck({ store, d, now });
     if (d.channel === "email" ? emailUnsubscribed(contact) : smsUnsubscribed(contact)) {
       const ts = new Date(now).toISOString();
       await store.updateReplyDraft(d.id, {
@@ -8350,14 +8381,17 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
       await markUnsubscribed({ client, store, locationId, contactId: d.contactId, party: d.party || "agent", now });
       return { ok: true, skipped: "they unsubscribed" };
     }
-    const savedNow = (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
+    // The page's own opt-out tags are part of the check.
+    const savedNow = (await store.getOfferSettings?.(locationId).catch(() => { unread = true; return null; })) || {};
     const configNow = conversationConfig(savedNow);
     // An opt-out on ANY channel since it was queued (Matt, 2026-11-09): a
     // STOP by text ends the check-in emails, an email unsubscribe ends the
     // texts, and so do a do-not-text tag and "take me off your list". What
     // the machine started is binned; anything else (a reply to them) goes
     // back to wait for your Send. You pressing Send is never stopped here.
-    const off = await optedOutFor({ store, locationId, contactId: d.contactId, contact, optOutTags: optOutTagsOf(configNow), exceptDraftId: d.id }).catch(() => null);
+    const off = await optedOutFor({ store, locationId, contactId: d.contactId, contact, optOutTags: optOutTagsOf(configNow), exceptDraftId: d.id, strict: machine })
+      .catch(() => { unread = true; return null; });
+    if (machine && unread) return waitForOptOutCheck({ store, d, now });
     if (off) {
       const ts = new Date(now).toISOString();
       // A text of theirs that may be an opt-out is waiting for you ("maybe"):
