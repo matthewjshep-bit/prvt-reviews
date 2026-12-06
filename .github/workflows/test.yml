@@ -59,8 +59,11 @@ jobs:
         working-directory: ghl-broker
 
       # Boot applies schema.pg.sql every time, so it must be valid and change
-      # nothing the second time.
+      # nothing the second time. This and the next step run even when an
+      # earlier step failed (a red unit test hid them from 11-28 to 12-05);
+      # the job still fails if any step did.
       - name: the schema applies twice on postgres
+        if: ${{ !cancelled() }}
         run: |
           psql -v ON_ERROR_STOP=1 -q -f schema.pg.sql
           psql -v ON_ERROR_STOP=1 -q -f schema.pg.sql
@@ -74,6 +77,7 @@ jobs:
       # The store suites again, on the database prod runs. One file at a time:
       # they share the one database.
       - name: store tests on postgres
+        if: ${{ !cancelled() }}
         run: node --test --test-concurrency=1 store-pg.test.mjs
         working-directory: ghl-broker
         env:

@@ -7138,7 +7138,10 @@ at all. Two faults, both fixed:
 - **Postgres in CI.** The backend job runs a `postgres:16`: it applies
   `schema.pg.sql` twice with psql (`ON_ERROR_STOP`), then runs
   `store-pg.test.mjs` with `DATABASE_URL` set (the lean row's ARV, the
-  pending-send read, names by id, a typed event read). Locally that file
+  pending-send read, names by id, a typed event read). Both steps run even
+  when an earlier step failed (`if: !cancelled()`, since 2026-12-05: a red
+  unit test had hidden them since 11-28); the job is still red if any step
+  failed. Locally that file
   skips its database tests without `DATABASE_URL`. Render still deploys on
   every push whether CI passed or not; switching its auto-deploy to "after
   CI checks pass" is a dashboard setting only Matt can change.
@@ -11201,7 +11204,13 @@ Notes for whoever maintains this:
 template schema), run `node scripts/sync-shared.mjs` to refresh the vendored
 copies in `ghl-broker/shared/` and `cardgen/shared/`, then redeploy the
 affected service. The frontend imports `shared/` directly via the `@shared`
-Vite alias.
+Vite alias. Nothing is written straight into `ghl-broker/shared/`: the county
+lookup (`us-counties.js` and the data file it reads beside itself,
+`us-counties.json`) was, until 2026-12-05; both now live in `shared/` and the
+sync copies the JSON as-is, without the banner. `ghl-broker/shared-copies.test.mjs`
+fails on any file git tracks there with no `shared/` source, not in the sync
+list, or not matching its source. It reads the tracked list (`git ls-files`), so
+an untracked `.DS_Store` or editor swap file in the folder doesn't trip it.
 
 Two of them are load-bearing for the auto-underwrite and are easy to forget:
 
