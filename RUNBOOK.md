@@ -924,7 +924,8 @@ it until the shadow runner lands.
 
 **Settings.** `settings.pricingV2`, normalised in `effectiveSettings` by `normalizePricingV2`
 (shared/pricing-v2-settings.js). Every switch is off: `shadow`, `liveA`, `walkaway`, `reads`,
-`autoCalibrate`.
+`autoCalibrate`. `autoCalibrate` is not built yet: nothing reads it, so it does nothing, and Settings
+has no box for it. The key is kept so a saved value isn't dropped.
 
 **Shadow, outcomes, scorecard (Phase 2, 2026-11-04).** Settings → Auto-underwrite → "The offer engine
 (v2)". Both switches are off.

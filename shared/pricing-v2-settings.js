@@ -18,7 +18,7 @@ export const PRICING_V2_DEFAULTS = Object.freeze({
   gradeBOpenPct: 10,    // grade B opens this % under the engine's open (0–25)
   walkaway: false,      // grade A may come up to the walk-away on a counter
   reads: false,         // the nightly conversation reader
-  autoCalibrate: false, // safer-direction calibration applies itself
+  autoCalibrate: false, // not built yet: does nothing. Nothing reads it and Settings has no box for it (the 2026-12-05 audit, F12); kept so a saved value isn't dropped
   maoPct: 70,
   targetFee: 30000,
   minFee: 15000,
