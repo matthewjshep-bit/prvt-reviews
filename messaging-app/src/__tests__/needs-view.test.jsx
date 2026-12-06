@@ -1,10 +1,12 @@
 // needs-view.test.jsx — GHL's Needs Matt list on the Offers and Deals rows
 // (2026-11-23 audit, nav-3 narrowed): the reason goes on the row it is about,
 // and the pills count who has a row on each page.
-import { test, expect } from "vitest";
+import { test, expect, vi, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts } from "../needs-view.js";
+import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ } from "../needs-view.js";
 import { NeedsPill, HeldBuyerPill } from "../ui.jsx";
 
 const NOW = Date.parse("2026-11-23T18:00:00Z"); // a Monday, 10am Pacific
@@ -80,4 +82,38 @@ test("a buyer's held reply is marked on the live deal they're on, and on no othe
   expect(pill).toContain("Buyer replied: held");
   expect(pill).toContain("bg-rose-100");
   expect(renderToStaticMarkup(<HeldBuyerPill drafts={[]} />)).toBe("");
+});
+
+// 2026-12-05 review of UX-2: a blast the machine couldn't schedule (blasts
+// off, an emailed deal, a pre-sell, a hold) is a status-"draft" buyer draft
+// too. It is the machine's opener, not a buyer's reply, and it must not mark
+// the deal or put a Send box under the buyer. Names invented.
+test("a blast that waits for you is not a buyer's held reply", () => {
+  const deals = [{ id: "d1", address: "12 Alder Ln, Kent, WA 98030", deal: { stage: "under_contract", investors: [{ contactId: "b1" }, { contactId: "b2" }] } }];
+  const blast = { id: "x7", party: "investor", status: "draft", contactId: "b1", inbound: "", intent: "blast_open",
+    outbound: { kind: "blast_open", offerId: "d1", address: "12 Alder Ln, Kent, WA 98030" }, propertyAddress: "12 Alder Ln, Kent, WA 98030" };
+  const retry = { id: "x8", party: "investor", status: "draft", contactId: "b2", inbound: "", intent: "blast_open",
+    outbound: { kind: "blast_open", offerId: "d1", retryOf: "x0" } };
+  expect(heldBuyerDrafts(deals, [blast, retry]).size).toBe(0);
+  const reply = { id: "x9", party: "investor", status: "draft", contactId: "b1", inbound: "Would you take 380?", intent: "price_pushback" };
+  expect((heldBuyerDrafts(deals, [blast, retry, reply]).get("d1") || []).map((d) => d.id)).toEqual(["x9"]);
+});
+
+// 2026-12-05 review of UX-2: the outbox's list stops at the newest 50 drafts
+// a status, and agents' drafts fill it in about a day and a half, so a
+// buyer's held reply dropped out while it was still held. Deals reads the
+// buyers' answers on their own.
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; vi.restoreAllMocks(); });
+test("Deals reads buyers' held replies on their own, not from the outbox's capped list", async () => {
+  const urls = [];
+  globalThis.fetch = vi.fn(async (url) => { urls.push(String(url)); return { ok: true, json: async () => ({ ok: true, drafts: [] }) }; });
+  const { getReplyDrafts } = await import("../api.js");
+  await getReplyDrafts(HELD_BUYER_READ);
+  expect(urls).toHaveLength(1);
+  expect(urls[0]).toMatch(/\/api\/offers\/automations\/conversation\?/);
+  expect(urls[0]).toMatch(/[?&]party=investor(&|$)/);
+  expect(urls[0]).toMatch(/[?&]answers=1(&|$)/);
+  const src = fs.readFileSync(path.join(__dirname, "..", "DealsView.jsx"), "utf8");
+  expect(src).toContain("getReplyDrafts(HELD_BUYER_READ)");
 });

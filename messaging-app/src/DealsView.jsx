@@ -29,7 +29,7 @@ import ContactSearch from "./ContactSearch.jsx";
 import DealTimeline from "./DealTimeline.jsx";
 import DealParties from "./DealParties.jsx";
 import DealAccess from "./DealAccess.jsx";
-import { attachNeeds, needsCounts, heldBuyerDrafts } from "./needs-view.js";
+import { attachNeeds, needsCounts, heldBuyerDrafts, HELD_BUYER_READ } from "./needs-view.js";
 import { DraftComposer } from "./Composer.jsx";
 import DealKind from "./DealKind.jsx";
 import { assetLabel, normalizeAsset, isLuxuryLot } from "@shared/asset-type.js";
@@ -1423,11 +1423,12 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   useEffect(() => {
     listDeals().then(setDeals).catch((e) => setError(e.message));
   }, []);
-  // Buyers' replies the bot is holding (2026-12-05): one read of the open
-  // drafts, put on the deals they're about (needs-view.js heldBuyerDrafts).
-  // A failed read shows nothing extra; Send reads it again.
+  // Buyers' replies the bot is holding (2026-12-05): one read of the buyers'
+  // open answers on their own, not the outbox's capped list, put on the deals
+  // they're about (needs-view.js heldBuyerDrafts). A failed read shows
+  // nothing extra; Send reads it again.
   const [openDrafts, setOpenDrafts] = useState(null);
-  const loadDrafts = () => getReplyDrafts().then(setOpenDrafts).catch(() => {});
+  const loadDrafts = () => getReplyDrafts(HELD_BUYER_READ).then(setOpenDrafts).catch(() => {});
   useEffect(() => { loadDrafts(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!focusNeeds) return;

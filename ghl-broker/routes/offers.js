@@ -7309,10 +7309,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // ?contact_id=: one person's open drafts (the Offers work pane). The
       // location's list stops at 50 a status, so theirs could be missing.
       const contactId = String(req.query.contact_id || "").slice(0, 64) || null;
+      // ?party=investor&answers=1: the buyers' open drafts that answer
+      // something they wrote, none the machine started (Deals' "Buyer
+      // replied: held", 2026-12-05). Agents' drafts fill the 50 in about a
+      // day and a half; read on their own, 200 a status, a held buyer stays.
+      const party = ["agent", "investor"].includes(String(req.query.party || "")) ? String(req.query.party) : null;
+      const answersOnly = /^(1|true|yes)$/i.test(String(req.query.answers || ""));
+      const narrow = { ...(contactId ? { contactId } : {}), ...(party ? { party } : {}), ...(answersOnly ? { answersOnly } : {}) };
+      const limit = party ? 200 : 50;
       const drafts = [
-        ...(await store.listReplyDrafts(locationId, { status: "draft", limit: 50, ...(contactId ? { contactId } : {}) })),
-        ...(await store.listReplyDrafts(locationId, { status: "scheduled", limit: 50, ...(contactId ? { contactId } : {}) })),
-      ].filter((d) => !contactId || d?.contactId === contactId)
+        ...(await store.listReplyDrafts(locationId, { status: "draft", limit, ...narrow })),
+        ...(await store.listReplyDrafts(locationId, { status: "scheduled", limit, ...narrow })),
+      ].filter((d) => (!contactId || d?.contactId === contactId) && (!party || d?.party === party)
+          && (!answersOnly || !(d?.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound))))
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       res.json({
         ok: true,

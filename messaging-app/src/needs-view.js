@@ -86,18 +86,30 @@ export function needTitle(n, now = Date.now()) {
 
 const sameHouse = (a, b) => Boolean(a && b) && houseKey(a) === houseKey(b);
 
+// The read (api.js getReplyDrafts): the buyers' open drafts on their own. The
+// outbox's location-wide list stops at the newest 50 a status, and agents'
+// drafts fill that in about a day and a half (2026-12-05 review), so a held
+// buyer reply fell out of it while still held.
+export const HELD_BUYER_READ = Object.freeze({ party: "investor", answers: true });
+
+// A draft the machine started (a blast it couldn't schedule, a retry, a deal
+// text) carries an `outbound` object. It waits for you too, but nobody wrote
+// to us: it is not a buyer's reply.
+const machineStarted = (d) => Boolean(d?.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
+
 /**
  * heldBuyerDrafts(deals, drafts) → Map offerId → [draft]
  *
- * A buyer's reply the bot is holding (`party` investor, `status` draft), on
- * each live deal that buyer is on. A draft names no offer: when its house is
- * one of their live deals it goes on that one, else on all of them.
+ * A buyer's reply the bot is holding (`party` investor, `status` draft, not
+ * one the machine started), on each live deal that buyer is on. A draft names
+ * no offer: when its house is one of their live deals it goes on that one,
+ * else on all of them.
  */
 export function heldBuyerDrafts(deals = [], drafts = []) {
   const out = new Map();
   const live = (deals || []).filter(LIVE);
   for (const d of drafts || []) {
-    if (d?.party !== "investor" || d.status !== "draft" || !d.contactId) continue;
+    if (d?.party !== "investor" || d.status !== "draft" || !d.contactId || machineStarted(d)) continue;
     const theirs = live.filter((o) => (o.deal.investors || []).some((i) => i?.contactId === d.contactId));
     const here = theirs.filter((o) => sameHouse(o.address, d.propertyAddress));
     for (const o of here.length ? here : theirs) out.set(o.id, [...(out.get(o.id) || []), d]);

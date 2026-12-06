@@ -110,6 +110,20 @@ test("a typed event read on Postgres keeps the newest and only the types asked f
   assert.equal(rows.truncated, true);
 });
 
+// 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
+// has the file store's twin); a blast the machine couldn't schedule is not one.
+test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
+  const s = await pg();
+  const base = { locationId: LOC, status: "draft", channel: "sms", reply: "", intent: "question", flags: [], actions: [] };
+  const held = await s.createReplyDraft({ ...base, contactId: "buyer-held", party: "investor", inbound: "Would you take 380?", intent: "price_pushback" });
+  const blast = await s.createReplyDraft({ ...base, contactId: "buyer-blast", party: "investor", inbound: "", intent: "blast_open", outbound: { kind: "blast_open", offerId: "o1" } });
+  await s.createReplyDraft({ ...base, contactId: "agent-open", party: "agent", inbound: "Still interested?" });
+  const buyers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", limit: 5 });
+  assert.deepEqual(new Set(buyers.map((d) => d.id)), new Set([held.id, blast.id]));
+  const answers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", answersOnly: true, limit: 5 });
+  assert.deepEqual(answers.map((d) => d.id), [held.id]);
+});
+
 test.after(async () => {
   if (!PG) return;
   const { pool } = await import("./db.js");
