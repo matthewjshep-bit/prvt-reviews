@@ -32,3 +32,14 @@ test("the dial shows all four modes, fills the current one, and says Custom when
 test("with nothing to show it renders nothing rather than throwing", () => {
   expect(renderToStaticMarkup(<AutopilotCard autopilot={null} />)).toBe("");
 });
+
+// 2026-12-05: the graduation read is the newest 1,000 drafts of its 14 days,
+// about three days at 310 a day, and the card said "the last 14 days".
+test("the card says when its graduation read covered only the last few days", () => {
+  const config = normalizeConversationAi({ enabled: true });
+  const base = { ...autopilotSummary({ config, sendsEnabled: true }), readyToGraduate: 0, windowDays: 14 };
+  const capped = renderToStaticMarkup(<AutopilotCard autopilot={{ ...base, graduationSpan: { n: 1000, limit: 1000, capped: true, from: "2026-12-02T19:34:00.000Z", days: 3.2 } }} />);
+  expect(capped).toContain("nothing new to promote in the last 3.2 days only: capped at 1,000 drafts");
+  const whole = renderToStaticMarkup(<AutopilotCard autopilot={{ ...base, graduationSpan: { n: 40, limit: 1000, capped: false, from: "2026-11-21T00:00:00.000Z", days: 14 } }} />);
+  expect(whole).toContain("nothing new to promote in the last 14 days");
+});

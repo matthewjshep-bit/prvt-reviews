@@ -281,3 +281,38 @@ test("a follow-up answered with a question and then a STOP counts as stopped, th
   ]);
   assert.deepEqual([r[0].sent, r[0].replied, r[0].stopped], [1, 0, 1]);
 });
+
+/* ---------- rates that can't pass 100% (2026-12-05) ---------- */
+
+// The audit read "dead of sent" at 103.8% (180 days) and 116.1% (90 days),
+// and "accepted of countered" at 166.7% (30 days): each stage counted when
+// its own time fell in the window, so an offer sent before the window that
+// ended inside it was divided by this window's sends, and an offer that
+// passed and then went quiet was dead twice.
+test("an offer that passed and then went quiet is dead once, not twice", () => {
+  const f = offerFunnel([{ id: "o1", createdAt: D(1), statusHistory: [h("sent", D(2)), h("passed", D(4)), h("no_response", D(9))] }]);
+  assert.equal(f.rates.deadOfSent, 100);
+  assert.deepEqual([f.cohort.sent, f.cohort.dead, f.cohort.open], [1, 1, 0]);
+});
+
+test("the funnel's rates are on the offers sent in the window, so none goes over 100%", () => {
+  const since = Date.parse(D(10));
+  const f = offerFunnel([
+    // Sent before the window, ended inside it: events here, not in the rates.
+    { id: "old1", createdAt: D(1), statusHistory: [h("sent", D(2)), h("passed", D(12))] },
+    { id: "old2", createdAt: D(1), statusHistory: [h("sent", D(3)), h("accepted", D(13))] },
+    { id: "old3", createdAt: D(1), statusHistory: [h("sent", D(4)), h("we_passed", D(11))] },
+    // Sent inside it.
+    { id: "new1", createdAt: D(11), statusHistory: [h("sent", D(11)), h("passed", D(15))] },
+    { id: "new2", createdAt: D(11), statusHistory: [h("sent", D(11)), h("countered", D(12))] },
+  ], { since });
+  // The bars still count each stage on its own date.
+  assert.deepEqual([f.sent, f.countered, f.accepted, f.passed, f.wePassed], [2, 1, 1, 2, 1]);
+  // The rates are what became of the two sent in the window.
+  assert.deepEqual(f.cohort, { sent: 2, countered: 1, accepted: 0, dead: 1, open: 1 });
+  assert.equal(f.rates.deadOfSent, 50);
+  assert.equal(f.rates.counteredOfSent, 50);
+  assert.equal(f.rates.acceptedOfSent, 0);
+  assert.equal(f.rates.acceptedOfCountered, 0);
+  for (const [k, v] of Object.entries(f.rates)) assert.ok(v <= 100, `${k} ${v}`);
+});

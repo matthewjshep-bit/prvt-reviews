@@ -73,6 +73,34 @@ export function intentVerdict({ party, intent, cell = {}, playbook = {}, rule = 
 const STATE_ORDER = { ready: 0, not_yet: 1, not_enough: 2, on: 3, locked: 4 };
 
 /**
+ * readSpan(rows, { since, limit, now }) → { n, limit, capped, from, days }
+ *
+ * What a capped read of drafts really covers. The store returns the newest
+ * first with the limit in SQL, so a read that came back full covers its
+ * oldest row to now, not the window it asked for (2026-12-05: at about 310
+ * drafts a day the "30-day" and "365-day" history held 12-02 to 12-06, and
+ * the 14-day graduation about three days). `from` is where the rows start,
+ * `days` how long that is, to a tenth. Display only: it raises no cap.
+ */
+export function readSpan(rows = [], { since, limit = 0, now = Date.now() } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const asked = Date.parse(since || "");
+  const capped = limit > 0 && list.length >= limit;
+  let from = Number.isFinite(asked) ? asked : now;
+  if (capped) {
+    const oldest = Math.min(...list.map((r) => Date.parse(r?.createdAt || "")).filter(Number.isFinite));
+    if (Number.isFinite(oldest) && oldest > from) from = oldest;
+  }
+  return { n: list.length, limit, capped, from: new Date(from).toISOString(), days: Math.round(((now - from) / 86400000) * 10) / 10 };
+}
+
+/** readSpanNote(span) → "last 3.5 days only: capped at 1,000 drafts", or "" when the whole window was read. */
+export function readSpanNote(span) {
+  if (!span?.capped) return "";
+  return `last ${span.days} day${span.days === 1 ? "" : "s"} only: capped at ${Number(span.limit).toLocaleString("en-US")} drafts`;
+}
+
+/**
  * graduationReport({ stats, config }) → { byParty: { agent: [verdict], investor: [verdict] }, ready: number }
  *
  * Every intent that could ever auto-send, whether or not it has been seen in

@@ -23,7 +23,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileText, MoreHorizontal, Penci
 import { fmtMoney } from "@shared/offer-calc.js";
 import { assetLabel, normalizeAsset } from "@shared/asset-type.js";
 import { annotateCurrent, houseKey } from "@shared/current-offer.js";
-import { floatedAt } from "@shared/offer-stage.js";
+import { floatedAt, wasSent } from "@shared/offer-stage.js";
+import { shortMoney } from "@shared/deal-pulse.js";
 import {
   OFFER_STATUS, OFFER_STATUS_KEYS, effectiveStatus, isAiGenerated, needsAiReview,
   toListOffer,
@@ -52,7 +53,7 @@ import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
 import NextFollowUp, { groupNext, nextSortKey } from "./NextFollowUp.jsx";
-import { TABS, SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince } from "./offer-tabs.js";
+import { TABS, SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
 import { attachNeeds, needsCounts } from "./needs-view.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
@@ -130,6 +131,10 @@ const SORTS = {
   next: { natural: "asc", of: nextSortKey },
   // Not sent: the offer that has waited longest for paper first.
   waiting: { natural: "asc", of: waitingSince },
+  // Hot: the newest heat first. Needs you: the soonest pass, then the
+  // longest on the list (offer-tabs.js defaultSortFor).
+  heat: { natural: "desc", of: heatedAt },
+  needs: { natural: "asc", of: needsOrder },
 };
 
 // One agent, one group. Offers with no contact record still collapse together
@@ -558,8 +563,9 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   // ones you folded, not the ones you opened.
   const autoOpen = view === "hot" || view === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
-  // Draft reads oldest first until you click a column.
-  const sortBy = view === "draft" && sort.key === "date" && sort.dir === "desc" ? { key: "waiting", dir: "asc" } : sort;
+  // Draft, Hot and Needs you read in their own order until you click a
+  // column (defaultSortFor): oldest paper, newest heat, soonest pass.
+  const sortBy = (sort.key === "date" && sort.dir === "desc" && defaultSortFor(view)) || sort;
   // Sorted BEFORE grouping, which is what makes the groups follow the sort:
   // an agent lands wherever their leading offer lands, exactly as they used to
   // land by their most recent one (see the grouping note below).
@@ -578,15 +584,22 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   // Reply rate: of everything that actually went out, how much came back with
   // an answer of any kind. "No response" is a non-reply, so it sits in the
   // denominator only — which is the point of tracking it separately.
-  const delivered = real.filter((o) => effectiveStatus(o) !== "new").length;
-  const replied = real.filter((o) => ["countered", "passed", "accepted"].includes(effectiveStatus(o))).length;
-  const liveDeals = real.filter((o) => o.deal && LIVE_STAGES.has(o.deal.stage)).length;
+  // Sent is the house rule, wasSent (RUNBOOK "Counting what happened"): a
+  // house we passed on before our number went was never in front of them
+  // (audit 2026-12-05: 466 such rows read the rate as 35% for 64%).
+  const sentRows = real.filter(wasSent);
+  const delivered = sentRows.length;
+  const replied = sentRows.filter((o) => ["countered", "passed", "accepted"].includes(effectiveStatus(o))).length;
+  const liveRows = real.filter((o) => o.deal && LIVE_STAGES.has(o.deal.stage));
+  // The fees at stake: the sum Deals calls potentialFees (dealsBook).
+  const liveFees = liveRows.reduce((s, o) => s + (Number(o.deal.assignmentFee) || 0), 0);
   const kpis = [
     { label: "Offers (30d)", value: recent, hint: "Non-draft offers created in the last 30 days" },
     { label: "Draft", value: unsentRows.length ? `${unsentRows.length} · oldest ${Math.max(0, Math.floor((Date.now() - oldestWait) / 86400000))}d` : 0,
       hint: "Priced, our number not out yet — every agent should have our number on file" },
     { label: "Reply rate", value: delivered ? `${Math.round((replied / delivered) * 100)}%` : "—", hint: `${replied} answered of ${delivered} sent` },
-    { label: "Live deals", value: liveDeals, hint: "Under contract, buyer found, or assigned" },
+    { label: "Live deals", value: liveFees ? `${liveRows.length} · ${shortMoney(liveFees)} fees` : liveRows.length,
+      hint: "Under contract, buyer found, or assigned, and the assignment fees on them" },
   ];
 
   // Group offers by agent. First appearance orders the groups, so they inherit
@@ -883,7 +896,8 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
         <KpiRow items={kpis} />
       </div>
 
-      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter} />
+      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter}
+        onNeeds={() => { setQ(""); setFilter("needs"); }} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {stageChips}

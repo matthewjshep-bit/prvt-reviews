@@ -40,7 +40,7 @@ function noticeSummary(r) {
  * notes send themselves, the clock, and Matt's own examples. Saved through
  * PATCH, so nothing else in Settings is touched.
  */
-function SequencePanel() {
+function SequencePanel({ onSettingsSaved }) {
   const [g, setG] = useState(null);
   const [sweep, setSweep] = useState(null);
   const [busy, setBusy] = useState("");
@@ -69,6 +69,7 @@ function SequencePanel() {
     try {
       const r = await patchSettings({ outreachAutopilot: { gatekeepers: normalizeGatekeepers(g) } });
       setG(normalizeGatekeepers(r.settings?.outreachAutopilot?.gatekeepers));
+      onSettingsSaved?.(r.settings); // the app's copy too, so Settings never saves the old one back
       setMsg("Saved.");
     } catch (e) { setErr(e.message || "Not saved."); } finally { setBusy(""); }
   };
@@ -140,7 +141,7 @@ function SequencePanel() {
   );
 }
 
-export default function GatekeepersTab() {
+export default function GatekeepersTab({ onSettingsSaved } = {}) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [kind, setKind] = useState("all");
@@ -204,7 +205,7 @@ export default function GatekeepersTab() {
         </p>
       </div>
 
-      <SequencePanel />
+      <SequencePanel onSettingsSaved={onSettingsSaved} />
 
       {error && <ErrorBar>{error}</ErrorBar>}
       {note && <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800" role="status">{note}</p>}

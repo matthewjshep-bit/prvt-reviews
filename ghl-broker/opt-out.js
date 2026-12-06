@@ -27,9 +27,16 @@ const EPOCH = "1970-01-01T00:00:00.000Z";
 const iso = (t) => new Date(t).toISOString();
 // A store read a test double (or an old store) doesn't have reads as nothing.
 const read = async (store, method, ...args) => (typeof store?.[method] === "function" ? (await store[method](...args).catch(() => null)) || [] : []);
+// The same, except that a read that fails throws: the check before a machine
+// send can tell "nothing on record" from "couldn't tell" (2026-12-05 audit, A5).
+const readOrThrow = async (store, method, ...args) => (typeof store?.[method] === "function" ? (await store[method](...args)) || [] : []);
+// What a machine send says when that check couldn't be made: the text waits
+// (reply-agent.js sendReplyDraft), the letter is held (routes/offers.js
+// sendOfferDocs, unattended).
+export const OPT_OUT_UNREAD_LINE = "couldn't check whether they opted out";
 
 /**
- * optedOutFor({ store, locationId, contactId, contact, readContact, events, optOutTags, exceptDraftId })
+ * optedOutFor({ store, locationId, contactId, contact, readContact, events, optOutTags, exceptDraftId, strict })
  *   → { via, at, tag? } | null
  *
  * `contact` is the GHL contact when the caller has it; left undefined, it is
@@ -37,15 +44,19 @@ const read = async (store, method, ...args) => (typeof store?.[method] === "func
  * contact: the timeline still answers). `events` adds what the caller already
  * read. `exceptDraftId` leaves out the draft being sent. Reads that fail read
  * as nothing; the send-time check behind every machine send asks again.
+ * `strict` (that send-time check, for a text the machine started, and the
+ * letter that sends itself): a read that fails throws instead, so the send
+ * waits rather than going unchecked.
  */
-export async function optedOutFor({ store, locationId, contactId, contact = undefined, readContact = null, events = [], optOutTags = [], exceptDraftId = null } = {}) {
+export async function optedOutFor({ store, locationId, contactId, contact = undefined, readContact = null, events = [], optOutTags = [], exceptDraftId = null, strict = false } = {}) {
   if (!contactId) return null;
   let c = contact;
-  if (c === undefined) c = typeof readContact === "function" ? await readContact(contactId).catch(() => null) : null;
+  if (c === undefined) c = typeof readContact === "function" ? await (strict ? readContact(contactId) : readContact(contactId).catch(() => null)) : null;
+  const r = strict ? readOrThrow : read;
   const [unsub, handled, open] = await Promise.all([
-    read(store, "listContactEvents", locationId, contactId, { types: [OPT_OUT_EVENT], limit: 5 }),
-    read(store, "listReplyDrafts", locationId, { contactId, status: "handled", intent: OPT_OUT_INTENT, limit: 5 }),
-    read(store, "listReplyDrafts", locationId, { contactId, status: "draft", limit: 20 }),
+    r(store, "listContactEvents", locationId, contactId, { types: [OPT_OUT_EVENT], limit: 5 }),
+    r(store, "listReplyDrafts", locationId, { contactId, status: "handled", intent: OPT_OUT_INTENT, limit: 5 }),
+    r(store, "listReplyDrafts", locationId, { contactId, status: "draft", limit: 20 }),
   ]);
   return optedOut({
     contact: c,

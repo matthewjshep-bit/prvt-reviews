@@ -374,17 +374,24 @@ export const INSPECTION_WARN_DAYS = 3;
 export const INSPECTION_LAPSED_DAYS = 2;
 
 /**
- * inspectionDecision(deal, { now }) → { dueYmd, dueDays, label } | null
+ * inspectionDecision(deal, { now }) → { dueYmd, dueDays, label, lapsed } | null
  * The deal's inspection item when it is open, dated, and INSPECTION_WARN_DAYS
  * or fewer away (or ended up to INSPECTION_LAPSED_DAYS ago).
+ *
+ * A deal still under contract keeps it past that, until the item is ticked or
+ * the deal moves on (2026-12-05 audit, F1: a $4M land deal sat 16 days past
+ * its date with the item open and nothing asking). `lapsed` is then true: the
+ * question is whether there's an extension on paper, or it fell through.
  */
 export function inspectionDecision(deal = {}, { now = Date.now() } = {}) {
   const stage = deal?.stage || "under_contract";
   if (!GATES.includes(stage)) return null;
   const it = resolveChecklist(deal, { now }).items.find((i) => i.id === "inspection");
   if (!it || it.done || it.dueDays == null) return null;
-  if (it.dueDays > INSPECTION_WARN_DAYS || it.dueDays < -INSPECTION_LAPSED_DAYS) return null;
-  return { dueYmd: it.dueYmd, dueDays: it.dueDays, label: ymdLabel(it.dueYmd) };
+  if (it.dueDays > INSPECTION_WARN_DAYS) return null;
+  const lapsed = it.dueDays < -INSPECTION_LAPSED_DAYS;
+  if (lapsed && stage !== "under_contract") return null;
+  return { dueYmd: it.dueYmd, dueDays: it.dueDays, label: ymdLabel(it.dueYmd), lapsed };
 }
 
 /** ymdLabel("2026-11-12") → "Nov 12". */

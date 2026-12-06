@@ -38,6 +38,9 @@ export const OWNER_OF_KIND = Object.freeze({
   gone_quiet: "machine", underwrite_failed: "machine", underwrite_dropped: "machine", texts_elsewhere: "drop",
   // An inspection period ending: his decision, on the Deals page like the checklist (not Needs Matt).
   inspection_deadline: "ping",
+  // A live deal with no closing date (2026-12-05): his, on Deals. Like
+  // showing_no_window it isn't one of desk.js URGENT_KINDS, so it never pings.
+  closing_date_missing: "ping",
   // The call list (shared/call-list.js CALL_KINDS).
   call_hot: "call", call_brought: "call", paper_to_sign: "ping", hot_machine: "machine", counter_held: "machine",
   call_missed: "call", call_counter: "call", call_gap: "call", call_first_reply: "call", call_turnkey_week: "call",

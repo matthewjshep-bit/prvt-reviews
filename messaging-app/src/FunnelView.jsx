@@ -55,6 +55,20 @@ function FunnelBars({ f }) {
   );
 }
 
+// The KPI row. Countered and Accepted are the offers SENT in this window and
+// what became of them (shared/funnel.js cohort), so the share can't pass 100%
+// (2026-12-05: it read 167% accepted of countered on stage counts). The bars
+// below still count each stage on its own date.
+export function funnelKpis(f) {
+  const k = f.cohort || f;
+  return [
+    { label: "Offers sent", value: f.sent, hint: "the written offer or a number we texted" },
+    { label: "Countered", value: `${k.countered} · ${pctText(f.rates.counteredOfSent)}`, hint: "of the offers sent in this window" },
+    { label: "Accepted", value: `${k.accepted} · ${pctText(f.rates.acceptedOfSent)}`, hint: "of the offers sent in this window" },
+    { label: "Still working", value: f.open, hint: "sent, and not yet passed, dead or accepted" },
+  ];
+}
+
 export default function FunnelView({ days = 30, end = "" }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -83,19 +97,15 @@ export default function FunnelView({ days = 30, end = "" }) {
         </p>
       ) : null}
       {data.eventsTruncated ? <ErrorBar>More replies in this window than one read holds: the follow-up rates are low. Pick a shorter window.</ErrorBar> : null}
-      <KpiRow items={[
-        { label: "Offers sent", value: f.sent, hint: "the written offer or a number we texted" },
-        { label: "Countered", value: `${f.countered} · ${pctText(f.rates.counteredOfSent)}`, hint: "of the offers we sent" },
-        { label: "Accepted", value: `${f.accepted} · ${pctText(f.rates.acceptedOfSent)}`, hint: "of the offers we sent" },
-        { label: "Still working", value: f.open, hint: "sent, and not yet passed, dead or accepted" },
-      ]} />
+      <KpiRow items={funnelKpis(f)} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="mb-1 text-sm font-bold">Where they go</h3>
           <p className="mb-3 text-xs text-slate-500">
             Counted once per stage per offer, the first time it got there — so chasing an offer twice doesn’t inflate the
-            top of the funnel.
+            top of the funnel. Each stage counts on its own date, so an offer sent before this window can land here; the
+            shares above are only the offers sent in it.
           </p>
           <FunnelBars f={f} />
         </section>

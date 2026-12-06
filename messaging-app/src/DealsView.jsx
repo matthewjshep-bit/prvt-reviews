@@ -18,7 +18,7 @@ import MachineTrouble from "./MachineTrouble.jsx";
 import {
   addDealInvestor, dealDocUrl, deleteDealDoc, getOffer, ghlContactUrl, listDealDocs, listDeals,
   removeDeal, removeDealInvestor, setDealOutreachStopped, suggestInvestors, updateDeal, updateDealInvestor,
-  uploadDealDoc, zillowUrl, dealFeedbackUrl, getBuyerFunding, updateDealChecklist, listDatarooms, getDataroom } from "./api.js";
+  uploadDealDoc, zillowUrl, dealFeedbackUrl, getBuyerFunding, updateDealChecklist, listDatarooms, getDataroom, getReplyDrafts } from "./api.js";
 import AssignmentModal from "./AssignmentModal.jsx";
 import ContactLink from "./ContactLink.jsx";
 import DataroomModal from "./DataroomModal.jsx";
@@ -29,7 +29,8 @@ import ContactSearch from "./ContactSearch.jsx";
 import DealTimeline from "./DealTimeline.jsx";
 import DealParties from "./DealParties.jsx";
 import DealAccess from "./DealAccess.jsx";
-import { attachNeeds, needsCounts } from "./needs-view.js";
+import { attachNeeds, needsCounts, heldBuyerDrafts, HELD_BUYER_READ } from "./needs-view.js";
+import { DraftComposer } from "./Composer.jsx";
 import DealKind from "./DealKind.jsx";
 import { assetLabel, normalizeAsset, isLuxuryLot } from "@shared/asset-type.js";
 import { resolveChecklist, dueWords } from "@shared/deal-checklist.js";
@@ -42,14 +43,14 @@ import { resolveParties } from "@shared/deal-parties.js";
 import { buyerMoneyLine } from "@shared/buybox.js";
 import { dispoPulse, bestWords, moneyLine, inspectionCall, buyerFacts } from "@shared/deal-pulse.js";
 import {
-  BTN, DEAL_STAGES, EmptyState, ErrorBar, KpiRow, NeedsPill, STAGE, SkeletonRows, StagePill, TableCard,
+  BTN, DEAL_STAGES, EmptyState, ErrorBar, HeldBuyerPill, KpiRow, NeedsPill, STAGE, SkeletonRows, StagePill, TableCard,
   rowActivation,
 } from "./ui.jsx";
 
 // Stage vocabulary and the pill live in ui.jsx so History can render a stage
 // without importing from a sibling view. Re-exported here for the modules that
 // already reach for them through DealsView.
-export { DEAL_STAGES, STAGE, StagePill, DealModal, InvestorSummary, DispoCell, MoneyCell, InspectionCallStrip, ConfirmDealCard };
+export { DEAL_STAGES, STAGE, StagePill, DealModal, InvestorSummary, DispoCell, MoneyCell, InspectionCallStrip, ConfirmDealCard, ClosingCell };
 const TERMINAL = new Set(["closed", "fell_through"]);
 
 const STATUS_DOT = {
@@ -100,6 +101,24 @@ function dateInfo(ymdStr) {
 const closingSub = (days) => (days > 0 ? `in ${days}d` : days === 0 ? "today" : `${-days}d overdue`);
 const inspectionSub = (days) => (days > 0 ? `in ${days}d` : days === 0 ? "today" : "ended");
 
+// The list's Closing cell. A live deal with no closing date says "not set",
+// the Confirm card's words (2026-12-05 audit, F1: a $4M deal had none and
+// nothing asked for one).
+function ClosingCell({ deal: d }) {
+  const closing = dateInfo(d.closingDate);
+  const over = TERMINAL.has(d.stage);
+  if (!closing) {
+    return over ? <span className="text-slate-400">—</span>
+      : <span className="text-amber-800" title="No closing date: set it from the signed paper on Terms & paperwork">not set</span>;
+  }
+  return (
+    <span className={closing.days < 0 && !over ? "font-semibold text-red-600" : ""}>
+      {closing.label}
+      <span className="ml-1 text-xs text-slate-400">{over ? "" : closingSub(closing.days)}</span>
+    </span>
+  );
+}
+
 // "15k" is 15,000 here as it is on the broker (shared/money.js).
 const num = (v) => parseMoney(v) || 0;
 const assignmentTotal = (contractPrice, assignmentFee) => num(contractPrice) + num(assignmentFee);
@@ -113,12 +132,24 @@ const localYmd = (d = new Date()) =>
 // What the outcome form starts from when a deal is assigned or closed: the
 // committed buyer and the price they agreed. Nobody agreed one, it stays blank
 // rather than contract plus the fee from the setting, which is a guess.
-export function outcomeDraft(deal = {}) {
+// Else the assignment's total (2026-12-05 audit, F7: on every closed deal,
+// while no buyer row had an agreed price), and our fee as that total less the
+// contract, for a person to check and save. Not when the total is only the
+// contract plus the Settings default fee: that is the setting again.
+// `from` says which, so the form can say so.
+export function outcomeDraft(deal = {}, offer = {}) {
   const committed = (deal.investors || []).find((i) => investorStatus(i.status) === "committed");
   const agreed = Math.round(Number(committed?.agreedPrice?.amount) || 0);
+  const total = Math.round(Number(offer?.assignment?.fields?.totalPrice) || 0);
+  const contract = Math.round(Number(deal.contractPrice) || 0);
+  const settingOnly = deal.assignmentFeeSource === "setting" && total === contract + Math.round(Number(deal.assignmentFee) || 0);
+  const signed = !agreed && total > 0 && !settingOnly;
   return {
     buyerContactId: committed?.contactId || "", buyerName: committed?.name || "",
-    price: agreed ? String(agreed) : "", fee: "", closedAt: localYmd(),
+    price: agreed ? String(agreed) : signed ? String(total) : "",
+    fee: signed && contract > 0 && total >= contract ? String(total - contract) : "",
+    closedAt: localYmd(),
+    from: agreed ? "agreed" : signed ? "assignment" : "",
   };
 }
 
@@ -281,6 +312,26 @@ function InspectionCallStrip({ deal, compact = false, onFeedback, onDates, onFel
         {onDates && <button type="button" className={btn} onClick={onDates} title="Extended? Change the inspection date on Terms & paperwork">Change the date</button>}
         {onFellThrough && <button type="button" className={btn} disabled={busy} onClick={onFellThrough}>Cancel: fell through</button>}
       </div>
+    </div>
+  );
+}
+
+// A buyer's reply the bot is holding (2026-12-05 audit, UX-2), under their
+// name on the Buyers tab: what they wrote and why it waits, over the draft's
+// own reply box (Composer.jsx DraftComposer). Nothing goes until you press
+// Send, and Send is the outbox's, gates and all.
+function HeldBuyerReply({ draft: d, sendsEnabled, serverOffsetMs, onDone }) {
+  const said = String(d.inbound || "").replace(/\s+/g, " ").trim();
+  const why = String(d.autoSend?.reason || "").replace(/^needs a person:\s*/i, "").trim();
+  return (
+    <div className="ml-3 rounded-lg border border-rose-200 bg-white">
+      {(said || why) && (
+        <div className="space-y-0.5 px-3 pt-2 text-xs text-slate-600">
+          {said && <div>They wrote: “{said.length > 280 ? `${said.slice(0, 280)}…` : said}”</div>}
+          {why && <div className="text-rose-800">Held: {why}</div>}
+        </div>
+      )}
+      <DraftComposer draft={d} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={`held-reply-${d.id}`} />
     </div>
   );
 }
@@ -601,7 +652,12 @@ function ConfirmDealCard({ offer, warnings = [], onUpdated, onDone }) {
   );
 }
 
-function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignment, onDataroom, onEdit, onEnrich, confirmNew = null }) {
+// `heldDrafts`: buyers' replies the bot is holding on this deal
+// (needs-view.js heldBuyerDrafts), each answered from the Buyers tab with the
+// draft's own Send; `sendsEnabled`, `serverOffsetMs` and `onDraftDone` come
+// with the drafts read.
+function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignment, onDataroom, onEdit, onEnrich, confirmNew = null,
+  heldDrafts = [], sendsEnabled = false, serverOffsetMs = 0, onDraftDone = null }) {
   const deal = offer.deal;
   // Derived, never stored: change a buyer's standing and the banner and the
   // broker's own gates agree without a second switch to keep in step.
@@ -628,8 +684,9 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
     // A deal promote just made opens on its terms, to be confirmed.
     if (confirmNew) return "paper";
     // While the deal is being shopped it opens on its buyers; once a buyer is
-    // found, on the checklist (2026-11-23). A ?tab= link still wins.
-    const byStage = deal.stage === "under_contract" ? "buyers" : "overview";
+    // found, on the checklist (2026-11-23), unless a buyer's reply is held
+    // for you (2026-12-05). A ?tab= link still wins.
+    const byStage = deal.stage === "under_contract" || heldDrafts.length ? "buyers" : "overview";
     try { const t = new URLSearchParams(window.location.search).get("tab"); return DEAL_TABS.some((x) => x.key === t) ? t : byStage; } catch { return byStage; }
   });
   const pickTab = (t) => {
@@ -682,7 +739,7 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
     // Assigned or closed with no sale recorded: ask who bought it and for how
     // much. The fee lesson only counts what somebody recorded.
     if ((stage === "assigned" || stage === "closed") && !deal.outcome) {
-      setOutcomeForm({ stage, ...outcomeDraft(deal) });
+      setOutcomeForm({ stage, ...outcomeDraft(deal, offer) });
       return;
     }
     run(() => updateDeal(offer.id, { stage }));
@@ -966,6 +1023,9 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
                 <button type="button" className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900" disabled={busy || (!outcomeForm.buyerContactId && !outcomeForm.price && !outcomeForm.fee)}
                   onClick={() => saveOutcome()}>{outcomeForm.stage ? `Save and mark ${STAGE[outcomeForm.stage]?.label?.toLowerCase() || outcomeForm.stage}` : "Save"}</button>
               </div>
+              {outcomeForm.from === "assignment" && (
+                <div className="mt-1 text-[11px] font-medium text-amber-800">Price and fee from the assignment of contract: check them against the signed paper before you save.</div>
+              )}
               <div className="mt-1 text-[11px] text-slate-600">
                 The price is contract plus our fee.{deal.contractPrice ? ` Contract ${fmtMoney(deal.contractPrice)}.` : ""} Leave the fee blank and it's the difference.
                 The fee lesson in Lessons only counts sales recorded here, a buyer's agreed price or a fee you typed.
@@ -976,11 +1036,25 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">{outcomeLine(deal)}</span>
               <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
-                onClick={() => setOutcomeForm({ stage: null, buyerContactId: deal.outcome.buyerContactId || "", buyerName: deal.outcome.buyerName || "",
-                  price: deal.outcome.price != null ? String(deal.outcome.price) : "", fee: deal.outcome.fee != null ? String(deal.outcome.fee) : "", closedAt: deal.outcome.closedAt || "" })}>
+                onClick={() => {
+                  const o = deal.outcome;
+                  // A sale recorded with no price starts from the assignment (outcomeDraft).
+                  const d = o.price == null ? outcomeDraft(deal, offer) : null;
+                  setOutcomeForm({ stage: null, buyerContactId: o.buyerContactId || "", buyerName: o.buyerName || "",
+                    price: o.price != null ? String(o.price) : d.price, fee: o.fee != null ? String(o.fee) : d?.fee || "",
+                    closedAt: o.closedAt || "", from: d?.from || "" });
+                }}>
                 edit
               </button>
             </div>
+          )}
+          {/* Assigned or closed with nothing recorded (moved before the form
+              asked, or "fill this in later"): record it, from the assignment. */}
+          {!deal.outcome && !outcomeForm && (deal.stage === "assigned" || deal.stage === "closed") && (
+            <button type="button" className="mt-1.5 text-xs text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+              onClick={() => setOutcomeForm({ ...outcomeDraft(deal, offer), stage: null })}>
+              Record who bought it
+            </button>
           )}
         </div>
 
@@ -1047,12 +1121,16 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
             <div>
               <span className={labelCls}>Disposition investors</span>
               <div className="space-y-1.5">
-                {sortInvestors(deal.investors).map((i) => (
-                  <div key={i.contactId} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                {sortInvestors(deal.investors).map((i) => {
+                  const held = heldDrafts.filter((d) => d?.contactId === i.contactId);
+                  return (
+                  <React.Fragment key={i.contactId}>
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
                     <span className="min-w-0">
                       <span className="inline-flex min-w-0 items-center gap-1 text-sm font-medium">
                         <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[investorStatus(i.status)] || "bg-slate-400"}`} />
                         <ContactLink contactId={i.contactId} name={i.name} party="investor" className="min-w-0" />
+                        <HeldBuyerPill drafts={held} />
                       </span>
                       {i.contactId in funding && investorStatus(i.status) !== "passed" && (
                         <BuyerMoney fact={funding[i.contactId]} committed={investorStatus(i.status) === "committed"} proofOnFile={proofOnFile} />
@@ -1082,7 +1160,12 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
                       </button>
                     </span>
                   </div>
-                ))}
+                  {held.map((d) => (
+                    <HeldBuyerReply key={d.id} draft={d} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDraftDone} />
+                  ))}
+                  </React.Fragment>
+                  );
+                })}
               </div>
               <BuyerFeedback deal={deal} busy={busy} onFix={(body) => run(() => updateDealFeedback(offer.id, body))} />
               <div className="mt-2">
@@ -1340,6 +1423,13 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   useEffect(() => {
     listDeals().then(setDeals).catch((e) => setError(e.message));
   }, []);
+  // Buyers' replies the bot is holding (2026-12-05): one read of the buyers'
+  // open answers on their own, not the outbox's capped list, put on the deals
+  // they're about (needs-view.js heldBuyerDrafts). A failed read shows
+  // nothing extra; Send reads it again.
+  const [openDrafts, setOpenDrafts] = useState(null);
+  const loadDrafts = () => getReplyDrafts(HELD_BUYER_READ).then(setOpenDrafts).catch(() => {});
+  useEffect(() => { loadDrafts(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!focusNeeds) return;
     setNeedsOnly(true);
@@ -1373,6 +1463,8 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   const { book, active, closed, fell, potentialFees, shown: inLane } = dealsBook(deals, { only, showTerminal, sfrOnly });
   const shown = attachNeeds(inLane, needs).filter((o) => !needsOnly || o.needsMatt);
   const selected = selectedId ? deals.find((o) => o.id === selectedId) : null;
+  const heldBuyers = heldBuyerDrafts(deals, openDrafts?.drafts || []);
+  const serverOffsetMs = openDrafts?.now ? Date.now() - Date.parse(openDrafts.now) : 0;
 
   const kpis = [
     { label: "Active deals", value: active.length },
@@ -1413,7 +1505,6 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
               <tbody>
                 {shown.map((o) => {
                   const d = o.deal;
-                  const closing = dateInfo(d.closingDate);
                   const inspection = dateInfo(d.inspectionDate);
                   const cl = TERMINAL.has(d.stage) ? null : resolveChecklist(d);
                   const clDone = cl ? cl.items.filter((i) => i.done).length : 0;
@@ -1425,6 +1516,7 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
                         {o.address || "—"}
                         <KindBadge asset={o.asset} />
                         {o.needsMatt && <span className="ml-1.5 align-middle"><NeedsPill need={o.needsMatt} /></span>}
+                        {heldBuyers.has(o.id) && <span className="ml-1.5 align-middle"><HeldBuyerPill drafts={heldBuyers.get(o.id)} /></span>}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5">
                         {o.contactId ? (
@@ -1445,14 +1537,7 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
                         ) : <span className="text-slate-400">—</span>}
                         {!TERMINAL.has(d.stage) && <div><InspectionCallStrip deal={d} compact /></div>}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5">
-                        {closing ? (
-                          <span className={closing.days < 0 && !TERMINAL.has(d.stage) ? "font-semibold text-red-600" : ""}>
-                            {closing.label}
-                            <span className="ml-1 text-xs text-slate-400">{TERMINAL.has(d.stage) ? "" : closingSub(closing.days)}</span>
-                          </span>
-                        ) : <span className="text-slate-400">—</span>}
-                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5"><ClosingCell deal={d} /></td>
                       <td className="max-w-[18rem] px-4 py-2.5">
                         {/* The closing checklist's next thing to chase (shared/deal-checklist.js). */}
                         {cl?.next ? (
@@ -1509,7 +1594,11 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
           onAssignment={(o) => setAssigning(o)}
           onDataroom={(o) => setDataroom(o)}
           onEdit={openOffer}
-          onEnrich={(inv) => setEnriching(inv)} />
+          onEnrich={(inv) => setEnriching(inv)}
+          heldDrafts={heldBuyers.get(selected.id) || []}
+          sendsEnabled={Boolean(openDrafts?.sendsEnabled)}
+          serverOffsetMs={serverOffsetMs}
+          onDraftDone={loadDrafts} />
       )}
       {dataroom && (
         <DataroomModal offer={dataroom}

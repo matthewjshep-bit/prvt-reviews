@@ -71,6 +71,28 @@ test("a lean offer row keeps its ARV on Postgres", { skip }, async () => {
   assert.doesNotMatch(JSON.stringify(row), /never-on-a-row|wholesaleFee/, "the trim is an allowlist");
 });
 
+// Lessons → "Houses we lost" (shared/lost-by.js) reads these two off lean rows.
+test("a lean offer row keeps what the house sold for and the engine's walk-away on Postgres, and only those", { skip }, async () => {
+  const s = await pg();
+  const id = crypto.randomUUID();
+  await s.createOffer({
+    id, locationId: LOC, contactId: "agent-lost", address: "Lost house on Postgres", cashAmount: 280000, status: "passed",
+    priceWatch: { listPrice: 349000, status: "SOLD", sold: { price: 318000, at: "2026-10-20" } },
+    pricing: { live: true, grade: "A", walkAway: 300000, investorPrice: 410000 },
+  });
+  const plain = crypto.randomUUID();
+  await s.createOffer({ id: plain, locationId: LOC, contactId: "agent-lost", address: "Plain house on Postgres", cashAmount: 250000, status: "sent" });
+  const rows = await s.listOffers(LOC, { limit: 50, lean: true });
+  const row = rows.find((o) => o.id === id);
+  assert.deepEqual(row.soldAfter, { price: 318000, at: "2026-10-20" });
+  assert.equal(row.engineWalkAway, 300000);
+  assert.equal(row.priceWatch, undefined);
+  assert.equal(row.pricing, undefined);
+  assert.doesNotMatch(JSON.stringify(row), /410000|349000/);
+  const other = rows.find((o) => o.id === plain);
+  assert.ok(!("soldAfter" in other) && !("engineWalkAway" in other));
+});
+
 test("the pending-send read finds what's waiting, on Postgres, and nothing else", { skip }, async () => {
   const s = await pg();
   const now = Date.now();
@@ -108,6 +130,34 @@ test("a typed event read on Postgres keeps the newest and only the types asked f
   const rows = await s.listContactEventsSince(LOC, "1970-01-01T00:00:00.000Z", { types: ["drive_stopped", "drive_resumed"], limit: 1 });
   assert.deepEqual(rows.map((e) => e.type), ["drive_resumed"]);
   assert.equal(rows.truncated, true);
+});
+
+// Audit 2026-12-05: Autopilot's held-replies count stopped at the list's 50.
+// It counts every draft in LOC, so it runs before the party read below adds three.
+test("the held-reply count on Postgres counts every row, past the list's limit", { skip }, async () => {
+  const s = await pg();
+  const mk = (status, contactId) => s.createReplyDraft({ locationId: LOC, contactId, status, reply: "made-up words" });
+  for (let i = 0; i < 4; i++) await mk("draft", `held-${i}`);
+  await mk("scheduled", "held-0");
+  await mk("sent", "held-1");
+  assert.equal((await s.listReplyDrafts(LOC, { status: "draft", limit: 2 })).length, 2);
+  assert.equal(await s.countReplyDrafts(LOC, { status: "draft" }), 4);
+  assert.equal(await s.countReplyDrafts(LOC, { status: ["draft", "scheduled"] }), 5);
+  assert.equal(await s.countReplyDrafts(LOC, { status: "draft", contactId: "held-0" }), 1);
+});
+
+// 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
+// has the file store's twin); a blast the machine couldn't schedule is not one.
+test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
+  const s = await pg();
+  const base = { locationId: LOC, status: "draft", channel: "sms", reply: "", intent: "question", flags: [], actions: [] };
+  const held = await s.createReplyDraft({ ...base, contactId: "buyer-held", party: "investor", inbound: "Would you take 380?", intent: "price_pushback" });
+  const blast = await s.createReplyDraft({ ...base, contactId: "buyer-blast", party: "investor", inbound: "", intent: "blast_open", outbound: { kind: "blast_open", offerId: "o1" } });
+  await s.createReplyDraft({ ...base, contactId: "agent-open", party: "agent", inbound: "Still interested?" });
+  const buyers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", limit: 5 });
+  assert.deepEqual(new Set(buyers.map((d) => d.id)), new Set([held.id, blast.id]));
+  const answers = await s.listReplyDrafts(LOC, { status: "draft", party: "investor", answersOnly: true, limit: 5 });
+  assert.deepEqual(answers.map((d) => d.id), [held.id]);
 });
 
 test.after(async () => {

@@ -44,12 +44,23 @@ const dayKey = (iso) => String(iso || "").slice(0, 10);
  * `since`/`until` (epoch ms): each stage counts only when its own time is in
  * the window. Left out, everything counts.
  *
+ * The rates are not worked out from those counts (2026-12-05: an offer sent
+ * before the window that ended inside it was divided by this window's sends,
+ * and one that passed then went quiet was dead twice, so "dead of sent" read
+ * 116% and "accepted of countered" 167%). They are on `cohort`: the offers
+ * SENT in the window and what became of each by its end, one outcome per
+ * offer: accepted (an accepted status or a deal), else dead (one of the dead
+ * statuses), else still open. "Sent of created" is the offers made in the
+ * window that went by its end. No rate can pass 100%.
+ *
  * An offer with no history at all is counted from its effective status, so a
  * book that predates the ledger still reports something true.
  */
 const DEAD_FIELDS = ["passed", "wePassed", "unavailable", "noResponse"];
 export function offerFunnel(rows = [], { since = -Infinity, until = Infinity } = {}) {
   const c = { created: 0, sent: 0, countered: 0, accepted: 0, passed: 0, wePassed: 0, unavailable: 0, noResponse: 0, open: 0, passedUnsent: 0 };
+  const cohort = { sent: 0, countered: 0, accepted: 0, dead: 0, open: 0 };
+  let counteredThenAccepted = 0, createdThenSent = 0;
   const daily = new Map();
   const inWin = (iso) => { const t = Date.parse(iso || ""); return Number.isFinite(t) && t >= since && t < until; };
   const bump = (iso, key) => {
@@ -67,7 +78,9 @@ export function offerFunnel(rows = [], { since = -Infinity, until = Infinity } =
     count("created", o.createdAt);
 
     const out = wasSent(o);
-    if (out) count("sent", new Date(sentAt(o)).toISOString());
+    const sentMs = out ? sentAt(o) : null;
+    if (out) count("sent", new Date(sentMs).toISOString());
+    if (out && sentMs != null && sentMs < until && inWin(o.createdAt)) createdThenSent++;
 
     const history = Array.isArray(o.statusHistory) ? o.statusHistory : [];
     const seen = new Set();
@@ -86,16 +99,27 @@ export function offerFunnel(rows = [], { since = -Infinity, until = Infinity } =
     if (unsent) c.passedUnsent++;
     // An offer that was sent and hasn't ended is still working.
     if (out && !seen.has("accepted") && !DEAD_FIELDS.some((f) => seen.has(f))) c.open++;
+    // Sent in the window: what became of it by the window's end, once.
+    if (out && sentMs != null && sentMs >= since && sentMs < until) {
+      const by = new Set(first.filter((x) => { const t = Date.parse(x.ts || ""); return !Number.isFinite(t) || t < until; }).map((x) => x.field));
+      cohort.sent++;
+      if (by.has("countered")) cohort.countered++;
+      if (by.has("countered") && by.has("accepted")) counteredThenAccepted++;
+      if (by.has("accepted")) cohort.accepted++;
+      else if (DEAD_FIELDS.some((f) => by.has(f))) cohort.dead++;
+      else cohort.open++;
+    }
   }
 
   return {
     ...c,
+    cohort,
     rates: {
-      sentOfCreated: pct(c.sent, c.created),
-      counteredOfSent: pct(c.countered, c.sent),
-      acceptedOfSent: pct(c.accepted, c.sent),
-      acceptedOfCountered: pct(c.accepted, c.countered),
-      deadOfSent: pct(c.passed + c.wePassed + c.unavailable + c.noResponse, c.sent),
+      sentOfCreated: pct(createdThenSent, c.created),
+      counteredOfSent: pct(cohort.countered, cohort.sent),
+      acceptedOfSent: pct(cohort.accepted, cohort.sent),
+      acceptedOfCountered: pct(counteredThenAccepted, cohort.countered),
+      deadOfSent: pct(cohort.dead, cohort.sent),
     },
     daily: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date)),
   };

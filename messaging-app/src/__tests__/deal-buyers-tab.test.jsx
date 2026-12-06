@@ -28,3 +28,23 @@ test("a deal being shopped opens on one Buyers tab with the package, the feedbac
 test("once a buyer is found the deal opens on the checklist", () => {
   expect(render(deal({ stage: "buyer_found" }))).toMatch(/aria-selected="true"[^>]*>Overview/);
 });
+
+// 2026-12-05 audit (UX-2): a buyer's counter on a live deal was held for a
+// person and the deal never said so. The Buyers tab marks the buyer and puts
+// the reply box under them; nothing sends until Send. Words invented.
+test("a buyer's held counter shows beside them on the Buyers tab, with the reply box", () => {
+  const held = { id: "x1", party: "investor", status: "draft", contactId: "b1", intent: "price_pushback", reply: "Let me check with the seller and get back to you.",
+    inbound: "Would you take 380?", createdAt: "2026-11-22T18:00:00.000Z", autoSend: { reason: "needs a person: a price pushback is a person's call" }, actions: [] };
+  const html = renderToStaticMarkup(<DealModal offer={{ id: "o1", address: "12 Alder Ln, Kent, WA 98030", deal: deal() }} settings={{}} heldDrafts={[held]}
+    onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
+  expect(html).toContain("Buyer replied: held");
+  expect(html).toContain("Would you take 380?");
+  expect(html).toContain("Let me check with the seller and get back to you.");
+  expect(html).toMatch(/<textarea id="held-reply-x1"/);
+  expect(html).toMatch(/<\/svg> (<!-- -->)?Send</);
+  // A deal past buyer found opens on Buyers while a buyer's reply is held.
+  expect(renderToStaticMarkup(<DealModal offer={{ id: "o1", address: "12 Alder Ln, Kent, WA 98030", deal: deal({ stage: "buyer_found" }) }} settings={{}} heldDrafts={[held]}
+    onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />)).toMatch(/aria-selected="true"[^>]*>Buyers/);
+  // Nobody held: no marker.
+  expect(render(deal())).not.toContain("Buyer replied: held");
+});

@@ -55,3 +55,27 @@ test("a PSA built after a write-up-terms letter starts at $1,000 due after feasi
   expect(html).toMatch(/<option value="feasibility" selected="">3 business days after feasibility ends<\/option>/);
   expect(html).toContain('value="14"');
 });
+
+// 2026-12-05 audit (F7): every closed deal had an assignment with its total
+// and no buyer row had an agreed price, so the form started blank and the
+// sales went unrecorded. It starts from the assignment now, for a person to
+// check and save; nothing saves by itself.
+test("the outcome form starts from the assignment's total when no buyer agreed a price, with our fee as that total less the contract", () => {
+  const signed = { assignment: { fields: { totalPrice: 318000 } } };
+  const noAgreed = deal({ investors: [{ contactId: "b-oak", name: "Oak Tran", status: "committed" }] });
+  const f = outcomeDraft(noAgreed, signed);
+  expect(f.buyerContactId).toBe("b-oak");
+  expect(f.price).toBe("318000");
+  expect(f.fee).toBe("18000");
+  expect(f.from).toBe("assignment");
+  // A buyer's agreed price still comes first, and leaves the fee to the difference.
+  expect(outcomeDraft(deal(), signed)).toMatchObject({ price: "312000", fee: "" });
+  // No assignment, or one that only says contract plus the Settings default fee: blank, as before.
+  expect(outcomeDraft(noAgreed, {})).toMatchObject({ price: "", fee: "", from: "" });
+  const setting = deal({ investors: noAgreed.investors, assignmentFee: 30000, assignmentFeeSource: "setting" });
+  expect(outcomeDraft(setting, { assignment: { fields: { totalPrice: 330000 } } })).toMatchObject({ price: "", fee: "" });
+  // A closed deal with nothing recorded can record it, starting from the assignment.
+  const html = renderToStaticMarkup(<DealModal offer={{ ...offer(deal({ stage: "closed", investors: noAgreed.investors })), ...signed }} settings={{}}
+    onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
+  expect(html).toContain("Record who bought it");
+});

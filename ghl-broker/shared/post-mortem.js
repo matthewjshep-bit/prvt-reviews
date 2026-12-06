@@ -787,7 +787,9 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   const fm = metrics.find((m) => m.key === "buyerPctOfArv");
   const digestLines = [];
   if (over.length) digestLines.push(`Buyers pay at most about ${s.maoPctOfArv}% of ARV minus repairs, all-in. Our contract price plus our fee has to sit under that line.`);
-  if (fm?.failed?.median != null && fm?.controls?.median != null) digestLines.push(`Deals that fell through asked buyers for ${pctS(fm.failed.median)} of ARV; deals that sold asked ${pctS(fm.controls.median)}.`);
+  // Only when the metric tells the two apart: "fell through asked 58.5%, sold
+  // asked 63.5%" with separates false read as "asking more sells" (2026-12-05).
+  if (fm?.separates && fm.failed?.median != null && fm.controls?.median != null) digestLines.push(`Deals that fell through asked buyers for ${pctS(fm.failed.median)} of ARV; deals that sold asked ${pctS(fm.controls.median)}.`);
   for (const r of recs) if (r.negotiationRule && r.id !== "ceiling_rule") digestLines.push(r.negotiationRule);
   const digest = digestLines.join(" ").replace(/\$\s?[\d,.]+[kKmM]?/g, "the line").slice(0, 900);
 

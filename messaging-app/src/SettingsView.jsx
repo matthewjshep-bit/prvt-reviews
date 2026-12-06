@@ -524,6 +524,46 @@ function ClauseEditor({ value, defaults, tokens, onChange }) {
   );
 }
 
+// The form as it is saved: numbers typed with commas read as numbers, and the
+// nested sections through their own normalizers. Pure, so the copy the form
+// loaded can be cleaned the same way and the broker sees only real edits.
+export function cleanSettingsForm(form) {
+  // Coerce numerics (stripping comma formatting); anything unparseable
+  // falls back to the default.
+  const coerce = (obj, defaults) => {
+    const out = { ...obj };
+    for (const k of Object.keys(defaults)) {
+      if (typeof defaults[k] === "number") {
+        const n = Number(String(out[k]).replace(/[$,\s]/g, ""));
+        out[k] = Number.isFinite(n) ? n : defaults[k];
+      }
+    }
+    return out;
+  };
+  const clean = coerce(form, DEFAULT_OFFER_SETTINGS);
+  // settings.psa is a nested blob with its own day counts — the top-level
+  // walk above never reaches them, and a string "10" would come back from
+  // the server as a string forever.
+  clean.psa = coerce(form.psa || {}, DEFAULT_OFFER_SETTINGS.psa);
+  if (form.outreachAutopilot) {
+    const pulse = form.outreachAutopilot.pulse;
+    clean.outreachAutopilot = { ...form.outreachAutopilot, dailyCap: String(form.outreachAutopilot.dailyCap).trim() === "0" ? 0 : Number(form.outreachAutopilot.dailyCap) || 12, followUpDays: Number(form.outreachAutopilot.followUpDays) || 14,
+      turnkeyShare: Math.min(100, Math.max(0, Number(form.outreachAutopilot.turnkeyShare) || 0)),
+      ...(form.outreachAutopilot.opener ? { opener: normalizeOpener(form.outreachAutopilot.opener) } : {}),
+      ...(pulse ? { pulse: { ...pulse, dailyCap: pulse.dailyCap === "" || pulse.dailyCap == null || !Number.isFinite(Number(pulse.dailyCap)) ? 20 : Number(pulse.dailyCap), everyDays: Number(pulse.everyDays) || 21, coldEveryDays: Number(pulse.coldEveryDays) || 60,
+        coldMaxUnanswered: Number(pulse.coldMaxUnanswered) || 3, engagedMaxUnanswered: pulse.engagedMaxUnanswered === "" || pulse.engagedMaxUnanswered == null ? 6 : Number(pulse.engagedMaxUnanswered) } } : {}) };
+  }
+  if (form.dispoAutopilot) clean.dispoAutopilot = { ...form.dispoAutopilot, ...Object.fromEntries(["spreadSec"].filter((k) => form.dispoAutopilot[k] != null).map((k) => [k, Number(form.dispoAutopilot[k])])) };
+  if (form.underwriteChecks) clean.underwriteChecks = normalizeUnderwriteChecks(form.underwriteChecks);
+  if (form.lineTargets) clean.lineTargets = normalizeLineTargets(Object.fromEntries(Object.entries(form.lineTargets).map(([k, v]) => [k, typeof v === "string" ? Number(v.replace(/[$,\s]/g, "")) : v])));
+  if (form.desk) clean.desk = normalizeDesk(form.desk);
+  if (form.tierOne) clean.tierOne = normalizeTierOne(form.tierOne);
+  if (form.ghlStages) clean.ghlStages = normalizeGhlStages(form.ghlStages);
+  if (clean.dispoAutopilot?.touchBudget) clean.dispoAutopilot.touchBudget = { ...clean.dispoAutopilot.touchBudget, ...Object.fromEntries(["quietPerWeek", "talkingPerWeek", "talkingDays", "bundleMax"].filter((k) => clean.dispoAutopilot.touchBudget[k] != null).map((k) => [k, Number(clean.dispoAutopilot.touchBudget[k])])) };
+  if (clean.dispoAutopilot?.pulse) clean.dispoAutopilot.pulse = { ...clean.dispoAutopilot.pulse, ...Object.fromEntries(["dailyCap", "everyDays", "quietDays", "conversedShare", "quietEveryDays", "afterDealDays"].filter((k) => clean.dispoAutopilot.pulse[k] != null && clean.dispoAutopilot.pulse[k] !== "").map((k) => [k, Number(clean.dispoAutopilot.pulse[k])])) };
+  return clean;
+}
+
 // mode: "offers" shows everything; "outreach" (the standalone Agent Outreach
 // site) shows only the RentCast section — same per-location settings blob
 // underneath, so saves from either site merge safely via the full form state.
@@ -640,40 +680,12 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   async function save() {
     setSaving(true); setError("");
     try {
-      // Coerce numerics (stripping comma formatting); anything unparseable
-      // falls back to the default.
-      const coerce = (obj, defaults) => {
-        const out = { ...obj };
-        for (const k of Object.keys(defaults)) {
-          if (typeof defaults[k] === "number") {
-            const n = Number(String(out[k]).replace(/[$,\s]/g, ""));
-            out[k] = Number.isFinite(n) ? n : defaults[k];
-          }
-        }
-        return out;
-      };
-      const clean = coerce(form, DEFAULT_OFFER_SETTINGS);
-      // settings.psa is a nested blob with its own day counts — the top-level
-      // walk above never reaches them, and a string "10" would come back from
-      // the server as a string forever.
-      clean.psa = coerce(form.psa || {}, DEFAULT_OFFER_SETTINGS.psa);
-      if (form.outreachAutopilot) {
-        const pulse = form.outreachAutopilot.pulse;
-        clean.outreachAutopilot = { ...form.outreachAutopilot, dailyCap: String(form.outreachAutopilot.dailyCap).trim() === "0" ? 0 : Number(form.outreachAutopilot.dailyCap) || 12, followUpDays: Number(form.outreachAutopilot.followUpDays) || 14,
-          turnkeyShare: Math.min(100, Math.max(0, Number(form.outreachAutopilot.turnkeyShare) || 0)),
-          ...(form.outreachAutopilot.opener ? { opener: normalizeOpener(form.outreachAutopilot.opener) } : {}),
-          ...(pulse ? { pulse: { ...pulse, dailyCap: pulse.dailyCap === "" || pulse.dailyCap == null || !Number.isFinite(Number(pulse.dailyCap)) ? 20 : Number(pulse.dailyCap), everyDays: Number(pulse.everyDays) || 21, coldEveryDays: Number(pulse.coldEveryDays) || 60,
-            coldMaxUnanswered: Number(pulse.coldMaxUnanswered) || 3, engagedMaxUnanswered: pulse.engagedMaxUnanswered === "" || pulse.engagedMaxUnanswered == null ? 6 : Number(pulse.engagedMaxUnanswered) } } : {}) };
-      }
-      if (form.dispoAutopilot) clean.dispoAutopilot = { ...form.dispoAutopilot, ...Object.fromEntries(["spreadSec"].filter((k) => form.dispoAutopilot[k] != null).map((k) => [k, Number(form.dispoAutopilot[k])])) };
-      if (form.underwriteChecks) clean.underwriteChecks = normalizeUnderwriteChecks(form.underwriteChecks);
-      if (form.lineTargets) clean.lineTargets = normalizeLineTargets(Object.fromEntries(Object.entries(form.lineTargets).map(([k, v]) => [k, typeof v === "string" ? Number(v.replace(/[$,\s]/g, "")) : v])));
-      if (form.desk) clean.desk = normalizeDesk(form.desk);
-      if (form.tierOne) clean.tierOne = normalizeTierOne(form.tierOne);
-      if (form.ghlStages) clean.ghlStages = normalizeGhlStages(form.ghlStages);
-      if (clean.dispoAutopilot?.touchBudget) clean.dispoAutopilot.touchBudget = { ...clean.dispoAutopilot.touchBudget, ...Object.fromEntries(["quietPerWeek", "talkingPerWeek", "talkingDays", "bundleMax"].filter((k) => clean.dispoAutopilot.touchBudget[k] != null).map((k) => [k, Number(clean.dispoAutopilot.touchBudget[k])])) };
-      if (clean.dispoAutopilot?.pulse) clean.dispoAutopilot.pulse = { ...clean.dispoAutopilot.pulse, ...Object.fromEntries(["dailyCap", "everyDays", "quietDays", "conversedShare", "quietEveryDays", "afterDealDays"].filter((k) => clean.dispoAutopilot.pulse[k] != null && clean.dispoAutopilot.pulse[k] !== "").map((k) => [k, Number(clean.dispoAutopilot.pulse[k])])) };
-      const r = await saveSettings(clean);
+      const clean = cleanSettingsForm(form);
+      // The copy this form was built from, cleaned the same way, so the broker
+      // writes only what changed here in the sections other pages save on
+      // their own (Lots, Gatekeepers, the Autopilot charts). The effect above
+      // rebuilds the form whenever `settings` changes, so that is the copy.
+      const r = await saveSettings(clean, { loaded: cleanSettingsForm(effectiveSettings(settings || {})) });
       onSaved?.(r.settings);
       setForm(effectiveSettings(r.settings));
       setSaved(true);

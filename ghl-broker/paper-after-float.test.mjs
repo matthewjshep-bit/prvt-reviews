@@ -21,10 +21,15 @@ const LOC = "loc-paper-float";
 const sent = [];
 // What GHL says about a contact beyond the usual (an opt-out), by id.
 const ghlExtra = {};
+// Contacts GHL answers a 500 for, by id.
+const ghlDown = new Set();
 const client = {
   call: async (p, o = {}) => {
     const method = o.method || "GET";
-    if (method === "GET" && /^\/contacts\/[^/?]+$/.test(p)) return { contact: { id: p.split("/").pop(), firstName: "Dana", phone: "+12065550100", email: "dana@example.com", ...(ghlExtra[p.split("/").pop()] || {}) } };
+    if (method === "GET" && /^\/contacts\/[^/?]+$/.test(p)) {
+      if (ghlDown.has(p.split("/").pop())) throw Object.assign(new Error("GHL GET contact -> 500"), { status: 500 });
+      return { contact: { id: p.split("/").pop(), firstName: "Dana", phone: "+12065550100", email: "dana@example.com", ...(ghlExtra[p.split("/").pop()] || {}) } };
+    }
     if (method === "POST" && p.startsWith("/conversations/messages")) {
       sent.push(typeof o.body === "string" ? JSON.parse(o.body || "{}") : o.body || {});
       return { messageId: `m${sent.length}` };
@@ -314,5 +319,55 @@ test("a written offer waiting for the morning waits out a weekend and a day off"
   assert.ok((await store.getOffer(offer.id)).autoSendPending, "it's still waiting");
   await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.parse("2026-10-14T18:00:00Z") });
   assert.ok(mine() > 0, "it goes the next working day");
+  await store.saveOfferSettings(LOC, saved);
+});
+
+/* ---------- the opt-out check can't be read (the 2026-12-05 audit, A5) ---------- */
+
+// Wednesday noon Pacific, with room in the day for everyone still due.
+const WED_NOON = Date.parse("2026-10-14T19:00:00Z");
+const roomToday = async () => {
+  const saved = await store.getOfferSettings(LOC);
+  await store.saveOfferSettings(LOC, { ...saved, conversationAi: { enabled: true, parties: { agent: { sendOffer: { afterFloat: { enabled: true, dailyCap: 200 } } } } } });
+  return saved;
+};
+
+test("a written offer whose opt-out check can't be read is tried again on the next tick, not sent and not given up", async () => {
+  const saved = await roomToday();
+  const who = "agent-check-unread";
+  const offer = await floated(who);
+  const mine = () => sent.filter((m) => m.contactId === who).length;
+  ghlDown.add(who);
+  try {
+    await router.sendPaperAfterSilence({ client, locationId: LOC, now: WED_NOON, limit: 50 });
+    assert.equal(mine(), 0, "nothing went on a check that wasn't made");
+    assert.equal((await store.getOffer(offer.id)).paperAfterFloat, undefined, "the claim is given back for the next tick");
+  } finally { ghlDown.delete(who); }
+  await router.sendPaperAfterSilence({ client, locationId: LOC, now: WED_NOON + 15 * 60000, limit: 50 });
+  assert.ok(mine() > 0, "read on the next tick, it goes");
+  assert.equal((await store.getOffer(offer.id)).paperAfterFloat?.status, "sent");
+  await store.saveOfferSettings(LOC, saved);
+});
+
+test("a written offer waiting to send stays waiting when its opt-out check can't be read", async () => {
+  const saved = await store.getOfferSettings(LOC);
+  await store.saveOfferSettings(LOC, { ...saved, conversationAi: { enabled: true } });
+  const who = "agent-pending-unread";
+  const offer = await floated(who, { autoSendPending: { reason: "outside the auto-send hours", at: "2026-10-14T15:00:00.000Z", by: "audit" } });
+  await store.createReplyDraft({
+    locationId: LOC, contactId: who, status: "sent", sentAt: "2026-10-14T14:00:00.000Z", channel: "sms", inbound: "ok",
+    reply: "Thanks", intent: "acceptance", createdAt: "2026-10-14T14:00:00.000Z",
+  });
+  const mine = () => sent.filter((m) => m.contactId === who).length;
+  ghlDown.add(who);
+  try {
+    await router.retryPendingOfferSends({ client, locationId: LOC, now: WED_NOON });
+    assert.equal(mine(), 0, "nothing went on a check that wasn't made");
+    const held = await store.getOffer(offer.id);
+    assert.ok(held.autoSendPending, "still waiting");
+    assert.equal(held.autoSendGaveUp, undefined, "not given up");
+  } finally { ghlDown.delete(who); }
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: WED_NOON + 15 * 60000 });
+  assert.ok(mine() > 0, "read on the next tick, it goes");
   await store.saveOfferSettings(LOC, saved);
 });
