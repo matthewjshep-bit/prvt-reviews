@@ -3267,7 +3267,8 @@ export const OUTBOUND_KINDS = {
     party: "agent",
     enabled: (pb) => Boolean(pb?.passNote?.enabled),
     ready: ({ subject }) => ((subject?.houses || []).length ? true : "no house you marked is waiting on a note"),
-    floats: () => [],
+    // The number a quiet pass carries (Matt, 2026-12-07; pricingV2.passSaysNumber): only that one.
+    floats: ({ subject, outbound } = {}) => (subject?.houses || outbound?.houses || []).map((h) => Math.round(Number(h?.number) || 0)).filter((n) => n > 0),
     forbids: () => [],
   },
   kind_pass: {
@@ -4104,7 +4105,9 @@ export function outboundDescriptor({ kind, offer, subject, saved, dossier, stanc
   if (kind === "pass_note") {
     const houses = (subject?.houses || []).slice(0, 6).map((h) => ({ offerId: h.offerId, address: String(h.address || ""), code: h.code, label: h.label || "", words: h.words || "", statusAt: h.statusAt || null,
       // Whose house it was (shared/pass-note.js broughtBy): ours is never thanked for as sent.
-      broughtBy: h.broughtBy === "us" ? "us" : "them" }));
+      broughtBy: h.broughtBy === "us" ? "us" : "them",
+      // The number a quiet pass says (Matt, 2026-12-07): the prompt says it, the gate allows it.
+      ...(Number(h.number) > 0 ? { number: Math.round(Number(h.number)) } : {}) }));
     return { ...base, address: houses.map((h) => h.address).join("; ") || address, houses, notBefore: subject?.notBefore || null };
   }
   if (kind === "kind_pass") {

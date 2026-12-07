@@ -207,3 +207,47 @@ test("an unpriced house the clock passed says plainly we're passing, and a house
   assert.equal(words.Spruce, "we're going to pass on this one for now");
   assert.match(words.Larch, /couldn't get it to a number/);
 });
+
+// Matt, 2026-12-07 ("send out the actual offer on what we can do"): a house passed for want of a
+// number tells the agent the number we did have, when the engine priced it A or B and nothing of
+// ours went out on it. Grade C, the switch off, or a pass for any other reason: as before.
+test("a pass on a house the engine priced A or B says our number, and the text may say it", async () => {
+  resetReplies();
+  const { client } = ghlStub();
+  const quiet = (id, address) => marked(id, address, "quiet", 3, { passReason: { code: "quiet", at: min(3), by: "needs-matt" } });
+  const store = fakeStore({ offers: [quiet("o8", "412 NE Sheridan Rd, Bremerton, WA 98310"), quiet("o9", "7 Cedar Ave, Kent, WA 98031"),
+    quiet("o10", "3 Hemlock St, Kent, WA 98031")] });
+  store.getHousePricing = async (_loc, key) => (/sheridan/i.test(key) ? { doc: { v2: { grade: "A", open: 210250, walkAway: 225250 } } }
+    : /cedar/i.test(key) ? { doc: { v2: { grade: "C", open: 150000, walkAway: 165000 } } }
+    : /hemlock/i.test(key) ? { doc: { v2: { grade: "B", open: 300000, walkAway: 315000 } } } : null);
+  const saved = { ...SAVED, pricingV2: { passSaysNumber: true, gradeBOpenPct: 10 } };
+  const said = "Thanks Dana. We're at 210,250 on 412 Sheridan as it sits, short of where she is, so we'll pass for now. Have anything else that needs work or would be a good flip?";
+  await startPassNote({ client, locationId: "LOC", saved, store, contactId: "c1", sendsEnabled: true, startProactive,
+    deps: { draft: draftSaying(said), now: () => NOW, random: () => 0 }, now: NOW });
+  await pause(60);
+  const d = [...store.rows.values()][0];
+  const by = Object.fromEntries(d.outbound.houses.map((h) => [h.address.split(" ")[1], h]));
+  assert.equal(by.NE.number, 210250, "grade A: the engine's open");
+  assert.equal(by.Hemlock.number, 270000, "grade B: the lower open it would have gone at");
+  assert.equal(by.Cedar.number, undefined, "grade C: no number");
+  assert.equal(d.status, "scheduled", `the gate let our own number through: ${d.autoSend?.reason || JSON.stringify(d.gate || {})}`);
+
+  resetReplies();
+  const off = fakeStore({ offers: [quiet("o11", "412 NE Sheridan Rd, Bremerton, WA 98310")] });
+  off.getHousePricing = store.getHousePricing;
+  await startPassNote({ client, locationId: "LOC", saved: SAVED, store: off, contactId: "c1", sendsEnabled: true, startProactive,
+    deps: { draft: draftSaying(NOTE), now: () => NOW, random: () => 0 }, now: NOW });
+  await pause(60);
+  const d2 = [...off.rows.values()][0];
+  assert.equal(d2.outbound.houses[0].number, undefined, "the switch off: no number, as before");
+});
+
+test("the prompt says our number on a house that carries one, and names no other", () => {
+  const t = outboundOpening({ kind: "pass_note", address: "x", houses: [
+    { address: "412 NE Sheridan Rd", words: "we're at 210,250 on it as it sits, short of where the seller is", number: 210250 },
+    { address: "88 Alder St", words: "it's too rural for our buyers" }] });
+  assert.match(t, /- 412 NE Sheridan Rd: we're at 210,250 on it as it sits/);
+  assert.match(t, /say our number on it exactly as written above \(210,250\)/);
+  assert.match(t, /name no other number/);
+  assert.doesNotMatch(t, /Do NOT name any number/);
+});

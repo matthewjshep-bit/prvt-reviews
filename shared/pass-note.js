@@ -25,6 +25,7 @@
 import { effectiveStatus, WE_PASS_REASON, passWordsFor } from "./offer-status.js";
 import { RAISED_EVENT_TYPES } from "./lead-source.js";
 import { sameStreetLoose } from "./us-address.js";
+import { moneyText } from "./offer-send-text.js";
 
 export const PASS_NOTE_WAIT_MIN = 10;
 // A mark the note never went out on in a day (the bot stopped on them, a
@@ -48,15 +49,18 @@ export function wantsPassNote({ before = null, status = "", reason = null } = {}
 }
 
 /**
- * passNoteHouses(offers, { now, walkAways }) → [{ offerId, address, code, label, words, markedAt, statusAt }]
+ * passNoteHouses(offers, { now, walkAways, numbers }) → [{ offerId, address, code, label, words, number?, markedAt, statusAt }]
  *
  * This agent's houses waiting on a pass note, oldest mark first: still "we
  * passed" with a reason, not a deal, marked within PASS_NOTE_KEEP_MS.
  * `words` by passWordsFor: a quiet pass says we couldn't get it to a number
  * only when an underwrite made one (`walkAways`: offerId → the house
  * record's walk-away, which the runner reads).
+ * `numbers` (offerId → amount, Matt 2026-12-07): on a quiet pass, the number we had (the engine's
+ * A or B open, which the runner reads when pricingV2.passSaysNumber is on) is said instead: "we're
+ * at 210,250 on it as it sits". A pass for any other reason never carries one.
  */
-export function passNoteHouses(offers = [], { now = Date.now(), walkAways = new Map() } = {}) {
+export function passNoteHouses(offers = [], { now = Date.now(), walkAways = new Map(), numbers = new Map() } = {}) {
   const out = [];
   for (const o of offers || []) {
     const n = o?.passNote;
@@ -65,7 +69,10 @@ export function passNoteHouses(offers = [], { now = Date.now(), walkAways = new 
     const r = WE_PASS_REASON[o.passReason?.code];
     const at = ms(n.markedAt);
     if (!r || at == null || now - at > PASS_NOTE_KEEP_MS) continue;
-    out.push({ offerId: o.id, address: o.address, code: r.code, label: r.label, words: passWordsFor(o, { walkAway: walkAways?.get?.(o.id) || 0 }),
+    const number = r.code === "quiet" ? Math.round(Number(numbers?.get?.(o.id)) || 0) : 0;
+    const words = number > 0 ? `we're at ${moneyText(number)} on it as it sits, which is likely short of where the seller is`
+      : passWordsFor(o, { walkAway: walkAways?.get?.(o.id) || 0 });
+    out.push({ offerId: o.id, address: o.address, code: r.code, label: r.label, words, ...(number > 0 ? { number } : {}),
       markedAt: n.markedAt, statusAt: o.statusAt || null });
   }
   return out.sort((a, b) => ms(a.markedAt) - ms(b.markedAt));

@@ -3455,7 +3455,10 @@ export function engineOnDraft(partial, v = {}) {
  * the checks grade A does; only the grade check lets it through.
  */
 export const ENGINE_SENDS_TRIAGE = new Set(["hot", "workable", "long_shot"]);
-export function engineSendGate({ engine = null, liveB = "off" } = {}) {
+// `floorPct` (pricingV2.sendFloorPct, Matt 2026-12-07: "send out the actual offer on what we can
+// do"): a no-fit still goes when the number it opens at (`open`: grade B's lower one; the engine's
+// open by default) is at least this % of the seller's number or the list price. 70 = as before.
+export function engineSendGate({ engine = null, liveB = "off", floorPct = 70, open = 0 } = {}) {
   const v = engine?.v2;
   if (!v) return "the offer engine had nothing to price (no ARV from any read)";
   // What the engine can't know (audit 2026-11-09), said plainly ahead of the grade it also costs:
@@ -3467,8 +3470,30 @@ export function engineSendGate({ engine = null, liveB = "off" } = {}) {
   if (!(v.walkAway > 0) || !(v.open > 0)) return "the offer engine's number came out at nothing";
   if (v.triage === "turnkey") return "turnkey by the offer engine's read — nothing for a flipper to add";
   if (v.triage === "unknown") return "no list price or seller's number to measure the offer engine's number against";
-  if (!ENGINE_SENDS_TRIAGE.has(v.triage)) return `no fit: the offer engine's ${fmtMoney(v.walkAway)} walk-away is ${Math.round((v.spread || 0) * 100)}% of ${v.against || "their number"}`;
+  if (!ENGINE_SENDS_TRIAGE.has(v.triage)) {
+    const low = lowOfferShare({ v, floorPct, open });
+    if (low.goes) return "";
+    if (low.floor < 0.7 && low.share != null) {
+      return `no fit: the offer engine's ${fmtMoney(low.open)} open is ${Math.round(low.share * 100)}% of ${v.against || "their number"}, under the ${Math.round(low.floor * 100)}% floor`;
+    }
+    return `no fit: the offer engine's ${fmtMoney(v.walkAway)} walk-away is ${Math.round((v.spread || 0) * 100)}% of ${v.against || "their number"}`;
+  }
   return "";
+}
+
+/**
+ * lowOfferShare({ v, floorPct, open }) → { goes, share, floor, open }
+ * A no-fit's open against the number the engine measured it on (their number, else the list price:
+ * the walk-away over its spread). `goes` when the floor is under 70 and the open reaches it.
+ */
+export function lowOfferShare({ v = null, floorPct = 70, open = 0 } = {}) {
+  const floor = Math.min(70, Math.max(30, Number(floorPct) || 70)) / 100;
+  const sent = Number(open) > 0 ? Number(open) : Number(v?.open) || 0;
+  const spread = Number(v?.spread) || 0;
+  const theirs = spread > 0 && Number(v?.walkAway) > 0 ? Number(v.walkAway) / spread : 0;
+  if (v?.triage !== "no_fit" || !(sent > 0) || !(theirs > 0)) return { goes: false, share: null, floor, open: sent };
+  const share = sent / theirs;
+  return { goes: floor < 0.7 && share >= floor, share, floor, open: sent };
 }
 
 /**
@@ -3488,7 +3513,7 @@ export function gradeBPlan({ engine = null, saved = {}, dataHeld = "", sendWhy =
   if (s.liveB === "off" || v?.grade !== "B") return null;
   const open = gradeBOpen(v, s);
   const why = s.liveB === "shadow"
-    ? dataHeld || engineSendGate({ engine, liveB: "live" })
+    ? dataHeld || engineSendGate({ engine, liveB: "live", floorPct: s.sendFloorPct, open })
     : sendWhy || dataHeld || (s.liveA ? "" : "grade-A numbers aren't live, so grade B waits too");
   const stop = why || (open > 0 ? "" : "the lower open came out at nothing");
   return { mode: s.liveB, open, engineOpen: Math.round(Number(v.open) || 0), walkAway: Math.round(Number(v.walkAway) || 0), pct: s.gradeBOpenPct,
@@ -3564,10 +3589,10 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   const { client, locationId, saved, store, deps } = ctx;
   if (zillowWhy) return zillowWhy;
   const s = normalizePricingV2(saved?.pricingV2);
-  const why = engineSendGate({ engine, liveB: s.liveB });
+  const gradeB = engine?.v2?.grade === "B";
+  const open = engine?.v2 ? (gradeB ? gradeBOpen(engine.v2, s) : engine.v2.open) : 0;
+  const why = engineSendGate({ engine, liveB: s.liveB, floorPct: s.sendFloorPct, open });
   if (why) return why;
-  const gradeB = engine.v2.grade === "B";
-  const open = gradeB ? gradeBOpen(engine.v2, s) : engine.v2.open;
   if (!(open > 0)) return "the offer engine's number came out at nothing";
   if (job.dryRun) return "dry run — nothing was published";
   if (!AUTO_UNDERWRITE_ENABLED) return "AUTO_UNDERWRITE_ENABLED is not set on the broker";
@@ -3600,6 +3625,8 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   offer.pricing = { live: true, grade: v.grade, open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
     rehabWhy: v.rehabWhy, triage: v.triage, spread: v.spread, version: v.version, at: v.at, moves: 0,
     sellerNumber: Math.round(Number(engine.reads?.sellerNumber) || 0),
+    // Under 70% of theirs, sent because it reached the send floor (Matt, 2026-12-07).
+    ...(v.triage === "no_fit" ? { low: true, floorPct: s.sendFloorPct } : {}),
     ...(plan ? { engineOpen: plan.engineOpen, lowerOpenPct: plan.pct } : {}) };
   offer.autoUnderwrite = { ...auditTrail(job, extraction, { ok: true }), basis: "engine", grade: v.grade,
     ...(plan ? { gradeB: { open, engineOpen: plan.engineOpen, pct: plan.pct } } : {}) };

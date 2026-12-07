@@ -1256,6 +1256,20 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
             The engine never opens or walks away above the number the seller said they'd take. A walk-away further over it than
             this is likely a wrong ARV, so the house waits for you to price. 0 holds any amount over.
           </p>
+          <label className="mt-3 block">
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Still send a low number down to this % of their number or the list</span>
+            <input type="number" min={30} max={70} value={form.pricingV2?.sendFloorPct ?? 70}
+              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), sendFloorPct: e.target.value === "" ? 70 : Number(e.target.value) })} className={INPUT_CLS} />
+          </label>
+          <p className="mt-1 text-xs text-slate-500">
+            A grade A or B number under 70% of the seller's number (or the list price) is a "no fit". At 70 it is held for you,
+            as before. Lower this and the number goes out anyway when what it opens at is at least this share, as what we can
+            do as-is. Every other hold stands.
+          </p>
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.passSaysNumber)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), passSaysNumber: e.target.checked })} />
+            When we pass on a house for want of a number, the pass note says the number we had (grade A or B, nothing of ours sent yet)
+          </label>
         </div>
         <p className="mb-3 text-xs text-slate-400">
           A draft carries the agent, the address and the listing's facts, and waits in Offers → Draft (a day on, on GHL's

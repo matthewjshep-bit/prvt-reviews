@@ -14,6 +14,7 @@ import { passNoteHouses, passNoteNotBefore, PASS_NOTE_KEEP_MS, broughtBy, BROUGH
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { WE_PASS_REASON } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
+import { normalizePricingV2, gradeBOpen } from "./shared/price-engine.js";
 
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; };
@@ -41,18 +42,27 @@ export async function startPassNote({ client, locationId, saved = {}, store = de
   // A quiet pass says "we couldn't get it to a number" only when an
   // underwrite made one: the offer's own, or the engine's on the house's
   // record (house_pricing). The 2026-11-09 audit: 45 said it with none.
+  // Matt, 2026-12-07: with pricingV2.passSaysNumber on, a quiet pass on a house the engine priced A
+  // or B, where nothing of ours went out, says the number we had: grade A's open, grade B's lower
+  // one (what it would have gone at). Grade C stays unsaid.
+  const pricing = normalizePricingV2(saved?.pricingV2);
   const walkAways = new Map();
+  const numbers = new Map();
   for (const o of passNoteHouses(offers, { now })) {
     const full = offers.find((x) => x.id === o.offerId);
     if (!WE_PASS_REASON[o.code]?.unpriced || Number(full?.cashAmount) > 0 || typeof store.getHousePricing !== "function") continue;
     const rec = await store.getHousePricing(locationId, houseKey(o.address)).catch(() => null);
-    const w = Math.round(Number(rec?.doc?.v2?.walkAway) || 0);
+    const v2 = rec?.doc?.v2 || null;
+    const w = Math.round(Number(v2?.walkAway) || 0);
     if (w > 0) walkAways.set(o.offerId, w);
+    if (!pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
+    const said = v2?.grade === "A" ? Math.round(Number(v2.open) || 0) : v2?.grade === "B" ? gradeBOpen(v2, pricing) : 0;
+    if (said > 0) numbers.set(o.offerId, said);
   }
   // Whose house each was: one our own text asked about is never thanked
   // for as sent (the pass_note prompt reads broughtBy).
   const events = (await store.listContactEvents?.(locationId, contactId, { types: BROUGHT_EVENT_TYPES, limit: 200 }).catch(() => [])) || [];
-  const houses = passNoteHouses(offers, { now, walkAways })
+  const houses = passNoteHouses(offers, { now, walkAways, numbers })
     .map((h) => ({ ...h, broughtBy: broughtBy({ address: h.address, events, before: offers.find((x) => x.id === h.offerId)?.createdAt || null }) }));
   if (!houses.length) return { skipped: "no house you marked is waiting on a note" };
   const newest = offers.find((o) => o.id === houses.at(-1).offerId) || null;
