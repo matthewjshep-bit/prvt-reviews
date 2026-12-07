@@ -37,6 +37,14 @@ export const PRICING_V2_DEFAULTS = Object.freeze({
   // Matt (2026-11-09): the engine never offers past the seller's own number, and an uncapped
   // walk-away more than this % over it is a likely ARV error, held for him. 0 = any amount over holds.
   overSellerPct: 10,
+  // Matt (2026-12-07): "send out the actual offer on what we can do". A grade A or B number under
+  // 70% of the seller's number or the list price (triage "no_fit") still goes out when the number
+  // it opens at is at least this % of theirs. 70 = as before: nothing under 70% goes (30–70).
+  sendFloorPct: 70,
+  // Matt (2026-12-07): a house passed for want of a number (reason "quiet": the sweep, the Needs Matt
+  // clock) tells the agent the number we did have, when the engine priced it A or B and nothing of
+  // ours went out on it: "we're at 210,250 on it as it sits". Off: the pass names no number.
+  passSaysNumber: false,
 });
 
 const ERA_KEYS = ["pre1950", "y1950", "y1980", "y2000"];
@@ -66,6 +74,8 @@ export function normalizePricingV2(v) {
     brickedPerDay: Math.round(numIn(s.brickedPerDay, 0, 50, D.brickedPerDay)),
     rehabFloorByEra: floors,
     overSellerPct: numIn(s.overSellerPct, 0, 50, D.overSellerPct),
+    sendFloorPct: Math.round(numIn(s.sendFloorPct, 30, 70, D.sendFloorPct)),
+    passSaysNumber: s.passSaysNumber === true,
   };
 }
 

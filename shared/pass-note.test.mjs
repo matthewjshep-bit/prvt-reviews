@@ -84,3 +84,21 @@ test("a house our own text named is ours; one they sent is theirs", async () => 
   assert.equal(broughtBy({ address: "77 Birch Ln", events: [{ type: "agent_pulse_texted", at: at(10), address: "77 Birch Ln" }], before: at(600) }), "them");
   assert.equal(broughtBy({ address: "", events: ours }), "them");
 });
+
+// Matt, 2026-12-07: a pass says our number ("we're at 210k on Sheridan") instead of "we couldn't
+// get it to a number", on a house the engine priced A or B that nothing of ours went out on.
+test("a quiet pass carries our number when the runner hands one; a pass for any other reason never does", () => {
+  const offers = [
+    passed("q1", "412 NE Sheridan Rd, Bremerton, WA 98310", "quiet", 30),
+    passed("r1", "9 Fox Rd, Everson, WA 98247", "rural", 20),
+    passed("q2", "5 Spruce Ct, Kent, WA 98031", "quiet", 10),
+  ];
+  const numbers = new Map([["q1", 210250], ["r1", 300000]]);
+  const hs = Object.fromEntries(passNoteHouses(offers, { now: NOW, numbers }).map((h) => [h.offerId, h]));
+  assert.equal(hs.q1.number, 210250);
+  assert.match(hs.q1.words, /we're at 210,250 on it as it sits/);
+  assert.equal(hs.r1.number, undefined, "rural is rural: no number");
+  assert.equal(hs.r1.words, "it's too rural for our buyers");
+  assert.equal(hs.q2.number, undefined, "nothing handed: as before");
+  assert.equal(hs.q2.words, "we're going to pass on this one for now");
+});

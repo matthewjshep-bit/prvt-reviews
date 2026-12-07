@@ -327,3 +327,25 @@ test("the send gate lets grade B through only when it's live, and holds it on ev
   assert.match(engineSendGate({ engine: { v2: { ...v2, triage: "no_fit", spread: 0.6 } }, liveB: "live" }), /^no fit/);
   assert.match(engineSendGate({ engine: { v2: { ...v2, grade: "C", misses: ["arv", "rehab"] } }, liveB: "live" }), /graded it C/);
 });
+
+// Matt, 2026-12-07: "can we make it a more standard practice to send out the actual offer on what
+// we can do? we haven't been sending out offers really." Over the month before, 17 houses the
+// engine priced at 35–63% of list sat as "no fit" drafts and were passed with nothing said.
+test("a number under 70% of list goes out when it's at or over the send floor, and is held under it", () => {
+  // 1895 NE Taylor Ct shape: listed 555k, grade A, walk-away 48% of list, open about 45%.
+  const v2 = { grade: "A", misses: [], killers: [], walkAway: 266500, open: 251500, triage: "no_fit", spread: 0.48, against: "the list price" };
+  assert.match(engineSendGate({ engine: { v2 } }), /^no fit/, "no floor given: held, as before");
+  assert.match(engineSendGate({ engine: { v2 }, floorPct: 70 }), /^no fit/, "the default floor: held, as before");
+  assert.equal(engineSendGate({ engine: { v2 }, floorPct: 45 }), "", "the open is 45% of list: it goes");
+  assert.match(engineSendGate({ engine: { v2 }, floorPct: 50 }), /^no fit: .*45% of the list price, under the 50% floor/);
+  // Grade B is measured at the lower number it would actually open at.
+  const b = { ...v2, grade: "B", misses: ["arv"], walkAway: 300000, open: 285000, spread: 0.6 }; // list 500k
+  assert.equal(engineSendGate({ engine: { v2: b }, liveB: "live", floorPct: 50, open: 256500 }), "", "256,500 is 51% of 500k");
+  assert.match(engineSendGate({ engine: { v2: b }, liveB: "live", floorPct: 55, open: 256500 }), /under the 55% floor/);
+  assert.match(engineSendGate({ engine: { v2: b }, liveB: "shadow", floorPct: 50 }), /graded it B/, "the floor never lets a grade through");
+  // Every other hold stands whatever the floor.
+  assert.match(engineSendGate({ engine: { v2: { ...v2, grade: "C" } }, floorPct: 30 }), /graded it C/);
+  assert.match(engineSendGate({ engine: { v2: { ...v2, triage: "unknown", spread: null } }, floorPct: 30 }), /no list price/);
+  assert.match(engineSendGate({ engine: { v2: { ...v2, triage: "turnkey", spread: null } }, floorPct: 30 }), /turnkey/);
+  assert.match(engineSendGate({ engine: { v2: { ...v2, overList: true } }, floorPct: 30 }), /over the list price/);
+});

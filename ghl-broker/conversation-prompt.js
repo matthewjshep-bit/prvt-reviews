@@ -19,6 +19,7 @@ import { NEXT_ONE_QUESTION } from "./shared/flip-read.js";
 import { VOICE_RULE } from "./shared/voice.js";
 import { NO_CALL_RULE, CALL_INVITE } from "./shared/call-words.js";
 import { CHECK_IN_VOICE_EXAMPLES, BUYER_VOICE_EXAMPLES } from "./shared/check-in.js";
+import { moneyText } from "./shared/offer-send-text.js";
 
 const LENGTH_RULE = {
   short: "One to three sentences.",
@@ -1102,7 +1103,7 @@ function openingFor(outbound) {
         `In two or three short lines: ${thanks}, say plainly we're going to pass on ` +
         `${many ? "each one, naming it by its street and giving its one reason in plain words (not a list)" : "it, naming it by its street, and give that one reason in plain words"}, ` +
         `and end on one question asking for the next one, in about these words: "${NEXT_ONE_QUESTION}" ` +
-        `Give no reason that isn't above. Do NOT name any number, do NOT apologise at length, and do NOT promise to look again. ${CONTINUE} Set intent to pass_note.`;
+        `Give no reason that isn't above. ${passNoteNumberRule(hs)}do NOT apologise at length, and do NOT promise to look again. ${CONTINUE} Set intent to pass_note.`;
     }
 
     // We're passing on a house the underwriter held (held-underwrites.js):
@@ -1774,4 +1775,15 @@ export function buildClassifyContext({ contact = {}, transcript = "", message = 
     `NEWEST INBOUND MESSAGE:\n"${String(message || "").slice(0, 2000)}"`,
     "Which side are they on?",
   ].join("\n\n");
+}
+
+// The pass note's one rule on numbers (Matt, 2026-12-07): a house that carries our number (the
+// engine's A or B open, on a quiet pass) says it once, as written; nothing else names one.
+function passNoteNumberRule(houses = []) {
+  const numbered = (houses || []).filter((h) => Number(h?.number) > 0);
+  if (!numbered.length) return "Do NOT name any number, ";
+  const streets = numbered.map((h) => String(h.address || "").split(",")[0].trim()).join(" and ");
+  const amounts = numbered.map((h) => moneyText(h.number)).join(", ");
+  return `On ${streets}, say our number on it exactly as written above (${amounts}), once, as where we are on it as it sits, ` +
+    `and that if it ever works for the seller they can come back to us; name no other number, `;
 }

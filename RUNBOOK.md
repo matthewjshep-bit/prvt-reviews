@@ -1198,6 +1198,32 @@ shadow for a week after deploy, then live. Live needs `liveA` on too.
 - Tests: `ghl-broker/engine-live.test.mjs` (grade B), `ghl-broker/engine-mode.test.mjs`,
   `shared/price-engine.test.mjs`, `shared/price-scorecard.test.mjs`, `shared/offer-raise.test.mjs`.
 
+#### Send what we can do: the send floor and the pass that says our number (Matt, 2026-12-07)
+
+Matt: "can we make it a more standard practice to send out the actual offer on what we can do? we
+haven't been sending out offers really." The month before: 180 named houses, about 11 got a number;
+17 the engine priced at 35–63% of list sat as "no fit" drafts until the sweep or the 3-day clock
+passed them with nothing said. His decisions the same day: grade B live (`liveB` "live", set in
+production that day), low numbers out down to 50%, and a pass that says our number.
+
+- **`pricingV2.sendFloorPct`** (default 70 = as before, 30–70; Settings → The offer engine → "Still
+  send a low number down to this %"). `engineSendGate` lets a grade A or B `no_fit` through when the
+  number it opens at (grade B's lower open) is at least this share of the seller's number, else the
+  list (`lowOfferShare`: the walk-away over its spread). Under it the hold says "…% of the list
+  price, under the 50% floor". The offer carries `pricing.low` and `pricing.floorPct`. Every other
+  hold (grade C, unknown, turnkey, over list or over theirs, the data holds) stands.
+- **The float follows the same floor.** The listed house's float checks `listedFirst.minPctOfTheirs`
+  (Conversation AI → agent playbook), set from 75 to 50 in production the same day, so a low number
+  the engine sent isn't turned back into "a polite no-fit, no number".
+- **`pricingV2.passSaysNumber`** (default off; Settings checkbox). A quiet pass (the sweep, the Needs
+  Matt clock) on a house the engine priced A or B, with nothing of ours sent or floated, carries the
+  number: grade A's open, grade B's lower open (`passNoteHouses` `numbers`, read in
+  ghl-broker/pass-note.js). The house's words become "we're at 210,250 on it as it sits…", the prompt
+  says that one number exactly and names no other, and `OUTBOUND_KINDS.pass_note.floats` allows only
+  it. Grade C, a pass for any other reason, or the switch off: as before.
+- Tests: `ghl-broker/engine-live.test.mjs`, `ghl-broker/pass-note.test.mjs`,
+  `shared/pass-note.test.mjs`, `shared/price-engine.test.mjs`.
+
 ### Our own underwrite: engine mode (2026-11-04)
 
 Matt (2026-11-04): Bricked has about 300 lookups left and is expensive. "Can we use our auto underwrite

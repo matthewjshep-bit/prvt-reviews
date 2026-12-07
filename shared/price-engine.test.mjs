@@ -356,3 +356,17 @@ test("four price-guessed comps from a widened ring are not a sure ARV", () => {
   assert.ok(!priceHouse(comps({})).misses.includes("arv"), "price-guessed but close, same side, no give-way: as before");
   assert.ok(!priceHouse({ ...house, comps: { arv: 584000, n: 4 } }).misses.includes("arv"), "a read that never said how far it reached: as before");
 });
+
+// Matt, 2026-12-07: "we haven't been sending out offers really". A number under 70% of list was
+// held, then passed with nothing said. The floor and the pass-note number ship at today's
+// behaviour; he sets them.
+test("the send floor ships at 70 and the pass note says no number until Matt turns them", () => {
+  const d = normalizePricingV2(undefined);
+  assert.equal(d.sendFloorPct, 70, "today's behaviour: nothing under 70% goes");
+  assert.equal(d.passSaysNumber, false);
+  assert.equal(normalizePricingV2({ sendFloorPct: 50 }).sendFloorPct, 50);
+  assert.equal(normalizePricingV2({ sendFloorPct: 10 }).sendFloorPct, 70, "under 30 reads as the default");
+  assert.equal(normalizePricingV2({ sendFloorPct: 90 }).sendFloorPct, 70, "over 70 means nothing: the triage already sends from 70");
+  assert.equal(normalizePricingV2({ passSaysNumber: "yes" }).passSaysNumber, false, "only a real true turns it on");
+  assert.equal(normalizePricingV2({ passSaysNumber: true }).passSaysNumber, true);
+});
