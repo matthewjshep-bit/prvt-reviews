@@ -816,6 +816,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
             onPromote={(o) => { closeDetail(); promote(o); }}
             onStatus={changeStatus}
             onRequote={requote} requoting={requoting}
+            onUpdated={patchOffer}
             statusBusy={statusBusy === selected.id}
             onDealNav={onDeal} />
         );
