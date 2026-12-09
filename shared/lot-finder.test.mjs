@@ -297,3 +297,33 @@ test("builders first holds both owner text kinds with its own words; owners on h
   assert.equal(h.get("lot_owner_open").at, "2026-12-01T18:00:00.000Z");
   assert.equal(ownerHolds({ focus: "both" }).size, 0);
 });
+
+test("an owner whose own top cell is on the do-not-call list is texted only once Matt switches that on, and never a litigator or a landline", async () => {
+  const { ownerPhone, dncRequalify } = await import("./lot-finder.js");
+  assert.equal(normalizeLotFinder(undefined).textDncCells, false, "ships off");
+  assert.equal(normalizeLotFinder({ textDncCells: true }).textDncCells, true);
+  assert.equal(normalizeLotFinder({ textDncCells: "yes" }).textDncCells, false);
+  const owner = { first: "Pat", last: "Example" };
+  const ph = (number, type, rank, dnc = false) => ({ number, type, rank, dnc });
+  const listed = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550101", "Mobile", 1, true)] }] };
+  assert.equal(ownerPhone(listed, owner).pick, null, "off: the listed cell is not texted");
+  assert.equal(ownerPhone(listed, owner, { dncOk: true }).pick, "+12065550101", "on: the owner's own listed cell is texted");
+  const sues = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, litigator: true, phones: [ph("2065550101", "Mobile", 1, true)] }] };
+  assert.equal(ownerPhone(sues, owner, { dncOk: true }).pick, null, "a litigator never");
+  const land = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550100", "Landline", 1, true), ph("2065550101", "Mobile", 2, true)] }] };
+  assert.equal(ownerPhone(land, owner, { dncOk: true }).pick, null, "a landline on top still means no text");
+
+  const phones = [{ number: "+12065550101", type: "mobile", dnc: true, litigator: false, rank: 1 }, { number: "+12065550102", type: "mobile", dnc: true, litigator: true, rank: 2 }];
+  assert.deepEqual(reachable(phones).map((p) => p.number), []);
+  assert.deepEqual(reachable(phones, { dncOk: true }).map((p) => p.number), ["+12065550101"]);
+
+  // The owners dropped earlier for the list come back: the batch kept the scrubbed candidate, the lookup kept the phones.
+  const batchRowDnc = { status: "no_phone", doc: { candidate: "+12065550101", whyNoPhone: "the owner's cell is on a do-not-call list" } };
+  assert.deepEqual(dncRequalify(batchRowDnc)?.map((p) => [p.number, p.dnc]), [["+12065550101", true]]);
+  const lookupRowDnc = { status: "no_phone", doc: { ownerPhones: [{ number: "+12065550109", type: "mobile", dnc: true, litigator: false, rank: 1 }, { number: "+12065550100", type: "landline", dnc: false, litigator: false, rank: 2 }], whyNoPhone: "the owner's top number is on a do-not-call list" } };
+  assert.deepEqual(dncRequalify(lookupRowDnc)?.map((p) => p.number), ["+12065550109"]);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { candidate: "+12065550101", whyNoPhone: "a litigator" } }), null);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550100", type: "landline", rank: 1 }], whyNoPhone: "the owner's top number is a landline" } }), null);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550109", type: "mobile", dnc: true, litigator: true, rank: 1 }], whyNoPhone: "cells on a do-not-call list, or a litigator" } }), null, "an older row's litigator flag still keeps it out");
+  assert.equal(dncRequalify({ status: "imported", doc: { candidate: "+12065550101", whyNoPhone: "the owner's cell is on a do-not-call list" } }), null, "only no-phone rows");
+});

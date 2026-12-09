@@ -95,6 +95,12 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // owner, the owner's own record by name; Matt, 2026-11-29) or "lookup" (the
   // one-at-a-time instant lookup, 5 credits a hit).
   traceVia: "batch",
+  // Text an owner whose own top cell is on the do-not-call list (Matt,
+  // 2026-12-09: "we're soliciting to buy the property"). Off: such an owner is
+  // no_phone, as before. On: that cell is textable, and the owners dropped
+  // earlier for the list come back on the next run (dncRequalify). A litigator
+  // and a landline on top stay out either way.
+  textDncCells: false,
   // Where the parcels come from: "county" (King County's free parcel map and
   // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
   // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
@@ -156,6 +162,7 @@ export function normalizeLotFinder(raw) {
     dailyNew: int(r.dailyNew, D.dailyNew, 0, 100000),
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
+    textDncCells: r.textDncCells === true,
     parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
     countyBuilders: r.countyBuilders === true,
     countyPocketsPerRun: int(r.countyPocketsPerRun, D.countyPocketsPerRun, 1, MAX_POCKETS),
@@ -333,8 +340,34 @@ export function phonesFromTrace(result = {}) {
     .filter((p) => { if (seen.has(p.number)) return false; seen.add(p.number); return true; });
 }
 
-/** reachable(phones) → the cells we may text: mobile, not on a do-not-call list, not a litigator. */
-export const reachable = (phones = []) => phones.filter((p) => p.type === "mobile" && !p.dnc && !p.litigator);
+/**
+ * reachable(phones, { dncOk }) → the cells we may text: mobile, not a
+ * litigator, and not on a do-not-call list unless `dncOk` (lotFinder.textDncCells).
+ */
+export const reachable = (phones = [], { dncOk = false } = {}) => phones.filter((p) => p.type === "mobile" && (dncOk || !p.dnc) && !p.litigator);
+
+// The reasons an owner was dropped for the do-not-call list alone: the batch
+// scrub's, the instant lookup's, and the older lookup's (which named a
+// litigator too, so its phones are checked again).
+const DNC_ONLY_WHY = /do-not-call/;
+
+/**
+ * dncRequalify(row) → [phone] | null
+ *
+ * A `no_phone` owner dropped only because their own top cell is on the
+ * do-not-call list, as the one phone to text once `textDncCells` is on; null
+ * for anyone else. The batch kept the scrubbed candidate (its scrub named a
+ * litigator separately); the lookup kept the owner's phones, and the top one
+ * must still be a cell from someone who isn't a litigator.
+ */
+export function dncRequalify(row = {}) {
+  const d = row?.doc || {};
+  if (row?.status !== "no_phone" || !DNC_ONLY_WHY.test(String(d.whyNoPhone || ""))) return null;
+  if (d.candidate) return [{ number: d.candidate, type: "mobile", dnc: true, litigator: false, rank: 1 }];
+  const top = (Array.isArray(d.ownerPhones) ? d.ownerPhones : []).slice().sort((a, b) => num(a?.rank, 99) - num(b?.rank, 99))[0];
+  if (!top?.number || top.type !== "mobile" || top.litigator) return null;
+  return [{ ...top, dnc: true }];
+}
 
 // A trace that matched this many phones matched several people: a guess, not an owner.
 export const AMBIGUOUS_PHONES = 9;
@@ -355,13 +388,14 @@ const nameKey = (s) => clean(s).toLowerCase().replace(/[^a-z]/g, "");
  *   - more than one candidate left, or a result of AMBIGUOUS_PHONES phones
  *     with no owner flag: no text (a guess);
  *   - their top-ranked phone only: texted if it's a clean cell (mobile, not
- *     on a do-not-call list, not a litigator); a landline or a DNC on top
+ *     on a do-not-call list unless `dncOk`, not a litigator); a landline or
+ *     a DNC on top
  *     means no text, never a lower-ranked number.
  *
  * `phones` keeps that person's numbers (for the record); `pick` is the one to
  * text, or null with `why`.
  */
-export function ownerPhone(result = {}, owner = {}) {
+export function ownerPhone(result = {}, owner = {}, { dncOk = false } = {}) {
   const persons = (Array.isArray(result?.persons) ? result.persons : []).filter((p) => p && p.deceased !== true);
   if (!persons.length) return { phones: [], pick: null, why: "no match" };
   const last = nameKey(owner.last), first = nameKey(owner.first);
@@ -379,7 +413,8 @@ export function ownerPhone(result = {}, owner = {}) {
   const top = own[0];
   if (!top) return { phones: [], pick: null, why: "the owner has no phone on file" };
   if (top.type !== "mobile") return { phones: own, pick: null, why: "the owner's top number is a landline" };
-  if (top.dnc || top.litigator) return { phones: own, pick: null, why: top.litigator ? "a litigator" : "the owner's top number is on a do-not-call list" };
+  if (top.litigator) return { phones: own, pick: null, why: "a litigator" };
+  if (top.dnc && !dncOk) return { phones: own, pick: null, why: "the owner's top number is on a do-not-call list" };
   return { phones: own, pick: top.number, why: "" };
 }
 
