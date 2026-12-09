@@ -45,7 +45,7 @@ import { citySlug } from "./shared/dispo-regions.js";
 import { pullCountyPocketsIsolated } from "./county-parcels.js";
 import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
-  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
+  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
   ownersPaused, ownerHolds,
@@ -169,7 +169,7 @@ export async function scanPocketZillow({ lat, lng, radiusMiles = 1, apifyToken, 
 /* ---------- 2. the cell numbers ---------- */
 
 /** traceOwner({ row, apiKey, fetchFn }) → { phones, pick, why, hit, credits } — one instant lookup, the owner's own top number (shared/lot-finder.js ownerPhone). */
-export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
+export async function traceOwner({ row, apiKey, fetchFn = fetch, dncOk = false }) {
   const r = await fetchFn(TRACE_URL, {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": "shep-flips-lot-finder" },
     body: JSON.stringify(traceLookupBody(row)), signal: AbortSignal.timeout(30000),
@@ -178,7 +178,7 @@ export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
   if (!r.ok) throw new Error(`skip trace failed (${r.status})`);
   const j = await r.json();
   const result = Array.isArray(j) ? j[0] || {} : j || {};
-  const own = ownerPhone(result, row.doc || {});
+  const own = ownerPhone(result, row.doc || {}, { dncOk });
   return { phones: own.phones, pick: own.pick, why: own.why, hit: result.hit === true, credits: Number(result.credits_deducted) || 0 };
 }
 
@@ -201,7 +201,7 @@ const ten = (n) => String(n || "").replace(/\D/g, "").slice(-10);
  * the DNC scrub, and a clean cell makes the owner `traced`, ready for import.
  * Whatever isn't back within BATCH_WAIT_MS stays where it is for the next run.
  */
-export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn = fetch, deps = {}, now = Date.now(), out }) {
+export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn = fetch, deps = {}, now = Date.now(), out, dncOk = false }) {
   const tb = deps.tracerfy || { submitTrace, queueStates, queueRows, submitDnc, dncResult };
   const wait = deps.batchWaitMs ?? BATCH_WAIT_MS;
   const pollMs = deps.batchPollMs ?? BATCH_POLL_MS;
@@ -287,10 +287,12 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
       out.traced.credits += res.credits || 0;
       for (const row of checking.filter((r) => Number(r.doc.dnc.queueId) === id)) {
         const v = res.byPhone.get(ten(row.doc.candidate));
-        if (v?.clean) {
+        // On the list but not a litigator: textable once Matt switched textDncCells on.
+        const listedOk = Boolean(dncOk && v && v.dnc && !v.litigator);
+        if (v?.clean || listedOk) {
           out.traced.reachable++;
           await store.setLotOwner(locationId, row.ownerKey, { status: "traced",
-            doc: { ...row.doc, phones: [{ number: row.doc.candidate, type: "mobile", dnc: false, litigator: false, rank: 1 }], whyNoPhone: "" } });
+            doc: { ...row.doc, phones: [{ number: row.doc.candidate, type: "mobile", dnc: listedOk, litigator: false, rank: 1 }], whyNoPhone: "" } });
         } else {
           await store.setLotOwner(locationId, row.ownerKey, { status: "no_phone",
             doc: { ...row.doc, phones: [], whyNoPhone: !v ? "the DNC scrub didn't return the number" : v.litigator ? "a litigator" : "the owner's cell is on a do-not-call list" } });
@@ -523,13 +525,13 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   else if (!traceKey) out.traced.stopped = toTrace.length ? "no skip-trace key (TRACERFY_API_KEY)" : "";
   else if (f.traceVia === "batch") {
     // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
-    await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out });
+    await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out, dncOk: f.textDncCells });
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore + (out.traced.submitted || 0) } } }).catch(() => {});
   } else {
     let n = tracedBefore;
     for (const row of toTrace) {
       try {
-        const t = await traceOwner({ row, apiKey: traceKey, fetchFn });
+        const t = await traceOwner({ row, apiKey: traceKey, fetchFn, dncOk: f.textDncCells });
         out.traced.looked++; n++;
         out.traced.credits += t.credits;
         if (t.hit) out.traced.hits++;
@@ -548,6 +550,20 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n } } }).catch(() => {});
   }
   if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore } } }).catch(() => {});
+
+  // 2b. Owners dropped earlier only because their own cell is on the
+  // do-not-call list come back once textDncCells is on (Matt, 2026-12-09). No
+  // new trace, no credits: the number is the one already found. A dry run counts.
+  if (!buildersOnly && f.textDncCells) {
+    const dropped = all.filter((r) => r.status === "no_phone" && byPocket.get(r.pocketId)?.enabled);
+    for (const row of dropped) {
+      const phones = dncRequalify(row);
+      if (!phones) continue;
+      if (dryRun) { out.traced.wouldRequalify = (out.traced.wouldRequalify || 0) + 1; continue; }
+      await store.setLotOwner(locationId, row.ownerKey, { status: "traced", doc: { ...row.doc, phones, whyNoPhone: "", requalifiedAt: iso(now) } });
+      out.traced.requalified = (out.traced.requalified || 0) + 1;
+    }
+  }
 
   // 3. Into GHL, the day's reachable owners. Dry unless both gates are open.
   const config = conversationConfig(saved);
@@ -569,7 +585,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const importedToday = all.filter((r) => r.status === "imported" && r.importedAt && pacificDay(Date.parse(r.importedAt)) === day).length;
   for (const row of traced.slice(0, f.dailyNew > 0 ? Math.max(0, f.dailyNew - importedToday) : traced.length)) {
     const pocket = byPocket.get(row.pocketId);
-    const phone = reachable(row.doc?.phones || [])[0]?.number;
+    const phone = reachable(row.doc?.phones || [], { dncOk: f.textDncCells })[0]?.number;
     if (!phone) { await store.setLotOwner(locationId, row.ownerKey, { status: "no_phone" }); continue; }
     if (out.imported.dry) { out.imported.would++; out.rows.push({ ownerKey: row.ownerKey, would: "import" }); continue; }
     try {

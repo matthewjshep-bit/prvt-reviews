@@ -553,7 +553,16 @@ the numbers before switching a pocket on.
    Settings; about 5 credits = 10¢ a hit, a miss free), a person by name, an
    entity by the address. Kept: cells only, not on a do-not-call list, from
    someone who isn't a litigator (`reachable`). Everything else is
-   `no_phone` with the reason.
+   `no_phone` with the reason. **Cells on the do-not-call list**
+   (`lotFinder.textDncCells`, off by default; Luxury → Lots checkbox; Matt,
+   2026-12-09: "we're soliciting to buy the property"): on, an owner whose own
+   top cell is on the list is textable too, in the batch scrub and the instant
+   lookup alike, and the phone row carries `dnc: true`. Owners already
+   `no_phone` for the list alone come back as `traced` on the next run with
+   the number already found, no new trace (`dncRequalify`; a dry run counts
+   `wouldRequalify`). A litigator and a landline on top stay out either way.
+   On 2026-12-09, 1,054 of the 1,470 `no_phone` owners had been dropped for
+   the list.
 4. **Into GHL** (`dailyNew` owners a day): tags `lot-owner`,
    `lot-pocket-<id>`; the builders (their own number only) tagged `investor`,
    `builder`, `dispo-type-new-construction`, `dispo-source-builder-exits`,

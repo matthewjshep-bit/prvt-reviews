@@ -751,3 +751,64 @@ test("an owner who names their price stays on Owners who answered", async () => 
   const rows = await ownersWhoAnswered({ store, locationId: L, now: T0 });
   assert.deepEqual(rows.map((r) => r.contactId), ["c-named", "c-no", "c-swept"]);
 });
+
+test("with Text cells on the do-not-call list on, the batch keeps an owner's own listed cell, never a litigator's, and owners dropped earlier for the list come back on the next run", async () => {
+  const tracerfy = {
+    submitTrace: async ({ traceType }) => ({ queueId: traceType === "normal" ? 701 : 702 }),
+    queueStates: async () => new Map([[701, { pending: false, credits: 2 }], [702, { pending: false, credits: 2 }]]),
+    queueRows: async ({ queueId }) => queueId === 701 ? [
+      { address: "9 Lakeview Ln", city: "Clyde Hill", first_name: "Pat", last_name: "Example", primary_phone: "2065550142", primary_phone_type: "Mobile" },
+      { address: "4 Ridge Rd", city: "Clyde Hill", first_name: "Sam", last_name: "Sample", primary_phone: "4255550199", primary_phone_type: "Mobile" },
+    ] : [
+      { address: "11 Lakeview Ln", city: "Clyde Hill", first_name: "Lee", last_name: "Holder", primary_phone: "2065550177", primary_phone_type: "Mobile" },
+    ],
+    submitDnc: async () => ({ queueId: 903 }),
+    // Pat: on the list. Lee: on the list and a litigator. Sam: clean.
+    dncResult: async () => ({ pending: false, credits: 3, byPhone: new Map([
+      ["2065550142", { clean: false, dnc: true, litigator: false }],
+      ["2065550177", { clean: false, dnc: true, litigator: true }],
+      ["4255550199", { clean: true, dnc: false, litigator: false }],
+    ]) }),
+  };
+  const g = ghl();
+  const deps = { fetch: fetchStub(PHONES), tracerfy, sleep: async () => {}, batchPollMs: 0, ...g.deps };
+  // Off (the default): Pat is dropped for the list, as before.
+  await runLotFinder({ client: {}, locationId: "LB3", saved: ON({ traceVia: "batch", dailyNew: 0 }), store, deps, now: T0 });
+  let by = Object.fromEntries((await store.listLotOwners("LB3")).map((r) => [r.ownerKey, r]));
+  assert.equal(by["rapi:1001"].status, "no_phone");
+  assert.match(by["rapi:1001"].doc.whyNoPhone, /do-not-call/);
+  // On: the next run brings Pat back; Lee, a litigator, stays out.
+  const out = await runLotFinder({ client: {}, locationId: "LB3", saved: ON({ traceVia: "batch", dailyNew: 0, textDncCells: true }), store, deps, now: T0 + 86400000 });
+  by = Object.fromEntries((await store.listLotOwners("LB3")).map((r) => [r.ownerKey, r]));
+  assert.equal(out.traced.requalified, 1);
+  assert.equal(by["rapi:1001"].status, "traced", "imports stay dry in this test, so Pat waits as traced");
+  assert.equal(by["rapi:1001"].doc.phones[0].number, "+12065550142");
+  assert.equal(by["rapi:1001"].doc.phones[0].dnc, true, "the row says the number is on the list");
+  assert.equal(by["rapi:1002"].status, "no_phone");
+  assert.match(by["rapi:1002"].doc.whyNoPhone, /litigator/);
+  assert.ok(out.rows.some((r) => r.ownerKey === "rapi:1001" && r.would === "import"), "Pat is in the day's import");
+
+  // A fresh batch with the switch on keeps the listed cell straight away.
+  const fresh = await runLotFinder({ client: {}, locationId: "LB4", saved: ON({ traceVia: "batch", dailyNew: 0, textDncCells: true }), store, deps, now: T0 });
+  by = Object.fromEntries((await store.listLotOwners("LB4")).map((r) => [r.ownerKey, r]));
+  assert.equal(by["rapi:1001"].status, "traced");
+  assert.equal(by["rapi:1003"].status, "traced");
+  assert.equal(by["rapi:1002"].status, "no_phone");
+  assert.equal(fresh.traced.reachable, 2);
+});
+
+test("with Text cells on the do-not-call list on, a dry run only counts the owners it would bring back", async () => {
+  const g = ghl();
+  // The instant lookup: 4 Ridge Rd's own top cell is on the list.
+  await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0 }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+  const before = Object.fromEntries((await store.listLotOwners("LB5")).map((r) => [r.ownerKey, r]));
+  assert.equal(before["rapi:1003"].status, "no_phone");
+  const dry = await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0, textDncCells: true }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 86400000, dryRun: true });
+  assert.equal(dry.traced.wouldRequalify, 1);
+  assert.equal((await store.listLotOwners("LB5")).find((r) => r.ownerKey === "rapi:1003").status, "no_phone", "nothing written");
+  const live = await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0, textDncCells: true }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 86400000 });
+  assert.equal(live.traced.requalified, 1);
+  const row = (await store.listLotOwners("LB5")).find((r) => r.ownerKey === "rapi:1003");
+  assert.equal(row.status, "traced");
+  assert.equal(row.doc.phones[0].number, "+14255550199", "the owner's own top cell, never the landline under it");
+});
