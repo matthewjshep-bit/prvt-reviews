@@ -361,7 +361,9 @@ function triageCore({
   if ((qualified && qualified.stage !== "ask") || (ourWord && saysWePass(ourWord.sentText || ourWord.reply))) {
     return { ...base, action: "retire", status: "we_passed", reason: "we told them we're passing on this house" };
   }
-  const ruledOut = agentRuledOut(houseEvents, address);
+  // A luxury lot (2c below) is never "turnkey", so the agent's word on a house is not read on it.
+  const lot = held.find((h) => LOT_HOLD.test(String(h || "")));
+  const ruledOut = !lot && agentRuledOut(houseEvents, address);
   if (ruledOut) return { ...base, action: "retire", status: "we_passed", reason: `turnkey per the agent ("${ruledOut.said.slice(0, 60)}")` };
   const said = drafts
     .filter((d) => d && String(d.inbound || "").trim() && aboutThisHouse(d.propertyAddress) && after(d.createdAt))
@@ -372,6 +374,14 @@ function triageCore({
       ? { ...base, action: "retire", status: "unavailable", reason: `it's no longer available (they said "${clip(over.inbound)}")` }
       : { ...base, action: "retire", status: "passed", reason: `they said "${clip(over.inbound)}"` };
   }
+
+  /* --- 2c. a luxury lot (shared/lot-finder.js, 2026-11-23) --- */
+  // A lot for a builder: priced by the lot on the Luxury page, by a person.
+  // The machine never passes it and never asks the agent for a read. Only
+  // the house being over for us (above) closes it; silence never does
+  // (audit 2026-12-10 LX-5: a warm owner's lot was passed at 14 days).
+  if (lot) return { ...base, action: "yours", reason: String(lot) };
+
   // On a house they brought, "turnkey" retires it only when they said it
   // about THIS house: on 2026-10-02 an agent called her other listing
   // turnkey and the fixer she had just sent us was closed out. Their
@@ -403,12 +413,6 @@ function triageCore({
   if (!cls.rescuable && !draftOnly && asked != null && (lastIn == null || lastIn < asked) && now - asked >= ASK_WAIT_DAYS * DAY_MS) {
     return { ...base, action: "retire", status: "we_passed", reason: "we asked for their read a week ago and heard nothing" };
   }
-
-  /* --- 2c. a luxury lot (shared/lot-finder.js, 2026-11-23) --- */
-  // A lot for a builder: priced by the lot on the Luxury page, by a person.
-  // The machine never passes it and never asks the agent for a read.
-  const lot = held.find((h) => LOT_HOLD.test(String(h || "")));
-  if (lot) return { ...base, action: "yours", reason: String(lot) };
 
   /* --- 3. rural: two acres or more (Matt, 2026-10-08) --- */
   // Harder to comp, and our buyers don't want it. No day to wait, unlike a

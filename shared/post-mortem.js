@@ -22,9 +22,13 @@ import { PASS_REASONS, PASS_REASON_LABEL, normalizePassReason, summarizeFeedback
 import { normalizeUnderwriteChecks, summarizeChecks } from "./underwrite-checks.js";
 import { parseThread, PASS_RE } from "./deal-feedback.js";
 import { offerEvents, EVENT_LABEL } from "./contact-record.js";
+import { parseMoney } from "./money.js";
+import { assetOf, goesToBuilders } from "./asset-type.js";
+import { underwriteModel } from "./underwrite-model.js";
 
 const DAY_MS = 86400000;
 const round = (v) => Math.round(Number(v) || 0);
+const dollars = (v) => Math.round(parseMoney(v) ?? 0);
 const num = (v, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 const pct = (n, d, digits = 1) => (d > 0 ? Math.round((n / d) * 100 * 10 ** digits) / 10 ** digits : null);
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; };
@@ -105,15 +109,19 @@ export function codeFromPassReasons(byCode = []) {
  */
 export function buyerCeiling({ offer = {}, settings = {}, fee, pct: pctOverride } = {}) {
   const no = (reason) => ({ computable: false, reason, source: "", arv: 0, repairs: 0, pct: 0, fee: 0, noFee: 0, withFee: 0, note: "" });
-  const arv = round(offer.arv ?? offer.calc?.inputs?.arv);
-  const repairs = Math.max(0, round(offer.repairs ?? offer.calc?.inputs?.repairs));
+  const { arv, repairs: rawRepairs, typed } = arvAndRepairs(offer);
+  const repairs = Math.max(0, rawRepairs);
   if (!(arv > 0)) return no("no ARV on this offer");
   const snapshot = offer.calc?.settings;
   const source = snapshot ? "offer_snapshot" : "location_settings";
   const base = { ...(snapshot || effectiveSettings(settings)) };
   delete base.conversationAi;
   const usePct = Number.isFinite(Number(pctOverride)) && Number(pctOverride) > 0 ? Number(pctOverride) : num(base.maoPctOfArv, 70);
-  const useFee = Number.isFinite(Number(fee)) ? Math.max(0, round(fee)) : Math.max(0, round(offer.deal?.assignmentFee) || round(base.wholesaleFee));
+  // A hand-priced draft's fee box ("20,000") is its fee, as the editor prices
+  // it (offer-autosave.js editorSettings); blank means the location's.
+  const typedFee = typed && String(offer.draft?.feeOverride ?? "").trim() !== "" ? dollars(offer.draft.feeOverride) : null;
+  const useFee = Number.isFinite(Number(fee)) ? Math.max(0, round(fee))
+    : Math.max(0, round(offer.deal?.assignmentFee) || (typedFee ?? round(base.wholesaleFee)));
   let noFee = 0;
   try {
     const calc = calculateOffers(
@@ -126,9 +134,29 @@ export function buyerCeiling({ offer = {}, settings = {}, fee, pct: pctOverride 
   }
   return {
     computable: true, reason: "", source, arv, repairs, pct: usePct, fee: useFee,
-    noFee, withFee: Math.max(0, noFee - useFee),
-    note: repairs > 0 ? "" : "no repair estimate — every dollar of rehab comes straight off this line",
+    noFee, withFee: Math.max(0, noFee - useFee), typed,
+    note: [
+      typed ? "ARV typed by hand on the draft, not underwritten" : "",
+      repairs > 0 ? "" : "no repair estimate — every dollar of rehab comes straight off this line",
+    ].filter(Boolean).join("; "),
   };
+}
+
+/**
+ * arvAndRepairs(offer) → { arv, repairs, typed }
+ *
+ * The underwrite's own ARV and rehab first. A hand-priced offer has no calc:
+ * its numbers are what you typed on the draft ("600,000"), read as money
+ * (DD-3, 2026-12-10: the ceiling read "600,000" as nothing on two signed
+ * contracts). Never off a land or lot draft, whose "ARV" is no resale value.
+ */
+export function arvAndRepairs(offer = {}) {
+  const arv = dollars(offer.arv ?? offer.calc?.inputs?.arv);
+  const repairs = dollars(offer.repairs ?? offer.calc?.inputs?.repairs);
+  if (arv > 0 || offer.calc || goesToBuilders(assetOf(offer)) || underwriteModel(offer) !== "comps") return { arv, repairs, typed: false };
+  const typedArv = dollars(offer.draft?.inputs?.arv);
+  if (!(typedArv > 0)) return { arv, repairs, typed: false };
+  return { arv: typedArv, repairs: repairs || dollars(offer.draft?.inputs?.repairs), typed: true };
 }
 
 /* ---------- per-deal scorecard ---------- */
@@ -281,8 +309,7 @@ function buyerReadOf(deal, { arv, repairs }) {
 export function dealScorecard({ offer = {}, settings = {}, feedback = null, events = [], now = Date.now() } = {}) {
   const deal = offer.deal || null;
   const outcome = outcomeOf(deal);
-  const arv = round(offer.arv ?? offer.calc?.inputs?.arv);
-  const repairs = round(offer.repairs ?? offer.calc?.inputs?.repairs);
+  const { arv, repairs } = arvAndRepairs(offer);
   const contractPrice = round(deal?.contractPrice) || round(offer.cashAmount);
   const assignmentFee = round(deal?.assignmentFee);
   // What buyers were asked: the contract plus the fee on the deal.

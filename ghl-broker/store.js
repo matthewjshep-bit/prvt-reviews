@@ -1488,6 +1488,15 @@ const pgStore = {
     );
     return rows;
   },
+  // Just the contact ids on the owner list, no docs: the agent roster only
+  // needs to know who is an owner (audit 2026-12-10 LX-7).
+  async listLotOwnerContactIds(locationId) {
+    const { rows } = await query(
+      `select distinct contact_id as "contactId" from lot_owners where location_id = $1 and contact_id is not null`,
+      [locationId]
+    );
+    return rows.map((r) => r.contactId);
+  },
   async getLotOwner(locationId, ownerKey) {
     const { rows } = await query(
       `select owner_key as "ownerKey", pocket_id as "pocketId", status, contact_id as "contactId", imported_at as "importedAt",
@@ -3030,6 +3039,10 @@ const fileStore = (() => {
         .filter((o) => o.locationId === locationId && (!pocketId || o.pocketId === pocketId) && (!status || o.status === status))
         .sort((a, b) => String(a.firstSeen).localeCompare(String(b.firstSeen)))
         .slice(0, limit);
+    },
+    async listLotOwnerContactIds(locationId) {
+      ensure();
+      return [...new Set(Object.values(data.lotOwners).filter((o) => o.locationId === locationId && o.contactId).map((o) => o.contactId))];
     },
     async getLotOwner(locationId, ownerKey) {
       ensure();
