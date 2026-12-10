@@ -137,6 +137,9 @@ export function measure(doc = {}, { maoPct = 70, minFee = 15000 } = {}) {
   const own = o.mattOwn || {};
   const ownArv = own.arv !== false;
   const ownRehab = own.rehab !== false;
+  // He kept the engine's ARV and rehab and moved only the number: no formula to measure, so his
+  // number is read against the engine's open and walk-away instead (review of PR #42).
+  const numberOnly = own.number === true && own.arv === false && own.rehab === false && num(o.mattNumber) > 0;
   const mattAtOurs = num(o.mattArv) && (ownArv || ownRehab) ? (maoPct / 100) * o.mattArv - (Number(o.mattRehab) || 0) - minFee : 0;
   // Their number: what the engine knew when it priced, else what they said since.
   const theirs = num(r.sellerNumber) || num(o.theirNumber);
@@ -158,6 +161,9 @@ export function measure(doc = {}, { maoPct = 70, minFee = 15000 } = {}) {
     agreed: Boolean(o.agreed),
     sent: o.sent === true,
     engineKept: o.engineKept === true,
+    numberOnly,
+    numVsOpen: numberOnly && num(v.open) ? o.mattNumber / v.open : null,
+    numVsWalk: numberOnly && num(v.walkAway) ? o.mattNumber / v.walkAway : null,
     // Grade B (2026-11-10): the lower open it went at, or would have in the shadow, against the
     // number Matt stood behind; and which grade an engine number that went out carried.
     bMode: v.gradeB?.mode || null,
@@ -179,6 +185,13 @@ function summarize(ms_ = []) {
     withMatt: ms_.filter((m) => m.arvGap != null || m.rehabBelow != null || m.walkVsMatt != null).length,
     // An engine draft he sent as it stood: agreement, kept apart from his own numbers.
     engineKept: ms_.filter((m) => m.engineKept).length,
+    // At the engine's ARV and rehab with a number of his own: his number against its open and walk-away.
+    numberOnly: {
+      n: ms_.filter((m) => m.numberOnly).length,
+      vsOpen: round3(median(ms_.map((m) => m.numVsOpen).filter((x) => x != null))),
+      vsWalk: round3(median(ms_.map((m) => m.numVsWalk).filter((x) => x != null))),
+      overWalk: ms_.filter((m) => m.numVsWalk != null && m.numVsWalk > 1).length,
+    },
     sent: ms_.filter((m) => m.sent).length,
     agreedSent: ms_.filter((m) => m.sent && m.agreed).length,
     arvGap: round3(median(ms_.map((m) => m.arvGap).filter((x) => x != null))),
@@ -296,13 +309,23 @@ export function scorecardLine(card = {}) {
   const ready = card.ready?.A?.ready ? "grade A is ready for your switch" : `grade A not ready: ${(card.ready?.A?.missing || [])[0] || "—"}`;
   // A number he only texted never reaches the row, so the card can't count it as his.
   const kept = t.engineKept ? `, ${t.engineKept} kept at the engine's own figures (not counted as yours)` : "";
-  return `Offer engine (shadow): ${t.n || 0} houses priced, ${t.withMatt || 0} with your own number${kept}. ` +
+  return `Offer engine (shadow): ${t.n || 0} houses priced, ${t.withMatt || 0} with your own number${kept}${numberOnlyClause(t.numberOnly)}. ` +
     `ARV off yours ${pct(t.arvGap)} at the median, rehab under yours on ${pct(t.rehabBelowShare)}, ` +
     `walk-away ${t.walkVsMatt == null ? "—" : `${Math.round(t.walkVsMatt * 100)}%`} of yours at the same formula. ` +
     `Grade A: ${a.n || 0} houses. ${ready}.` +
     (t.overTheir ? ` ${t.overTheir} walk-away${t.overTheir === 1 ? "" : "s"} above the seller's stated number.` : "") +
     gradeBClause(card.byGrade?.B?.gradeB) +
     ` Under-pricing: ${underPricing(t).line}.`;
+}
+
+// ", 2 where you changed only the number (yours 112% of the engine's open and 108% of its walk-away
+// at the median; 2 over its walk-away)"
+function numberOnlyClause(x = null) {
+  if (!x?.n) return "";
+  const r = (v) => `${Math.round(v * 100)}%`;
+  const vs = [x.vsOpen != null ? `${r(x.vsOpen)} of the engine's open` : "", x.vsWalk != null ? `${r(x.vsWalk)} of its walk-away` : ""].filter(Boolean).join(" and ");
+  const parts = [vs ? `yours ${vs} at the median` : "", x.overWalk ? `${x.overWalk} over its walk-away` : ""].filter(Boolean).join("; ");
+  return `, ${x.n} where you changed only the number${parts ? ` (${parts})` : ""}`;
 }
 
 // " Grade B at the lower open: 6 priced, 4 would have gone out, 0 went; it opened at 91% of yours."

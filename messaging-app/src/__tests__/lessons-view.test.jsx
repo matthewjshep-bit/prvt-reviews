@@ -159,6 +159,18 @@ test("the engine's scorecard counts drafts kept at the engine's own figures apar
   expect(html).toContain("Under-pricing, grade A (a read, not a bar): 0 of 1 house whose number went out agreed; the walk-away sits at 67% of their number at the median (1 house).");
 });
 
+// Review of PR #42: a draft at the engine's ARV and rehab with only the number raised showed nowhere.
+test("the engine's scorecard shows the houses where you changed only the number against its open", () => {
+  const now = Date.parse("2026-11-20T03:00:00Z");
+  const at = new Date(now - 86400000).toISOString();
+  const raised = { v2: { arv: 600000, rehab: 90000, open: 300000, walkAway: 320000, grade: "A", at },
+    outcome: { mattArv: 600000, mattRehab: 90000, mattNumber: 336000, mattOwn: { arv: false, rehab: false, number: true }, sent: true } };
+  const html = renderToStaticMarkup(<EngineScorecard data={{ switches: { shadow: true }, records: 1, card: scorecard([raised], { now }) }} />);
+  expect(html).toContain("1 where you changed only the number");
+  expect(html).toContain("Where you changed only the number (1), yours sat at 112% of the engine&#x27;s open at the median, over its walk-away on 1.");
+  expect(html).not.toContain("Its numbers are never sent");
+});
+
 // Audit 2026-12-10 (L4, L6): the engine era, and a counter at or under our offer.
 test("the houses we lost show the engine's walk-away beside theirs, the houses it priced that never went out, and the counters set aside", async () => {
   const out = (id, over) => ({ id, cashAmount: 300000, status: "passed", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-21T18:00:00Z" }],
@@ -171,7 +183,7 @@ test("the houses we lost show the engine's walk-away beside theirs, the houses i
   ], { engineByHouse: new Map([["12firln", { grade: "B", walkAway: 310000 }], ["9ashpl", { grade: "A", walkAway: 300000 }]]) });
   const html = renderToStaticMarkup(<LostBy data={report} />);
   expect(html).toContain("The engine priced 1 of these: 1 lost by 10% or less of its walk-away (100%), median gap +6.5%.");
-  expect(html).toContain("It also priced 1 house whose number never went out and that ended dead: theirs +15% against its walk-away at the median (0 within 10%).");
+  expect(html).toContain("It also priced 1 house whose number never went out and the house was lost or passed: theirs +15% against its walk-away at the median (0 within 10%).");
   expect(html).toContain("1 house left out: the only number of theirs was a counter at or under our offer");
   expect(html).toContain("B $310,000");
 });

@@ -1015,6 +1015,11 @@ has no box for it. The key is kept so a saved value isn't dropped.
   `sentByGrade` count a machine number only when it went out (`wasSent`): passed and never-sent
   rows were counted (12 grade A "sends" against 2 real ones on 12-10). Expect `withMatt` to drop
   and the ARV gap to move on the first evening run: the bars got stricter, nothing was switched.
+  A house at the engine's ARV and rehab where he changed only the number has no formula to measure,
+  so it is counted as `numberOnly { n, vsOpen, vsWalk, overWalk }`: his number against the engine's
+  open and walk-away at the median. Lessons and the Slack line say "N where you changed only the
+  number (yours 113% of the engine's open …)". On 12-10 that was 2 of the 18 houses with an engine
+  read, both raised by tens of thousands. A read: not in `withMatt`, not a bar.
 - **Under-pricing, a read beside the bars (audit 2026-12-10, L2).** `graduated()` adds
   `underPricing { sent, agreed, agreedPct, withTheir, walkVsTheir, line }`: of the houses whose
   number went out, how many were agreed, and the walk-away against their number at the median.
@@ -2012,8 +2017,8 @@ The data was stored and nothing read it.
   those off a row.
 - **The engine era (audit 2026-12-10, L4/L6).** Most houses the engine
   prices it prices in the shadow, so its grade and walk-away are on the
-  house's record, not the row. The route reads `house_pricing` once
-  (`listHousePricing`, `v2.grade` / `v2.walkAway`) and passes it as
+  house's record, not the row. The route reads a year of `house_pricing`
+  (`listHousePricing` with `since`, `v2.grade` / `v2.walkAway`) and passes it as
   `engineByHouse`. A lost house the engine priced carries `engine { grade,
   walkAway, gapPct }`: theirs against the engine's walk-away. *Ours* stays
   what went out. The summary adds `engine` (those rows, against the
@@ -10908,7 +10913,7 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
 - **`fee_reality`** uses `realizedFee` from sold deals only.
-- **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then reads the engine's %: the `ceiling_rule` line and the digest say `pricingV2.maoPct` (70), not the calculator's 75. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Lessons shows it at the top. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
+- **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then keeps the buyer line and the engine's % apart. The ceilings are measured at each deal's own snapshot % (75 on most), so the `ceiling_rule` title says that %, every evidence line says the % it was measured at ("against a 75% ceiling of …"), and its rule adds "The engine walks away at 70% of ARV less rehab and the fee." The digest's buyer sentence comes from the data: "Buyers paid about 74.8% of ARV all-in on the deals that sold; the deals that fell through asked more than 75% …", then the engine's clause. It no longer says "Buyers pay at most about 70%": every sold deal on 12-10 paid more than 70% all-in. In the calculator's mode the rule and digest read as before. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Lessons shows it at the top. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
 
 #### The Deals page shows how each dispo is going (2026-11-23)
 

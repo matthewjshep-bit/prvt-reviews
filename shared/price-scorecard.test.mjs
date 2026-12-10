@@ -226,3 +226,16 @@ test("the readiness report says how often our sent numbers were agreed and where
   assert.ok(!card.ready.A.missing.some((x) => /agreed/.test(x)));
   assert.match(scorecardLine(card), /1 of 10 houses whose number went out agreed/);
 });
+
+// Review of PR #42: a draft at the engine's ARV and rehab where Matt raised only the number fell
+// out of every count: not his own figures, and not kept at the engine's either.
+test("a published engine draft where Matt changed only the number shows on the card", () => {
+  const offer = published({ cashAmount: 458000 });
+  const o = outcomeOf({ address: offer.address, offers: [offer] });
+  assert.deepEqual(o.mattOwn, { arv: false, rehab: false, number: true });
+  const card = scorecard([engineRec(o)], { now: NOW });
+  assert.equal(card.total.withMatt, 0, "his ARV and rehab are the engine's: nothing to measure them by");
+  assert.equal(card.total.engineKept, 0);
+  assert.deepEqual(card.total.numberOnly, { n: 1, vsOpen: 1.131, vsWalk: 1.09, overWalk: 1 });
+  assert.match(scorecardLine(card), /1 where you changed only the number \(yours 113% of the engine's open and 109% of its walk-away at the median; 1 over its walk-away\)/);
+});

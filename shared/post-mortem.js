@@ -585,8 +585,6 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   const s = effectiveSettings(settings);
   const engineMode = underwriteMode(settings) === "engine";
   const ev = engineMode ? { maoPct: s.pricingV2.maoPct, targetFee: s.pricingV2.targetFee, minFee: s.pricingV2.minFee } : null;
-  // The buyer line the machine prices at: the engine's % in engine mode.
-  const linePct = ev ? ev.maoPct : s.maoPctOfArv;
   // The calculator's own dials (maoPctOfArv, wholesaleFee, underwriteMode): every offer, or hand pricing only.
   const calcDial = ev
     ? { affects: "hand", affectsNote: `Hand pricing only: the offer engine prices at ${ev.maoPct}% of ARV less rehab, opens with a ${money(ev.targetFee)} fee and walks away at ${money(ev.minFee)}. Applying this does not move it.` }
@@ -607,6 +605,12 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   const recs = [];
   const over = failed.filter((x) => x.overCeiling);
   const ctrlUnder = ctrl.filter((x) => x.gapPctOfArv != null && x.gapPctOfArv <= 1.5);
+  // The line the ceilings were measured at: each deal's own snapshot %. In engine mode the rule says
+  // that one, not the engine's dial, so the title and its evidence agree (review of PR #42); the
+  // engine's % is said as its own clause. The calculator's mode reads as it did.
+  const measuredPct = median(finite(over.map((x) => x.ceiling?.pct).filter((v) => v > 0)));
+  const linePct = ev && measuredPct != null ? Math.round(measuredPct * 10) / 10 : s.maoPctOfArv;
+  const engineWalk = ev ? `The engine walks away at ${ev.maoPct}% of ARV less rehab and the fee.` : "";
 
   // 1. The line itself.
   if (over.length) {
@@ -617,11 +621,11 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
       title: `Contract price + fee must sit at or under ${linePct}% of ARV minus repairs`,
       confidence: allFailedOver && allCtrlAt ? "high" : allFailedOver || allCtrlAt ? "medium" : "low",
       evidence: [
-        ...over.map((x) => `${name(x)}: buyers were asked ${money(x.askedPrice ?? x.buyerPrice)} against a ceiling of ${money(x.ceiling.noFee)} — ${money(x.gap)} over (${pctS(x.gapPctOfArv)} of ARV); ${x.buyers.passed} of ${x.buyers.contacted} passed`),
-        ...ctrlUnder.map((x) => `${name(x)} (${x.outcome.replace(/_/g, " ")}): ${x.buyerPrice != null && x.buyerPriceSource && x.buyerPriceSource !== "asked" ? `paid ${money(x.buyerPrice)}` : `asked ${money(x.askedPrice ?? x.buyerPrice)}`} against ${money(x.ceiling.noFee)} — at the line`),
+        ...over.map((x) => `${name(x)}: buyers were asked ${money(x.askedPrice ?? x.buyerPrice)} against a ${pctS(x.ceiling.pct)} ceiling of ${money(x.ceiling.noFee)} — ${money(x.gap)} over (${pctS(x.gapPctOfArv)} of ARV); ${x.buyers.passed} of ${x.buyers.contacted} passed`),
+        ...ctrlUnder.map((x) => `${name(x)} (${x.outcome.replace(/_/g, " ")}): ${x.buyerPrice != null && x.buyerPriceSource && x.buyerPriceSource !== "asked" ? `paid ${money(x.buyerPrice)}` : `asked ${money(x.askedPrice ?? x.buyerPrice)}`} against a ${pctS(x.ceiling.pct)} ceiling of ${money(x.ceiling.noFee)} — at the line`),
       ],
       suggestedSettings: null,
-      negotiationRule: `Before any counter, compute ${linePct}% × ARV − repairs. Contract price + our fee never crosses it; if the seller can't get there, the answer is no, not a smaller fee.`,
+      negotiationRule: `Before any counter, compute ${linePct}% × ARV − repairs. Contract price + our fee never crosses it; if the seller can't get there, the answer is no, not a smaller fee.${engineWalk ? ` ${engineWalk}` : ""}`,
     });
   }
 
@@ -808,7 +812,13 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   // figures, so the money guard's allowance stays exactly the record book.
   const fm = metrics.find((m) => m.key === "buyerPctOfArv");
   const digestLines = [];
-  if (over.length) digestLines.push(`Buyers pay at most about ${linePct}% of ARV minus repairs, all-in. Our contract price plus our fee has to sit under that line.`);
+  // Engine mode: what buyers paid is the data's, the engine's % its own clause. "Buyers pay at most
+  // about 70%" read the engine's dial as a fact about buyers, who paid 71-77% all-in (PR #42 review).
+  if (over.length && ev) {
+    digestLines.push(ctrlLine != null
+      ? `Buyers paid about ${pctS(ctrlLine)} of ARV all-in on the deals that sold; the deals that fell through asked more than ${linePct}% of ARV minus repairs. ${engineWalk} Our contract price plus our fee has to sit under what buyers pay.`
+      : `The deals that fell through asked buyers more than ${linePct}% of ARV minus repairs, all-in. ${engineWalk} Our contract price plus our fee has to sit under what buyers pay.`);
+  } else if (over.length) digestLines.push(`Buyers pay at most about ${linePct}% of ARV minus repairs, all-in. Our contract price plus our fee has to sit under that line.`);
   // Only when the metric tells the two apart: "fell through asked 58.5%, sold
   // asked 63.5%" with separates false read as "asking more sells" (2026-12-05).
   if (fm?.separates && fm.failed?.median != null && fm.controls?.median != null) digestLines.push(`Deals that fell through asked buyers for ${pctS(fm.failed.median)} of ARV; deals that sold asked ${pctS(fm.controls.median)}.`);

@@ -351,7 +351,7 @@ test("in engine mode the lessons read the engine's line and say the old dials ch
   const pms = [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE }));
   const controls = [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE }));
   const L = lessons({ postMortems: pms, controls, settings: ENGINE });
-  assert.match(L.digest, /about 70% of ARV/);
+  assert.match(L.digest, /asked more than 70% of ARV minus repairs\. The engine walks away at 70% of ARV less rehab and the fee\./);
   assert.doesNotMatch(L.digest, /75%/, "the digest says the engine's line, not the old 75%");
   assert.match(L.recommendations.find((r) => r.id === "ceiling_rule").title, /at or under 70% of ARV/);
   for (const id of ["mao_pct", "fee_reality", "underwrite_mode"]) {
@@ -368,4 +368,25 @@ test("in engine mode the lessons read the engine's line and say the old dials ch
   assert.equal(old.recommendations.find((r) => r.id === "mao_pct").affects, "all");
   assert.equal(old.engineLine, null);
   assert.equal(old.current.engine, null);
+});
+
+// Review of PR #42: the engine's 70% went into the rule's title and the digest
+// ("Buyers pay at most about 70%"), while every ceiling behind it was measured
+// at the offer's own 75%, and the deals that sold paid between 70% and 75%.
+test("in engine mode the buyer line says the % its evidence was measured at and what buyers paid, not the engine's dial", () => {
+  const at75 = (o) => ({ ...o, calc: { ...o.calc, settings: { ...o.calc.settings, maoPctOfArv: 75 } } });
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const pms = [bellevue, edmonds, seattle].map((o) => buildPostMortem({ offer: at75(o), settings: ENGINE }));
+  const controls = [vashon, snohomish].map((o) => dealScorecard({ offer: at75(o), settings: ENGINE }));
+  // The two that sold paid between the engine's 70% and the 75% they were scored at.
+  for (const c of controls) assert.ok(c.allInPctOfArv > 70 && c.allInPctOfArv < 75, String(c.allInPctOfArv));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  const rule = L.recommendations.find((r) => r.id === "ceiling_rule");
+  assert.match(rule.title, /at or under 75% of ARV minus repairs/, "the title is the line the evidence was measured at");
+  assert.ok(rule.evidence.length > 0);
+  for (const line of rule.evidence) assert.match(line, /a 75% ceiling of \$/, line);
+  assert.match(rule.negotiationRule, /compute 75% × ARV − repairs/);
+  assert.match(rule.negotiationRule, /The engine walks away at 70% of ARV less rehab and the fee\./);
+  assert.doesNotMatch(L.digest, /Buyers pay at most about 70%/, "the engine's dial is not what buyers pay");
+  assert.match(L.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold; the deals that fell through asked more than 75% of ARV minus repairs\. The engine walks away at 70% of ARV less rehab and the fee\./);
 });

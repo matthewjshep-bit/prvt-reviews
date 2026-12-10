@@ -66,15 +66,16 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
   const row = (g) => card.byGrade?.[g] || {};
   const ready = card.ready?.A || {};
   const kept = card.total?.engineKept || 0;
+  const numOnly = card.total?.numberOnly || {};
   return (
     <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4" data-testid="engine-scorecard">
       <div className="mb-1 flex items-baseline justify-between gap-2">
         <div className="font-semibold text-slate-800">Offer engine (shadow)</div>
-        <div className="text-xs text-slate-500">{card.total?.n || 0} houses priced · {card.total?.withMatt || 0} with your own number{kept ? ` · ${kept} kept at the engine's own figures` : ""} · {card.total?.withTheir || 0} with their number · last {card.days} days</div>
+        <div className="text-xs text-slate-500">{card.total?.n || 0} houses priced · {card.total?.withMatt || 0} with your own number{kept ? ` · ${kept} kept at the engine's own figures` : ""}{numOnly.n ? ` · ${numOnly.n} where you changed only the number` : ""} · {card.total?.withTheir || 0} with their number · last {card.days} days</div>
       </div>
       <p className="mb-3 text-xs text-slate-500">
-        Its numbers are never sent. ARV and rehab are measured against yours and against the agent's own read; the walk-away against your inputs at the same formula (so 100% means it lands where you would), and against the number the seller said.
-        {" "}A figure counts as yours only where you moved it off the engine's: a draft sent as the engine priced it is counted on its own, and a number you only texted never reaches the offer.
+        Grades you've switched live send; the rest are priced in the shadow. ARV and rehab are measured against yours and against the agent's own read; the walk-away against your inputs at the same formula (so 100% means it lands where you would), and against the number the seller said.
+        {" "}A figure counts as yours only where you moved it off the engine's: a draft sent as the engine priced it is counted on its own, one where you changed only the number is read against the engine's open and walk-away, and a number you only texted never reaches the offer.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
@@ -103,6 +104,9 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
       {["A", "B"].map((g) => (card.ready?.[g]?.underPricing?.line ? (
         <p key={g} className="mt-1 text-sm text-slate-600">{`Under-pricing, grade ${g} (a read, not a bar): ${card.ready[g].underPricing.line}.`}</p>
       ) : null))}
+      {numOnly.n && numOnly.vsOpen != null ? (
+        <p className="mt-1 text-sm text-slate-600">{`Where you changed only the number (${numOnly.n}), yours sat at ${Math.round(numOnly.vsOpen * 100)}% of the engine's open at the median${numOnly.overWalk ? `, over its walk-away on ${numOnly.overWalk}` : ""}.`}</p>
+      ) : null}
       {gradeBLine(row("B").gradeB)}
       {card.trend?.prior30?.n ? (
         <p className="mt-1 text-xs text-slate-500">ARV off yours: {pct1(card.trend.last30.arvGap)} the last 30 days, {pct1(card.trend.prior30.arvGap)} the 30 before.</p>
@@ -158,7 +162,7 @@ function lostEngineLines(data) {
   const u = data.engineUnsent;
   const lines = [
     e?.n ? `The engine priced ${e.n} of these: ${e.within10} lost by 10% or less of its walk-away (${e.within10Pct}%), median gap ${gapText(e.medianGapPct)}.` : "",
-    u?.n ? `It also priced ${houses(u.n)} whose number never went out and that ended dead: theirs ${gapText(u.medianGapPct)} against its walk-away at the median (${u.within10} within 10%).` : "",
+    u?.n ? `It also priced ${houses(u.n)} whose number never went out and the house was lost or passed: theirs ${gapText(u.medianGapPct)} against its walk-away at the median (${u.within10} within 10%).` : "",
     data.counterAtOrUnder ? `${houses(data.counterAtOrUnder)} left out: the only number of theirs was a counter at or under our offer (a misread, or an agreed price that fell through).` : "",
   ].filter(Boolean);
   return lines.length ? <p className="mt-1 text-xs text-slate-500" data-testid="lost-by-engine">{lines.join(" ")}</p> : null;

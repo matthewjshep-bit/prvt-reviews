@@ -335,7 +335,8 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       out.current = { ...out.current, underwriteCalibration: settings.underwriteCalibration || null };
       // The engine's grade and walk-away on each house it priced (house_pricing), most in the shadow,
       // beside what the houses we lost went for (audit 2026-12-10, L4).
-      const priced = (await store.listHousePricing?.(locationId, { limit: 5000 }).catch(() => [])) || [];
+      // A year of records, not the whole table on every page view.
+      const priced = (await store.listHousePricing?.(locationId, { since: new Date(Date.now() - 365 * 86400000).toISOString(), limit: 5000 }).catch(() => [])) || [];
       const engineByHouse = new Map(priced.filter((r) => r?.houseKey && Number(r.doc?.v2?.walkAway) > 0)
         .map((r) => [r.houseKey, { grade: r.doc.v2.grade || null, walkAway: Math.round(Number(r.doc.v2.walkAway)) }]));
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
