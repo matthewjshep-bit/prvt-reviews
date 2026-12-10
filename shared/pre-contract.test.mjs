@@ -263,3 +263,15 @@ test("a hand-typed ARV with commas is read before we sign", () => {
   assert.doesNotMatch(k.rehab_floor.detail, /no rehab figure/);
 });
 
+
+// Review of PR #37: the panel passes no fee, so a hand-priced draft's typed
+// fee was ignored for the location's, and the ceiling read too strict.
+test("a hand-priced draft's typed fee is the fee the buyer ceiling takes off before we sign", () => {
+  const draft = { feeOverride: "20,000", inputs: { arv: "600,000", repairs: "130,000" } };
+  const settings = { maoPctOfArv: 75, wholesaleFee: 35000 };
+  // 75% of 600k less 130k is 320k; less the typed 20k fee, 300k. With the
+  // location's 35k fee it would be 285k and 300k would warn.
+  const k = byKey(preContractChecks({ offer: hot({ draft }), settings, price: 300000 }));
+  assert.doesNotMatch(k.our_number.detail, /over the buyer ceiling/);
+  assert.match(k.our_number.detail, /buyer ceiling 300k/);
+});

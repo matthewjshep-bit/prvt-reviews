@@ -120,7 +120,11 @@ export function buyerCeiling({ offer = {}, settings = {}, fee, pct: pctOverride 
   const base = { ...(snapshot || effectiveSettings(settings)) };
   delete base.conversationAi;
   const usePct = Number.isFinite(Number(pctOverride)) && Number(pctOverride) > 0 ? Number(pctOverride) : num(base.maoPctOfArv, 70);
-  const useFee = Number.isFinite(Number(fee)) ? Math.max(0, round(fee)) : Math.max(0, round(offer.deal?.assignmentFee) || round(base.wholesaleFee));
+  // A hand-priced draft's fee box ("20,000") is its fee, as the editor prices
+  // it (offer-autosave.js editorSettings); blank means the location's.
+  const typedFee = typed && String(offer.draft?.feeOverride ?? "").trim() !== "" ? dollars(offer.draft.feeOverride) : null;
+  const useFee = Number.isFinite(Number(fee)) ? Math.max(0, round(fee))
+    : Math.max(0, round(offer.deal?.assignmentFee) || (typedFee ?? round(base.wholesaleFee)));
   let noFee = 0;
   try {
     const calc = calculateOffers(
