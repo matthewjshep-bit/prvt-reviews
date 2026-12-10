@@ -351,9 +351,9 @@ test("in engine mode the lessons read the engine's line and say the old dials ch
   const pms = [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE }));
   const controls = [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE }));
   const L = lessons({ postMortems: pms, controls, settings: ENGINE });
-  assert.match(L.digest, /asked more than 70% of ARV minus repairs\. The engine walks away at 70% of ARV less rehab and the fee\./);
+  assert.match(L.digest, /The engine walks away at 70% of ARV less rehab and the fee\./);
   assert.doesNotMatch(L.digest, /75%/, "the digest says the engine's line, not the old 75%");
-  assert.match(L.recommendations.find((r) => r.id === "ceiling_rule").title, /at or under 70% of ARV/);
+  assert.match(L.recommendations.find((r) => r.id === "ceiling_rule").title, /at or under the engine's 70% of ARV/);
   for (const id of ["mao_pct", "fee_reality", "underwrite_mode"]) {
     const r = L.recommendations.find((x) => x.id === id);
     assert.equal(r.affects, "hand", id);
@@ -370,23 +370,57 @@ test("in engine mode the lessons read the engine's line and say the old dials ch
   assert.equal(old.current.engine, null);
 });
 
-// Review of PR #42: the engine's 70% went into the rule's title and the digest
-// ("Buyers pay at most about 70%"), while every ceiling behind it was measured
-// at the offer's own 75%, and the deals that sold paid between 70% and 75%.
-test("in engine mode the buyer line says the % its evidence was measured at and what buyers paid, not the engine's dial", () => {
-  const at75 = (o) => ({ ...o, calc: { ...o.calc, settings: { ...o.calc.settings, maoPctOfArv: 75 } } });
+// Review of PR #42: the engine's 70% went into the digest as "Buyers pay at
+// most about 70%", while the deals that sold paid between 70% and 75%. The
+// second round then put 72.5%, the median of the deals' old ceilings, into the
+// rule as the line to compute; no setting holds 72.5%.
+test("in engine mode the buyer line to compute is the engine's own %, not a median of old ceilings no setting holds", () => {
+  const at = (pct) => (o) => ({ ...o, calc: { ...o.calc, settings: { ...o.calc.settings, maoPctOfArv: pct } } });
   const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
-  const pms = [bellevue, edmonds, seattle].map((o) => buildPostMortem({ offer: at75(o), settings: ENGINE }));
-  const controls = [vashon, snohomish].map((o) => dealScorecard({ offer: at75(o), settings: ENGINE }));
-  // The two that sold paid between the engine's 70% and the 75% they were scored at.
-  for (const c of controls) assert.ok(c.allInPctOfArv > 70 && c.allInPctOfArv < 75, String(c.allInPctOfArv));
+  // Measured at 75, 72.5 and 70: a median of 72.5 that is neither the calculator's dial nor the engine's.
+  const pms = [[bellevue, 75], [edmonds, 72.5], [seattle, 70]].map(([o, pct]) => buildPostMortem({ offer: at(pct)(o), settings: ENGINE }));
+  const controls = [vashon, snohomish].map((o) => dealScorecard({ offer: at(75)(o), settings: ENGINE }));
   const L = lessons({ postMortems: pms, controls, settings: ENGINE });
   const rule = L.recommendations.find((r) => r.id === "ceiling_rule");
-  assert.match(rule.title, /at or under 75% of ARV minus repairs/, "the title is the line the evidence was measured at");
-  assert.ok(rule.evidence.length > 0);
-  for (const line of rule.evidence) assert.match(line, /a 75% ceiling of \$/, line);
-  assert.match(rule.negotiationRule, /compute 75% × ARV − repairs/);
-  assert.match(rule.negotiationRule, /The engine walks away at 70% of ARV less rehab and the fee\./);
+  assert.match(rule.title, /at or under the engine's 70% of ARV minus repairs/);
+  assert.doesNotMatch(rule.title, /72\.5/);
+  assert.match(rule.negotiationRule, /^Before any counter, compute 70% × ARV − repairs, the engine's walk-away line\./);
+  assert.doesNotMatch(rule.negotiationRule, /72\.5/);
+  // Each deal's evidence still says the % it was measured at.
+  const ev = (street) => rule.evidence.find((l) => l.startsWith(street));
+  assert.match(ev("10836 Northeast 12th Place"), /a 75% ceiling of \$/);
+  assert.match(ev("22018 76th Avenue West"), /a 72\.5% ceiling of \$/);
+  assert.match(ev("2010 Northeast 54th Street"), /a 70% ceiling of \$/);
   assert.doesNotMatch(L.digest, /Buyers pay at most about 70%/, "the engine's dial is not what buyers pay");
-  assert.match(L.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold; the deals that fell through asked more than 75% of ARV minus repairs\. The engine walks away at 70% of ARV less rehab and the fee\./);
+  assert.match(L.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold[.;] /);
+  assert.match(L.digest, /The engine walks away at 70% of ARV less rehab and the fee\./);
+  // The calculator's mode reads its own dial, as it did.
+  const old = lessons({ postMortems: pms, controls, settings: SETTINGS });
+  assert.match(old.recommendations.find((r) => r.id === "ceiling_rule").title, /^Contract price \+ fee must sit at or under 72\.5% of ARV minus repairs$/);
+});
+
+// Review of PR #42, round 2: on the 12-10 book the deals that fell through
+// asked a median 73.15% all-in, under the 74.8% the deals that sold paid, and
+// the digest still said they "asked more than 72.5%" beside it. Read together,
+// that says asking more sells, and the digest goes to the reply agent once saved.
+test("in engine mode the digest does not say the deals that fell through asked more when they asked less than the deals that sold paid", () => {
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const asked = (o, contractPrice, assignmentFee) => ({ ...o, deal: { ...o.deal, contractPrice, assignmentFee } });
+  // Fell through over their own 70% ceilings, but at about 72% all-in.
+  const failedOffers = [asked(bellevue, 1600000, 44000), asked(edmonds, 465000, 9000), asked(seattle, 738000, 10000)];
+  const pms = failedOffers.map((offer) => buildPostMortem({ offer, settings: ENGINE }));
+  // Sold at about 75% all-in.
+  const controls = [
+    { ...vashon, deal: { ...vashon.deal, outcome: { ...vashon.deal.outcome, price: 430000 } } },
+    { ...snohomish, deal: { ...snohomish.deal, investors: snohomish.deal.investors.map((i) => (i.agreedPrice ? { ...i, agreedPrice: { amount: 470000 } } : i)) } },
+  ].map((offer) => dealScorecard({ offer, settings: ENGINE }));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  assert.ok(L.recommendations.some((r) => r.id === "ceiling_rule"), "the deals that fell through sat over their ceilings");
+  assert.equal(L.metrics.find((m) => m.key === "allInPctOfArv").separates, false);
+  assert.doesNotMatch(L.digest, /fell through asked more than|fell through asked [\d.]+% all-in/, L.digest);
+  assert.match(L.digest, /^Buyers paid about 7\d(\.\d)?% of ARV all-in on the deals that sold\. The engine walks away at 70% of ARV less rehab and the fee\. Our contract price plus our fee has to sit under what buyers pay\./, L.digest);
+  // When the deals that fell through did ask more all-in, the digest says how much, from the data.
+  const apart = lessons({ postMortems: [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE })), controls: [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE })), settings: ENGINE });
+  assert.equal(apart.metrics.find((x) => x.key === "allInPctOfArv").separates, true);
+  assert.match(apart.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold; the deals that fell through asked 7\d(\.\d)?% all-in\. /, apart.digest);
 });

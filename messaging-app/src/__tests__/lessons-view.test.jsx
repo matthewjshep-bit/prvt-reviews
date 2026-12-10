@@ -137,7 +137,7 @@ test("in engine mode the lessons say the engine's line and mark the old dials as
   const data = { ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings: engine })], controls: [dealScorecard({ offer: vashon, settings: engine })], settings: engine }), digestSaved: "" };
   const html = renderToStaticMarkup(<LessonsBody data={data} />);
   expect(html).toContain("the engine prices at 70%");
-  expect(html).toContain("Contract price + fee must sit at or under 70% of ARV minus repairs");
+  expect(html).toContain("Contract price + fee must sit at or under the engine&#x27;s 70% of ARV minus repairs");
   expect(html).toContain("Hand pricing only");
   expect(html).toContain("the offer engine prices at 70% of ARV less rehab, opens with a $30,000 fee and walks away at $15,000");
   expect(data.digest).not.toContain("75%");
