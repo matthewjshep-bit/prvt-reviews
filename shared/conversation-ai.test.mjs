@@ -991,3 +991,13 @@ test("machine texts a day: off by default, kept on save, clamped to a day's wort
   assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: 99999 } }).autoSend.machineDailyMax, 5000);
   assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: -4 } }).autoSend.machineDailyMax, 0);
 });
+
+// 2026-12-10 (audit L1): the nightly "what happened next" read is new
+// automation, so it ships off, and a Save must not drop it once it is on.
+test("the nightly read of what happened after each reply ships off and survives a save once switched on", () => {
+  assert.deepEqual(normalizeConversationAi(null).outcomes, { enabled: false });
+  const on = normalizeConversationAi({ outcomes: { enabled: true } });
+  assert.deepEqual(on.outcomes, { enabled: true });
+  assert.deepEqual(normalizeConversationAi(on).outcomes, { enabled: true });
+  assert.deepEqual(normalizeConversationAi({ outcomes: { enabled: "yes" } }).outcomes, { enabled: false }, "only a real true turns it on");
+});

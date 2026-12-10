@@ -26,3 +26,25 @@ test("the Drafts and Not sent yet tiles name the same days when the read is capp
   expect(whole.find((k) => k.label.startsWith("Drafts")).label).toBe("Drafts · 30d");
   expect(whole.find((k) => k.label.startsWith("Not sent yet")).label).toBe("Not sent yet · 30d");
 });
+
+// 2026-12-10 (audit L1): graduation counts Matt's verdicts and he sends no
+// drafts from the app, so nothing beside it said whether a reply that sent
+// itself worked. The table now carries what came of each one.
+test("the graduation table shows what came of each intent's texts, and the days that covers", () => {
+  const graduation = { ready: 0, rule: { minAsWrittenPct: 90, minVerdicts: 20 }, byParty: { agent: [
+    { party: "agent", intent: "question", label: "asked a question", state: "on", verdicts: 0, asWritten: 0, pct: null, needed: 20 },
+  ] } };
+  const card = { n: 40, byPrompt: [], byParty: { agent: { question: { n: 40, useful: 8, stop: 1, override: 3, rates: { useful: 20, stop: 2.5, override: 7.5 }, small: false } } } };
+  const html = renderToStaticMarkup(<HistorySection days={30} setDays={() => {}} onRefresh={() => {}}
+    history={{ drafts: [], stats: { byParty: { agent: { total: 0, byIntent: {} } }, totals: {} }, graduation,
+      outcomes: { on: true, card, note: "texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored", trend: { line: "4 weeks to Dec 6, oldest first: useful answer 12% → 20%" } } }} />);
+  expect(html).toContain(">useful</th>");
+  expect(html).toContain(">20%</td>");
+  expect(html).toContain(">2.5%</td>");
+  expect(html).toContain(">7.5%</td>");
+  expect(html).toContain("Useful, STOP and you: texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored");
+  expect(html).toContain("4 weeks to Dec 6, oldest first: useful answer 12% → 20%");
+  const off = renderToStaticMarkup(<HistorySection days={30} setDays={() => {}} onRefresh={() => {}}
+    history={{ drafts: [], stats: { byParty: {}, totals: {} }, graduation, outcomes: { on: false } }} />);
+  expect(off).toContain("is read once a night when What happened next is switched on");
+});

@@ -12,13 +12,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Power } from "lucide-react";
 import { INTENT_LABEL, PARTY_LABEL, normalizeConversationAi, starterConfig } from "@shared/conversation-ai.js";
 import { VERDICT_LABEL, readSpanNote } from "@shared/graduation.js";
+import { promptLine } from "@shared/reply-outcomes.js";
 import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings, listOffers, listWorkflows, saveConversationAi, setConversationEnabled } from "./api.js";
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { BTN, BTN_PRIMARY, ErrorBar, FilterChips, KpiRow, Pill, SkeletonRows, TableCard } from "./ui.jsx";
 import {
   AnswersEditor, WriteUpTermsEditor, AutoSendCard, BookingCard, CounterBandCard, ExamplesEditor, FollowUpCard, INPUT_CLS, InvestorBandCard, MediaCard, ContactCardCard, OptOutCard, PartyPlaybooks,
-  CoachSettingsCard, GmailCard, DeliveryWatchCard, LaneBreakerCard, BootPassCard, PersonaCard, ProfileCard, RequoteCard, RoutingCard, RulesEditor, Section, StyleCard,
+  CoachSettingsCard, GmailCard, DeliveryWatchCard, LaneBreakerCard, BootPassCard, ReplyOutcomesCard, PersonaCard, ProfileCard, RequoteCard, RoutingCard, RulesEditor, Section, StyleCard,
 } from "./ConversationPlaybooks.jsx";
 import { IntentPill, PartyPill, ago } from "./ConversationOutbox.jsx";
 
@@ -285,6 +286,7 @@ export default function ConversationAi({ settings }) {
           <DeliveryWatchCard config={form} patch={patch} />
           <LaneBreakerCard config={form} patch={patch} />
           <BootPassCard config={form} patch={patch} />
+          <ReplyOutcomesCard config={form} patch={patch} />
           <OptOutCard config={form} patch={patch} version={version} workflows={workflows} />
           <MediaCard config={form} patch={patch} />
           <ContactCardCard config={form} patch={patch} />
@@ -316,6 +318,46 @@ const outcomeOf = (d) => {
   return [d.heldAt ? "held, waiting" : "waiting", "text-amber-700"];
 };
 
+// One outcome rate in the graduation table: the share, greyed under the
+// minimum, with the count behind it on hover.
+function OutcomeRate({ cell, k, cls }) {
+  if (!cell?.n) return <td className="px-2 py-1.5 text-right text-slate-300">—</td>;
+  const rate = cell.rates?.[k];
+  return (
+    <td className={`px-2 py-1.5 text-right tabular-nums ${cell.small ? "text-slate-400" : cls}`} title={`${cell[k] || 0} of ${cell.n} texts scored${cell.small ? " (too few to call)" : ""}`}>
+      {rate == null ? "—" : `${rate}%`}
+    </td>
+  );
+}
+
+/**
+ * OutcomesNote({ outcomes }) — what the outcome columns cover, the four-week
+ * line and the prompt line, or how to switch the read on.
+ */
+export function OutcomesNote({ outcomes }) {
+  if (!outcomes) return null;
+  if (!outcomes.card) {
+    return (
+      <p className="mb-3 text-xs text-slate-500">
+        {outcomes.on
+          ? "What came of each text the bot sent is read once a night at 5am; the first read fills the useful, STOP and you columns."
+          : "What came of each text the bot sent (a useful answer, a STOP, you stepping in) is read once a night when What happened next is switched on, above."}
+      </p>
+    );
+  }
+  const prompts = promptLine(outcomes.card.byPrompt, { partyLabel: PARTY_LABEL });
+  return (
+    <div className="mb-3 space-y-1 text-xs">
+      {outcomes.status === "error" && <p className="text-amber-700">Last night's read failed ({outcomes.error}); showing the one before.</p>}
+      <p className="text-slate-500">
+        Useful, STOP and you: {outcomes.note}{outcomes.at ? `, read ${ago(outcomes.at)}` : ""}. Useful is an answer with something in it (a house, a number, a call, the answer); STOP is a request to stop; you is you texting them yourself before they answered. Greyed under 20 texts.
+      </p>
+      {outcomes.trend?.line && <p className="text-slate-600">{outcomes.trend.line}</p>}
+      {prompts && <p className="text-slate-500">By prompt: {prompts}</p>}
+    </div>
+  );
+}
+
 export function HistorySection({ history, days, setDays, onRefresh, onPromote, saving }) {
   const [party, setParty] = useState("all");
   if (!history) return <Section title="History"><SkeletonRows cols={5} rows={3} /></Section>;
@@ -338,6 +380,8 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
         </p>
       )}
 
+      <OutcomesNote outcomes={history.outcomes} />
+
       {graduation && (
         <div className="mb-4 grid gap-3 lg:grid-cols-2">
           {Object.entries(graduation.byParty).filter(([p]) => party === "all" || p === party).map(([p, verdicts]) => (
@@ -351,13 +395,18 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                     <th className="px-2 py-2 text-right">edited</th>
                     <th className="px-2 py-2 text-right">dismissed</th>
                     <th className="px-2 py-2 text-right">sent itself</th>
+                    <th className="px-2 py-2 text-right" title="Of the texts sent, how many got an answer with something in it within 72 hours">useful</th>
+                    <th className="px-2 py-2 text-right" title="Of the texts sent, how many got a STOP within 72 hours">STOP</th>
+                    <th className="px-2 py-2 text-right" title="Of the texts sent, how many you followed with a text of your own before they answered">you</th>
                     <th className="px-2 py-2" title={`${graduation.rule.minAsWrittenPct}% as written over at least ${graduation.rule.minVerdicts} of your verdicts`}>verdict</th>
                     <th className="px-2 py-2"></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {verdicts.filter((v) => v.verdicts > 0 || v.state === "ready" || v.state === "on" || (byParty[p]?.byIntent?.[v.intent]?.total || 0) > 0).map((v) => {
+                  {verdicts.filter((v) => v.verdicts > 0 || v.state === "ready" || v.state === "on" || (byParty[p]?.byIntent?.[v.intent]?.total || 0) > 0
+                    || (history.outcomes?.card?.byParty?.[p]?.[v.intent]?.n || 0) > 0).map((v) => {
                     const c = byParty[p]?.byIntent?.[v.intent] || {};
+                    const oc = history.outcomes?.card?.byParty?.[p]?.[v.intent];
                     const st = VERDICT_STYLE[v.state] || VERDICT_STYLE.not_enough;
                     return (
                       <tr key={v.intent} className="border-t border-slate-100">
@@ -367,6 +416,9 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                         <td className="px-2 py-1.5 text-right tabular-nums">{c.sentEdited || 0}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{c.dismissed || 0}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{c.autoSent || 0}</td>
+                        <OutcomeRate cell={oc} k="useful" cls="font-semibold text-emerald-700" />
+                        <OutcomeRate cell={oc} k="stop" cls="text-rose-700" />
+                        <OutcomeRate cell={oc} k="override" cls="text-slate-700" />
                         <td className="px-2 py-1.5">
                           <Pill small label={VERDICT_LABEL[v.state]} cls={st}
                             title={v.state === "not_enough" ? `${v.needed} more verdict${v.needed === 1 ? "" : "s"} needed` : v.state === "not_yet" ? `${v.pct}% as written, needs ${graduation.rule.minAsWrittenPct}%` : ""} />

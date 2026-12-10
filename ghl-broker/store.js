@@ -30,11 +30,13 @@ export const APP_ERROR_REOPEN_DAYS = 3;
 // the mechanism and its subject. Change the SQL and this together.
 // `standard` and `detailKind`: which fixed text went and what a check-in
 // named, for the text scoreboard (ghl-broker/outreach-scorecard.js).
+// `promptVersion`: which prompt wrote it, for what-happened-next
+// (ghl-broker/reply-outcomes.js).
 const DRAFT_LEDGER_OUTBOUND = ["kind", "offerId", "address", "forMatt", "step", "label", "segment", "reason", "standard", "detailKind"];
 export function draftLedgerRow(d = {}) {
   const keep = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
   return {
-    ...keep(d, ["id", "locationId", "contactId", "status", "createdAt", "contactName", "sendAt", "sentAt", "autoSent", "intent", "party", "channel"]),
+    ...keep(d, ["id", "locationId", "contactId", "status", "createdAt", "contactName", "sendAt", "sentAt", "autoSent", "intent", "party", "channel", "promptVersion"]),
     hasInbound: Boolean(String(d.inbound || "").trim()),
     ...(d.outbound && typeof d.outbound === "object" ? { outbound: keep(d.outbound, DRAFT_LEDGER_OUTBOUND) } : {}),
   };
@@ -817,6 +819,7 @@ const pgStore = {
          'id', id, 'locationId', location_id, 'contactId', contact_id, 'status', status,
          'createdAt', doc->'createdAt', 'contactName', doc->'contactName', 'sendAt', doc->'sendAt', 'sentAt', doc->'sentAt',
          'autoSent', doc->'autoSent', 'intent', doc->'intent', 'party', doc->'party', 'channel', doc->'channel',
+         'promptVersion', doc->'promptVersion',
          'hasInbound', coalesce(length(btrim(doc->>'inbound')), 0) > 0,
          'outbound', case when jsonb_typeof(doc->'outbound') = 'object' then jsonb_build_object(${DRAFT_LEDGER_OUTBOUND.map(out).join(", ")}) end
        )) as doc

@@ -10429,3 +10429,40 @@ test("an agent who says we have the wrong person for that one and points us else
   const { job, store } = await wrongPersonRun("Not the wrong person, I just need a day to look");
   assert.notEqual((await store.getReplyDraft(job.draftId)).optOutMaybe, true, "'not the wrong person' is not held as a maybe");
 });
+
+/* ---------- which prompt wrote it (audit 2026-12-10, BOT-9) ---------- */
+
+import { draftReply } from "./reply-agent.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
+
+// Every draft was stamped promptVersion 3 whatever prompt wrote it, so what
+// happened after a prompt change could not be told from what happened before.
+test("a draft says which prompt wrote it, so a prompt change can be measured — every draft said 3", async () => {
+  const response = { stop_reason: "end_turn", model: "claude-sonnet-5", usage: { input_tokens: 10, output_tokens: 10 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "question", confidence: "high", reply: "Still here, yes.", summary: "asks if we are still interested", propertyAddress: "", counterAmount: 0, needsHuman: false, humanReason: "" }) }] };
+  const run = async (config) => {
+    let params;
+    const d = await draftReply({ message: "still interested?", aiApiKey: "k", config, batch: { enqueue: async (p) => { params = p; return response; } } });
+    return { d, system: params.system[0].text };
+  };
+  const plain = normalizeConversationAi(null);
+  const a = await run(plain);
+  assert.equal(a.d.promptVersion, promptVersionOf(a.system));
+  assert.equal(a.d.promptVersion, promptVersionOf(buildSystemPrompt({ config: plain, party: "agent", channel: "sms" })));
+  assert.match(a.d.promptVersion, /^p[0-9a-z]+$/);
+  const again = await run(plain);
+  assert.equal(again.d.promptVersion, a.d.promptVersion, "the same prompt, the same version");
+  const edited = await run(normalizeConversationAi({ persona: { voice: "Short and plain." } }));
+  assert.notEqual(edited.d.promptVersion, a.d.promptVersion, "a changed prompt is a new version");
+
+  // And it is what the saved draft carries.
+  _resetJobs();
+  const { client } = ghlStub();
+  const store = fakeStore();
+  store.listOffers = async () => OFFERS;
+  const { job } = await startReply({ client, locationId: "LOC", saved: SAVED, store, contactId: "c1", message: "still interested in 12 Elm?", channel: "sms",
+    deps: { draft: async () => ({ ...DRAFT, promptVersion: a.d.promptVersion }) } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.equal((await store.getReplyDraft(job.draftId)).promptVersion, a.d.promptVersion);
+});

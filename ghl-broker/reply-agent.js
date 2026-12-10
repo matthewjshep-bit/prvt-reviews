@@ -68,6 +68,7 @@ import { checkInPack, routeCheckIn, routesCheckIn, normalizeCheckInRoute, asksIf
   strictNoHouse, checkInFlags, namesBookHouse, namesAHouse, composeRoute, composes, checkInStamp, openingIndex, nothingToSay, normalizeCheckInComposer, spentHookKeys } from "./shared/check-in.js";
 import { normalizeDealTexts } from "./shared/blast-text.js";
 import { templateHash } from "./shared/outreach-scorecard.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
 import { OFF_MARKET_ASK_RX, offMarketCue, onMarketCue } from "./shared/off-market.js";
 import { PASS_RE, inferReason } from "./shared/deal-feedback.js";
 import { agentFocusRule, assetOf } from "./shared/asset-type.js";
@@ -374,7 +375,10 @@ export async function draftReply({
   // A reply written again because a gate caught it is its own line on the
   // spend ledger, so what the redraft costs can be read apart.
   const usage = meterAi(outbound ? "draft_machine" : fix?.length ? "draft_regate" : "draft_reply", response, { model: REPLY_MODEL, batched });
-  return { ...parseDraft(response, intents, cfg, outbound), usage, ...(shadow ? { shadow } : {}) };
+  // Which prompt wrote it (BOT-9, 2026-12-10): the system prompt's
+  // fingerprint, so what happened after a prompt change can be told from
+  // what happened before (shared/reply-outcomes.js).
+  return { ...parseDraft(response, intents, cfg, outbound), usage, promptVersion: promptVersionOf(system), ...(shadow ? { shadow } : {}) };
 }
 
 // The shadow's draft as the row keeps it, judged by the same gates as the
@@ -5113,7 +5117,8 @@ async function runProactive(job, ctx) {
     contextSummary: context.summary || {}, offersInContext: context.offers?.count ?? 0,
     autoSend: { decided: auto.send, reason: auto.reason }, humanActive: a.humanActive || null, actions: [],
     supersededIds: replaced.map((o) => o.id), warnings: warnings.slice(0, 6), noteOnAutoSend: config.notes?.onAutoSend !== false,
-    promptVersion: 3, updatedAt: ts,
+    // The prompt's fingerprint when the model wrote it; 3 for a fixed text.
+    promptVersion: draft.promptVersion || 3, updatedAt: ts,
   });
   job.draftId = record.id;
   // Handed to Matt once: the next check-in in that window is a skip.
@@ -7048,7 +7053,8 @@ async function runReply(job, ctx) {
     // Their answer to our ask about a house we passed on; their wholesale question.
     ...(draft.askedAfterPass ? { askedAfterPass: draft.askedAfterPass } : {}),
     ...(draft.asksWholesale ? { asksWholesale: draft.asksWholesale } : {}),
-    promptVersion: 3,
+    // The prompt's fingerprint (draftReply); 3 when a test or an old path gave none.
+    promptVersion: draft.promptVersion || 3,
     updatedAt: ts,
   });
   job.draftId = record.id;
@@ -7920,7 +7926,7 @@ async function handleNotifyOnly(job, ctx) {
     propertyAddress: draft.propertyAddress || "", counterAmount: null, autoSendable: false,
     flags: [`a ${what} is yours to answer — no reply was drafted`], party, partySource, matchedTags,
     autoSend: { decided: false, reason: `a ${what} is yours to answer` }, actions: [],
-    warnings: warnings.slice(0, 6), promptVersion: 3, updatedAt: new Date().toISOString(),
+    warnings: warnings.slice(0, 6), promptVersion: draft.promptVersion || 3, updatedAt: new Date().toISOString(),
   });
   job.draftId = record.id;
   await note(client, job.contactId,

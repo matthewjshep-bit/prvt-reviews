@@ -1160,6 +1160,12 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // Slack #machine, a dead number stops getting machine texts. Off until Matt
   // switches it on; it reads GHL and never sends anything.
   deliveryWatch: { enabled: false },
+  // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
+  // 2026-12-10): once a night, each sent draft judged by what came of it in
+  // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
+  // with a 90-day history. Reads only; sends and spends nothing. Off until
+  // Matt switches it on.
+  outcomes: { enabled: false },
   // The lane breaker (shared/lane-breaker.js, ghl-broker/lane-breaker.js,
   // 2026-11-23): a kind of machine text whose sends get carrier-blocked or
   // STOPped goes back to drafts until Matt clears it. ON by default: it only
@@ -1733,6 +1739,7 @@ export function normalizeConversationAi(doc, seed = {}) {
       offDays: normalizeOffDays(auto.offDays),
     },
     deliveryWatch: { enabled: bool(d.deliveryWatch?.enabled, D.deliveryWatch.enabled) },
+    outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),
   };
   // Version 1 → 2, once. A deploy never edits a saved setting — except this

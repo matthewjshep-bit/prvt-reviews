@@ -2499,6 +2499,37 @@ drafts", and the card says "nothing new to promote in the last 3.5
 days only". Display only: the caps are where they were, and the verdicts are
 still worked out on the rows read.
 
+**What happened next (2026-12-10, off until you switch it on).** The verdicts
+above are yours, and since auto-send took over you send almost no drafts from
+the app (0 of 171 sends Dec 7–10), so they no longer say whether a reply that
+sent itself worked (audit 2026-12-10, L1). More settings → *What happened
+next* turns on a nightly read (5am Pacific, `conversationAi.outcomes.enabled`,
+`ghl-broker/reply-outcomes.js`, the arithmetic in `shared/reply-outcomes.js`)
+that judges each sent draft of the last four weeks by its next 72 hours:
+**useful** (an answer with something in it: a house, a number, a call, the
+answer), **STOP**, **you** (you texted them yourself, in the app or in GHL,
+before they answered), or nothing. Each answer counts for the last text we
+sent them, the text scoreboard's rule. The graduation table gets three
+columns, *useful*, *STOP* and *you*, greyed under 20 texts, with a line
+saying which days they cover. It reads the lean outbox ledger, not the
+1,000-draft history read, so at 310 drafts a day it still covers its four
+weeks. Report only: it sends nothing, costs nothing, and no intent graduates
+or comes off the allowlist by it.
+
+- **History.** Each night writes a row per day onto the job cursor
+  (`replyOutcomes`, `doc.history`, 90 days kept): per intent the scored texts
+  and their useful, STOP and you counts, once the day's texts have had 72
+  hours; numbers out, drafts the machine sent, drafts you sent and texts you
+  typed, once the day is over; and the held replies waiting as the 5am read
+  found them. History shows the last four weeks as one line ("useful answer
+  12% → 19% · STOP … · held waiting …").
+- **Which prompt wrote it.** Every model-written draft now carries
+  `promptVersion` = `p` + a fingerprint of its system prompt (the code's
+  prompt plus your saved playbook), not the constant 3. Edit the persona,
+  rules or examples, or change the prompt in code, and new drafts carry a new
+  version; History's *By prompt* line puts the versions side by side. A
+  fixed text and every draft from before 12-10 still say 3.
+
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored
 value rather than carrying its own copy, so a stale Settings form can't
