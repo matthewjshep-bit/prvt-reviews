@@ -53,3 +53,20 @@ test("a day like 2026-09-14 reads as its loose ends", () => {
   assert.deepEqual(section(d, "floated").map((i) => i.detail), ["realm check · 601k"]);
   assert.equal(d.counts.accepted, 1);
 });
+
+test("a text Matt answered by hand isn't in the digest's unanswered list", () => {
+  // Matt texted from GHL; the hand-reply path stood the bot's draft aside
+  // (dismissed, answeredBy "you"). That text was answered.
+  const drafts = [
+    { id: "y1", contactId: "c-yes", contactName: "Test Seller", intent: "acceptance", status: "dismissed", answeredBy: "you",
+      createdAt: ago(5), dismissedAt: ago(4), inbound: "We accept", propertyAddress: "1 Test St, Seattle, WA" },
+    // the newest draft is still open, but Matt answered by hand after it
+    { id: "q1", contactId: "c-q", contactName: "Test Agent", intent: "question", status: "draft", createdAt: ago(6), inbound: "Any update?" },
+    { id: "q2", contactId: "c-q", contactName: "Test Agent", intent: "other", status: "dismissed", answeredBy: "you", createdAt: ago(7), dismissedAt: ago(3), updatedAt: ago(3), inbound: "Hello" },
+    // a plain dismissal is still a loose end
+    { id: "p1", contactId: "c-plain", contactName: "Other Agent", intent: "question", status: "dismissed", createdAt: ago(2), inbound: "Still there?" },
+  ];
+  const d = buildDigest({ drafts, now: NOW });
+  assert.deepEqual(section(d, "unanswered").map((i) => i.contactId), ["c-plain"]);
+  assert.deepEqual(section(d, "accepted").map((i) => i.contactId), ["c-yes"], "the yes still shows as a yes");
+});

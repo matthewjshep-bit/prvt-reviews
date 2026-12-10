@@ -265,6 +265,24 @@ test("the run is on the cursor while it goes and summarised there when it's over
   assert.equal(doc.last.findings.length, 1);
 });
 
+test("a finding the audit already reported on an earlier run says so, instead of reading as new", async () => {
+  _resetJobs();
+  const store = fakeStore();
+  startConversationAudit({ client: {}, locationId: "L3", saved: SAVED, store, sendsEnabled: false, deps: deps(), trigger: "daily", dryRun: true, now: NOW, pace: 0 });
+  await settle();
+  const first = store.cursors.get(`L3|${CURSOR_NAME}`).doc.last;
+  assert.equal(first.findings[0].firstSeenAt, new Date(NOW).toISOString(), "first seen tonight");
+  assert.equal(first.counts.carried, 0);
+  // The next run, the same text is still unanswered: same thing, same anchor.
+  _resetJobs();
+  startConversationAudit({ client: {}, locationId: "L3", saved: SAVED, store, sendsEnabled: false, deps: deps(), trigger: "manual", dryRun: true, now: NOW + 4 * 3600000, pace: 0 });
+  await settle();
+  const second = store.cursors.get(`L3|${CURSOR_NAME}`).doc.last;
+  assert.equal(second.findings.length, 1);
+  assert.equal(second.findings[0].firstSeenAt, new Date(NOW).toISOString(), "carried from the night before");
+  assert.equal(second.counts.carried, second.counts.owed, "every finding Matt owes tonight was on last night's list");
+});
+
 
 test("a tapback is not re-answered", async () => {
   assert.equal(isReaction("\u200B\u{1F44D}\u200B to \u201C Sounds good, thanks. \u201D"), true, "Alicia Reid, 2026-09-15");

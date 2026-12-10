@@ -50,7 +50,13 @@ export function buildDigest({ drafts = [], events = [], offers = [], now = Date.
   // Newest draft per contact, ignoring rows a later draft replaced.
   const live = drafts.filter((d) => d && d.status !== "superseded" && inWin(d.createdAt))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  const sentAfter = (contactId, at) => drafts.some((d) => d?.contactId === contactId && d.status === "sent" && String(d.sentAt || d.updatedAt || "") > String(at));
+  // A hand text from GHL stands the bot's drafts aside (dismissed, answeredBy
+  // "you"; ghl-broker/hand-reply.js). That counts as an answer, as it does in
+  // promise-owed and stale-unsent.
+  const byHand = (d) => d?.answeredBy === "you";
+  const sentAfter = (contactId, at) => drafts.some((d) => d?.contactId === contactId
+    && (d.status === "sent" ? String(d.sentAt || d.updatedAt || "") > String(at)
+      : byHand(d) && String(d.dismissedAt || d.updatedAt || "") > String(at)));
 
   /* --- the seller said yes --- */
   const accepted = new Set();
@@ -86,7 +92,7 @@ export function buildDigest({ drafts = [], events = [], offers = [], now = Date.
   for (const d of live) {
     if (!d.inbound || seen.has(d.contactId)) continue;
     seen.add(d.contactId);
-    if (["sent", "scheduled"].includes(d.status) || QUIET_INTENTS.has(d.intent)) continue;
+    if (["sent", "scheduled"].includes(d.status) || byHand(d) || QUIET_INTENTS.has(d.intent)) continue;
     if (sentAfter(d.contactId, d.createdAt)) continue;
     items.unanswered.push({ contactId: d.contactId, contactName: d.contactName || who(d.contactId), address: d.propertyAddress || "", at: d.createdAt,
       detail: `${String(d.intent || "text").replace(/_/g, " ")}: ${clip(d.inbound, 90)}` });

@@ -546,7 +546,7 @@ export function auditConversations({
       answered: quietWins.length,
       queued: findings.filter((f) => f.action && QUEUED_ACTIONS.has(f.action.type)).length,
       clocked: findings.filter((f) => f.action && ["book_checkin", "close_chase"].includes(f.action.type)).length,
-      owed: findings.filter((f) => f.severity !== "fyi" && (!f.action || f.action.type === "book_checkin")).length,
+      owed: findings.filter(owedFinding).length,
       dealLag, byKind,
     },
   };
@@ -718,9 +718,37 @@ export function withCurrentOffers(rows = [], offers = []) {
   });
 }
 
+/**
+ * markCarried(findings, prev, { runAt }) → findings, each with firstSeenAt
+ *
+ * The audit finds a thing again every night until somebody deals with it,
+ * and each night it read as new (2026-12-10 audit, L4: 66 of 124 findings
+ * were a week old or more). A finding about the same thing as one on the
+ * previous run (the contact or offer, and the anchor: their text, their
+ * counter, our float) keeps that one's firstSeenAt; the rest are first seen
+ * at `runAt`. The kind is left out of the key, so a text that turns from
+ * unanswered into a held draft overnight still reads as carried. Report
+ * only: nothing acts on it.
+ */
+export const auditSeenKey = (f) => `${f?.contactId || f?.offerId || ""}:${String(f?.anchorAt || "").slice(0, 19)}`;
+export function markCarried(findings = [], prev = null, { runAt = iso(Date.now()) } = {}) {
+  const prevAt = prev?.startedAt || prev?.finishedAt || null;
+  const seen = new Map();
+  for (const f of prev?.findings || []) {
+    const at = f?.firstSeenAt || prevAt;
+    if (at && ms(at) < ms(runAt)) seen.set(auditSeenKey(f), at);
+  }
+  return (findings || []).map((f) => ({ ...f, firstSeenAt: seen.get(auditSeenKey(f)) || runAt }));
+}
+// The findings that are Matt's (counts.owed's rule), and which of them an
+// earlier run already reported.
+export const owedFinding = (f) => Boolean(f) && f.severity !== "fyi" && (!f.action || f.action.type === "book_checkin");
+export const carriedFinding = (f, runAt) => ms(f?.firstSeenAt) != null && ms(runAt) != null && ms(f.firstSeenAt) < ms(runAt);
+
 // One line for the card header.
 export function summarize(result) {
   if (!result?.counts) return "";
   const c = result.counts;
-  return `checked ${c.touched} thread${c.touched === 1 ? "" : "s"} · ${c.answered} answered · ${c.queued} queued for the morning · ${c.clocked} put on a clock · ${c.owed} need you`;
+  const carried = Number(c.carried) > 0 ? ` (${c.carried} from earlier nights)` : "";
+  return `checked ${c.touched} thread${c.touched === 1 ? "" : "s"} · ${c.answered} answered · ${c.queued} queued for the morning · ${c.clocked} put on a clock · ${c.owed} need you${carried}`;
 }

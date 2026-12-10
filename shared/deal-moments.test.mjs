@@ -107,6 +107,22 @@ test("no message words, phone or email ever appear", () => {
   assert.ok(r.moments.some((m) => m.kind === "you_texted"));
 });
 
+test("a bot answer the carrier filtered reads as didn't arrive, not as bot replied", () => {
+  const drafts = [
+    theirText(3, { autoSent: true, delivery: { status: "undelivered", code: "30007" } }),
+    nudge(6, "offer_nudge", { delivery: { status: "failed", code: "30003" } }),
+    theirText(9, { autoSent: true, delivery: { status: "delivered" } }),
+  ];
+  const r = dealMoments({ contactId: "c1", offer: offer({ statusHistory: [] }), drafts, events: [], now: NOW });
+  const failed = r.moments.filter((m) => m.kind === "didnt_arrive");
+  assert.deepEqual(failed.map((m) => m.label), [
+    "bot reply didn't arrive (the carrier blocked it)",
+    "our text didn't arrive (their phone was unreachable)",
+  ]);
+  assert.equal(r.moments.filter((m) => m.kind === "bot_replied").length, 1, "only the answer that arrived is a reply");
+  assert.ok(!r.moments.some((m) => m.kind === "nudge"), "a nudge that never reached them is not a nudge");
+});
+
 test("the strip keeps the newest when there are many, and says how many there were", () => {
   const many = Array.from({ length: 30 }, (_, i) => nudge(1 + i * 2, "offer_nudge"));
   const r = dealMoments({ contactId: "c1", offer: offer({ statusHistory: [] }), drafts: many, events: [], now: T0 + 100 * DAY, limit: 5 });

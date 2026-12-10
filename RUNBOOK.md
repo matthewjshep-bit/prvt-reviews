@@ -3786,6 +3786,16 @@ on a clock / need you, with Run now), the queue group "From last night", and
 `GET /api/dashboard/audit` (`last`, `run`, `tries`, `failed`); `POST
 /api/dashboard/audit/run { dryRun }` runs it by hand. Cursor `conversationAudit`.
 
+**New or carried (2026-12-10).** Each finding carries `firstSeenAt`
+(`markCarried`, `shared/conversation-audit.js`): a finding about the same
+contact or offer and the same anchor as one on the run before keeps that
+one's date, so a text that turned from unanswered into a held draft overnight
+still reads as carried. `counts.carried` is how many of the "need you" were
+on an earlier run. The card says "N need you (M from earlier nights)", lists
+the new ones first, and dates the rest "on the list since Dec 4". Report
+only: nothing the audit does changes (audit L4: 66 of 124 findings were a
+week old or more and read as new).
+
 **Only what still needs you (2026-09-30).** Matt: "if they say 'no' nothing
 else we need to do… I just want the high leverage important stuff."
 - A plain no to our check-in — "No / Sorry", "Nope", "Not right now",
@@ -7648,6 +7658,13 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
 - **Offered** counts once per offer per window (an offer sent after its float
   and again "as promised" is one). **Assigned / closed** counts once per deal;
   **Buyer** once per deal and buyer.
+- **Assigned / closed reads the deal (2026-12-10).** It counts the first
+  `assigned` or `closed` in each deal's `stageHistory`, in the week it
+  happened. The timeline's `deal_stage` rows came in copies (the live write,
+  and the contact's ledger read back with no offer on it) and a deal assigned
+  one week and closed the next counted twice: 29 over twelve weeks against 6
+  real closes (audit FUN-08). A row counts only for an offer whose deal has
+  no dated history; one with no offer on it never does.
 - **Under contract**'s arrow is contracts over the prices agreed in the window
   (`priceAgreed`), not over counters; its sub-line says "of N prices agreed".
 - **Machine, you, them.** Each tile splits `machine`, `you` and `them`
@@ -7962,7 +7979,9 @@ and it projects into GHL the same way. "Pull from GHL" re-reads the contact.
 (`ghl-broker/contact-timeline.js`) is the work pane's header: the house's
 moments (`shared/deal-moments.js` — priced, the letter going out, nudges
 that actually went, their texts, counters, re-quotes, agreed, hot, the deal,
-calls, stop / pause / pace; runs of the same moment collapse to "×N"), the
+calls, stop / pause / pace; runs of the same moment collapse to "×N"; a
+sent text the delivery watch marked failed or undelivered is "bot reply
+didn't arrive (the carrier blocked it)", never "bot replied", 2026-12-10), the
 next move (`nextFollowUp`), and the Bot menu's state (`botHold`, `paceOf`,
 the profile's stop-bot tag as last seen in GHL, an unsubscribe). One
 person's reads, no GHL call. A moment carries no message words, phone,
@@ -8020,6 +8039,13 @@ text.
 
 **Code.** The rules live in `shared/slack-notify.js`: routing, thread keys,
 and the words. `ghl-broker/slack-notify.js` reads, claims and posts.
+
+**Texts nobody answered (2026-12-10).** The evening digest (`buildDigest`,
+also `GET /api/dashboard/digest`) counts a text you answered by hand as
+answered: a draft the hand-reply path stood aside (`answeredBy: "you"`) is
+skipped, and so is a contact with one dismissed after their text. A plain
+dismissal still lists. Before this 3 of 8 "unanswered" had a hand text
+within an hour, both seller yeses among them (audit L5).
 
 **Event sweep.** It runs on its own 60-second loop (`broker.js`) and reads
 `contact_events` from the last 6 hours.
@@ -10828,6 +10854,8 @@ The Deals modal has three tabs: **Overview**, **Buyers**, and **Terms & paperwor
 - The kind is deliberately not named `deal_*`. `rowTargets` routes any `deal*` kind to the investor pane, and this row belongs in the listing agent's thread.
 
 The Deals table's **Next** column shows the same item, with its due chip and `done/total`.
+
+**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" in Next on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once.
 
 #### The inspection decision gets its own row (2026-11-09)
 
