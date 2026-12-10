@@ -345,11 +345,20 @@ export function providerFailed(warnings = []) {
   return "";
 }
 
+const PT_MONTH_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" });
+// Pacific days between two times: "today" is 0.
+const ptDaysAgo = (t, now) => Math.round((Date.parse(`${ptDay(now)}T00:00:00Z`) - Date.parse(`${ptDay(t)}T00:00:00Z`)) / 86400000);
+
+// "today", "yesterday", a weekday within the week, else the date and how long
+// ago ("Nov 27, 13 days ago"): past a week a bare weekday reads as this week
+// (2026-12-10 review: Bricked's 11-27 start would have read "since Fri").
 const dayWord = (t, now) => {
   if (t == null) return "";
-  if (ptDay(t) === ptDay(now)) return "today";
-  if (ptDay(t) === ptDay(now - 86400000)) return "yesterday";
-  return PT_WEEKDAY.format(new Date(t));
+  const n = ptDaysAgo(t, now);
+  if (n <= 0) return "today";
+  if (n === 1) return "yesterday";
+  if (n <= 6) return PT_WEEKDAY.format(new Date(t));
+  return `${PT_MONTH_DAY.format(new Date(t))}, ${n} days ago`;
 };
 
 /**
@@ -357,6 +366,15 @@ const dayWord = (t, now) => {
  *
  * A provider that refused PROVIDER_FAILURE_MIN or more underwrites and did
  * again in the last day (the app_errors rows auto-underwrite keeps).
+ *
+ * The row is read by the label recordProviderFailures stored it under
+ * ("Apify (Zillow) 403: …", "Bricked refused"), never through
+ * providerFailureOf again: "Apify (Zillow) 403" has a ")" between the word
+ * and the status, so a second read missed every Apify refusal, and a refusal
+ * in words alone is stored as "refused", its auth words gone.
+ *
+ * A row back after a quiet spell (reopenedAt, store.js) is told from then,
+ * with no number: its count still holds the old outage.
  */
 export function providerTroubles(errors = [], { now = Date.now() } = {}) {
   const out = [];
@@ -364,12 +382,17 @@ export function providerTroubles(errors = [], { now = Date.now() } = {}) {
     if (e?.area !== PROVIDER_FAILURE_AREA) continue;
     const last = ms(e.lastAt);
     if (last == null || now - last > 86400000 || (Number(e.count) || 0) < PROVIDER_FAILURE_MIN) continue;
-    const f = providerFailureOf(e.message);
-    if (!f) continue;
-    const p = PROVIDER_WORDS.find((x) => x.provider === f.provider);
+    const msg = String(e.message || "");
+    const p = PROVIDER_WORDS.find((x) => msg.startsWith(`${x.label} `));
+    if (!p) continue;
+    const detail = msg.slice(p.label.length + 1).trim();
+    const said = detail && detail !== "refused" ? ` (${detail})` : "";
     const first = ms(e.firstAt);
-    out.push({ id: `provider:${e.fingerprint || f.provider}`, level: "warn", since: e.firstAt || null,
-      text: `${f.label} refused ${e.count} underwrites since ${dayWord(first, now)} (${f.message.slice(f.label.length + 1)}): ${p.went}.` });
+    const back = ms(e.reopenedAt);
+    const again = back != null && (first == null || back > first);
+    const what = again ? "underwrites again" : `${e.count} underwrites`;
+    out.push({ id: `provider:${e.fingerprint || p.provider}`, level: "warn", since: again ? e.reopenedAt : e.firstAt || null,
+      text: `${p.label} refused ${what} since ${dayWord(again ? back : first, now)}${said}: ${p.went}.` });
   }
   return out;
 }

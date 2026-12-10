@@ -6897,8 +6897,11 @@ on that number at risk, agents' answers included.
   hold is not repeated as a Held line. At most three. Nothing to click:
   nothing is sent, closed or deleted. Autopilot → Advanced's line now splits
   held replies (to something they wrote) from held texts the machine started
-  and names the biggest reason; it no longer says the nightly check handles
-  them.
+  and names the biggest reason, and says what happens to each kind: the
+  nightly check closes held replies with nothing to answer and may send a
+  holding reply (loose), the rest wait for you; held machine texts wait for
+  your Send unless their own run rewrites or reschedules them (the lot
+  finder lifts a "reads like a machine" hold once the words read clean).
 - **Not built, Matt's call:** whether to slow the lot lane's day-1 follow-up,
   or spread a big Monday (469 owner first texts) over two days.
 - **Index:** `reply_drafts_lane_sends_idx` on `(location_id,
@@ -7818,7 +7821,12 @@ were a #machine line nobody was tagged on and Reports → Line. Now:
     refusal as an app error under `underwrite-provider` (provider, status
     and the provider's words, the job id; never the house), and the offer
     keeps `autoUnderwrite.providerFailed` ("Bricked 402"). Not a stopper
-    area: #machine tells it once as a new error, no daily @Matt;
+    area: #machine tells it once as a new error, no daily @Matt. The line
+    says when it started: today, yesterday, a weekday within the week, else
+    the date ("since Nov 27, 13 days ago"). A provider back to refusing
+    after three quiet days (the row's `reopenedAt`) reads "refused
+    underwrites again since …", with no count: the row's count still holds
+    the old outage;
   - stopped-early underwrites with no number that no retry will reach, and
     why (the Today timers off, or the key check off so a refused key never
     reads good again). Price or pass them by hand;

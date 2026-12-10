@@ -28,6 +28,7 @@ const { default: createOffersRouter } = await import("./routes/offers.js");
 const { recordProviderFailures } = await import("./auto-underwrite.js");
 const { recordEvent } = await import("./contact-record.js");
 const { holdFlag } = await import("./shared/lane-breaker.js");
+const { providerTroubles, PROVIDER_FAILURE_AREA } = await import("./shared/machine-health.js");
 
 let LOC = "loc-strip-0";
 const resolveLocation = () => ({ locationId: LOC, client: { call: async () => ({}) } });
@@ -71,6 +72,51 @@ test("Bricked refusing underwrite after underwrite shows on the machine strip, n
   assert.equal(errs.length, 1);
   assert.doesNotMatch(errs[0].message, /Elm|Oak/);
   assert.equal(errs[0].area, "underwrite-provider", "not a stopper area: no daily @Matt");
+});
+
+test("Apify refusing underwrites shows on the machine strip, as Bricked and RentCast do", async () => {
+  const loc = fresh();
+  for (let i = 0; i < 3; i++) {
+    await recordProviderFailures({ id: `uw-a${i}`, warnings: [
+      "comps search failed (Apify 403): usage limit reached",
+      "Bricked.ai: Bricked 402: An active subscription is required.",
+      "RentCast 401: invalid api key",
+    ] }, { store, locationId: loc });
+  }
+  const lines = await trouble();
+  for (const name of ["Apify \\(Zillow\\)", "Bricked", "RentCast"]) {
+    assert.ok(lines.some((l) => new RegExp(`^${name} refused 3 underwrites`).test(l.text)), `${name}: ${JSON.stringify(lines)}`);
+  }
+  assert.match(lines.find((l) => /^Apify/.test(l.text)).text, /\(403: usage limit reached\)/);
+});
+
+test("a provider that said no in words, with no status, still shows on the machine strip", async () => {
+  const loc = fresh();
+  for (let i = 0; i < 2; i++) await recordProviderFailures({ id: `uw-u${i}`, warnings: ["Bricked unauthorized"] }, { store, locationId: loc });
+  const line = (await trouble()).find((l) => /Bricked/.test(l.text));
+  assert.ok(line);
+  assert.match(line.text, /^Bricked refused 2 underwrites since today: they went on/);
+});
+
+test("a provider refusing for two weeks says the date it started, not a weekday that sounds like this week", () => {
+  const now = Date.parse("2026-12-10T19:00:00Z");
+  const row = { area: PROVIDER_FAILURE_AREA, fingerprint: "f1", message: "Bricked 402: An active subscription is required.", count: 87,
+    firstAt: "2026-11-27T20:00:00Z", lastAt: "2026-12-10T18:00:00Z", reopenedAt: null };
+  const [line] = providerTroubles([row], { now });
+  assert.match(line.text, /^Bricked refused 87 underwrites since Nov 27, 13 days ago \(402/);
+  // Within the week the weekday still reads right.
+  const [week] = providerTroubles([{ ...row, firstAt: "2026-12-05T20:00:00Z" }], { now });
+  assert.match(week.text, /since Sat \(402/);
+});
+
+test("a provider fixed and broken again counts from when it broke again, not the old outage", () => {
+  const now = Date.parse("2026-12-10T19:00:00Z");
+  const row = { area: PROVIDER_FAILURE_AREA, fingerprint: "f1", message: "Bricked 402: An active subscription is required.", count: 89,
+    firstAt: "2026-11-27T20:00:00Z", lastAt: "2026-12-10T18:00:00Z", reopenedAt: "2026-12-09T18:00:00Z" };
+  const [line] = providerTroubles([row], { now });
+  assert.equal(line.since, "2026-12-09T18:00:00Z");
+  assert.match(line.text, /^Bricked refused underwrites again since yesterday \(402/);
+  assert.doesNotMatch(line.text, /89|Nov 27/, "not the total from both outages");
 });
 
 test("one provider refusal is not a line, and a street map timing out is never one", async () => {

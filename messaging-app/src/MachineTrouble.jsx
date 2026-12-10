@@ -13,16 +13,18 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { getMachineTrouble } from "./api.js";
+import { MAX_WARNINGS } from "@shared/machine-health.js";
 
 export const TROUBLE_POLL_MS = 10 * 60000;
 
-// Up to four red lines (a rejected key, a stopper), then up to three amber
-// ones: degraded, not stopped (2026-12-10 audit R3: a provider refusing
-// underwrites, stopped-early underwrites no retry is coming for, a pulse that
-// drafted nothing). The broker sends the warnings last, marked level "warn".
+// Up to four red lines (a rejected key, a stopper), then the amber ones, as
+// many as the broker sends (MAX_WARNINGS, one limit on both sides): degraded,
+// not stopped (2026-12-10 audit R3: a provider refusing underwrites,
+// stopped-early underwrites no retry is coming for, a pulse that drafted
+// nothing). The broker sends the warnings last, marked level "warn".
 export function troubleLines(r) {
   const all = (Array.isArray(r?.trouble) ? r.trouble : []).filter((t) => t && t.text);
-  return [...all.filter((t) => t.level !== "warn").slice(0, 4), ...all.filter((t) => t.level === "warn").slice(0, 3)];
+  return [...all.filter((t) => t.level !== "warn").slice(0, 4), ...all.filter((t) => t.level === "warn").slice(0, MAX_WARNINGS)];
 }
 
 const Line = ({ l }) => (

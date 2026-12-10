@@ -65,18 +65,26 @@ export function historyKpis({ totals, days, graduation, span } = {}) {
  * heldWords(n) → the line's words: a person's held replies apart from the
  * texts the machine started (2026-12-10 audit UX10-F2: 930 held drafts, most
  * of them the machine's own first texts, read as "held replies" the nightly
- * check handles). Each one waits for a person; nothing here says otherwise.
+ * check handles), and what happens to each kind. Held replies: the nightly
+ * check closes a quiet one (quietHolds) and, loose, may send a holding reply;
+ * the rest wait. Machine texts: their own run may rewrite or schedule one
+ * (the lot finder lifts a "reads like a machine" hold once the words read
+ * clean); the rest wait for a Send.
  */
 export function heldWords(n = {}) {
   const later = n.scheduled ? ` · ${n.scheduled} set to send themselves` : "";
   const pl = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-  const where = "each waits for you in the offer pane or the Companion window";
+  const nightly = "the nightly check closes ones with nothing to answer and may send a holding reply; the rest wait for you";
+  const ownRun = (k) => (k === 1 ? "it waits for your Send unless its own run rewrites or reschedules it"
+    : "they wait for your Send unless their own run rewrites or reschedules them");
   if (!n.held) return `No held drafts: every inbound text has been answered or is being drafted${later}.`;
-  if (!Number.isFinite(n.replies) || !Number.isFinite(n.machine)) return `${pl(n.held, "held draft", "held drafts")}: ${where}${later}.`;
+  if (!Number.isFinite(n.replies) || !Number.isFinite(n.machine)) {
+    return `${pl(n.held, "held draft", "held drafts")}: the nightly check closes held replies with nothing to answer and may send a holding reply, and a machine text's own run may reschedule it; the rest wait for you${later}.`;
+  }
   const parts = [];
-  if (n.replies) parts.push(`${pl(n.replies, "held reply", "held replies")} to something they wrote`);
-  if (n.machine) parts.push(`${pl(n.machine, "held text", "held texts")} the machine started${n.top ? ` (${n.top.n} ${n.top.label}: ${n.top.reason})` : ""}`);
-  return `${parts.join(" · ")}: ${where}${later}.`;
+  if (n.replies) parts.push(`${pl(n.replies, "held reply", "held replies")} to something they wrote: ${nightly}`);
+  if (n.machine) parts.push(`${pl(n.machine, "held text", "held texts")} the machine started${n.top ? ` (${n.top.n} ${n.top.label}: ${n.top.reason})` : ""}: ${ownRun(n.machine)}`);
+  return `${parts.join(" · ")}${later}.`;
 }
 
 // How many drafts are held, and whose. There is no Today to open (2026-10-20).
