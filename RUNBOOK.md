@@ -7608,15 +7608,28 @@ puts them there as paper:
 | When | The card says |
 |---|---|
 | a reply to an agent's text held for a person (the model's `needsHuman`, or a gate flag "a person's call", "your answer", "yours to") 4 working hours after their text, under 14 days old | Their text on <street> is held for you: <the hold's reason> |
-| a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
+| with **Also replies the bot sent flagged** on too (`conversationAi.heldToNeedsMatt.sentFlagged`, **off** by default): a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
 
+- The sent half has its own switch because nobody has counted it: the
+  conversation history route leaves `needsHuman` off, and with
+  `autoSend.holdOnNeedsHuman` off flagged replies do send, so it could add up
+  to about 56 agents at once and bury the held ones. Count it first:
+  `POST /api/dashboard/needs-matt/run` (a dry run unless `dryRun: false`) returns
+  `sentFlagged: { on, rows, adds }` with every switch off (`adds`: agents it
+  would put on Needs Matt that aren't there already). The 15-minute tick
+  reads nothing for it while held replies are off.
 - The reason is the model's `humanReason` or the gate's flag, anything in
   quotes cut. Never their words, never the draft. It is the model's own
   line, so it can still paraphrase their ask or name them.
 - It leaves on a text, email (his Gmail's `email_sent`), booked call or a
   call where somebody talked, after their text; on the reply sent or
-  dismissed; or on a new text of theirs. A flagged reply he sent himself
-  never lands.
+  dismissed; or on a newer text of theirs, a draft of theirs in the held or
+  recent drafts made after the held one, whatever became of it (a redraft of
+  the same text doesn't count). That newer draft, answered or held, is what's
+  current; one held for a person lands on its own. A reply of ours counts only
+  that way: a scheduled reply to their earlier text can go after the held
+  one by design and answers nothing. A flagged reply he sent himself never
+  lands.
 - Unanswered, it drops off Needs Matt once their text is 14 days old (a sent
   one after 7, sooner if the last 1000 drafts reach back less far). The
   reply stays on the Desk.
@@ -7629,13 +7642,20 @@ puts them there as paper:
   and holds nothing.
 - Rules: `shared/needs-matt.js` `heldReplyReason`, `flaggedSentRows`.
 
-**A done row clears (2026-12-10 audit, MO-4).** A row from a held reply (a
-yes, a counter's price card, a lane hold, a held reply) clears on the next
-read once our number went out on that house after their text: a send or a
-float, matched by the row's offer or the draft's street, never another house
-of theirs. A send counts when a channel worked: a letter whose text and email
-both failed clears nothing. Two of 24 rows were that (the offer went after their counter, the
-letter after their yes). An ask for proof of funds or the paper stays: a send
+**A done row clears (2026-12-10 audit, MO-4).** This one has **no switch**:
+it runs from the deploy, with held replies to Needs Matt off. A row from a
+held reply (a yes, a counter's price card, a lane hold, a held reply) clears
+on the next read once our number went out on that house after their text: a
+send or a float, matched by the row's offer or the draft's street, never
+another house of theirs. A send counts when a channel worked: a letter whose
+text and email both failed clears nothing. "Worked" is GHL taking it (the
+send's `results.ok`), the same test that marks an offer out, not GHL's later
+delivered status: delivery-watch.js checks reply texts, not offer letters.
+That is on purpose for a yes waiting on the write-up ("send the terms"): the
+letter is the answer, and the card would otherwise sit there after it went.
+Two of the 24 live rows on 2026-12-10 cleared this way on the deploy (a
+counter whose offer went after it, and a yes whose letter went after it,
+GHL status `sent`); both GHL threads showed the matter done. An ask for proof of funds or the paper stays: a send
 doesn't answer it. Our pass never clears a yes. A `number_owed` row on a house
 the held sweep passed still stays on purpose (the agent hasn't heard).
 

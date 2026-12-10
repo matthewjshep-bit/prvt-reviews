@@ -911,11 +911,17 @@ export function DeliveryWatchCard({ config, patch }) {
 // Held replies to Needs Matt (shared/needs-matt.js heldReplyReason,
 // flaggedSentRows; the 2026-12-10 audit). Off by default; sends nothing.
 export function HeldToNeedsMattCard({ config, patch }) {
-  const h = config.heldToNeedsMatt || { enabled: false };
+  const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false };
   return (
     <Section title="Held replies to Needs Matt"
-      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. So does a reply the bot sent with the model asking for a person. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old (a sent one after a week); the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
+      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
       <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on Needs Matt</Toggle>
+      {h.enabled === true && (
+        <div className="mt-2 pl-6">
+          <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent flagged for you on Needs Matt</Toggle>
+          <p className="mt-1 text-xs text-slate-500">A reply that went out while the model asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
+        </div>
+      )}
     </Section>
   );
 }

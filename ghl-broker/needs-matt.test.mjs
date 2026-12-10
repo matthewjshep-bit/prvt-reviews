@@ -321,7 +321,7 @@ test("a held reply and a reply sent flagged for a person land on Needs Matt only
   const loc = "loc-held-on";
   const ghl = ghlWith(STAGES);
   const sync = syncStub();
-  const on = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true } } };
+  const on = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true, sentFlagged: true } } };
   const r = await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: on, now: NOW, deps: { pipelineFor: read, syncAgentCard: sync.fn } });
   assert.deepEqual(sync.seen.sort((a, b) => a.contactId.localeCompare(b.contactId)), [{ contactId: "hr", need: "paper" }, { contactId: "sf", need: "paper" }]);
   const cur = await store.getJobCursor(loc, NEEDS_MATT_CURSOR);
@@ -360,4 +360,53 @@ test("a held reply leaves Needs Matt once Matt emailed them", async () => {
   const r2 = await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: on, now: NOW + 900000, deps: { pipelineFor: read, syncAgentCard: left.fn } });
   assert.equal(r2.needs, 0);
   assert.deepEqual(left.seen, [{ contactId: "em", need: null }]);
+});
+
+// Review of PR #39: a held text from the night before landed although they
+// texted again the next evening and the bot answered within a minute. The
+// newer text sits in the read's recent drafts, sent.
+test("a held text they wrote past, and we answered, doesn't land on Needs Matt from the runner", async () => {
+  const held = { id: "d-wp", contactId: "wp", party: "agent", status: "draft", intent: "question", inboundKind: "text",
+    inbound: "Will you cover a referral fee?", reply: "Let me check", needsHuman: true,
+    humanReason: "fee terms are yours to answer", propertyAddress: "2 Yew Ct, Kent, WA", createdAt: hoursAgo(20), flags: [] };
+  const newer = { id: "d-wp2", contactId: "wp", party: "agent", status: "sent", autoSent: true, intent: "status_check", inboundKind: "text",
+    inbound: "Any word?", reply: "Still on it", propertyAddress: "2 Yew Ct, Kent, WA", createdAt: hoursAgo(3), sentAt: hoursAgo(3) };
+  const rows = [{ id: "draft:d-wp", kind: "draft_waiting", draftId: held.id, contactId: "wp", address: held.propertyAddress }];
+  const on = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true } } };
+  const run = (recentDrafts, loc) => runNeedsMatt({ store, locationId: loc, client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: on, now: NOW, dryRun: true,
+    deps: { pipelineFor: async () => ({ shownActions: rows, shownCalls: [], drafts: [held], recentDrafts, events: [] }), syncAgentCard: syncStub().fn } });
+  assert.equal((await run([], "loc-wp-a")).needs, 1, "alone, it lands");
+  assert.equal((await run([newer], "loc-wp-b")).needs, 0);
+});
+
+// Review of PR #39: nobody has counted how many sent replies carry
+// needsHuman (the history route leaves it off), and with holdOnNeedsHuman
+// off they all send. That half has its own switch, off with held replies on;
+// the dry run counts them, switch or no switch, so Matt can see the number
+// before he turns it on.
+test("a reply sent flagged for a person stays off Needs Matt until its own switch is on, and the dry run counts it", async () => {
+  const sent = (n) => ({ id: `d-sc${n}`, contactId: `sc${n}`, party: "agent", status: "sent", autoSent: true, intent: "status_check", inboundKind: "text",
+    inbound: "Any update?", reply: "Working on it", needsHuman: true, humanReason: "they want a call today",
+    propertyAddress: `${n} Elm Ct, Kent, WA`, createdAt: hoursAgo(3), sentAt: hoursAgo(3) });
+  const price = { ...PRICE, contactId: "sc1" };
+  const read = async () => ({ shownActions: [price], shownCalls: [], drafts: [], recentDrafts: [sent(1), sent(2), sent(3)], events: [] });
+  const deps = { pipelineFor: read, syncAgentCard: syncStub().fn };
+
+  const dry = await runNeedsMatt({ store, locationId: "loc-sc-dry", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: ON, now: NOW, dryRun: true, deps });
+  assert.deepEqual(dry.sentFlagged, { on: false, rows: 3, adds: 2 }, "counted with every switch off: sc1 is on the card for its price already");
+  assert.equal(dry.needs, 1);
+
+  const heldOnly = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true } } };
+  const r = await runNeedsMatt({ store, locationId: "loc-sc-held", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: heldOnly, now: NOW, deps });
+  assert.equal(r.needs, 1, "held replies on, flagged sends still off");
+  assert.equal(r.sentFlagged.on, false);
+
+  const both = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true, sentFlagged: true } } };
+  const r2 = await runNeedsMatt({ store, locationId: "loc-sc-both", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: both, now: NOW, deps });
+  assert.equal(r2.needs, 3);
+  assert.deepEqual(r2.sentFlagged, { on: true, rows: 3, adds: 2 });
+
+  // The tick (no dry run) with everything off reads nothing for it.
+  const r3 = await runNeedsMatt({ store, locationId: "loc-sc-off", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: ON, now: NOW, deps });
+  assert.equal(r3.sentFlagged, null);
 });

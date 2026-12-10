@@ -221,7 +221,7 @@ function heldDraftReason(row, d, { offersById, now, heldReplies, events }) {
     const at = ms(waitedFrom(d));
     return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "asked_our_number" } : null;
   }
-  return heldReplies ? heldReplyReason(d, { now, offDays: heldReplies.offDays, events }) : null;
+  return heldReplies ? heldReplyReason(d, { now, offDays: heldReplies.offDays, events, drafts: heldReplies.drafts || [] }) : null;
 }
 
 // Held replies nobody else picks up (2026-12-10 audit, BOTOUT-2, MO-1).
@@ -247,15 +247,32 @@ const personsReason = (d) => unquoted(d.needsHuman && String(d.humanReason || ""
 const answersTheirText = (d) => d?.party === "agent" && Boolean(String(d.inbound || "").trim()) && d.inboundKind !== "call"
   && !QUIET_INTENTS.has(d.intent) && !CALL_INTENTS.has(d.intent) && !isCounterDraft(d);
 
+// A text of theirs that came after the held one (PR #39 review): a draft of
+// theirs made after it, whatever became of that draft. They wrote past the
+// held text, and the newer draft is what's waiting (or what we answered). A
+// redraft of the same text (the nightly audit) is not a new text.
+const sameText = (t) => String(t || "").replace(/\s+/g, " ").trim().toLowerCase();
+const wrotePast = (drafts, d) => {
+  const after = ms(d.createdAt) ?? ms(waitedFrom(d));
+  if (after == null) return false;
+  return (drafts || []).some((x) => x?.contactId === d.contactId && x.id !== d.id && String(x.inbound || "").trim()
+    && sameText(x.inbound) !== sameText(d.inbound) && (ms(x.createdAt) ?? 0) > after);
+};
+
 /**
- * heldReplyReason(draft, { now, offDays, events }) → { kind: "paper", reason: "held_reply", detail } | null
+ * heldReplyReason(draft, { now, offDays, events, drafts }) → { kind: "paper", reason: "held_reply", detail } | null
  *
  * A reply to an agent's text held for a person (the model's needsHuman, or a
  * gate's "a person's call"), still held HELD_REPLY_WAIT_HOURS working hours
  * after their text, at most HELD_REPLY_MAX_DAYS old, with no text or call of
- * his since. `detail` is the hold's reason, never their words.
+ * his since and no newer text of theirs in `drafts` (the read's held and
+ * recent drafts). `detail` is the hold's reason, never their words.
+ *
+ * A sent reply of ours counts only through that newer text: a reply to their
+ * earlier text can go after the held one by design (reply-agent.js keeps a
+ * scheduled reply when the new draft holds), and it doesn't answer it.
  */
-export function heldReplyReason(d, { now = Date.now(), offDays = null, events = [] } = {}) {
+export function heldReplyReason(d, { now = Date.now(), offDays = null, events = [], drafts = [] } = {}) {
   if (d?.status !== "draft" || !answersTheirText(d)) return null;
   const detail = personsReason(d);
   if (!detail) return null;
@@ -263,6 +280,7 @@ export function heldReplyReason(d, { now = Date.now(), offDays = null, events = 
   if (from == null || now - from > HELD_REPLY_MAX_DAYS * 24 * HOUR_MS) return null;
   if (workingHoursBetween(from, now, WORK_TZ, { offDays }) < HELD_REPLY_WAIT_HOURS) return null;
   if (touchedSince(events, d.contactId, from)) return null;
+  if (wrotePast(drafts, d)) return null;
   return { kind: "paper", reason: "held_reply", detail: clip(detail, 160) };
 }
 
@@ -411,20 +429,23 @@ export function engineOn({ offer = null, record = null } = {}) {
  * A price card carries it as `engine`: its why line names it, and at grade A
  * or B the pass clock never passes it (needsMattPassDue, engineKeeps).
  *
- * `heldReplies` ({ offDays }) while conversationAi.heldToNeedsMatt is on, and
- * `events` (the read's timeline): needsMattReason. A held reply ranks under
- * everything else, so it only lands for an agent with nothing else open.
+ * `heldReplies` ({ offDays, drafts }) while conversationAi.heldToNeedsMatt is
+ * on, and `events` (the read's timeline): needsMattReason. `heldReplies.drafts`
+ * is the read's recent drafts: a newer text of theirs there, or in `drafts`,
+ * settles a held reply. A held reply ranks under everything else, so it only
+ * lands for an agent with nothing else open.
  */
 export function needsMattByContact(rows = [], { drafts = [], offers = null, offersById = null, now = Date.now(), screened = null, walkedAway = null, engineByOffer = null, heldReplies = null, events = [] } = {}) {
   const draftsById = new Map((drafts || []).filter((d) => d?.id).map((d) => [d.id, d]));
   const byId = offersById instanceof Map ? offersById : new Map((offers || []).filter((o) => o?.id).map((o) => [o.id, o]));
+  const held = heldReplies ? { ...heldReplies, drafts: [...(heldReplies.drafts || []), ...(drafts || [])] } : null;
   const out = new Map();
   const ranks = new Map();
   for (const row of rows || []) {
     for (const r of [row, ...(row?.also || [])]) {
       const contactId = r?.contactId || row?.contactId;
       if (!contactId) continue;
-      const found = needsMattReason(r, { draftsById, offersById: byId, now, heldReplies, events });
+      const found = needsMattReason(r, { draftsById, offersById: byId, now, heldReplies: held, events });
       const kind = found?.kind || null;
       if (!kind) continue;
       // A house the bot settles itself (botTakesHouse) never lands.

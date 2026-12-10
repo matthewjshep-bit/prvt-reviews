@@ -120,7 +120,7 @@ export const MAX_ENGINE_READS = 80;
  *   deps.syncAgentCard  tier-check.js syncAgentCard (tests stub it)
  */
 export async function runNeedsMatt({ store = defaultStore, locationId, client, saved = {}, deps = {}, now = Date.now(), dryRun = false, ghl = null } = {}) {
-  const out = { dryRun, stage: false, needs: 0, byKind: {}, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
+  const out = { dryRun, stage: false, needs: 0, byKind: {}, sentFlagged: null, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
   const done = () => { out.finishedAt = iso(Date.now()); return out; };
   if (typeof deps.pipelineFor !== "function") throw new Error("runNeedsMatt needs deps.pipelineFor");
   const cfg = normalizeGhlStages(saved?.ghlStages);
@@ -135,18 +135,24 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
     ? await undeliveredRows({ store, locationId, now })
     : [];
   // Held replies (2026-12-10 audit, BOTOUT-2, BOT-5), while
-  // heldToNeedsMatt is on: a reply that sent flagged for a person is a paper
-  // row from the read's recent drafts; a held one is read off its draft
-  // (needsMattByContact's `heldReplies`). His sent emails are one light read
+  // heldToNeedsMatt is on: a held one is read off its draft
+  // (needsMattByContact's `heldReplies`), and a newer text of theirs in the
+  // read's recent drafts settles it. A reply that sent flagged for a person is
+  // a paper row from the recent drafts, on its own switch (`sentFlagged`, PR
+  // #39 review: nobody has counted those yet). A dry run counts them with any
+  // switch: `sentFlagged` { on, rows, adds } (adds: agents it would put on
+  // Needs Matt with nothing else there). His sent emails are one light read
   // of their own: Today's timeline carries none, and an email of his after
   // their text settles a held reply like a text does.
   const heldOn = ai.heldToNeedsMatt?.enabled === true;
-  const emails = heldOn
+  const flaggedOn = heldOn && ai.heldToNeedsMatt?.sentFlagged === true;
+  const emails = heldOn || dryRun
     ? (await Promise.resolve().then(() => store.listContactEventsSince?.(locationId, iso(now - HELD_REPLY_MAX_DAYS * 86400000), { types: ["email_sent"], limit: 2000 })).catch(() => null)) || []
     : [];
   const events = [...(read.events || []), ...emails];
-  const flagged = heldOn ? flaggedSentRows([...(read.recentDrafts || []), ...(read.drafts || [])], { events, now }) : [];
-  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...flagged];
+  const recentDrafts = read.recentDrafts || [];
+  const flagged = heldOn || dryRun ? flaggedSentRows([...recentDrafts, ...(read.drafts || [])], { events, now }) : null;
+  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...(flaggedOn ? flagged : [])];
   // Each offer is read once per run, whichever check asks first.
   const offersRead = new Map();
   const offerOf = (id) => {
@@ -184,7 +190,9 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   // the paper where our number is out, is read against them (hand-off.js).
   const offDays = ai.autoSend?.offDays || [];
   const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer,
-    heldReplies: heldOn ? { offDays } : null, events });
+    heldReplies: heldOn ? { offDays, drafts: recentDrafts } : null, events });
+  out.sentFlagged = flagged ? { on: flaggedOn, rows: flagged.length,
+    adds: flagged.filter((f) => !needs.has(f.contactId) || needs.get(f.contactId).key === `${NEEDS_MATT_EVENT}:${f.id}`).length } : null;
   const cur = await store.getJobCursor?.(locationId, NEEDS_MATT_CURSOR).catch(() => null);
   const prev = needsMattFromCursor(cur?.doc);
   // A held-draft read that hit its cap (routes/dashboard.js, 2026-11-09): a

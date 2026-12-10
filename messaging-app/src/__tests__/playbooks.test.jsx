@@ -104,3 +104,16 @@ test("the held replies to Needs Matt box starts unticked and keeps a tick throug
   const saved = normalizeConversationAi({ ...config, heldToNeedsMatt: { enabled: true } });
   expect(renderToStaticMarkup(<HeldToNeedsMattCard config={saved} patch={() => {}} />)).toContain("checked=\"\"");
 });
+
+// Review of PR #39: replies the bot sent flagged for a person were never
+// counted, and could put dozens of agents on Needs Matt at once. They get a
+// box of their own, unticked when the held replies box is ticked.
+test("replies the bot sent flagged have their own box, unticked under a ticked held replies box", () => {
+  const off = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({})} patch={() => {}} />);
+  expect(off).not.toContain("replies the bot sent flagged");
+  const held = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({ heldToNeedsMatt: { enabled: true } })} patch={() => {}} />);
+  expect(held).toContain("Also put replies the bot sent flagged for you on Needs Matt");
+  expect(held.match(/checked=""/g)).toHaveLength(1);
+  const both = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: true } })} patch={() => {}} />);
+  expect(both.match(/checked=""/g)).toHaveLength(2);
+});

@@ -481,9 +481,9 @@ const heldNeed = (d, { heldReplies = HELD_ON, events = [], offers = [], now = NO
   needsMattByContact([heldRow(d)], { drafts: [d], offersById: new Map(offers.map((o) => [o.id, o])), now, heldReplies, events }).get(d.contactId);
 
 test("held replies reaching Needs Matt ships off, and a saved on survives the next save", () => {
-  assert.deepEqual(normalizeConversationAi({}).heldToNeedsMatt, { enabled: false });
-  assert.deepEqual(normalizeConversationAi(null).heldToNeedsMatt, { enabled: false });
-  assert.deepEqual(normalizeConversationAi({ heldToNeedsMatt: { enabled: "yes" } }).heldToNeedsMatt, { enabled: false });
+  assert.equal(normalizeConversationAi({}).heldToNeedsMatt.enabled, false);
+  assert.equal(normalizeConversationAi(null).heldToNeedsMatt.enabled, false);
+  assert.equal(normalizeConversationAi({ heldToNeedsMatt: { enabled: "yes" } }).heldToNeedsMatt.enabled, false);
   const saved = normalizeConversationAi({ heldToNeedsMatt: { enabled: true } });
   assert.equal(normalizeConversationAi(JSON.parse(JSON.stringify(saved))).heldToNeedsMatt.enabled, true, "a second save keeps it");
 });
@@ -625,4 +625,38 @@ test("a flagged reply Matt sent himself never lands on Needs Matt", async () => 
   const sent = bra({ id: "d-his", contactId: "c-his", status: "sent", autoSent: false, sentAt: hoursAgo(2), createdAt: hoursAgo(2) });
   assert.equal(flaggedSentRows([sent], { now: NOW }).length, 0);
   assert.equal(flaggedSentRows([{ ...sent, autoSent: true }], { now: NOW }).length, 1);
+});
+
+// Review of PR #39: a held text they'd written past still landed. Their held
+// text was the night before; they texted again the next evening, the bot
+// answered within a minute, and the thread sat quiet ten days with our text
+// last. flaggedSentRows already stops at a newer text of theirs; the held
+// reply didn't.
+test("a held text they wrote past, and we answered, doesn't land on Needs Matt", () => {
+  const d = bra({ createdAt: hoursAgo(20) });
+  const newer = { id: "d-newer", contactId: "c-bra", party: "agent", status: "sent", autoSent: true, inbound: "Any word on this one?",
+    createdAt: hoursAgo(3), sentAt: hoursAgo(3) };
+  assert.equal(heldNeed(d)?.kind, "paper", "alone, it lands");
+  assert.equal(heldNeed(d, { heldReplies: { ...HELD_ON, drafts: [newer] } }), undefined, "they texted again and we answered");
+  // A newer text of theirs still held sits in the held drafts: that one is what's waiting, not this.
+  const heldToo = { ...newer, id: "d-held-too", status: "draft", autoSent: false, sentAt: null };
+  assert.equal(needsMattByContact([heldRow(d)], { drafts: [d, heldToo], now: NOW, heldReplies: HELD_ON }).get("c-bra"), undefined);
+  // A redraft of the same text (the nightly audit) isn't a new text of theirs.
+  const redraft = { ...d, id: "d-redraft", status: "superseded", createdAt: hoursAgo(19) };
+  assert.equal(heldNeed(d, { heldReplies: { ...HELD_ON, drafts: [redraft] } })?.kind, "paper");
+  // Their text to someone else, or one before the held one, changes nothing.
+  assert.equal(heldNeed(d, { heldReplies: { ...HELD_ON, drafts: [{ ...newer, contactId: "c-other" }] } })?.kind, "paper");
+  assert.equal(heldNeed(d, { heldReplies: { ...HELD_ON, drafts: [{ ...newer, createdAt: hoursAgo(30), sentAt: hoursAgo(30) }] } })?.kind, "paper");
+});
+
+// Review of PR #39: a reply that sent flagged for a person can't be counted
+// from the conversation history (it leaves needsHuman off), and the bot sends
+// flagged replies while holdOnNeedsHuman is off. Up to 56 agents could land at
+// once. That half gets a switch of its own, off even with held replies on.
+test("a sent reply flagged for a person needs its own switch, past the held replies one", () => {
+  assert.deepEqual(normalizeConversationAi({}).heldToNeedsMatt, { enabled: false, sentFlagged: false });
+  assert.equal(normalizeConversationAi({ heldToNeedsMatt: { enabled: true } }).heldToNeedsMatt.sentFlagged, false, "held on doesn't turn it on");
+  assert.equal(normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: "yes" } }).heldToNeedsMatt.sentFlagged, false);
+  const saved = normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: true } });
+  assert.equal(normalizeConversationAi(JSON.parse(JSON.stringify(saved))).heldToNeedsMatt.sentFlagged, true, "a second save keeps it");
 });

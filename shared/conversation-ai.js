@@ -1159,10 +1159,12 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   deliveryWatch: { enabled: false },
   // Held replies to Needs Matt (shared/needs-matt.js heldReplyReason and
   // flaggedSentRows, the 2026-12-10 audit): a reply to an agent's text held
-  // for a person 4 working hours, or one that sent with needsHuman set, puts
-  // the agent's card on Needs Matt with the hold's reason. Off until Matt
-  // switches it on; it never sends or holds anything.
-  heldToNeedsMatt: { enabled: false },
+  // for a person 4 working hours puts the agent's card on Needs Matt with the
+  // hold's reason. `sentFlagged`: so does a reply that sent with needsHuman
+  // set, on its own switch (PR #39 review: nobody has counted those yet; the
+  // Needs Matt dry run's `sentFlagged` does). Both off until Matt switches
+  // them on; they never send or hold anything.
+  heldToNeedsMatt: { enabled: false, sentFlagged: false },
   // The lane breaker (shared/lane-breaker.js, ghl-broker/lane-breaker.js,
   // 2026-11-23): a kind of machine text whose sends get carrier-blocked or
   // STOPped goes back to drafts until Matt clears it. ON by default: it only
@@ -1736,7 +1738,10 @@ export function normalizeConversationAi(doc, seed = {}) {
       offDays: normalizeOffDays(auto.offDays),
     },
     deliveryWatch: { enabled: bool(d.deliveryWatch?.enabled, D.deliveryWatch.enabled) },
-    heldToNeedsMatt: { enabled: bool(d.heldToNeedsMatt?.enabled, D.heldToNeedsMatt.enabled) },
+    heldToNeedsMatt: {
+      enabled: bool(d.heldToNeedsMatt?.enabled, D.heldToNeedsMatt.enabled),
+      sentFlagged: bool(d.heldToNeedsMatt?.sentFlagged, D.heldToNeedsMatt.sentFlagged),
+    },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),
   };
   // Version 1 → 2, once. A deploy never edits a saved setting — except this
