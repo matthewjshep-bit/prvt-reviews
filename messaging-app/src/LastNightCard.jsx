@@ -44,7 +44,9 @@ export function LastNightCard({ audit, error, onRetry, onRun, running }) {
   const carried = (f) => carriedFinding(f, runAt);
   const yours = (last?.findings || []).filter(owedFinding).sort((a, b) => Number(carried(a)) - Number(carried(b)));
   const carriedCount = yours.filter(carried).length;
+  // The day it was first seen; the time, when that was a run earlier the same day.
   const day = (v) => new Date(v).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const since = (v) => (runAt && day(v) === day(runAt) ? new Date(v).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : day(v));
   const done = (last?.acted || []).filter((a) => ["started", "queued", "clocked", "closed"].includes(a.status));
   const fyi = (last?.findings || []).filter((f) => f.severity === "fyi");
   const row = (f, i) => (
@@ -52,7 +54,7 @@ export function LastNightCard({ audit, error, onRetry, onRun, running }) {
       <span className="font-medium">{f.contactName || "An agent"}</span>
       {f.address ? <span className="text-slate-500"> · {String(f.address).split(",")[0]}</span> : null}
       <span className="text-slate-400"> — {labelOf[f.kind] || f.kind}{f.why ? `: ${f.why}` : ""}</span>
-      {carried(f) ? <span className="text-slate-400"> · on the list since {day(f.firstSeenAt)}</span> : null}
+      {carried(f) ? <span className="text-slate-400"> · on the list since {since(f.firstSeenAt)}</span> : null}
     </li>
   );
   return (
@@ -74,7 +76,7 @@ export function LastNightCard({ audit, error, onRetry, onRun, running }) {
       ) : (
         <>
           <div className="mb-3 text-sm text-slate-600">
-            Checked <b>{last.counts?.touched ?? 0}</b> threads · <b>{last.counts?.answered ?? 0}</b> answered · <b>{last.counts?.queued ?? 0}</b> queued for this morning · <b>{last.counts?.clocked ?? 0}</b> put on a clock · <b>{yours.length}</b> need you{carriedCount ? ` (${carriedCount} from earlier nights)` : ""}
+            Checked <b>{last.counts?.touched ?? 0}</b> threads · <b>{last.counts?.answered ?? 0}</b> answered · <b>{last.counts?.queued ?? 0}</b> queued for this morning · <b>{last.counts?.clocked ?? 0}</b> put on a clock · <b>{yours.length}</b> need you{carriedCount ? ` (${carriedCount} from earlier runs)` : ""}
             {last.ghlRead === false ? <span className="text-amber-700"> · GHL wasn't read, so a text with no draft at all can't be seen</span> : null}
             {last.reason ? <span className="text-slate-400"> · {last.reason}</span> : null}
           </div>

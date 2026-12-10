@@ -26,7 +26,7 @@ test("every kind is present in order, and a day with nothing owed is counted, no
 });
 
 test("a text that turned from unanswered into a held draft overnight still reads as carried, and a new one as new", () => {
-  const prev = { startedAt: ago(24), findings: [
+  const prev = { status: "done", startedAt: ago(24), findings: [
     { kind: "unanswered_inbound", contactId: "c1", anchorAt: ago(30), firstSeenAt: ago(48), severity: "now" },
     { kind: "held_aging", contactId: "c2", anchorAt: ago(40), severity: "soon" },
   ] };
@@ -39,7 +39,7 @@ test("a text that turned from unanswered into a held draft overnight still reads
   const marked = markCarried(tonight, prev, { runAt });
   assert.deepEqual(marked.map((f) => f.firstSeenAt), [ago(48), ago(24), runAt]);
   assert.deepEqual(marked.map((f) => carriedFinding(f, runAt)), [true, true, false]);
-  assert.match(summarize({ counts: { touched: 3, answered: 0, queued: 0, clocked: 0, owed: 3, carried: 2 } }), /3 need you \(2 from earlier nights\)$/);
+  assert.match(summarize({ counts: { touched: 3, answered: 0, queued: 0, clocked: 0, owed: 3, carried: 2 } }), /3 need you \(2 from earlier runs\)$/);
 });
 
 test("an inbound GHL saw with no draft row is unanswered, with a redraft", () => {

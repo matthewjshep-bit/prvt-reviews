@@ -719,26 +719,46 @@ export function withCurrentOffers(rows = [], offers = []) {
 }
 
 /**
- * markCarried(findings, prev, { runAt }) → findings, each with firstSeenAt
+ * markCarried(findings, prev, { runAt, seen }) → findings, each with firstSeenAt
  *
  * The audit finds a thing again every night until somebody deals with it,
  * and each night it read as new (2026-12-10 audit, L4: 66 of 124 findings
- * were a week old or more). A finding about the same thing as one on the
- * previous run (the contact or offer, and the anchor: their text, their
- * counter, our float) keeps that one's firstSeenAt; the rest are first seen
- * at `runAt`. The kind is left out of the key, so a text that turns from
- * unanswered into a held draft overnight still reads as carried. Report
+ * were a week old or more). A finding about the same thing as one an
+ * earlier run reported (the contact or offer, and the anchor: their text,
+ * their counter, our float) keeps that one's firstSeenAt; the rest are first
+ * seen at `runAt`. The kind is left out of the key, so a text that turns
+ * from unanswered into a held draft overnight still reads as carried.
+ *
+ * `seen` is the cursor's { key: firstSeenAt } (seenMap below), which a
+ * failed run leaves alone. `prev`, the last run's summary, is read only when
+ * it finished (status "done"): a failed one has no findings on it. Report
  * only: nothing acts on it.
  */
 export const auditSeenKey = (f) => `${f?.contactId || f?.offerId || ""}:${String(f?.anchorAt || "").slice(0, 19)}`;
-export function markCarried(findings = [], prev = null, { runAt = iso(Date.now()) } = {}) {
+export function markCarried(findings = [], prev = null, { runAt = iso(Date.now()), seen = null } = {}) {
   const prevAt = prev?.startedAt || prev?.finishedAt || null;
-  const seen = new Map();
-  for (const f of prev?.findings || []) {
-    const at = f?.firstSeenAt || prevAt;
-    if (at && ms(at) < ms(runAt)) seen.set(auditSeenKey(f), at);
-  }
-  return (findings || []).map((f) => ({ ...f, firstSeenAt: seen.get(auditSeenKey(f)) || runAt }));
+  const known = new Map();
+  const note = (key, at) => {
+    if (!at || !(ms(at) < ms(runAt))) return;
+    if (!known.has(key) || ms(at) < ms(known.get(key))) known.set(key, at);
+  };
+  if (prev?.status === "done") for (const f of prev.findings || []) note(auditSeenKey(f), f?.firstSeenAt || prevAt);
+  for (const [key, at] of Object.entries(seen || {})) note(key, at);
+  return (findings || []).map((f) => ({ ...f, firstSeenAt: known.get(auditSeenKey(f)) || runAt }));
+}
+/**
+ * seenMap(findings, old, { keepOld }) → { key: firstSeenAt }, for the cursor.
+ * Every finding of a run that finished, uncut (the summary keeps 150). A run
+ * that couldn't see everything (GHL unread) keeps the old entries too, so a
+ * text it missed isn't new the next night. At most SEEN_MAX, newest kept.
+ */
+export const SEEN_MAX = 1000;
+export function seenMap(findings = [], old = null, { keepOld = false } = {}) {
+  const out = keepOld ? { ...(old || {}) } : {};
+  for (const f of findings || []) if (f?.firstSeenAt) out[auditSeenKey(f)] = f.firstSeenAt;
+  const keys = Object.keys(out);
+  if (keys.length <= SEEN_MAX) return out;
+  return Object.fromEntries(keys.sort((a, b) => String(out[b]).localeCompare(String(out[a]))).slice(0, SEEN_MAX).map((k) => [k, out[k]]));
 }
 // The findings that are Matt's (counts.owed's rule), and which of them an
 // earlier run already reported.
@@ -749,6 +769,6 @@ export const carriedFinding = (f, runAt) => ms(f?.firstSeenAt) != null && ms(run
 export function summarize(result) {
   if (!result?.counts) return "";
   const c = result.counts;
-  const carried = Number(c.carried) > 0 ? ` (${c.carried} from earlier nights)` : "";
+  const carried = Number(c.carried) > 0 ? ` (${c.carried} from earlier runs)` : "";
   return `checked ${c.touched} thread${c.touched === 1 ? "" : "s"} · ${c.answered} answered · ${c.queued} queued for the morning · ${c.clocked} put on a clock · ${c.owed} need you${carried}`;
 }

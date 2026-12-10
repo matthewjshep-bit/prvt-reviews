@@ -180,7 +180,9 @@ export function dealMoments({ contactId = "", offer = null, events = [], drafts 
     let into = null;
     for (let i = collapsed.length - 1; i >= 0; i--) {
       const c = collapsed[i];
-      if (c.kind === m.kind && c.who === m.who && !c.amount && !m.amount && within(c, m)) { into = c; break; }
+      // A text that didn't arrive keeps its reason: only the same words collapse.
+      const same = c.kind === m.kind && (m.kind !== "didnt_arrive" || c.base === m.label);
+      if (same && c.who === m.who && !c.amount && !m.amount && within(c, m)) { into = c; break; }
       // Only a conversation run is looked through; anything else ends it.
       if (!(CONVERSATION.has(c.kind) && CONVERSATION.has(m.kind))) break;
     }

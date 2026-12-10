@@ -60,13 +60,23 @@ test("a text Matt answered by hand isn't in the digest's unanswered list", () =>
   const drafts = [
     { id: "y1", contactId: "c-yes", contactName: "Test Seller", intent: "acceptance", status: "dismissed", answeredBy: "you",
       createdAt: ago(5), dismissedAt: ago(4), inbound: "We accept", propertyAddress: "1 Test St, Seattle, WA" },
-    // the newest draft is still open, but Matt answered by hand after it
-    { id: "q1", contactId: "c-q", contactName: "Test Agent", intent: "question", status: "draft", createdAt: ago(6), inbound: "Any update?" },
-    { id: "q2", contactId: "c-q", contactName: "Test Agent", intent: "other", status: "dismissed", answeredBy: "you", createdAt: ago(7), dismissedAt: ago(3), updatedAt: ago(3), inbound: "Hello" },
     // a plain dismissal is still a loose end
     { id: "p1", contactId: "c-plain", contactName: "Other Agent", intent: "question", status: "dismissed", createdAt: ago(2), inbound: "Still there?" },
   ];
   const d = buildDigest({ drafts, now: NOW });
   assert.deepEqual(section(d, "unanswered").map((i) => i.contactId), ["c-plain"]);
   assert.deepEqual(section(d, "accepted").map((i) => i.contactId), ["c-yes"], "the yes still shows as a yes");
+});
+
+test("a text that came in after Matt's hand text, before the sweep stood the old draft aside, is still unanswered", () => {
+  // They texted (d1), Matt answered by hand in GHL, they wrote again 5
+  // minutes later (d2, held). The hand-reply sweep then stood d1 aside, so
+  // its dismissedAt is the sweep's time, after d2. Nobody answered d2.
+  const drafts = [
+    { id: "d1", contactId: "c1", contactName: "Test Agent", intent: "question", status: "dismissed", answeredBy: "you",
+      createdAt: ago(3), dismissedAt: ago(2.5), updatedAt: ago(2.5), inbound: "Any update?" },
+    { id: "d2", contactId: "c1", contactName: "Test Agent", intent: "question", status: "draft", createdAt: ago(2.9), inbound: "One more thing" },
+  ];
+  const d = buildDigest({ drafts, now: NOW });
+  assert.deepEqual(section(d, "unanswered").map((i) => i.contactId), ["c1"]);
 });

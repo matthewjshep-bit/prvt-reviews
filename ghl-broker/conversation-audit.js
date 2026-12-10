@@ -10,7 +10,7 @@
 // lands next morning. Matt, 2026-09-16.
 
 import { store as defaultStore } from "./store.js";
-import { auditConversations, auditDedupeKey, quietHolds, markCarried, owedFinding, carriedFinding, isCloser, isPlainNo, AUDIT_EVENT_TYPES, HELD_SWEEP_KINDS, MAX_REDRAFT_TRIES, REDRAFT_RETRY_AFTER_MS } from "./shared/conversation-audit.js";
+import { auditConversations, auditDedupeKey, quietHolds, markCarried, seenMap, owedFinding, carriedFinding, isCloser, isPlainNo, AUDIT_EVENT_TYPES, HELD_SWEEP_KINDS, MAX_REDRAFT_TRIES, REDRAFT_RETRY_AFTER_MS } from "./shared/conversation-audit.js";
 import { isAutoReply } from "./shared/brush-offs.js";
 import { botEventsByContact } from "./bot-hold.js";
 import { mergeEvents } from "./shared/bot-hold.js";
@@ -431,10 +431,12 @@ export function startConversationAudit({ client, locationId, saved = {}, store =
   stamp({ run: { id: job.id, trigger, startedAt: job.startedAt } })
     .then(() => runConversationAudit({ client, locationId, saved, store, sendsEnabled, deps, now, dryRun, job, pace, mode }))
     .then(async ({ result, acted, reason }) => {
-      // What the run before this one already reported (report only).
-      const prev = (await store.getJobCursor?.(locationId, cursorName).catch(() => null))?.doc?.last || null;
-      result.findings = markCarried(result.findings, prev, { runAt: job.startedAt });
+      // What an earlier run already reported (report only). `seen` is only
+      // written here, when a run finishes, so a failed one can't reset it.
+      const prior = (await store.getJobCursor?.(locationId, cursorName).catch(() => null))?.doc || {};
+      result.findings = markCarried(result.findings, prior.last || null, { runAt: job.startedAt, seen: prior.seen || null });
       result.counts = { ...result.counts, carried: result.findings.filter((f) => owedFinding(f) && carriedFinding(f, job.startedAt)).length };
+      const seen = seenMap(result.findings, prior.seen || null, { keepOld: result.ghlRead === false });
       job.counts = result.counts; job.findings = result.findings; job.acted = acted; job.quietWins = result.quietWins; job.ghlRead = result.ghlRead; job.reason = reason;
       // The night's leak count (the Line view's own arithmetic), for "Leaks
       // last night" on Today. Best-effort: the audit is done either way.
@@ -446,7 +448,7 @@ export function startConversationAudit({ client, locationId, saved = {}, store =
         } catch { job.leaks = null; }
       }
       job.status = "done"; job.phase = ""; job.finishedAt = new Date().toISOString();
-      await stamp({ run: null, last: summary() });
+      await stamp({ run: null, last: summary(), seen });
     })
     .catch(async (e) => {
       job.status = "error"; job.phase = ""; job.error = String(e?.message || e).slice(0, 300); job.finishedAt = new Date().toISOString();

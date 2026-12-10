@@ -3788,11 +3788,16 @@ on a clock / need you, with Run now), the queue group "From last night", and
 
 **New or carried (2026-12-10).** Each finding carries `firstSeenAt`
 (`markCarried`, `shared/conversation-audit.js`): a finding about the same
-contact or offer and the same anchor as one on the run before keeps that
-one's date, so a text that turned from unanswered into a held draft overnight
-still reads as carried. `counts.carried` is how many of the "need you" were
-on an earlier run. The card says "N need you (M from earlier nights)", lists
-the new ones first, and dates the rest "on the list since Dec 4". Report
+contact or offer and the same anchor as one an earlier run reported keeps
+that one's date, so a text that turned from unanswered into a held draft
+overnight still reads as carried. The dates live on the cursor as `seen`
+({ contact:anchor → firstSeenAt }), written only when a run finishes: a
+failed run, a run with GHL unread, or the 150 cut on `last.findings` doesn't
+reset them. `counts.carried` is how many of the "need you" were on an
+earlier run. The card says "N need you (M from earlier runs)", lists the new
+ones first, and dates the rest "on the list since Dec 4" (the time, when it
+was a run earlier the same day). The N is every finding that's yours, not
+Today's rows (those drop anything over 3 days or already answered). Report
 only: nothing the audit does changes (audit L4: 66 of 124 findings were a
 week old or more and read as new).
 
@@ -8042,9 +8047,10 @@ and the words. `ghl-broker/slack-notify.js` reads, claims and posts.
 
 **Texts nobody answered (2026-12-10).** The evening digest (`buildDigest`,
 also `GET /api/dashboard/digest`) counts a text you answered by hand as
-answered: a draft the hand-reply path stood aside (`answeredBy: "you"`) is
-skipped, and so is a contact with one dismissed after their text. A plain
-dismissal still lists. Before this 3 of 8 "unanswered" had a hand text
+answered: a contact whose newest text's draft the hand-reply path stood
+aside (`answeredBy: "you"`) is skipped. A text that came in after that is
+still unanswered: the stand-aside's `dismissedAt` is when the sweep ran, not
+when you texted. A plain dismissal still lists. Before this 3 of 8 "unanswered" had a hand text
 within an hour, both seller yeses among them (audit L5).
 
 **Event sweep.** It runs on its own 60-second loop (`broker.js`) and reads
@@ -10853,9 +10859,11 @@ The Deals modal has three tabs: **Overview**, **Buyers**, and **Terms & paperwor
 - Its ops are **Done** (`tick_task`) and **Open the deal**.
 - The kind is deliberately not named `deal_*`. `rowTargets` routes any `deal*` kind to the investor pane, and this row belongs in the listing agent's thread.
 
-The Deals table's **Next** column shows the same item, with its due chip and `done/total`.
+The Deals table's **Next** column shows the same item, with its due chip and `done/total`, with two changes since 2026-12-10 (`resolveChecklist`: Today reads `urgent`, Next reads `next`):
+- an open inspection decision (3 days out or less, or lapsed while under contract) comes first, ahead of an older overdue line;
+- an item with no date, or more than 7 days out (`NEXT_WITHIN_DAYS`), never shows. Next reads "—" until something is within a week.
 
-**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" in Next on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once.
+**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" in Next on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once. Next then reads *Open escrow: send the PSA to title*, overdue from day 2, until it's ticked: trimming the list is Matt's call.
 
 #### The inspection decision gets its own row (2026-11-09)
 

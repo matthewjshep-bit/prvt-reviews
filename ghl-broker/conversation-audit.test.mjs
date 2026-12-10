@@ -283,6 +283,33 @@ test("a finding the audit already reported on an earlier run says so, instead of
   assert.equal(second.counts.carried, second.counts.owed, "every finding Matt owes tonight was on last night's list");
 });
 
+test("a failed run between two good runs doesn't reset 'on the list since'", async () => {
+  _resetJobs();
+  const store = fakeStore();
+  const step = 6 * 3600000;   // runs a few hours apart (a retry, a manual run)
+  const run = async (now, d = deps()) => {
+    _resetJobs();
+    startConversationAudit({ client: {}, locationId: "L4", saved: SAVED, store, sendsEnabled: false, deps: d, trigger: "daily", dryRun: true, now, pace: 0 });
+    await settle();
+    return store.cursors.get(`L4|${CURSOR_NAME}`).doc.last;
+  };
+  const first = await run(NOW);
+  assert.equal(first.findings[0].firstSeenAt, new Date(NOW).toISOString());
+  // The next night the run dies part way: its summary has no findings.
+  const broken = new Proxy({}, { get: (_t, k) => { if (k === "then") return undefined; throw new Error("boom"); } });
+  const failed = await run(NOW + step, deps({ ghlLastMessages: async () => broken }));
+  assert.equal(failed.status, "error");
+  assert.equal(failed.findings.length, 0);
+  // The night after, GHL is down: the text with no draft row can't be seen.
+  const partial = await run(NOW + 2 * step, deps({ ghlLastMessages: async () => { throw new Error("403"); } }));
+  assert.equal(partial.ghlRead, false);
+  assert.equal(partial.findings.length, 0);
+  // Back to normal: still the same text, on the list since the first night.
+  const back = await run(NOW + 3 * step);
+  assert.equal(back.findings.length, 1);
+  assert.equal(back.findings[0].firstSeenAt, new Date(NOW).toISOString());
+});
+
 
 test("a tapback is not re-answered", async () => {
   assert.equal(isReaction("\u200B\u{1F44D}\u200B to \u201C Sounds good, thanks. \u201D"), true, "Alicia Reid, 2026-09-15");

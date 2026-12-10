@@ -15,7 +15,7 @@ test("last night's card lists the new findings first and dates the ones an earli
     acted: [],
   };
   const html = renderToStaticMarkup(<LastNightCard audit={{ last, hour: 19 }} onRun={() => {}} />);
-  expect(html).toContain("need you (1 from earlier nights)");
+  expect(html).toContain("need you (1 from earlier runs)");
   expect(html.indexOf("New Thread")).toBeLessThan(html.indexOf("Old Thread"));
   expect(html).toContain("on the list since Dec 4");
   expect(html).toContain("· 1 new");
