@@ -40,13 +40,13 @@ import { ranThisDay, pacificDay } from "./daily-gate.js";
 import { voiceFlags } from "./shared/voice.js";
 import { carrierFlags } from "./shared/carrier-words.js";
 import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "./comps-zillow.js";
-import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
+import { fetchZillowFacts, fetchZestimates, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
 import { pullCountyPocketsIsolated } from "./county-parcels.js";
 import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
-  lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
+  lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
@@ -79,6 +79,9 @@ export const traceKeyOf = (saved = {}) => String(saved?.tracerfyApiKey || proces
 export const propertyKeyOf = (saved = {}) => String(saved?.compsApiKey || "").trim();
 
 const iso = (t) => new Date(t).toISOString();
+const DAY = 86400000;
+// A Zestimate read for a follow-up is good this long; an owner is asked at most once in it.
+export const ZESTIMATE_FRESH_DAYS = 30;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jobs = new Map();
 export const getLotFinderJob = (locationId) => jobs.get(locationId) || null;
@@ -696,6 +699,37 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const schedule = !dryRun && f.autoSend && sendsEnabled && OWNER_SMS_ENABLED() && config.enabled;
   out.texts.refreshed = 0;
   const imported = buildersOnly ? [] : await store.listLotOwners(locationId, { status: "imported", limit: 5000 });
+
+  // 4z. Zillow's Zestimate for the owners whose follow-up is due, when the
+  // follow-up may quote it (quoteZestimate). Only an owner with a county land
+  // value is asked: without one the guard can't pass, so the lookup would be
+  // money for nothing. Kept on the owner for ZESTIMATE_FRESH_DAYS.
+  out.zestimates = { asked: 0, found: 0, quoted: 0 };
+  if (f.quoteZestimate && !dryRun && imported.length) {
+    const token = String(saved?.apifyToken || "").trim();
+    const due = [];
+    for (const row of imported) {
+      const d = row.doc || {};
+      if (!row.contactId || !(Number(d.landValue) > 0) || !d.house?.street) continue;
+      if (d.zestimateAt && now - Date.parse(d.zestimateAt) < ZESTIMATE_FRESH_DAYS * DAY) continue;
+      const events = await store.listContactEvents(locationId, row.contactId, { types: SEQUENCE_EVENT_TYPES, limit: 100 }).catch(() => null);
+      if (events && nextOwnerStep({ events, followUpDays: f.followUpDays, now }).step === "follow") due.push(row);
+    }
+    const addr = (d) => [d.house.street, d.house.city, [d.house.state || "WA", d.house.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    if (due.length && !token) out.zestimates.error = "no Apify token";
+    else if (due.length) {
+      out.zestimates.asked = due.length;
+      const found = await (deps.fetchZestimates || fetchZestimates)(due.map((r) => addr(r.doc)), token)
+        .catch((e) => { out.zestimates.error = String(e?.message || e).slice(0, 160); return new Map(); });
+      for (const row of due) {
+        const z = found.get(streetKey(row.doc.house.street)) || null;
+        if (z) out.zestimates.found++;
+        // Asked and not found is kept too, so tomorrow doesn't pay for it again.
+        row.doc = { ...row.doc, zestimate: z, zestimateAt: iso(now) };
+        await store.setLotOwner(locationId, row.ownerKey, { doc: row.doc }).catch(() => {});
+      }
+    }
+  }
   for (const row of imported) {
     const pocket = byPocket.get(row.pocketId);
     if (!row.contactId || !pocket || !pocketReady(pocket)) continue;
@@ -731,7 +765,9 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       }
     }
     if (!next.step) { out.rows.push({ ownerKey: row.ownerKey, waiting: next.stop || next.why }); continue; }
-    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi });
+    const quote = next.step === "follow" && f.quoteZestimate ? zestimateQuote({ zestimate: d.zestimate, landValue: d.landValue }) : null;
+    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi, quote });
+    if (quote && text && !dryRun) out.zestimates.quoted++;
     if (!text) { out.texts.skipped++; out.rows.push({ ownerKey: row.ownerKey, skipped: "nothing to say: no street or no band" }); continue; }
     if (dryRun) { out.texts.would++; out.rows.push({ ownerKey: row.ownerKey, would: next.step }); continue; }
 

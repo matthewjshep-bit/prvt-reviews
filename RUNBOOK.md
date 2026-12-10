@@ -591,6 +591,19 @@ the numbers before switching a pocket on.
    when** `autoSend` is on, `CARD_SENDS_ENABLED` is set **and**
    `OWNER_SMS_ENABLED` is set; otherwise it waits in the outbox with the
    reason on the row.
+   **Zillow's number in the follow-up** (`lotFinder.quoteZestimate`, off by
+   default; Luxury → Lots checkbox; Matt, 2026-12-10): on, before the texts the
+   run asks Zillow (the Apify detail actor, `fetchZestimates`, runs of 40, four
+   at once, 20 minutes at most) for the Zestimate of each owner whose
+   follow-up is due and who has a county land value, and keeps it on the row
+   (`zestimate`, `zestimateAt`; asked again after 30 days). The follow-up
+   quotes it (`FOLLOW_QUOTE_TEXTS`: "Zillow has it around 1.5M, and we can
+   likely pay close to that") **only when the Zestimate is at or under 90% of
+   the county's assessed land value** (`zestimateQuote`, rounded to 10k, no
+   dollar sign); otherwise, with no land value (the RealEstateAPI rows), or
+   when the number would push the text past 160 characters, the plain
+   follow-up goes. The first text never carries a number. The run result's
+   `zestimates` says how many were asked, found and quoted.
 
 **Replies — the bot knows the lane** (Matt, 2026-11-23: "act/work accordingly").
 A contact tagged `lot-owner` / `lot-pocket-*` talks to the agent-side bot

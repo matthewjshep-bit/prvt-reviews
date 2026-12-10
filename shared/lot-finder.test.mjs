@@ -343,3 +343,40 @@ test("an owner with no first name gets a first text with no bare greeting, so it
     assert.doesNotMatch(f, /^(Hi|Hey|Hello)\s*[,.!]/i, f);
   }
 });
+
+test("an owner's follow-up quotes Zillow's number only when it's under 90% of the county's land value, with no dollar sign", async () => {
+  const { voiceFlags } = await import("./voice.js");
+  const { zestimateQuote, FOLLOW_QUOTE_TEXTS, ZESTIMATE_LAND_SHARE } = await import("./lot-finder.js");
+  assert.equal(normalizeLotFinder(undefined).quoteZestimate, false, "ships off");
+  assert.equal(normalizeLotFinder({ quoteZestimate: true }).quoteZestimate, true);
+  assert.equal(normalizeLotFinder({ quoteZestimate: "yes" }).quoteZestimate, false);
+  assert.equal(ZESTIMATE_LAND_SHARE, 0.9);
+
+  assert.equal(zestimateQuote({ zestimate: 1_496_300, landValue: 2_000_000 }), 1_500_000, "rounded to the nearest 10k");
+  assert.equal(zestimateQuote({ zestimate: 1_800_000, landValue: 2_000_000 }), 1_800_000, "exactly 90% still quotes");
+  assert.equal(zestimateQuote({ zestimate: 1_850_000, landValue: 2_000_000 }), null, "over 90% of the land: no number");
+  assert.equal(zestimateQuote({ zestimate: 3_100_000, landValue: 2_000_000 }), null, "worth more than the land: no number");
+  assert.equal(zestimateQuote({ zestimate: 1_500_000, landValue: null }), null, "no county land value: no number");
+  assert.equal(zestimateQuote({ zestimate: 0, landValue: 2_000_000 }), null, "no Zestimate: no number");
+
+  for (let v = 0; v < FOLLOW_QUOTE_TEXTS.length; v++) {
+    const t = lotOwnerText({ step: "follow", variant: v, first: "Robin", street: "100 Example Ave NE", quote: 1_500_000 });
+    assert.match(t, /1\.5M/, t);
+    assert.match(t, /pay close to/, t);
+    assert.doesNotMatch(t, /\$/, t);
+    assert.ok(t.length <= 160, `${t.length}: ${t}`);
+    const hard = voiceFlags({ text: t, channel: "sms", kind: "lot_owner_follow" }).filter((x) => x.level === "hard");
+    assert.deepEqual(hard, [], t);
+    const k = lotOwnerText({ step: "follow", variant: v, first: "", street: "100 Example Ave NE", quote: 950_000 });
+    assert.match(k, /950k/, k);
+    assert.match(k, /^[A-Z0-9]/, k);
+  }
+  // No quote: the plain follow-up, word for word.
+  assert.equal(lotOwnerText({ step: "follow", variant: 0, first: "Robin", street: "100 Example Ave NE", quote: null }),
+    lotOwnerText({ step: "follow", variant: 0, first: "Robin", street: "100 Example Ave NE" }));
+  // The first text never carries the number.
+  assert.doesNotMatch(lotOwnerText({ step: "open", variant: 0, first: "Robin", street: "100 Example Ave NE", pocket: "Clyde Hill", quote: 1_500_000 }), /1\.5M/);
+  // Too long with the number: the plain follow-up instead of a held text.
+  const long = lotOwnerText({ step: "follow", variant: 0, first: "Maximiliana", street: "12345 Northeast Lake Washington Boulevard Southeast Unit 1200", quote: 1_500_000 });
+  assert.ok(long.length <= 160 || !/1\.5M/.test(long), long);
+});

@@ -98,6 +98,11 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // earlier for the list come back on the next run (dncRequalify). A litigator
   // and a landline on top stay out either way.
   textDncCells: false,
+  // Quote Zillow's Zestimate in an owner's follow-up ("we can likely pay close
+  // to 1.5M"; Matt, 2026-12-10), only when it sits at or under 90% of the
+  // county's land value (zestimateQuote): a Zestimate over the land is a house
+  // price, and a number we couldn't pay. Off: the follow-up has no number.
+  quoteZestimate: false,
   // Where the parcels come from: "county" (King County's free parcel map and
   // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
   // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
@@ -160,6 +165,7 @@ export function normalizeLotFinder(raw) {
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
     textDncCells: r.textDncCells === true,
+    quoteZestimate: r.quoteZestimate === true,
     parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
     countyBuilders: r.countyBuilders === true,
     countyPocketsPerRun: int(r.countyPocketsPerRun, D.countyPocketsPerRun, 1, MAX_POCKETS),
@@ -426,7 +432,8 @@ export function ownerPhone(result = {}, owner = {}, { dncOk = false } = {}) {
 // the first 49 went out in eight variants on 2026-11-23 and every text with
 // "local investor" was carrier-blocked (15 of 16, error 30007); every text
 // without it delivered (31 of 31). Matt prices every luxury lot himself, so
-// there is no number in any text.
+// there is no number in a first text (a follow-up may quote Zillow's:
+// FOLLOW_QUOTE_TEXTS, quoteZestimate).
 export const OPEN_TEXTS = [
   "Hey {first}, Matt Shepherd here. I work with builders building new construction homes in {pocket}. Wanted to ask whether you'd ever consider selling {street}. Open to a quick conversation about what we might be able to offer?",
   "Hi {first}, this is Matt Shepherd. I work with builders putting up new homes in {pocket} and {street} is the kind of lot they look for. Would you ever consider selling it?",
@@ -445,6 +452,31 @@ export const FOLLOW_TEXTS = [
   "Hi {first}, Matt Shepherd again about {street}. This is my last text on it. If it's a no, just say so.",
 ];
 
+// The follow-up with Zillow's number in it (quoteZestimate). No "$": carriers
+// read money as an ad (shared/voice.js). Each stays inside the 160 characters
+// a text to someone who hasn't written back gets, or the plain one goes.
+export const FOLLOW_QUOTE_TEXTS = [
+  "Hi {first}, Matt again about {street}. Zillow has it around {quote}, and we can likely pay close to that. Worth a quick talk?",
+  "{first}, Matt here on {street}. Zillow puts it near {quote} and we can likely pay close to that. Any interest?",
+  "Hi {first}, Matt Shepherd again about {street}. Zillow says about {quote}, and we can likely pay close to it. Open to talking?",
+];
+
+/** The share of the county's land value a Zestimate may be and still be quoted. */
+export const ZESTIMATE_LAND_SHARE = 0.9;
+
+/**
+ * zestimateQuote({ zestimate, landValue }) → the number to quote, rounded to
+ * the nearest 10k, or null. Only when the Zestimate is at or under 90% of the
+ * county's assessed land value: there the house adds nothing and we can likely
+ * pay it. No land value (the RealEstateAPI rows) or no Zestimate: no number.
+ */
+export function zestimateQuote({ zestimate = 0, landValue = 0 } = {}) {
+  const z = num(zestimate), land = num(landValue);
+  if (!(z > 0) || !(land > 0)) return null;
+  if (z > land * ZESTIMATE_LAND_SHARE) return null;
+  return Math.round(z / 10000) * 10000;
+}
+
 const kWords = (n) => {
   const v = Math.round(num(n));
   if (v >= 1000000) return `${(v / 1000000).toFixed(v % 1000000 === 0 ? 0 : v % 100000 === 0 ? 1 : 2).replace(/\.0$/, "")}M`;
@@ -452,9 +484,10 @@ const kWords = (n) => {
 };
 
 /**
- * lotOwnerText({ step, variant, first, street, bandLo, bandHi }) → the text, or
- * "" when a blank has nothing to fill it (no street, no band). A missing first
- * name drops the greeting rather than leaving a hole.
+ * lotOwnerText({ step, variant, first, street, bandLo, bandHi, quote }) → the
+ * text, or "" when a blank has nothing to fill it (no street, no band). A
+ * missing first name drops the greeting rather than leaving a hole. A
+ * follow-up given a quote (zestimateQuote) says the number.
  */
 /**
  * placeName(pocket, house) → the place an owner's first text names.
@@ -479,9 +512,15 @@ export function placeName(pocket = {}, house = {}) {
 }
 
 export function lotOwnerText(
-{ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0 } = {}) {
+{ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0, quote = null, template = "" } = {}) {
+  // A follow-up with a quote carries the number, if it still fits in 160.
+  if (step === "follow" && num(quote) > 0) {
+    const t = FOLLOW_QUOTE_TEXTS[Math.abs(Math.round(variant)) % FOLLOW_QUOTE_TEXTS.length];
+    const quoted = lotOwnerText({ step, variant, first, street, pocket, bandLo, bandHi, template: t }).replace(/\{quote\}/g, kWords(quote));
+    if (quoted && quoted.length <= 160) return quoted;
+  }
   const pool = step === "follow" ? FOLLOW_TEXTS : OPEN_TEXTS;
-  const t = pool[Math.abs(Math.round(variant)) % pool.length];
+  const t = template || pool[Math.abs(Math.round(variant)) % pool.length];
   const st = clean(street).split(",")[0];
   if (!st) return "";
   // The pocket's name is the neighborhood in the text; no name, no text.
@@ -732,6 +771,7 @@ export const OWNER_PLAYBOOK =
   "WHAT WE OFFER THEM: privacy (no listing, no sign, no showings, the neighbors never know), speed and certainty (a clean sale with no financing contingency, a date they choose), and staying put after closing for a couple of months if they need it to buy their next house — builders need that time for survey, permits and plans anyway.\n" +
   "PRICE: Matt prices every luxury lot himself. NEVER give a number, a range, a band or a per-square-foot figure, and never say what a builder pays. If OUR OFFERS already has a number for their house, that is our number and you may repeat it, never above it. When they ask what we'd pay, say Matt puts a number together once he's looked at the lot, and ask what they'd need to see and when they'd want to move. " +
   "You may say what a sale costs them the other way: listing with an agent runs about eight percent in commissions and closing, and we take that out of the equation. If they say the Zestimate says X, say it prices the house, not the lot, and in a neighborhood like theirs the lot is the value. " +
+  "If OUR earlier text to them already quoted Zillow's number and said we can likely pay close to it, you may stand by that: close to that number, never above it, and Matt confirms it once he's looked at the lot. " +
   "If they say it's worth way more, don't argue: ask what number they have in mind, and let Matt decide. A number from them is a counter, not a no.\n" +
   "THE GOAL: a short phone call with a person on our side about the lot and what they need. Ask for it once, lightly; never promise a call at a time.\n" +
   "NEVER: say cash or all cash (we fund with a hard money loan), say assign, wholesale, spread, fee or end buyer, ask for a listing agreement, offer to walk the house, or send a link. One question per text. No dollar signs; money in k or M.";

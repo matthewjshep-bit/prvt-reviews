@@ -208,6 +208,7 @@ export default function LotsTab({ onSettingsSaved } = {}) {
           {check("countyBuilders", "Builders from county deeds", "Also finds the companies that bought a lot in each pocket (King County deed records, free), before the finished house sells. Finds and looks them up only; imports follow the switches below.")}
           {check("autoSend", "Texts send themselves", `Off: every text waits for your Send in the Companion window.${sw.ownerSms ? "" : " The broker also needs OWNER_SMS_ENABLED before any owner text goes on its own."}`)}
           {check("textDncCells", "Text cells on the do-not-call list", "On: an owner whose own top cell is on the do-not-call list is texted too, and owners dropped earlier for that come back on the next run. Never a litigator or a landline.")}
+          {check("quoteZestimate", "Quote the Zestimate in the follow-up", "On: the follow-up says Zillow's number and that we can likely pay close to it, only when the Zestimate is at or under 90% of the county's land value. Otherwise the plain follow-up goes. Never in the first text.")}
         </div>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <label className="text-xs font-semibold text-slate-600">Focus
