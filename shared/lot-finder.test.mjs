@@ -104,7 +104,7 @@ test("every first text names the neighborhood and the street with no number and 
   }
   const noName = lotOwnerText({ step: "open", variant: 1, first: "", street: "9 Lakeview Ln", pocket: "Clyde Hill" });
   assert.doesNotMatch(noName, /[{}]/);
-  assert.match(noName, /^Hi, this is Matt/);
+  assert.match(noName, /^This is Matt/);
   assert.equal(lotOwnerText({ step: "open", first: "Pat", street: "9 Lakeview Ln", pocket: "" }), "", "no neighborhood, no text");
   for (let i = 0; i < FOLLOW_TEXTS.length; i++) {
     const f = lotOwnerText({ step: "follow", variant: i, first: "Pat", street: "9 Lakeview Ln" });
@@ -326,4 +326,20 @@ test("an owner whose own top cell is on the do-not-call list is texted only once
   assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550100", type: "landline", rank: 1 }], whyNoPhone: "the owner's top number is a landline" } }), null);
   assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550109", type: "mobile", dnc: true, litigator: true, rank: 1 }], whyNoPhone: "cells on a do-not-call list, or a litigator" } }), null, "an older row's litigator flag still keeps it out");
   assert.equal(dncRequalify({ status: "imported", doc: { candidate: "+12065550101", whyNoPhone: "the owner's cell is on a do-not-call list" } }), null, "only no-phone rows");
+});
+
+test("an owner with no first name gets a first text with no bare greeting, so it goes out instead of waiting as reading like a machine", async () => {
+  const { voiceFlags } = await import("./voice.js");
+  for (let i = 0; i < OPEN_TEXTS.length; i++) {
+    const t = lotOwnerText({ step: "open", variant: i, first: "", street: "9 Lakeview Ln", pocket: "Clyde Hill" });
+    assert.doesNotMatch(t, /^(Hi|Hey|Hello)\s*[,.!]/i, t);
+    assert.match(t, /^[A-Z]/, `starts with a capital: ${t}`);
+    assert.ok(t.includes("9 Lakeview Ln") && t.includes("Clyde Hill"), t);
+    const flags = voiceFlags({ text: t, channel: "sms", kind: "lot_owner_open" }).map((f) => f.text || f.message || String(f));
+    assert.ok(!flags.some((f) => /greeting with no name/.test(f)), `${t} → ${flags.join("; ")}`);
+  }
+  for (let i = 0; i < FOLLOW_TEXTS.length; i++) {
+    const f = lotOwnerText({ step: "follow", variant: i, first: "", street: "9 Lakeview Ln" });
+    assert.doesNotMatch(f, /^(Hi|Hey|Hello)\s*[,.!]/i, f);
+  }
 });

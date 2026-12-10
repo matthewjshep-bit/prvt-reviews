@@ -492,8 +492,11 @@ export function lotOwnerText(
   if (step !== "follow" && !pk) return "";
   const f = clean(first).split(" ")[0];
   let out = t.replace(/\{street\}/g, st).replace(/\{pocket\}/g, pk).replace(/\{lo\}/g, kWords(bandLo)).replace(/\{hi\}/g, kWords(bandHi));
-  out = f ? out.replace(/\{first\}/g, f) : out.replace(/^\{first\},\s*/, "").replace(/^(Hi|Hey) \{first\},\s*/, "$1, ").replace(/\{first\}/g, "");
-  out = out.replace(/^Hi, (this|Matt)/, "Hi, $1").replace(/^([a-z])/, (m) => m.toUpperCase());
+  // No first name (a trust, an LLC): no greeting at all. "Hi, Matt Shepherd…"
+  // is a bare greeting the voice check holds as reading like a machine
+  // (2026-12-10: every no-name first text waited for Matt instead of going).
+  out = f ? out.replace(/\{first\}/g, f) : out.replace(/^(?:(?:Hi|Hey) )?\{first\},\s*/, "").replace(/\{first\}/g, "");
+  out = out.replace(/^([a-z])/, (m) => m.toUpperCase());
   return out.slice(0, TEXT_MAX);
 }
 
