@@ -543,12 +543,19 @@ export function buyBoxMarkets(saved = {}) {
  * Single-family unless settings.focusKinds also ticks multi-family, so it
  * never says less than the WHAT WE BUY RIGHT NOW rule (agentFocusRule).
  */
+//
+// Lots, land and teardowns (D1, the 2026-12-05 eval; shipped with the rules
+// reaching the model, 2026-12-10): never turned away. Land is a kind Matt
+// prices by hand and sells to builders (shared/asset-type.js), and
+// shared/lane-holds.js holds any reply that turns one down.
 export function buyBoxRule(saved = {}) {
   const where = buyBoxMarkets(saved);
   const multi = normalizeFocusKinds(saved?.focusKinds).includes("multi_family");
   const what = multi ? OUR_BOX_WORDS.replace(/^single-family houses/, "single-family houses and small multi-family (2-4 units)") : OUR_BOX_WORDS;
   return `WHAT WE BUY: ${what}${where ? `, in ${where}` : ""}. The work has to be real, more than a refresh. We pass on mobile homes, short sales, bank-owned, ` +
-    `wholesaler deals and condos; rural lots of ${RURAL_LOT_ACRES}+ acres are usually out. Never say we take anything else. ` +
+    `wholesaler deals and condos; rural houses on ${RURAL_LOT_ACRES}+ acres are usually out. ` +
+    "We also look at lots, land and teardowns. Never turn one away: ask the lot size and what the seller wants, and set needsHuman. " +
+    "Never say we take any other kind of house. " +
     "When they ask what we buy, our buy box, our price point or where we buy, answer with exactly that in a few plain words: " +
     "never widen it to any price, any area or any condition" + (where ? ", and never name an area that isn't on that list." : ".");
 }

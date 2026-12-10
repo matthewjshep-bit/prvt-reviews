@@ -247,7 +247,9 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
         // time: 71 "I'll have your number today" promises went unkept. And no
         // "get back to them" (2026-11-09 audit: the line said it, and the bot
         // said "today"); the bot is Matt, so it's "you", and no team.
-        : status === "draft" && isDraftOnly(o) ? "MATT IS PRICING THIS ONE HIMSELF (no number yet): you are looking at it yourself. Never give a figure, a range, a time or a day for it, and never say you'll get back to them. If the seller's number is unknown, ask it once; otherwise ask about their timing"
+        // And no "you are looking at it yourself" (2026-12-10 audit, BOT-3):
+        // nobody is, while the price card waits, so the bot said it was.
+        : status === "draft" && isDraftOnly(o) ? "NO NUMBER YET (priced by hand): never a figure, a range, a time or a day, and never say you're working on it, looking at it, running numbers or getting back to them. Say there's no number on it yet only if they ask. If the seller's number is unknown, ask it once; otherwise ask about their timing"
         : status === "draft" ? `${o.autoUnderwrite?.held?.length ? "numbers held for a second look on our side" : "still being underwritten"} (no number yet): never a figure, a range, a time or a day for it, and never say you'll get back to them with it`
         : "no amount recorded",
       range ? `— we floated "${rangeWords(range)}" by text ${dateWord(range.at)}: our number is ${fmtMoney(amount)}, the top of it; the bottom was never an offer on its own (never say ${Math.round(range.low / 1000)} by itself), and if they name a number inside it, a person decides` : "",
@@ -350,14 +352,16 @@ function offMarketLines({ offers = [], events = [], now = Date.now() }) {
 }
 
 // Matt prices every house himself (autoUnderwriteMode draft or skeleton):
-// said on every reply, the first one too. The house's own "MATT IS PRICING"
+// said on every reply, the first one too. The house's own "NO NUMBER YET"
 // line only reaches the model once its draft exists, and the first reply was
 // written before that — "let me run the numbers and text you where we'd
 // land", a promise nobody kept (2026-10-22 audit: 27 of 100 unkept).
 // Scoped to houses with no number yet (2026-11-04): a confident Bricked read
 // sends a number by itself, and the line had read "every house is priced by
 // hand… never give a figure", against our own offer on the book.
-export const MATT_PRICES_LINE = "PRICING A NEW HOUSE: a house with no number in OUR OFFERS yet is priced by hand. When they name one, never say you'll run the numbers or text them where we'd land, and never give a figure, a range or a time for it. Say you'll take a look at it, and ask what the seller would take and how soon they need to move. A house already in OUR OFFERS is not new: follow the book for it.";
+// "Say you'll take a look at it" went (2026-12-10 audit, BOT-3): a promise of
+// work nobody is doing until the price card reaches Matt.
+export const MATT_PRICES_LINE = "PRICING A NEW HOUSE: a house with no number in OUR OFFERS yet is priced by hand. When they name one, never say you'll run the numbers or text them where we'd land, and never give a figure, a range or a time for it. Don't say what you'll do with it. Ask what the seller would take and how soon they need to move. A house already in OUR OFFERS is not new: follow the book for it.";
 
 export function buildAgentContext({ offers, custom: rawCustom = {}, now = Date.now(), showMath = false, events = [], facts = null, transcript = "", highStakes = null, mattPrices = false,
   engineMode = false }) {

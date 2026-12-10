@@ -1356,7 +1356,7 @@ code from before the listing-description fix; scratchpad `scripts/analyze-backte
 - The float then leads with that number as a realm check, firm even on a high-stakes house.
 
 **The bot meanwhile:**
-- The offer book says "MATT IS PRICING THIS ONE HIMSELF" — no figure, no range, no time.
+- The offer book says "NO NUMBER YET (priced by hand)" — no figure, no range, no time, and never that you're working on it (2026-12-10; it said "MATT IS PRICING THIS ONE HIMSELF … you are looking at it yourself" until then).
 - A showing offer on an unpriced house is held for you (`showingOffered`) instead of "let me run the numbers first". The draft is still made.
 - The nightly held sweep never asks the agent for numbers on a draft-only draft. It's "yours", and retires only when the house is over (they passed, or 14 days of silence).
 
@@ -2511,6 +2511,62 @@ call transcripts and the profile extraction), read once at the daily cap on
 the tab (default 60, plus 12 per contact), counted from the store so a
 restart can't reset it. No Apify. Two drafts in flight per location at a
 time. Settled drafts older than the retention (180 days) are pruned daily.
+
+### What reaches the model, no scripted stalls, and paper waits for you (2026-12-10, needs Matt's approval)
+
+The 2026-12-10 audit (BOT-1, BOT-3, BOT-5) found three things in what the
+bot is told and what it may send.
+
+**The fixed rules reach the model.** The goal, the buy box, our paper,
+talking past each other, what you can't do and promises (`AGENT_GOAL_RULE`,
+`buyBoxRule(saved)`, `AGENT_PAPER_RULE`, `CLARIFY_RULE`,
+`AGENT_HONESTY_RULE`, `PROMISE_RULE`) used to ride in the user turn behind
+the saved playbook, and that block is cut at 4,000 characters. With the live
+playbook at 3,498 characters, 6,577 characters of rules never reached the
+model. They are now in the system message (`fixedRulesFor` in
+`conversation-prompt.js`, after COMMITMENTS):
+
+| Who | In the system message |
+|---|---|
+| A listing agent | goal, buy box (this location's counties), paper, clarify, honesty, promises |
+| An owner on a lot | paper, clarify, honesty, promises |
+| A buyer (and a builder) | clarify |
+
+The user turn carries only your saved notes, under "MATT'S SAVED NOTES
+(follow them; where one disagrees with a rule in the system message, the
+system message wins)", still cut at 4,000. The agent's WHAT WE BUY RIGHT NOW
+line (`agentFocusRule`, per contact because it names houses we priced
+anyway) follows the notes and is never cut with them. `promptFor` in
+`reply-agent.js` builds exactly what `draftReply` sends, so a test can read it.
+
+Land: with the focus line reaching the model, "land — say we're only buying
+single-family" would have turned lots away, and `lane-holds.js` holds every
+such reply. Land came off that list, and the buy box now says "We also look at
+lots, land and teardowns. Never turn one away: ask the lot size and what the
+seller wants, and set needsHuman." (D1 from the 2026-12-05 eval.)
+
+**No scripted stalls.** The code told the bot to say it was working on a
+number nobody was working on. It now says there is no number yet and asks
+what the seller would take:
+
+| Where | Was | Now |
+|---|---|---|
+| `heldInPlainWords` (take_ask, promise_due) | "you're running the numbers yourself" | "you don't have a number on it yet" |
+| offer book, draft only | "MATT IS PRICING THIS ONE HIMSELF … you are looking at it yourself" | "NO NUMBER YET (priced by hand): … never say you're working on it, looking at it, running numbers or getting back to them" |
+| `MATT_PRICES_LINE` | "Say you'll take a look at it" | "Don't say what you'll do with it" |
+| promise_due | "say you're still on it" | "say you don't have it yet" |
+| IN PROGRESS RIGHT NOW | "you may say you're working on it" | "don't say you're working on it" |
+
+**Paper waits for you.** `shared/paper-topics.js`, read by
+`evaluateReplyGates` on every agent reply: when their newest text or our
+reply is about proof of funds, a signature (sign, signed, DocuSign, dotloop),
+disclosures (Form 17), the PSA (purchase and sale, a contract, Form 21), an
+addendum or an agreement, the reply is held, whatever the intent. Our own ask
+for them to write it up "for us to sign" is not paper. "Under contract" is the
+house's status, not paper. The hold is not the intent lock, so no guard opens
+it; it is never redrafted; the audit never releases it. It only adds holds.
+It also holds the yes to a buyer agency agreement that BUYER_AGENT_RULE
+(2026-11-04) lets go.
 
 ### Opt-outs: any channel stops every machine send (2026-11)
 
@@ -4166,7 +4222,9 @@ reply) are exempt. The text after a call counts that call. The facts come
 from the offers and timeline the prompt already loads (`claimFacts`, on
 `context.claims`); a caller with none flags nothing new.
 
-**The words.** The book's MATT IS PRICING line: "you are looking at it
+**The words.** (Since 2026-12-10 the line reads "NO NUMBER YET (priced by
+hand)" and never says anyone is working on it; see "What reaches the model"
+below.) The book's MATT IS PRICING line: "you are looking at it
 yourself. Never give a figure, a range, a time or a day for it, and never
 say you'll get back to them. If the seller's number is unknown, ask it once;
 otherwise ask about their timing." The held and still-being-underwritten
@@ -8626,8 +8684,10 @@ wholesale or assign were told "we close ourselves, no assignments" or "we do the
 `buyBoxRule(saved)` (shared/conversation-ai.js, after AGENT_GOAL_RULE in every agent reply): "WHAT
 WE BUY: single-family houses that need work, under about a million, in <the outreach counties and
 markets, Deschutes said as around Bend>. The work has to be real, more than a refresh. We pass on
-mobile homes, short sales, bank-owned, wholesaler deals and condos; rural lots of 2+ acres are
-usually out." Small multi-family is added when `focusKinds` ticks it. No setting of its own: it
+mobile homes, short sales, bank-owned, wholesaler deals and condos; rural houses on 2+ acres are
+usually out. We also look at lots, land and teardowns. Never turn one away: ask the lot size and
+what the seller wants, and set needsHuman." (2026-12-10: it said "rural lots of 2+ acres" and "Never
+say we take anything else", and it rides in the system message.) Small multi-family is added when `focusKinds` ticks it. No setting of its own: it
 follows `outreachAutopilot.counties` and `markets`, and `focusKinds`.
 
 ### An offer to represent us gets a yes (2026-11-04)
@@ -11317,7 +11377,7 @@ Matt: focus the app on single-family residences. Multi-family stays a kind an of
 - **Today:**
   - The held draft shows as "Not single-family: <address>" with **Pass on it** (drop) and **Underwrite anyway**. That button starts the auto-underwrite again (`POST /automations/underwrite/retry` with `anyKind: true` and `replaceOfferId` set to the held draft). It skips only the kind hold. Every other gate and dedupe still applies, and the result replaces the held draft. The run prices the row's house: like a run from the offer form, it skips the listing-link and thread-referee checks that can move an ordinary run to whatever house the thread moved on to (`addressSource: "anyway"`).
   - The nightly triage calls it a person's call (`shared/held-underwrites.js`) and retires it after 14 quiet days like any hold. Nobody is asked for numbers on it.
-- **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home, multi-family or land gets a kind no and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
+- **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home or multi-family gets a kind no (land came off that list 2026-12-10: the buy box asks the lot size instead, and `lane-holds.js` holds a no) and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
 - **Outreach:** the autopilot's default types are `Single Family` only (`DEFAULT_PROPERTY_TYPES`). The live setting was already that. The Agent Outreach page already defaulted to it.
 - **Seeing it:**
   - A **Single family** chip on Offers (removed 2026-10-07: single family is the kind of house, not a stage of an offer; non-SFR rows keep their pill).

@@ -263,9 +263,11 @@ test("the follow-through text on a held house never says shortly", async () => {
 import { numberTimeFlags } from "./shared/reply-claims.js";
 test("the follow-through on a running underwrite doesn't ask for words the number gate holds", () => {
   const p = outboundOpening({ kind: "promise_due", address: "88 Larkspur Ln", what: "number", running: true, heldReason: "" });
-  assert.match(p, /say you're still on it/);
-  assert.doesNotMatch(p, /working on them|running the numbers/);
-  assert.deepEqual(numberTimeFlags("Still on it for 88 Larkspur Ln. What would the seller take?", { numberUnpriced: true }), []);
+  // 2026-12-10 audit (BOT-3): not "still on it" either; nobody is.
+  assert.match(p, /say you don't have it yet, with no time for it/);
+  assert.doesNotMatch(p, /still on it|working on them|running the numbers/);
+  assert.deepEqual(numberTimeFlags("Don't have it yet on 88 Larkspur Ln. What would the seller take?", { numberUnpriced: true }), []);
+  assert.deepEqual(numberTimeFlags("I don't have a number on 88 Larkspur Ln yet. What would the seller take?", { numberUnpriced: true }), []);
   assert.equal(numberTimeFlags("Still working on the numbers for 88 Larkspur Ln.", { numberUnpriced: true }).length, 1);
 });
 
