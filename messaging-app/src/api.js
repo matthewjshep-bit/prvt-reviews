@@ -689,8 +689,10 @@ export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${
 // Who is on GHL's "Needs Matt" stage, from the runner's last read: one cursor
 // read, no GHL call — [{ contactId, kind, offerId, why, passAt }]. The Offers
 // and Deals pages put the reason on the row (needs-view.js).
+// → { needs, heldBuyers }: each item says where it lands (`where`) and a
+// `name`; heldBuyers is how many buyers' replies are held on a live deal.
 export const getNeedsMatt = () =>
-  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => r.needs || []);
+  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => ({ needs: r.needs || [], heldBuyers: Number(r.heldBuyers) || 0 }));
 // Close an "Owed a number" row by hand. `reason` is { code, note } from
 // PROMISE_DISMISS_REASONS; the nightly coach reads it.
 export const dismissPromise = (contactId, address = "", reason = null) => post(`/api/dashboard/promises/dismiss`, { contactId, address, reason });

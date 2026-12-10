@@ -30,25 +30,35 @@ export const threadKey = (contactId) => (contactId ? `thread:${contactId}` : nul
 export const loadThread = (contactId) => () => getContactThread(contactId, 100);
 const THREAD_POLL_MS = 30000;
 
+/**
+ * previewNote(r) → the words under the box after a dry run. Someone who
+ * opted out still gets your own text (Matt, 2026-11-09); the dry run says
+ * that they did (hand-reply.js), and so does this.
+ */
+export function previewNote(r) {
+  const out = r?.optedOut ? ` They opted out of texts${r.optedOut.via ? ` (${String(r.optedOut.via).replace(/_/g, " ")})` : ""}: your own text would still go to them.` : "";
+  return `Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.${out}`;
+}
+
 /** The reply box when the bot has nothing drafted. */
-export function HandReply({ contactId, offerId, name, sendsEnabled, onSent }) {
+export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, textareaId = REPLY_BOX_ID }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);   // { tone, text }
   // Hold under a counter (OfferPanel CounterAnswers) writes here
   // (COMPOSE_EVENT); nothing sends until Send.
   useEffect(() => {
-    const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setNote(null); document.getElementById(REPLY_BOX_ID)?.focus(); } };
+    const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setNote(null); document.getElementById(textareaId)?.focus(); } };
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
-  }, []);
+  }, [textareaId]);
   const chars = text.length;
   async function send() {
     if (!text.trim() || busy) return;
     setBusy(true); setNote(null);
     try {
       const r = await sendHandReply(contactId, { text, offerId });
-      if (r.dryRun) { setNote({ tone: "amber", text: "Previewed only — set CARD_SENDS_ENABLED=true on the broker to send." }); return; }
+      if (r.dryRun) { setNote({ tone: "amber", text: previewNote(r) }); return; }
       setText("");
       setNote({ tone: "green", text: r.standAside ? "Sent. The bot's draft stood aside, and it leaves this thread to you for three days." : "Sent. The bot leaves this thread to you for three days." });
       onSent?.();
@@ -61,7 +71,7 @@ export function HandReply({ contactId, offerId, name, sendsEnabled, onSent }) {
       <div className="mb-1 text-xs text-slate-500">
         The bot has nothing drafted. What you type goes out as you{sendsEnabled ? "" : " (sends are off — this previews only)"}.
       </div>
-      <textarea id={REPLY_BOX_ID} value={text} rows={Math.min(6, Math.max(2, Math.ceil(chars / 90)))}
+      <textarea id={textareaId} value={text} rows={Math.min(6, Math.max(2, Math.ceil(chars / 90)))}
         onChange={(e) => { setText(e.target.value); setNote(null); }}
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); } }}
         placeholder={`Text ${name || "them"}…`} aria-label={`Text ${name || "them"}`} maxLength={1600}

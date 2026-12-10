@@ -407,12 +407,12 @@ export function HeldBuyerPill({ drafts = [] }) {
  * Deals pill: who on GHL's Needs Matt stage has a row on that page. A click
  * opens the page filtered to them. Nothing when nobody does.
  */
-export function NeedsChip({ count, page, onClick }) {
+export function NeedsChip({ count, page, onClick, title = "" }) {
   if (!(count > 0)) return null;
   return (
     <button type="button" onClick={onClick}
-      title={`${count} on GHL's Needs Matt stage with a row on ${page}: show just them`}
-      aria-label={`Needs you: ${count} on Needs Matt with a row on ${page}`}
+      title={title || `${count} on GHL's Needs Matt stage with a row on ${page}: show just them`}
+      aria-label={`Needs you: ${count} waiting on you on ${page}`}
       className="-ml-1 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-200">
       <span className="hidden sm:inline">Needs you · </span>{count}
     </button>

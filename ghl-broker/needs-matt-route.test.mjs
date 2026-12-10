@@ -45,3 +45,47 @@ test("the Needs Matt list says why each person is on it and when an unpriced hou
   assert.equal(by["agent-yes"].offerId, "offer-2");
   assert.equal(ghlCalls, 0, "one cursor read, no GHL call");
 });
+
+// 2026-12-10 audit (UX10-F1): the header's Needs you chips were counted
+// inside the Offers and Deals pages, so opened on Deals or Luxury the Offers
+// chip read nothing, and 4 of 24 items had no row anywhere in the app and
+// showed nowhere. The list now says where each item lands, so the shell can
+// count it from any page, and names the ones with no row. Names invented.
+test("each Needs Matt item says whether it has an offer row or a live deal, and the ones with neither carry a name to open", async () => {
+  await store.createOffer({ id: "w-offer", locationId: LOC, contactId: "agent-row", contactName: "Dana Rowe", address: "12 Elm St, Kent, WA 98030", status: "sent", cashAmount: 300000 });
+  await store.createOffer({ id: "w-deal", locationId: LOC, contactId: "agent-deal", contactName: "Lee Marsh", address: "4 Oak Ave, Kent, WA 98030", status: "accepted", cashAmount: 410000,
+    deal: { stage: "under_contract", createdAt: "2026-12-01T18:00:00Z", investors: [{ contactId: "buyer-held" }] } });
+  // An agent on the list whose answer never reached them: no offer at all.
+  await store.upsertContactProfile(LOC, "agent-none", { party: "agent", name: "Pat Quill" });
+  await store.setJobCursor(LOC, NEEDS_MATT_CURSOR, { doc: { readAt: "2026-12-10T18:00:00Z", needs: {
+    "agent-row": { kind: "yes", rowKind: "approve_number", offerId: "w-offer", why: "They agreed on 12 Elm St", at: "2026-12-10T18:00:00Z", landedAt: "2026-12-10T18:00:00Z", placed: true },
+    "agent-deal": { kind: "paper", rowKind: "paper", offerId: null, why: "Paperwork to sign", at: "2026-12-10T18:00:00Z", landedAt: "2026-12-10T18:00:00Z", placed: true },
+    "agent-none": { kind: "paper", rowKind: "undelivered", offerId: null, why: "Your answer didn't reach them", at: "2026-12-10T18:00:00Z", landedAt: "2026-12-10T18:00:00Z", placed: true },
+  } } });
+  // A buyer's reply held on the live deal, and a blast the machine started (not a reply).
+  await store.createReplyDraft({ locationId: LOC, contactId: "buyer-held", party: "investor", status: "draft", intent: "price_pushback", propertyAddress: "4 Oak Ave, Kent, WA 98030" });
+  await store.createReplyDraft({ locationId: LOC, contactId: "buyer-blast", party: "investor", status: "draft", intent: "blast_open", outbound: { kind: "blast_open", offerId: "w-deal" } });
+
+  const r = await (await fetch(`${B}/api/dashboard/needs-matt`)).json();
+  assert.equal(r.ok, true, r.error);
+  const by = Object.fromEntries(r.needs.map((x) => [x.contactId, x]));
+  assert.deepEqual(by["agent-row"].where, { offers: true, deals: false });
+  assert.deepEqual(by["agent-deal"].where, { offers: false, deals: true });
+  assert.deepEqual(by["agent-none"].where, { offers: false, deals: false });
+  assert.equal(by["agent-none"].name, "Pat Quill", "a row-less item carries a name for the drawer link");
+  assert.equal(r.heldBuyers, 1, "a buyer's held reply on a live deal counts; a blast the machine started doesn't");
+  assert.equal(ghlCalls, 0, "still no GHL call");
+});
+
+test("no buyer reply held: the deals aren't read at all", async () => {
+  const real = store.listDeals;
+  let dealReads = 0;
+  store.listDeals = async (...a) => { dealReads++; return real.apply(store, a); };
+  try {
+    for (const d of await store.listReplyDrafts(LOC, { party: "investor", status: "draft", limit: 50 })) await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
+    const r = await (await fetch(`${B}/api/dashboard/needs-matt`)).json();
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.heldBuyers, 0);
+    assert.equal(dealReads, 0, "the deal book is read only when a buyer's reply is held");
+  } finally { store.listDeals = real; }
+});

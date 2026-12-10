@@ -74,6 +74,7 @@ import { normalizeSlack, slackOn, SLACK_STREAMS } from "../shared/slack-notify.j
 import { runSlackEventsNow, reconcileSlackNow, runSlackPings, postMorning, postEvening, testSlack, CURSOR_NAME as SLACK_CURSOR, PINGS_CURSOR as SLACK_PINGS_CURSOR, MORNING_CURSOR as SLACK_MORNING_CURSOR, EVENING_CURSOR as SLACK_EVENING_CURSOR } from "../slack-notify.js";
 import { runNeedsMatt } from "../needs-matt.js";
 import { NEEDS_MATT_CURSOR, needsMattPassAt } from "../shared/needs-matt.js";
+import { needWhere, heldBuyerCount } from "../shared/needs-where.js";
 import { foldDesk, heldVerdicts, nameRows, deskKpis, TODAY_SECTIONS, urgentReasons, pacificStart, machineDrives, withoutQueuedCalls, GHL_CALLS_EMPTY } from "../shared/desk.js";
 import { ghlCallsOn, liveGhlQueues, GHL_CALL_EVENT_TYPES, ghlCallWindow } from "../shared/ghl-calls.js";
 import { runGhlCalls, startGhlCalls, getGhlCallsJob, summarizeRun, patchCursor as patchGhlCallsCursor, pacificDay, CURSOR_NAME as GHL_CALLS_CURSOR } from "../ghl-calls.js";
@@ -1059,6 +1060,32 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     } catch (err) { fail(res, err); }
   });
 
+  // Where each Needs Matt item lands, for the header's chips (UX10-F1). At
+  // most NEEDS_WHERE_MAX agents are read; past that an item has no `where`
+  // and the shell keeps the counts the pages reported.
+  const NEEDS_WHERE_MAX = 100;
+  async function needsWhereFor(locationId, needs) {
+    const out = [];
+    const nameless = [];
+    for (const [i, n] of needs.entries()) {
+      if (i >= NEEDS_WHERE_MAX) { out.push(n); continue; }
+      const rows = await store.listOffers(locationId, { contactId: n.contactId, limit: 200, lean: true }).catch(() => null);
+      if (!rows) { out.push(n); continue; }
+      const name = rows.find((o) => o?.contactName)?.contactName || "";
+      if (!name) nameless.push(n.contactId);
+      out.push({ ...n, where: needWhere(n, rows), name });
+    }
+    const names = nameless.length && typeof store.contactNamesByIds === "function"
+      ? await store.contactNamesByIds(locationId, nameless).catch(() => ({})) : {};
+    return out.map((n) => (n.where && !n.name ? { ...n, name: names[n.contactId] || "" } : n));
+  }
+  async function heldBuyersFor(locationId) {
+    const held = await store.listReplyDrafts(locationId, { status: "draft", party: "investor", answersOnly: true, limit: 200 }).catch(() => []);
+    if (!held.length) return 0;
+    const deals = await store.listDeals(locationId, { limit: 200 }).catch(() => []);
+    return heldBuyerCount(deals, held);
+  }
+
   // The "Needs Matt" stage (needs-matt.js, 2026-10-22). GET: who's on the
   // list and the last runs (ids and kinds). POST /run { dryRun } (the
   // default): reads the list and says who would go in or come out, moving
@@ -1076,7 +1103,14 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         : [];
       const needs = entries.map(([contactId, v]) => ({ contactId, kind: v.kind, rowKind: v.rowKind, offerId: v.offerId || null, why: v.why || "", at: v.at,
         landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed }));
-      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs });
+      // Where each one lands (2026-12-10 audit, UX10-F1), so the header counts
+      // them whichever page is open: `where` { offers, deals } by the pages'
+      // own rules (shared/needs-where.js), and a `name` for the drawer link.
+      // Each agent's own rows, one indexed read apiece; never the whole book.
+      // Then the buyers' replies held on a live deal, for the Deals chip; the
+      // deals are read only when one is held.
+      const [placed, heldBuyers] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId)]);
+      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed, heldBuyers });
     } catch (err) { fail(res, err); }
   });
   router.post("/needs-matt/run", async (req, res) => {
