@@ -34,7 +34,8 @@ test("the graduation table shows what came of each intent's texts, and the days 
   const graduation = { ready: 0, rule: { minAsWrittenPct: 90, minVerdicts: 20 }, byParty: { agent: [
     { party: "agent", intent: "question", label: "asked a question", state: "on", verdicts: 0, asWritten: 0, pct: null, needed: 20 },
   ] } };
-  const card = { n: 40, byPrompt: [], byParty: { agent: { question: { n: 40, useful: 8, stop: 1, override: 3, rates: { useful: 20, stop: 2.5, override: 7.5 }, small: false } } } };
+  const card = { n: 40, byPrompt: [], byParty: { agent: { question: { n: 40, useful: 8, stop: 1, no: 4, chased: 6, override: 3,
+    rates: { useful: 20, stop: 2.5, no: 10, chased: 15, override: 7.5 }, small: false } } } };
   const html = renderToStaticMarkup(<HistorySection days={30} setDays={() => {}} onRefresh={() => {}}
     history={{ drafts: [], stats: { byParty: { agent: { total: 0, byIntent: {} } }, totals: {} }, graduation,
       outcomes: { on: true, card, note: "texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored", trend: { line: "4 weeks to Dec 6, oldest first: useful answer 12% → 20%" } } }} />);
@@ -42,7 +43,13 @@ test("the graduation table shows what came of each intent's texts, and the days 
   expect(html).toContain(">20%</td>");
   expect(html).toContain(">2.5%</td>");
   expect(html).toContain(">7.5%</td>");
-  expect(html).toContain("Useful, STOP and you: texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored");
+  // Review, 2026-12-10: a "no thanks" and an agent asking where we are both
+  // counted as useful answers. They have columns of their own.
+  expect(html).toContain(">said no</th>");
+  expect(html).toContain(">chased</th>");
+  expect(html).toContain(">10%</td>");
+  expect(html).toContain(">15%</td>");
+  expect(html).toContain("Useful, said no, chased, STOP and you: texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored");
   expect(html).toContain("4 weeks to Dec 6, oldest first: useful answer 12% → 20%");
   const off = renderToStaticMarkup(<HistorySection days={30} setDays={() => {}} onRefresh={() => {}}
     history={{ drafts: [], stats: { byParty: {}, totals: {} }, graduation, outcomes: { on: false } }} />);

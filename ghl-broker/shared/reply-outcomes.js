@@ -15,6 +15,10 @@
 //             answer to the question (shared/flow.js usefulReply, the text
 //             scoreboard's rule)
 //   stop      they asked us to stop (their words, an opt_out read, GHL's DND)
+//   no        they said no: a rejection, or words that are a plain no ("no
+//             thanks", "not interested") whatever the intent read was
+//   chased    an agent asked where we are: a status_check, or words like
+//             "any update?" (the answer to a stall is often this)
 //   override  you texted them yourself (a hand_reply: the app's own box or a
 //             text typed in GHL) before they said anything useful
 //   replied   they answered, with nothing in it (small talk, an auto-reply)
@@ -34,6 +38,8 @@ import { usefulReply } from "./flow.js";
 import { stopReply, templateHash } from "./outreach-scorecard.js";
 import { wasSent, sentAt as offerSentAt } from "./offer-stage.js";
 import { PARTIES } from "./conversation-ai.js";
+import { isPlainNo } from "./conversation-audit.js";
+import { AI_COMPLAINT_RX } from "./voice.js";
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -49,11 +55,58 @@ export const OUTCOME_DAYS = 28;
 export const OUTCOME_MIN_N = 20;
 // How many days of history the cursor keeps.
 export const HISTORY_DAYS = 90;
-export const OUTCOMES = ["useful", "stop", "override", "replied", "silence"];
-export const OUTCOME_LABEL = { useful: "useful answer", stop: "STOP", override: "you stepped in", replied: "answered, nothing in it", silence: "no answer" };
+export const OUTCOMES = ["useful", "stop", "no", "chased", "override", "replied", "silence"];
+export const OUTCOME_LABEL = { useful: "useful answer", stop: "STOP", no: "said no", chased: "they chased", override: "you stepped in", replied: "answered, nothing in it", silence: "no answer" };
 
 // The intents of an answer that say nothing (shared/flow.js usefulReply).
 const NOT_USEFUL_INTENTS = new Set(["opt_out", "other", "small_talk"]);
+// An answer read as one of these is a no (review, 2026-12-10: 19 of 92
+// useful answers at 24 hours were a no).
+const NO_INTENTS = new Set(["rejection"]);
+// GHL puts a user on a few of the bot's own sends (12 of 394), stamped a
+// second before the draft's sentAt, and the hand-reply sweep wrote each as a
+// text you typed. A hand text this close to a sent draft is that draft.
+export const BOT_ECHO_MS = 60000;
+
+const plain = (text) => String(text || "").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+// A no said in a few words, with nothing after it: "No thanks", "Not
+// interested, thanks", "We'll pass". A "but", a question or a number is
+// more than a no ("No, but I have one in Kent").
+const NO_WORDS_RX = /\b(?:not\s+interested|no\s+thanks?|no\s+thank\s+you|no\s+interest|(?:we'?ll|i'?ll|we\s+will|i\s+will)\s+pass|not\s+for\s+(?:us|me))\b/i;
+export function saysNo(text = "") {
+  const t = plain(text);
+  if (!t) return false;
+  if (isPlainNo(t)) return true;
+  return t.length <= 80 && !/\bbut\b|\?|\d/i.test(t) && NO_WORDS_RX.test(t);
+}
+// "Is this a bot?", "Who is this?": a question about us, not an answer.
+const WHO_RX = /\bwho\s*(?:is|'s|s)\s+(?:this|that)\b|\bwho\s+(?:are|r)\s+(?:you|u)\b|\bhow\s+did\s+you\s+get\s+(?:my|this)\s+(?:number|#)/i;
+export function asksWhoWeAre(text = "") {
+  const t = plain(text);
+  return Boolean(t) && (AI_COMPLAINT_RX.test(t) || (t.length <= 60 && WHO_RX.test(t)));
+}
+// "Any update?", "Did you get my text?": them asking where we are.
+const CHASE_RX = /\b(?:any\s+(?:updates?|news|word|luck|feedback)|did\s+you\s+(?:get|see|receive)\s+my|still\s+interested|where\s+(?:are|do|did)\s+we\s+(?:at|stand|land)|(?:have|did)\s+you\s+heard?\s+(?:anything|back)|following\s+up|checking\s+in)\b/i;
+export function chasesUs(text = "") {
+  const t = plain(text);
+  return Boolean(t) && t.length <= 80 && CHASE_RX.test(t);
+}
+
+/**
+ * readAnswer({ intent, words, party, stop }) → { stop, no, chased, useful }
+ *
+ * One answer of theirs, by its intent read and its words where we have them.
+ * At most one is true. A buyer's "is it still there?" is interest, so only an
+ * agent (or an owner, or a party we don't know) chases.
+ */
+function readAnswer({ intent = "", words = "", party = "", stop = false } = {}) {
+  const t = plain(words);
+  if (stop || intent === "opt_out" || (t && stopReply(t))) return { stop: true, no: false, chased: false, useful: false };
+  const no = NO_INTENTS.has(intent) || saysNo(t);
+  const chased = !no && party !== "investor" && (intent === "status_check" || chasesUs(t));
+  const useful = !no && !chased && !NOT_USEFUL_INTENTS.has(intent) && !asksWhoWeAre(t);
+  return { stop: false, no, chased, useful };
+}
 // Every timeline record of a text or email of ours (the union of the
 // follow-up clock's SEND_EVENT_TYPES, the follow-up sweep's OUR_LATER_TEXTS
 // and the check-in's OUR_TEXT_TYPES). One that names a draft in the ledger is
@@ -119,35 +172,44 @@ const intentOf = (d) => String(d?.intent || d?.outbound?.kind || "other");
  *           sends (OTHER_SEND_TYPES) that have no draft here
  *
  *   sends    { id, contactId, at, kind: "draft"|"hand"|"other", party, intent, auto, promptVersion }
- *   inbound  { contactId, at, useful, stop }
+ *   inbound  { contactId, at, useful, stop, no, chased }
  *   hands    { contactId, at }
+ *
+ * A hand_reply within BOT_ECHO_MS of a sent draft to the same contact is
+ * that draft's own send, which GHL put a user on: not yours.
  */
 export function replySignals({ drafts = [], events = [] } = {}) {
   const sends = [], inbound = [], hands = [];
   const ids = new Set();
   const answers = new Map();
+  const sentTimes = new Map();
   for (const d of drafts || []) {
     if (!d?.id || !d.contactId) continue;
     ids.add(d.id);
     if (d.status === "sent") {
       const at = ms(d.sentAt);
-      if (at != null) sends.push({ id: d.id, contactId: d.contactId, at, kind: "draft", party: partyOf(d), intent: intentOf(d), auto: d.autoSent === true, promptVersion: d.promptVersion ?? null });
+      if (at != null) {
+        sends.push({ id: d.id, contactId: d.contactId, at, kind: "draft", party: partyOf(d), intent: intentOf(d), auto: d.autoSent === true, promptVersion: d.promptVersion ?? null });
+        (sentTimes.get(d.contactId) || sentTimes.set(d.contactId, []).get(d.contactId)).push(at);
+      }
     }
     if (isAnswer(d) && (d.hasInbound ?? Boolean(String(d.inbound || "").trim())) && d.intent) {
       const at = ms(d.createdAt);
       if (at == null) continue;
-      const stop = d.intent === "opt_out";
-      const row = { contactId: d.contactId, at, stop, useful: !stop && !NOT_USEFUL_INTENTS.has(d.intent) };
+      // The lean ledger carries no words; a text_summary naming this draft adds them below.
+      const row = { contactId: d.contactId, at, intent: d.intent, party: partyOf(d), ...readAnswer({ intent: d.intent, words: d.inbound, party: partyOf(d) }) };
       answers.set(d.id, row);
       inbound.push(row);
     }
   }
+  const botEcho = (contactId, at) => (sentTimes.get(contactId) || []).some((t) => Math.abs(t - at) <= BOT_ECHO_MS);
   const received = [];
   for (const e of events || []) {
     const at = ms(e?.at);
     if (!e?.contactId || at == null) continue;
     const d = e.data || {};
     if (e.type === "hand_reply") {
+      if (botEcho(e.contactId, at)) continue;
       hands.push({ contactId: e.contactId, at });
       sends.push({ id: e.id || `hand:${e.contactId}:${at}`, contactId: e.contactId, at, kind: "hand" });
     } else if (OTHER_SENDS.has(e.type)) {
@@ -157,18 +219,25 @@ export function replySignals({ drafts = [], events = [] } = {}) {
       if (!mine && !sentNothing(e)) sends.push({ id: e.id || `${e.type}:${e.contactId}:${at}`, contactId: e.contactId, at, kind: "other" });
     } else if (e.type === "text_summary") {
       const words = String(d.inbound || "").trim();
-      const stop = d.intent === "opt_out" || stopReply(words);
-      const useful = !stop && Boolean(words) && usefulReply(e);
+      if (!words) continue;
       const known = e.ref ? answers.get(e.ref) : null;
-      // Their words, where the summary kept them, refine the draft's read.
-      if (known) { known.stop = known.stop || stop; known.useful = !known.stop && known.useful && (!words || useful); }
-      else if (words) inbound.push({ contactId: e.contactId, at, stop, useful });
+      if (known) {
+        // Their words, where the summary kept them, refine the draft's read.
+        const r = readAnswer({ intent: known.intent, words, party: known.party, stop: d.intent === "opt_out" });
+        const stop = known.stop || r.stop;
+        const no = !stop && (known.no || r.no);
+        const chased = !stop && !no && (known.chased || r.chased);
+        Object.assign(known, { stop, no, chased, useful: !stop && !no && !chased && known.useful && r.useful && usefulReply(e) });
+      } else {
+        const r = readAnswer({ intent: String(d.intent || ""), words, party: String(e.party || d.party || "") });
+        inbound.push({ contactId: e.contactId, at, ...r, useful: r.useful && usefulReply(e) });
+      }
     } else if (e.type === "call_summary") {
-      if (usefulReply(e)) inbound.push({ contactId: e.contactId, at, stop: false, useful: true });
+      if (usefulReply(e)) inbound.push({ contactId: e.contactId, at, stop: false, no: false, chased: false, useful: true });
     } else if (e.type === "unsubscribed") {
-      inbound.push({ contactId: e.contactId, at, stop: true, useful: false });
+      inbound.push({ contactId: e.contactId, at, stop: true, no: false, chased: false, useful: false });
     } else if (e.type === "house_mentioned" || e.type === "referral_mentioned") {
-      inbound.push({ contactId: e.contactId, at, stop: false, useful: true });
+      inbound.push({ contactId: e.contactId, at, stop: false, no: false, chased: false, useful: true });
     } else if (e.type === "inbound_received") {
       // They wrote; what it said is on the draft, when there is one.
       if (!d.noise) received.push({ contactId: e.contactId, at, stop: false, useful: false });
@@ -206,7 +275,7 @@ export function classifySends({ sends = [], inbound = [], hands = [], now = Date
     if (!s?.contactId || ms(s.at) == null) continue;
     const row = { ...s, at: ms(s.at) };
     (byContact.get(s.contactId) || byContact.set(s.contactId, []).get(s.contactId)).push(row);
-    if (row.kind === "draft") marks.set(row, { stop: false, useful: false, replied: false, override: false });
+    if (row.kind === "draft") marks.set(row, { stop: false, useful: false, no: false, chased: false, replied: false, override: false });
   }
   for (const list of byContact.values()) list.sort((a, b) => a.at - b.at);
   const lastBefore = (contactId, t) => {
@@ -225,6 +294,8 @@ export function classifySends({ sends = [], inbound = [], hands = [], now = Date
     if (!m) continue;
     if (x.stop) m.stop = true;
     else if (x.useful) m.useful = true;
+    else if (x.no) m.no = true;
+    else if (x.chased) m.chased = true;
     else m.replied = true;
   }
   // A hand text is itself the next text we sent, so an answer after it is
@@ -236,16 +307,18 @@ export function classifySends({ sends = [], inbound = [], hands = [], now = Date
   const out = [];
   for (const [send, m] of marks) {
     if (send.at > now - windowMs) continue;
-    const outcome = m.stop ? "stop" : m.useful ? "useful" : m.override ? "override" : m.replied ? "replied" : "silence";
+    // Something useful in the window outweighs a no or a chase before it,
+    // and what they said outweighs you stepping in.
+    const outcome = m.stop ? "stop" : m.useful ? "useful" : m.no ? "no" : m.chased ? "chased" : m.override ? "override" : m.replied ? "replied" : "silence";
     out.push({ send, outcome });
   }
   return out;
 }
 
-const blank = () => ({ n: 0, auto: 0, useful: 0, stop: 0, override: 0, replied: 0, silence: 0 });
+const blank = () => ({ n: 0, auto: 0, useful: 0, stop: 0, no: 0, chased: 0, override: 0, replied: 0, silence: 0 });
 const add = (cell, { send, outcome }) => { cell.n++; if (send.auto) cell.auto++; cell[outcome]++; };
 function finish(cell, minN) {
-  return { ...cell, rates: { useful: pct(cell.useful, cell.n), stop: pct(cell.stop, cell.n), override: pct(cell.override, cell.n), silence: pct(cell.silence, cell.n) }, small: cell.n < minN };
+  return { ...cell, rates: { useful: pct(cell.useful, cell.n), stop: pct(cell.stop, cell.n), no: pct(cell.no, cell.n), chased: pct(cell.chased, cell.n), override: pct(cell.override, cell.n), silence: pct(cell.silence, cell.n) }, small: cell.n < minN };
 }
 
 /**
@@ -257,7 +330,7 @@ function finish(cell, minN) {
  *
  *   { generatedAt, from, through, days, windowHours, n, capped, cappedBy, minN, totals,
  *     byParty: { [party]: { [intent]: cell } }, byPrompt: [cell + { party, version, firstAt, lastAt }] }
- *   cell { n, auto, useful, stop, override, replied, silence, rates, small }
+ *   cell { n, auto, useful, stop, no, chased, override, replied, silence, rates, small }
  *
  * `from`..`through` is when the scored texts went: the last `days`, less the
  * newest 72 hours, which are still waiting for their answers.
@@ -327,7 +400,8 @@ export function outcomeRows(card, graduation) {
 
 const addDays = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const shortDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-const cellArr = (c) => [c.n, c.useful, c.stop, c.override, c.replied];
+// The newer counts go on the end, so a row kept before them reads the same.
+const cellArr = (c) => [c.n, c.useful, c.stop, c.override, c.replied, c.no, c.chased];
 
 /**
  * dailyRows({ scored, sends, offers, now, days, windowMs }) → { [day]: row }
@@ -336,7 +410,7 @@ const cellArr = (c) => [c.n, c.useful, c.stop, c.override, c.replied];
  * written once all its texts have had their 72 hours; its counts once the
  * day is over.
  *
- *   row  { out: { all: [n, useful, stop, override, replied], byIntent: { "party:intent": [...] } },
+ *   row  { out: { all: [n, useful, stop, override, replied, no, chased], byIntent: { "party:intent": [...] } },
  *          machine, person, hand, numbersOut }
  *   machine/person  drafts sent by the machine / by a person that day
  *   hand            texts you typed yourself (hand_reply)
@@ -407,7 +481,7 @@ export function mergeHistory(history = [], rows = {}, { now = Date.now(), held =
 /**
  * outcomeTrend(history, { weeks }) → { weeks: [week], line }
  *
- *   week  { from, to, n, useful, stop, override, numbersOut, machineShare, held }
+ *   week  { from, to, n, useful, no, chased, stop, override, numbersOut, machineShare, held }
  *         (rates in whole per cent, null where the week had none)
  *
  * Seven-day weeks ending on the newest day with outcomes, oldest first, and
@@ -428,13 +502,15 @@ export function outcomeTrend(history = [], { weeks = 4 } = {}) {
     const n = sum((h) => h.out?.all?.[0]);
     const machine = sum((h) => h.machine), all = machine + sum((h) => h.person) + sum((h) => h.hand);
     const held = days.filter((h) => Number.isFinite(h.held)).at(-1)?.held ?? null;
-    const r = (k) => (n > 0 ? Math.round((sum((h) => h.out?.all?.[k]) / n) * 100) : null);
-    out.push({ from, to, n, useful: r(1), stop: r(2), override: r(3), numbersOut: sum((h) => h.numbersOut), machineShare: all > 0 ? Math.round((machine / all) * 100) : null, held });
+    // A week whose rows were all kept before a count existed has no rate for it.
+    const kept = (k) => days.some((h) => h.out?.all?.[0] > 0 && h.out.all.length > k);
+    const r = (k) => (n > 0 && kept(k) ? Math.round((sum((h) => h.out?.all?.[k]) / n) * 100) : null);
+    out.push({ from, to, n, useful: r(1), no: r(5), chased: r(6), stop: r(2), override: r(3), numbersOut: sum((h) => h.numbersOut), machineShare: all > 0 ? Math.round((machine / all) * 100) : null, held });
   }
   if (!out.length) return { weeks: [], line: "" };
   const across = (k, unit = "") => out.map((w) => (w[k] == null ? "—" : `${w[k]}${unit}`)).join(" → ");
   const line = `${out.length === 1 ? "Week" : `${out.length} weeks`} to ${shortDay(out.at(-1).to)}, oldest first: `
-    + [`useful answer ${across("useful", "%")}`, `STOP ${across("stop", "%")}`, `you stepped in ${across("override", "%")}`,
+    + [`useful answer ${across("useful", "%")}`, `said no ${across("no", "%")}`, `they chased ${across("chased", "%")}`, `STOP ${across("stop", "%")}`, `you stepped in ${across("override", "%")}`,
       `texts scored ${across("n")}`, `numbers out ${across("numbersOut")}`, `machine share ${across("machineShare", "%")}`, `held waiting ${across("held")}`].join(" · ");
   return { weeks: out, line };
 }

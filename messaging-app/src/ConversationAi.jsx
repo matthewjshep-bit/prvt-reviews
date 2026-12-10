@@ -333,7 +333,9 @@ function OutcomeRate({ cell, k, cls }) {
 // How many texts the rates stand on: the outcome read's own window (its
 // note says which days), not the drafts columns' window.
 const SCORED_TITLE = "Texts the bot sent that have had their 72 hours, in the window the note above names (not the drafts columns' window)";
-const OutcomeCount = ({ cell }) => <td className={`px-2 py-1.5 text-right tabular-nums ${cell?.n ? "" : "text-slate-300"}`}>{cell?.n || "—"}</td>;
+const NO_TITLE = "Of the texts sent, how many got a no within 72 hours (a pass, \"no thanks\", \"not interested\") and nothing useful after it";
+const CHASED_TITLE = "Of the texts sent, how many an agent answered by asking where things stand (\"any update?\") and nothing useful after it: what a stall gets back";
+const OutcomeCount =({ cell }) => <td className={`px-2 py-1.5 text-right tabular-nums ${cell?.n ? "" : "text-slate-300"}`}>{cell?.n || "—"}</td>;
 const OUTCOME_PARTY_LABEL = { ...PARTY_LABEL, owner: "Lot owner" };
 // The party chip a scored party sits under: a lot owner is an agent, as in the drafts counts.
 const chipOf = (p) => (p === "investor" || p === "unknown" ? p : "agent");
@@ -348,7 +350,7 @@ export function OutcomesNote({ outcomes }) {
     return (
       <p className="mb-3 text-xs text-slate-500">
         {outcomes.on
-          ? "What came of each text the bot sent is read once a night at 5am; the first read fills the useful, STOP and you columns."
+          ? "What came of each text the bot sent is read once a night at 5am; the first read fills the useful, said no, chased, STOP and you columns."
           : "What came of each text the bot sent (a useful answer, a STOP, you stepping in) is read once a night when What happened next is switched on, above."}
       </p>
     );
@@ -358,7 +360,7 @@ export function OutcomesNote({ outcomes }) {
     <div className="mb-3 space-y-1 text-xs">
       {outcomes.status === "error" && <p className="text-amber-700">Last night's read failed ({outcomes.error}); showing the one before.</p>}
       <p className="text-slate-500">
-        Useful, STOP and you: {outcomes.note}{outcomes.at ? `, read ${ago(outcomes.at)}` : ""}. Useful is an answer with something in it (a house, a number, a call, the answer); STOP is a request to stop; you is you texting them yourself before they answered. Greyed under 20 texts.
+        Useful, said no, chased, STOP and you: {outcomes.note}{outcomes.at ? `, read ${ago(outcomes.at)}` : ""}. Useful is an answer with something in it (a house, a number, a call, the answer); said no is a pass or a plain "no thanks"; chased is an agent asking us where things stand ("any update?"); STOP is a request to stop; you is you texting them yourself before they answered. Greyed under 20 texts.
       </p>
       {outcomes.trend?.line && <p className="text-slate-600">{outcomes.trend.line}</p>}
       {prompts && <p className="text-slate-500">By prompt: {prompts}</p>}
@@ -409,6 +411,8 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                     <th className="px-2 py-2 text-right">sent itself</th>
                     <th className="px-2 py-2 text-right" title={SCORED_TITLE}>scored</th>
                     <th className="px-2 py-2 text-right" title="Of the texts sent, how many got an answer with something in it within 72 hours">useful</th>
+                    <th className="px-2 py-2 text-right" title={NO_TITLE}>said no</th>
+                    <th className="px-2 py-2 text-right" title={CHASED_TITLE}>chased</th>
                     <th className="px-2 py-2 text-right" title="Of the texts sent, how many got a STOP within 72 hours">STOP</th>
                     <th className="px-2 py-2 text-right" title="Of the texts sent, how many you followed with a text of your own before they answered">you</th>
                     <th className="px-2 py-2" title={`${graduation.rule.minAsWrittenPct}% as written over at least ${graduation.rule.minVerdicts} of your verdicts`}>verdict</th>
@@ -431,6 +435,8 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                         <td className="px-2 py-1.5 text-right tabular-nums">{c.autoSent || 0}</td>
                         <OutcomeCount cell={oc} />
                         <OutcomeRate cell={oc} k="useful" cls="font-semibold text-emerald-700" />
+                        <OutcomeRate cell={oc} k="no" cls="text-slate-700" />
+                        <OutcomeRate cell={oc} k="chased" cls="text-amber-700" />
                         <OutcomeRate cell={oc} k="stop" cls="text-rose-700" />
                         <OutcomeRate cell={oc} k="override" cls="text-slate-700" />
                         <td className="px-2 py-1.5">
@@ -460,6 +466,8 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                 <th className="px-3 py-2" title="Texts the bot sent that no row above lists: lot owners, check-ins, the nightly audit's own texts">Other texts the bot sent · intent</th>
                 <th className="px-2 py-2 text-right" title={SCORED_TITLE}>scored</th>
                 <th className="px-2 py-2 text-right" title="Of the texts sent, how many got an answer with something in it within 72 hours">useful</th>
+                <th className="px-2 py-2 text-right" title={NO_TITLE}>said no</th>
+                <th className="px-2 py-2 text-right" title={CHASED_TITLE}>chased</th>
                 <th className="px-2 py-2 text-right" title="Of the texts sent, how many got a STOP within 72 hours">STOP</th>
                 <th className="px-2 py-2 text-right" title="Of the texts sent, how many you followed with a text of your own before they answered">you</th>
               </tr>
@@ -470,6 +478,8 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
                   <td className="px-3 py-1.5"><span className="text-slate-500">{OUTCOME_PARTY_LABEL[r.party] || r.party} · </span>{intentLabel(r.party, r.intent)}</td>
                   <OutcomeCount cell={r.cell} />
                   <OutcomeRate cell={r.cell} k="useful" cls="font-semibold text-emerald-700" />
+                  <OutcomeRate cell={r.cell} k="no" cls="text-slate-700" />
+                  <OutcomeRate cell={r.cell} k="chased" cls="text-amber-700" />
                   <OutcomeRate cell={r.cell} k="stop" cls="text-rose-700" />
                   <OutcomeRate cell={r.cell} k="override" cls="text-slate-700" />
                 </tr>

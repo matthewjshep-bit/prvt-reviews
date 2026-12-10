@@ -63,7 +63,7 @@ test("switched on, it reads once a night at 5am and keeps the card, today's held
   assert.equal(doc.run, undefined, "the run is off the cursor once it is done");
   assert.deepEqual(doc.last.card.byParty.agent.question, { ...doc.last.card.byParty.agent.question, n: 3, useful: 1, override: 1, silence: 1 });
   const fiveAgo = doc.history.find((h) => h.day === pacificDay(NOW - 5 * DAY));
-  assert.deepEqual(fiveAgo.out.all, [3, 1, 0, 1, 0]);
+  assert.deepEqual(fiveAgo.out.all, [3, 1, 0, 1, 0, 0, 0]);
   assert.equal(fiveAgo.machine, 3);
   assert.equal(fiveAgo.hand, 1);
   assert.equal(doc.history.at(-1).day, pacificDay(NOW));

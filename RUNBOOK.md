@@ -2507,13 +2507,24 @@ next* turns on a nightly read (5am Pacific, `conversationAi.outcomes.enabled`,
 `ghl-broker/reply-outcomes.js`, the arithmetic in `shared/reply-outcomes.js`)
 that judges each sent draft of the last four weeks by its next 72 hours:
 **useful** (an answer with something in it: a house, a number, a call, the
-answer), **STOP**, **you** (you texted them yourself, in the app or in GHL,
-before they answered), or nothing. Each answer counts for the last text we
+answer), **said no** (a rejection, or words that are a plain no, "no
+thanks", "not interested", whatever intent the model read), **chased** (an
+agent asking where things stand: a status_check, or "any update?"; what a
+stall like "taking a look, I'll get back to you" tends to get back),
+**STOP**, **you** (you texted them yourself, in the app or in GHL, before
+they answered), or nothing. A later useful answer in the 72 hours outweighs
+a no or a chase. "Is this a bot?" and "who is this?" are answers with
+nothing in them, not useful. A buyer asking whether a deal is still there is
+interest, not a chase. A text GHL shows with a user on it, with a sent
+draft's words and within a minute of it, is the bot's own send (12 of 394
+were, 2026-12-10): the hand-reply sweep no longer writes it down as yours
+or sets drafts aside for it, and this read drops any hand text within a
+minute of a sent draft. Each answer counts for the last text we
 sent them, the text scoreboard's rule: any text of ours, so an answer to a
 follow-up, an offer, a check-in or a blast that went after a bot reply is
 not the reply's. An answer the bot drafted late is dated by when their text
-came. The graduation table gets four columns, *scored* (how many texts the
-rates stand on), *useful*, *STOP* and *you*, greyed under 20 texts, with a
+came. The graduation table gets six columns, *scored* (how many texts the
+rates stand on), *useful*, *said no*, *chased*, *STOP* and *you*, greyed under 20 texts, with a
 line saying which days they cover (lot owners fold into agents there, as the
 drafts columns fold them). Every other kind the bot sent (a lot owner's
 texts, the check-ins, the nightly audit's own texts, an unknown party) gets
@@ -2524,11 +2535,13 @@ or comes off the allowlist by it.
 
 - **History.** Each night writes a row per day onto the job cursor
   (`replyOutcomes`, `doc.history`, 90 days kept): per intent the scored texts
-  and their useful, STOP and you counts, once the day's texts have had 72
-  hours; numbers out, drafts the machine sent, drafts you sent and texts you
-  typed, once the day is over; and the held replies waiting as the 5am read
-  found them. History shows the last four weeks as one line ("useful answer
-  12% → 19% · STOP … · held waiting …").
+  and their useful, STOP, you, replied, said no and chased counts (in that
+  order: `[n, useful, stop, override, replied, no, chased]`), once the day's
+  texts have had 72 hours; numbers out, drafts the machine sent, drafts you
+  sent and texts you typed, once the day is over; and the held replies
+  waiting as the 5am read found them. History shows the last four weeks as
+  one line ("useful answer 12% → 19% · said no … · they chased … · STOP … ·
+  held waiting …"); a week kept before a count existed shows "—" for it.
 - **Which prompt wrote it.** Every model-written draft now carries
   `promptVersion` = `p` + a fingerprint of its system prompt and the rule
   blocks in its user message (the goal, buy box, honesty and promise rules,

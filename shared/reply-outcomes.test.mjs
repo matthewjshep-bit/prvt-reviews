@@ -131,8 +131,8 @@ test("each day keeps its outcomes once its texts have had 72 hours, and its coun
   const sig = replySignals({ drafts, events });
   const rows = dailyRows({ scored: classifySends({ ...sig, now: NOW }), sends: sig.sends, offers, now: NOW });
   const fiveAgo = pacificDay(NOW - 5 * DAY);
-  assert.deepEqual(rows[fiveAgo].out.all, [2, 1, 0, 0, 0]);
-  assert.deepEqual(rows[fiveAgo].out.byIntent["agent:question"], [2, 1, 0, 0, 0]);
+  assert.deepEqual(rows[fiveAgo].out.all, [2, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(rows[fiveAgo].out.byIntent["agent:question"], [2, 1, 0, 0, 0, 0, 0]);
   assert.deepEqual([rows[fiveAgo].machine, rows[fiveAgo].person, rows[fiveAgo].hand, rows[fiveAgo].numbersOut], [1, 1, 1, 1]);
   const yesterday = pacificDay(NOW - 30 * HOUR);
   assert.equal(rows[yesterday].out, undefined, "yesterday's texts are still inside their 72 hours");
@@ -156,14 +156,16 @@ test("four weeks of history read as one line of text, oldest first", () => {
   for (let d = 34; d >= 4; d--) {
     const week = Math.floor((d - 4) / 7); // 0 = newest week
     const useful = [20, 15, 12, 10, 10][week];
-    history.push({ day: pacificDay(NOW - d * DAY), out: { all: [100, useful, 2, 5, 3], byIntent: {} }, machine: 90, person: 5, hand: 5, numbersOut: 3, held: 40 - week });
+    // The newest week's rows carry the said-no and chased counts; the older ones were kept before them.
+    const all = week === 0 ? [100, useful, 2, 5, 3, 4, 6] : [100, useful, 2, 5, 3];
+    history.push({ day: pacificDay(NOW - d * DAY), out: { all, byIntent: {} }, machine: 90, person: 5, hand: 5, numbersOut: 3, held: 40 - week });
   }
   const t = outcomeTrend(history);
   assert.equal(t.weeks.length, 4);
   assert.deepEqual(t.weeks.map((w) => w.useful), [10, 12, 15, 20]);
   assert.equal(t.weeks.at(-1).numbersOut, 21);
   assert.equal(t.weeks.at(-1).machineShare, 90);
-  assert.match(t.line, /^4 weeks to Dec 6, oldest first: useful answer 10% → 12% → 15% → 20% · STOP 2% → 2% → 2% → 2% · you stepped in 5% → 5% → 5% → 5% · texts scored 700 → 700 → 700 → 700 · numbers out 21 → 21 → 21 → 21 · machine share 90% → 90% → 90% → 90% · held waiting 37 → 38 → 39 → 40$/);
+  assert.match(t.line, /^4 weeks to Dec 6, oldest first: useful answer 10% → 12% → 15% → 20% · said no — → — → — → 4% · they chased — → — → — → 6% · STOP 2% → 2% → 2% → 2% · you stepped in 5% → 5% → 5% → 5% · texts scored 700 → 700 → 700 → 700 · numbers out 21 → 21 → 21 → 21 · machine share 90% → 90% → 90% → 90% · held waiting 37 → 38 → 39 → 40$/);
   assert.deepEqual(outcomeTrend([]), { weeks: [], line: "" });
 });
 
@@ -254,4 +256,79 @@ test("every party and intent the card scored has a row: the graduation's own, or
   assert.equal(cell("agent", "question").n, 2, "an owner's question folds into agents, as the drafts column counts it");
   assert.equal(cell("investor", "question"), null);
   assert.deepEqual(rest.map((r) => `${r.party}:${r.intent}:${r.cell.n}`).sort(), ["agent:agent_pulse:1", "owner:lot_owner_open:1", "unknown:other:1"]);
+});
+
+/* ---------- review fixes on real data (2026-12-10) ---------- */
+
+// 12 of 394 bot sends came back from GHL with a user on them, so the
+// hand-reply sweep wrote each as a text you typed, a second before the bot's
+// own send. It counted as yours, and it marked the bot's text before it as
+// you stepping in when you had done nothing.
+test("the bot's own send that GHL put a user on is not you stepping in", () => {
+  const earlier = sent("c1", 100), bot = sent("c1", 90, { intent: "agent_pulse", outbound: { kind: "agent_pulse" } });
+  const echo = { id: "echo", type: "hand_reply", contactId: "c1", at: new Date(Date.parse(bot.sentAt) - 1000).toISOString(), data: { via: "ghl" } };
+  const sig = replySignals({ drafts: [earlier, bot], events: [echo] });
+  assert.equal(sig.hands.length, 0, "the bot's text is not yours");
+  assert.equal(sig.sends.filter((s) => s.kind === "hand").length, 0);
+  const out = Object.fromEntries(classifySends({ ...sig, now: NOW }).map((x) => [x.send.id, x.outcome]));
+  assert.equal(out[earlier.id], "silence", "the bot's next text is not you stepping in on the one before");
+  // A text you really typed, minutes after, still counts.
+  const out2 = scoreOf({ drafts: [sent("c2", 100)], events: [hand("c2", 99.9)] });
+  assert.equal(Object.values(out2)[0], "override");
+});
+
+// "useful" was every answer that was not small talk, an opt-out or "other",
+// so a "no thanks" read as investor_open, a rejection, and "is this a bot?"
+// read as a question all counted as useful answers.
+test("a no thanks is a no, not a useful answer", () => {
+  const plain = sent("c1", 100), a1 = answer("c1", 95, "investor_open");
+  const passed = sent("c2", 100);
+  const offAnswer = sent("c3", 100), a3 = answer("c3", 95, "question");
+  const keeps = sent("c4", 100), a4 = answer("c4", 95, "investor_open");
+  const out = scoreOf({
+    drafts: [plain, a1, passed, answer("c2", 95, "rejection"), offAnswer, a3, keeps, a4],
+    events: [
+      { id: "t1", type: "text_summary", contactId: "c1", at: at(95), ref: a1.id, data: { inbound: "No thanks", intent: "investor_open" } },
+      { id: "t3", type: "text_summary", contactId: "c3", at: at(95), ref: a3.id, data: { inbound: "Is this a bot?", intent: "question" } },
+      { id: "t4", type: "text_summary", contactId: "c4", at: at(95), ref: a4.id, data: { inbound: "Nothing right now but happy to stay in touch", intent: "investor_open" } },
+    ],
+  });
+  assert.equal(out[plain.id], "no", "their words were a no");
+  assert.equal(out[passed.id], "no", "a rejection is a no");
+  assert.equal(out[offAnswer.id], "replied", "asking if this is a bot is not a useful answer");
+  assert.equal(out[keeps.id], "useful", "a no with an opening after it is still an answer with something in it");
+  // A summary with no draft behind it reads the same.
+  const bare = sent("c5", 100), who = sent("c6", 100);
+  const out2 = scoreOf({ drafts: [bare, who], events: [
+    { id: "t5", type: "text_summary", contactId: "c5", at: at(95), data: { inbound: "Not interested, thanks", intent: "investor_open" } },
+    { id: "t6", type: "text_summary", contactId: "c6", at: at(95), data: { inbound: "Who is this?", intent: "question" } },
+  ] });
+  assert.equal(out2[bare.id], "no");
+  assert.equal(out2[who.id], "replied");
+});
+
+// A stall ("taking a look, I'll get back to you") followed by the agent
+// asking where we are counted as a useful answer, so the card could not
+// show the stall problem.
+test("an agent chasing us after our text is them chasing, not a useful answer", () => {
+  const stall = sent("c1", 100);
+  const worded = sent("c2", 100), a2 = answer("c2", 95, "question");
+  const buyer = sent("c3", 100, { party: "investor", intent: "blast_open", outbound: { kind: "blast_open" } });
+  const out = scoreOf({
+    drafts: [stall, answer("c1", 90, "status_check"), worded, a2, buyer, answer("c3", 95, "status_check", { party: "investor" })],
+    events: [{ id: "t2", type: "text_summary", contactId: "c2", at: at(95), ref: a2.id, data: { inbound: "Any update on this?", intent: "question" } }],
+  });
+  assert.equal(out[stall.id], "chased");
+  assert.equal(out[worded.id], "chased", "their words asked where we are");
+  assert.equal(out[buyer.id], "useful", "a buyer asking if a deal is still there is interest, not a chase");
+  // Something useful later in the window still wins.
+  const then = sent("c4", 100);
+  const out2 = scoreOf({ drafts: [then, answer("c4", 95, "status_check"), answer("c4", 90, "counter")] });
+  assert.equal(out2[then.id], "useful");
+  // The card and the day rows carry both.
+  const sig = replySignals({ drafts: [stall, answer("c1", 90, "status_check")] });
+  const card = outcomeCard(classifySends({ ...sig, now: NOW }), { now: NOW });
+  assert.equal(card.totals.chased, 1);
+  assert.equal(card.totals.rates.chased, 100);
+  assert.equal(card.totals.no, 0);
 });

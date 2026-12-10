@@ -939,7 +939,7 @@ export function ReplyOutcomesCard({ config, patch }) {
   const o = config.outcomes || { enabled: false };
   return (
     <Section title="What happened next"
-      intro="Once a night at 5am it reads what came of each text the bot sent in the last four weeks, each given 72 hours: a useful answer (a house, a number, a call, the answer to the question), a STOP, you texting them yourself first, or nothing. History shows it per intent beside the as-written counts, with a line for the last four weeks. It keeps 90 days. It reads the outbox and the timeline only: it sends nothing, costs nothing, and changes no switch or allowlist.">
+      intro="Once a night at 5am it reads what came of each text the bot sent in the last four weeks, each given 72 hours: a useful answer (a house, a number, a call, the answer to the question), a no, an agent chasing us for an update, a STOP, you texting them yourself first, or nothing. History shows it per intent beside the as-written counts, with a line for the last four weeks. It keeps 90 days. It reads the outbox and the timeline only: it sends nothing, costs nothing, and changes no switch or allowlist.">
       <Toggle checked={o.enabled === true} onChange={(v) => patch({ outcomes: { ...o, enabled: v } })}>Read what came of each text the bot sent</Toggle>
     </Section>
   );
