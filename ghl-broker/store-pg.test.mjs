@@ -160,6 +160,23 @@ test("the drafts read on Postgres narrows to one party, and to answers to someth
   assert.deepEqual(answers.map((d) => d.id), [held.id]);
 });
 
+// 2026-12-10 audit UX10-F2: the held drafts added up on Postgres (machine-strip.test.mjs
+// has the file store's twin): a person's reply is a count with no words; the machine's
+// texts group by kind and reason, with how many were held before `staleBefore`.
+test("the held drafts on Postgres add up by who started them and why they wait", { skip }, async () => {
+  const s = await pg();
+  const loc = `${LOC}-held`;
+  const old = new Date(Date.now() - 7 * 86400000).toISOString();
+  await s.createReplyDraft({ locationId: loc, contactId: "a-1", status: "draft", humanReason: "made-up reason of theirs" });
+  for (let i = 0; i < 3; i++) await s.createReplyDraft({ locationId: loc, contactId: `o-${i}`, status: "draft", outbound: { kind: "lot_owner_open" }, humanReason: "reads like a machine: a greeting with no name", autoSend: { reason: "it waits for you" }, ...(i ? {} : { heldAt: old }) });
+  await s.createReplyDraft({ locationId: loc, contactId: "o-9", status: "scheduled", outbound: { kind: "lot_owner_open" } });
+  const rows = await s.heldDraftGroups(loc, { staleBefore: new Date(Date.now() - 4 * 86400000).toISOString() });
+  const mine = rows.find((r) => !r.machine);
+  assert.deepEqual(mine, { kind: null, machine: false, humanReason: "", autoReason: "", n: 1, stale: 0 });
+  const owners = rows.find((r) => r.machine);
+  assert.deepEqual(owners, { kind: "lot_owner_open", machine: true, humanReason: "reads like a machine: a greeting with no name", autoReason: "it waits for you", n: 3, stale: 1 });
+});
+
 test.after(async () => {
   if (!PG) return;
   const { pool } = await import("./db.js");

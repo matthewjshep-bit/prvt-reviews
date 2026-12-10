@@ -1,0 +1,153 @@
+// machine-strip.test.mjs — the strip on Offers and Deals tells the truth
+// (2026-12-10 audit R3, R2, UX10-F2, ARC-04).
+//
+// At 18:40Z on 12-10 GET /machine said { trouble: [] } while Bricked had
+// refused every call since about 11-27 (402: subscription), seven
+// underwrites an Apify 403 stopped sat unpriced with no retry coming, and
+// the buyer pulse had started 30 and drafted none. 930 drafts were held, and
+// the only line about them called them replies the nightly check handles.
+// Display only: nothing here sends, retries or closes anything.
+//
+//   node --test machine-strip.test.mjs
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "machine-strip-test-"));
+delete process.env.DATABASE_URL;
+delete process.env.CARD_SENDS_ENABLED;
+
+const { default: express } = await import("express");
+const { store } = await import("./store.js");
+const { default: createDashboardRouter } = await import("./routes/dashboard.js");
+const { default: createOffersRouter } = await import("./routes/offers.js");
+const { recordProviderFailures } = await import("./auto-underwrite.js");
+const { recordEvent } = await import("./contact-record.js");
+const { holdFlag } = await import("./shared/lane-breaker.js");
+
+let LOC = "loc-strip-0";
+const resolveLocation = () => ({ locationId: LOC, client: { call: async () => ({}) } });
+const app = express();
+app.use(express.json());
+app.use("/api/dashboard", createDashboardRouter({ resolveLocation }));
+app.use("/api/offers", createOffersRouter({ resolveLocation, uploadDir: process.env.DATA_DIR }));
+const server = app.listen(0);
+const B = `http://127.0.0.1:${server.address().port}`;
+await store.init();
+test.after(() => server.close());
+
+const DAY = 86400000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+const get = async (p) => { const r = await fetch(`${B}${p}`); const j = await r.json(); assert.equal(r.status, 200, j.error); return j; };
+const fresh = () => { LOC = `loc-strip-${crypto.randomUUID().slice(0, 8)}`; return LOC; };
+// The strip's own read, past its five-minute memo.
+const trouble = async () => (await get("/api/dashboard/machine?fresh=1")).trouble;
+
+test("the machine strip stays empty when nothing is wrong", async () => {
+  fresh();
+  assert.deepEqual(await trouble(), []);
+});
+
+test("Bricked refusing underwrite after underwrite shows on the machine strip, not only on a job a deploy forgets", async () => {
+  const loc = fresh();
+  // Three runs on 12-09 Pacific, each with Bricked's 402 in its warnings
+  // beside the house's own (which never leave the job).
+  for (let i = 0; i < 3; i++) {
+    const job = { id: `uw-${i}`, warnings: ["comps: 16 in the ring, 16 with a year built", "subject property was stale: 1 Elm St → 2 Oak St", "Bricked.ai: Bricked 402: An active subscription is required."] };
+    await recordProviderFailures(job, { store, locationId: loc });
+  }
+  const lines = await trouble();
+  const line = lines.find((l) => /Bricked/.test(l.text));
+  assert.ok(line, JSON.stringify(lines));
+  assert.equal(line.level, "warn", "a degraded provider is a warning, not a stopper");
+  assert.match(line.text, /Bricked refused 3 underwrites since today \(402: An active subscription is required\.\)/);
+  assert.doesNotMatch(line.text, /Elm|Oak/, "never the house");
+  // The kept record is the provider's words, never the house.
+  const errs = await store.listAppErrorsSince(loc, ago(DAY));
+  assert.equal(errs.length, 1);
+  assert.doesNotMatch(errs[0].message, /Elm|Oak/);
+  assert.equal(errs[0].area, "underwrite-provider", "not a stopper area: no daily @Matt");
+});
+
+test("one provider refusal is not a line, and a street map timing out is never one", async () => {
+  const loc = fresh();
+  await recordProviderFailures({ id: "uw-1", warnings: ["Bricked.ai: Bricked 402: An active subscription is required."] }, { store, locationId: loc });
+  for (let i = 0; i < 3; i++) await recordProviderFailures({ id: `uw-s${i}`, warnings: ["street map: overpass-api.de: timed out — side of the main roads not checked"] }, { store, locationId: loc });
+  assert.deepEqual(await trouble(), []);
+});
+
+test("underwrites a provider stopped, that nothing will retry, show on the machine strip", async () => {
+  const loc = fresh();
+  // The Today timers on, the key check off (production on 12-10).
+  await store.saveOfferSettings(loc, { conversationAi: { enabled: true, driver: { timers: { enabled: true } } } });
+  for (const [i, street] of ["10 Fir St", "12 Fir St"].entries()) {
+    await store.createOffer({ id: crypto.randomUUID(), locationId: loc, contactId: `c-${i}`, address: `${street}, Kent, WA 98031`, status: "draft", createdAt: ago(2 * DAY),
+      statusHistory: [], autoUnderwrite: { jobId: `uw-${i}`, held: ["stopped early — comps search failed (Apify 403)"] } });
+  }
+  const line = (await trouble()).find((l) => l.id === "stopped-early");
+  assert.ok(line);
+  assert.match(line.text, /^2 underwrites stopped early on a provider's error and have no number: the daily key check is off/);
+  assert.doesNotMatch(line.text, /Fir St/);
+});
+
+test("a buyer pulse that started thirty and drafted none shows on the machine strip", async () => {
+  const loc = fresh();
+  const at = ago(3 * 3600000);
+  for (let i = 0; i < 30; i++) {
+    const claimKey = `pulse_sent:b-${i}:day`;
+    await recordEvent({ store, locationId: loc, contactId: `b-${i}`, party: "investor", type: "pulse_sent", at, source: "conversation", dedupeKey: claimKey, data: { trigger: "daily" } });
+    await recordEvent({ store, locationId: loc, contactId: `b-${i}`, party: "investor", type: "pulse_voided", at, source: "conversation", dedupeKey: `pulse_voided:${claimKey}`, data: { claimKey, why: "nothing was drafted" } });
+  }
+  const line = (await trouble()).find((l) => l.id === "empty:buyerPulse");
+  assert.ok(line);
+  assert.match(line.text, /The buyer pulse started 30 today and drafted none/);
+  // One drafted is a pulse doing its job.
+  const loc2 = fresh();
+  for (let i = 0; i < 30; i++) {
+    const claimKey = `pulse_sent:b-${i}:day`;
+    await recordEvent({ store, locationId: loc2, contactId: `b-${i}`, party: "investor", type: "pulse_sent", at, source: "conversation", dedupeKey: claimKey, data: {} });
+    if (i) await recordEvent({ store, locationId: loc2, contactId: `b-${i}`, party: "investor", type: "pulse_voided", at, source: "conversation", dedupeKey: `pulse_voided:${claimKey}`, data: { claimKey } });
+  }
+  assert.deepEqual(await trouble(), []);
+});
+
+test("a real stopper stays at the top of the strip, above the warnings", async () => {
+  const loc = fresh();
+  for (let i = 0; i < 2; i++) await recordProviderFailures({ id: `uw-${i}`, warnings: ["Bricked.ai: Bricked 402: An active subscription is required."] }, { store, locationId: loc });
+  await store.setJobCursor(loc, "machineTrouble", { at: ago(60000), doc: { at: ago(60000), stoppers: [{ id: "job:outreach", text: "Outreach autopilot hasn't run in 30h." }] } });
+  const lines = await trouble();
+  assert.deepEqual(lines.map((l) => l.id.split(":")[0]), ["job", "provider"]);
+  assert.equal(lines[0].level, undefined);
+});
+
+test("the outbox says how many held drafts are replies and how many the machine started, and why they wait", async () => {
+  const loc = fresh();
+  const mk = (over) => store.createReplyDraft({ locationId: loc, contactId: `c-${crypto.randomUUID().slice(0, 6)}`, status: "draft", reply: "hi", autoSend: { decided: false, reason: "" }, ...over });
+  // Two people's replies held for a person.
+  for (let i = 0; i < 2; i++) await mk({ humanReason: "a reply the bot couldn't place is a person's call" });
+  // Twelve lot owner first texts held for one reason.
+  for (let i = 0; i < 12; i++) await mk({ outbound: { kind: "lot_owner_open" }, humanReason: "reads like a machine: a greeting with no name", autoSend: { decided: false, reason: "it waits for you: it reads like a machine" } });
+  // Eleven agent nudges the lane breaker holds; six of them held a week ago.
+  for (let i = 0; i < 11; i++) {
+    const d = await mk({ outbound: { kind: "outreach_nudge" }, autoSend: { decided: false, reason: holdFlag("outreach_nudge", `4 of the last 50 agent nudges got a STOP within 48 hours`) } });
+    await store.updateReplyDraft(d.id, { ...d, heldAt: i < 6 ? ago(7 * DAY) : ago(DAY) });
+  }
+  const r = await get("/api/offers/automations/conversation?counts=1");
+  assert.equal(r.drafts, undefined, "the counts alone: no draft rows");
+  assert.deepEqual(r.counts, { draft: 25, scheduled: 0 });
+  assert.equal(r.held.replies, 2);
+  assert.equal(r.held.machine, 23);
+  const owners = r.held.groups.find((g) => g.kind === "lot_owner_open");
+  assert.deepEqual({ n: owners.n, reason: owners.reason, lane: owners.lane }, { n: 12, reason: "reads like a machine: a greeting with no name", lane: false });
+  const nudges = r.held.groups.find((g) => g.kind === "outreach_nudge");
+  assert.deepEqual({ n: nudges.n, stale: nudges.stale, lane: nudges.lane, reason: nudges.reason }, { n: 11, stale: 6, lane: true, reason: "the lane breaker stopped agent nudges" });
+  assert.ok(!JSON.stringify(r.held).includes("couldn't place"), "a person's reply is a count, never its words");
+  // The full outbox carries the same counts beside its list.
+  const full = await get("/api/offers/automations/conversation");
+  assert.equal(full.held.machine, 23);
+  assert.ok(Array.isArray(full.drafts));
+});

@@ -36,6 +36,7 @@ import { withAllowance } from "./shared/rehab-checks.js";
 import { calibrate } from "./shared/calibration.js";
 import { gradeComps } from "./comps-grade.js";
 import { recordError } from "./app-errors.js";
+import { providerFailureOf, providerFailed, PROVIDER_FAILURE_AREA } from "./shared/machine-health.js";
 import { fetchZillowPhotos, fetchListingPhotos, fetchZillowFacts, MAX_FACT_LOOKUPS, scanRehabFromPhotos, anthropicErrorToHttp } from "./rehab-scan.js";
 import { kindHold, ruralHold } from "./shared/asset-type.js";
 import { normalizeLotFinder, pocketFor, lotHold, LOT_OWNER_TAG_PATTERNS } from "./shared/lot-finder.js";
@@ -1444,9 +1445,35 @@ export async function startUnderwrite({
             job.warnings);
         }
       })
+      // A provider that refused this run, kept where the machine strip reads
+      // it (shared/machine-health.js providerTroubles), done or failed.
+      .then(() => recordProviderFailures(job, { store, locationId }))
   );
 
   return { skipped: null, job };
+}
+
+/**
+ * recordProviderFailures(job, { store, locationId }) → the rows kept
+ *
+ * Each paid provider that refused this run (Bricked's 402, Apify's 403: a
+ * warning, not a failed run) as one app error under PROVIDER_FAILURE_AREA:
+ * the provider, its status and its own words, the job's id, never the house
+ * or the agent's text. Not a stopper area, so #machine tells it once as a new
+ * error and the strip shows it from the second refusal (2026-12-10 audit R2).
+ */
+export async function recordProviderFailures(job = {}, { store, locationId } = {}) {
+  const seen = new Set();
+  const kept = [];
+  // A run that threw is already an app error of its own (area "underwrite").
+  for (const w of job?.warnings || []) {
+    const f = providerFailureOf(w);
+    if (!f || seen.has(f.provider)) continue;
+    seen.add(f.provider);
+    const row = await recordError(store, { locationId, area: PROVIDER_FAILURE_AREA, err: f.message, context: { jobId: job?.id || null } });
+    if (row) kept.push(row);
+  }
+  return kept;
 }
 
 // Two at a time per location. Apify runs take ~90s each and cost credits;
@@ -3178,6 +3205,10 @@ function auditTrail(job, extraction, gate) {
     ...(job.bricked ? { brickedArv: job.bricked.arv ?? null, brickedAsIs: job.bricked.asIs ?? null, brickedRepairs: job.bricked.repairs ?? null, brickedLink: job.bricked.link || null } : {}),
     // Why a Bricked read didn't send itself (brickedSends on, gate not cleared).
     ...(job.brickedHeld ? { brickedHeld: String(job.brickedHeld).slice(0, 200) } : {}),
+    // A paid provider that refused this run ("Bricked 402"), short: the
+    // warnings themselves stay on the job (they name the house). 2026-12-10
+    // audit R2: Bricked's 402 lived only on the in-memory job for two weeks.
+    ...(providerFailed(job.warnings) ? { providerFailed: providerFailed(job.warnings) } : {}),
     // What the machine would price the rehab at (Bricked, the size band, the
     // gut tier or the calibrated floor), sent or not: Lessons sets Matt's own
     // number beside it when he publishes the draft.

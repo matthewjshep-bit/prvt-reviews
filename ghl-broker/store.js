@@ -800,6 +800,26 @@ const pgStore = {
     const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}`, params);
     return Number(rows[0]?.n) || 0;
   },
+  // The held drafts added up (2026-12-10 audit UX10-F2): by who started them
+  // (a machine-started draft carries an `outbound` object) and, for those,
+  // by kind and the hold's words, with how many were held before
+  // `staleBefore`. Counts and short reasons only; a person's reply is one
+  // count with no reason (its words can be theirs).
+  async heldDraftGroups(locationId, { staleBefore = null } = {}) {
+    const { rows } = await query(
+      `select kind, machine, "humanReason", "autoReason", count(*)::int as n,
+              count(*) filter (where $2::text is not null and held < $2)::int as stale
+         from (select case when jsonb_typeof(doc->'outbound') = 'object' then doc #>> '{outbound,kind}' end as kind,
+                      coalesce(jsonb_typeof(doc->'outbound') = 'object', false) as machine,
+                      case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc->>'humanReason', ''), 160) else '' end as "humanReason",
+                      case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc #>> '{autoSend,reason}', ''), 160) else '' end as "autoReason",
+                      coalesce(doc->>'heldAt', doc->>'createdAt') as held
+                 from reply_drafts where location_id = $1 and status = 'draft') d
+        group by 1, 2, 3, 4 order by n desc limit 1000`,
+      [locationId, staleBefore]
+    );
+    return rows.map((r) => ({ kind: r.kind || null, machine: Boolean(r.machine), humanReason: r.humanReason || "", autoReason: r.autoReason || "", n: Number(r.n) || 0, stale: Number(r.stale) || 0 }));
+  },
   // The send ledger: each row trimmed in SQL to what says what went, when, to
   // whom and by which mechanism (draftLedgerRow is the file backend's twin).
   // Reports → Follow-up reads a year of these; whole drafts carry the prompt
@@ -2414,6 +2434,23 @@ const fileStore = (() => {
         .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
         .length;
+    },
+    async heldDraftGroups(locationId, { staleBefore = null } = {}) {
+      ensure();
+      const groups = new Map();
+      for (const d of Object.values(data.replyDrafts)) {
+        if (d.locationId !== locationId || d.status !== "draft") continue;
+        const machine = Boolean(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
+        const row = { kind: machine ? d.outbound.kind || null : null, machine,
+          humanReason: machine ? String(d.humanReason || "").slice(0, 160) : "", autoReason: machine ? String(d.autoSend?.reason || "").slice(0, 160) : "" };
+        const k = JSON.stringify(row);
+        const g = groups.get(k) || { ...row, n: 0, stale: 0 };
+        g.n++;
+        const held = d.heldAt || d.createdAt || "";
+        if (staleBefore && held && held < staleBefore) g.stale++;
+        groups.set(k, g);
+      }
+      return [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 1000);
     },
     async listReplyDraftLedger(locationId, { status = null, since = null, limit = 20000 } = {}) {
       ensure();

@@ -19,3 +19,17 @@ test("the history tile that counts self-sending replies is not called held repli
   expect(tile.label).toBe("Not sent yet · 30d");
   expect(tiles.some((k) => /held/i.test(k.label))).toBe(false);
 });
+
+// 2026-12-10 audit UX10-F2: 930 held drafts, most of them texts the machine
+// started, read as "held replies — the nightly check sends, closes or hands
+// each one to GHL". Neither half of that was true.
+test("the held line tells a person's held replies from the machine's held texts, and never says the nightly check handles them", async () => {
+  const { heldWords } = await import("../ConversationAi.jsx");
+  const n = heldReplies({ counts: { draft: 930, scheduled: 415 }, held: { replies: 12, machine: 918, groups: [{ label: "lot owner first texts", reason: "reads like a machine: a greeting with no name", n: 48 }] } });
+  expect(n).toMatchObject({ held: 930, replies: 12, machine: 918 });
+  const words = heldWords(n);
+  expect(words).toBe("12 held replies to something they wrote · 918 held texts the machine started (48 lot owner first texts: reads like a machine: a greeting with no name): each waits for you in the offer pane or the Companion window · 415 set to send themselves.");
+  expect(words).not.toMatch(/nightly/);
+  // An older broker with only the total: no split, still no promise.
+  expect(heldWords(heldReplies({ counts: { draft: 5, scheduled: 0 } }))).toBe("5 held drafts: each waits for you in the offer pane or the Companion window.");
+});
