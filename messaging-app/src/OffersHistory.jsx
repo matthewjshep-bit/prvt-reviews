@@ -46,14 +46,14 @@ import UnderwriteStrip from "./UnderwriteStrip.jsx";
 import MachineTrouble from "./MachineTrouble.jsx";
 import OfferRail from "./OfferRail.jsx";
 import OfferPane from "./OfferPane.jsx";
-import { railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
+import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
 import OfferEditorSheet from "./OfferEditorSheet.jsx";
 import { runPaneKey } from "./PaneParts.jsx";
 import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
 import NextFollowUp, { groupNext, nextSortKey } from "./NextFollowUp.jsx";
-import { TABS, SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
+import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, draftedAt, inDraftStage, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
 import { attachNeeds, needsCounts } from "./needs-view.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
@@ -131,6 +131,8 @@ const SORTS = {
   next: { natural: "asc", of: nextSortKey },
   // Not sent: the offer that has waited longest for paper first.
   waiting: { natural: "asc", of: waitingSince },
+  // Draft: the newest draft first (offer-tabs.js draftedAt).
+  drafted: { natural: "desc", of: draftedAt },
   // Hot: the newest heat first. Needs you: the soonest pass, then the
   // longest on the list (offer-tabs.js defaultSortFor).
   heat: { natural: "desc", of: heatedAt },
@@ -541,10 +543,14 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   const view = filter ?? defaultTab(book);
   const chips = TABS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
   const subChips = SUBS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
+  // Under Draft: the machine's drafts, and the ones older than the tab's window.
+  const draftChips = DRAFT_SUBS.filter((f) => !f.onlyWhenUsed || usesAi)
+    .map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
   const stageChips = (
     <>
       <FilterChips value={tabOf(view)} onChange={setFilter} options={chips} label="Filter offers by stage" />
       {tabOf(view) === "responded" && <FilterChips value={view} onChange={setFilter} options={subChips} label="Filter responded offers by answer" />}
+      {tabOf(view) === "draft" && <FilterChips value={view} onChange={setFilter} options={draftChips} label="Filter drafts" />}
     </>
   );
   const hasNeeds = book.some((o) => o.needsMatt);
@@ -561,10 +567,10 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   );
   // Hot and Draft open with every agent unfolded; `expanded` then holds the
   // ones you folded, not the ones you opened.
-  const autoOpen = view === "hot" || view === "draft";
+  const autoOpen = view === "hot" || tabOf(view) === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
   // Draft, Hot and Needs you read in their own order until you click a
-  // column (defaultSortFor): oldest paper, newest heat, soonest pass.
+  // column (defaultSortFor): newest draft, newest heat, soonest pass.
   const sortBy = (sort.key === "date" && sort.dir === "desc" && defaultSortFor(view)) || sort;
   // Sorted BEFORE grouping, which is what makes the groups follow the sort:
   // an agent lands wherever their leading offer lands, exactly as they used to
@@ -579,7 +585,8 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   const real = book.filter((o) => o.status !== "draft" && !o.supersededBy);
   const monthAgo = Date.now() - 30 * 86400000;
   const recent = real.filter((o) => new Date(o.createdAt || 0).getTime() >= monthAgo).length;
-  const unsentRows = book.filter(TABS[0].test);
+  // Every draft, whatever its age: the tab shows the last 14 days, the KPI the whole backlog.
+  const unsentRows = book.filter(inDraftStage);
   const oldestWait = unsentRows.reduce((m, o) => Math.min(m, waitingSince(o) ?? Infinity), Infinity);
   // Reply rate: of everything that actually went out, how much came back with
   // an answer of any kind. "No response" is a non-reply, so it sits in the
@@ -701,7 +708,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
     const old = Boolean(o.supersededBy);
     return (
       <tr key={o.id}
-        {...rowActivation(() => (draft ? openEdit(o) : openSplit(o)))}
+        {...rowActivation(() => (opensInSplit(o) ? openSplit(o) : openEdit(o)))}
         data-offer-row={o.id}
         aria-label={`${o.address || "Offer"} — ${OFFER_STATUS[effectiveStatus(o)]?.label || ""}`}
         aria-busy={opening === o.id || undefined}
@@ -941,7 +948,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
           {rowsInOrder.filter((o) => !o.supersededBy || view === "all").map((o) => (
             <li key={o.id}>
               <button type="button" data-offer-row={o.id} aria-busy={opening === o.id || undefined}
-                onClick={() => (o.status === "draft" ? openEdit(o) : openSplit(o))}
+                onClick={() => (opensInSplit(o) ? openSplit(o) : openEdit(o))}
                 className={`block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left hover:bg-slate-50 ${opening === o.id ? "opacity-60" : ""}`}>
                 <span className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate font-semibold text-slate-900">{String(o.address || "Untitled").split(",")[0]}</span>

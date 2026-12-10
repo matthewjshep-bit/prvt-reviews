@@ -47,7 +47,7 @@ import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
-  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
+  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
 import { heldDraft } from "./shared/lane-breaker.js";
@@ -316,19 +316,25 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * two APIs and GHL, injectable for tests.
  */
 /**
- * ownersWhoAnswered({ store, locationId, now, days, limit }) → [{ contactId, name, street, at, replies }]
+ * answeredOwners({ store, locationId, now, days, limit }) → { owners: [{ contactId, name, street, at, replies, call, said }], more }
  *
  * The Luxury page's "Owners who answered": every homeowner the lot finder
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
  * for the window, then one offer read and one profile read per person shown,
- * and their pass events when an offer of theirs is passed.
+ * and their pass events when an offer of theirs is passed. `said` is the gist
+ * off the offers already read (ownerSaid), never their words. `more`: how
+ * many answered past the `limit` shown, not read further, so an upper bound
+ * (one of them may have a lot offer since).
  */
-export async function ownersWhoAnswered({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
+export async function answeredOwners({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
   const events = (await store.listContactEventsSince(locationId, since, { types: [LOT_OWNER_EVENTS.replied], limit: 5000 }).catch(() => [])) || [];
   const out = [];
-  for (const r of repliesByOwner(events)) {
+  const people = repliesByOwner(events);
+  let i = 0;
+  for (; i < people.length; i++) {
+    const r = people[i];
     if (out.length >= limit) break;
     const [offers, profile] = await Promise.all([
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
@@ -339,9 +345,14 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
       ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
       : [];
     if (hasLotOffer(offers, { events: passes })) continue;
-    out.push({ ...r, name: String(profile?.name || "").trim() });
+    out.push({ ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call }) });
   }
-  return out;
+  return { owners: out, more: people.length - i };
+}
+
+/** ownersWhoAnswered(opts) → the rows of answeredOwners alone. */
+export async function ownersWhoAnswered(opts = {}) {
+  return (await answeredOwners(opts)).owners;
 }
 
 export async function runLotFinder({ client, locationId, saved = {}, store = defaultStore, sendsEnabled = false, deps = {}, now = Date.now(), dryRun = null, rescan = false }) {

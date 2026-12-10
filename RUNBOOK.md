@@ -342,7 +342,10 @@ things changed:
   offer tabs. When the engine marked it `over_theirs` (its walk-away far
   over the seller's number, so its ARV is likely high), the draft opens on
   the lower of the engine's ARV and our own comps ARV. The price stays
-  yours to set. Your first save writes
+  yours to set. **Use $238,000** at the end of the line (2026-12-10) puts
+  the engine's number in the offer amount: grade B's lower open when B is
+  live, else the engine's open. It fills the field only; it saves like
+  anything you type and sends nothing. Your first save writes
   `engineApplied` on the form copy, so reopening keeps what you typed.
   Without `draft.engine` nothing changes.
 
@@ -630,7 +633,17 @@ they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
 the Luxury page lists them under **Owners who answered** until Matt has made
 them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
 he made himself; 2026-12-05). The bot filing their own number as "countered",
-or their "no" as "passed", leaves them on the list. "Worth way more than
+or their "no" as "passed", leaves them on the list. Since 2026-12-10 the
+strip sits atop Luxury → **Buyers** (where the lane opens) as well as Offers
+and Lots, and the **Luxury pill** carries its count (amber, beside the pill;
+read when the app opens and each time Luxury does). Each owner says what
+they said when the record already holds it (`ownerSaid`, off the offers the
+list reads anyway): **said no** (the bot's pass), **named $2.4M** (the bot's
+counter), or **called**; nothing when it doesn't know, so read the thread.
+Their words are never stored for it. The list still stops at the newest 50
+from 60 days; past that the strip says "up to N more answered earlier"
+(`GET /api/lot-finder/answered` → `{ owners, more }`; `more` isn't checked
+for a lot offer, hence "up to"). "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
 number to an owner** (2026-11-24): owners count as priced by hand for the
 reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft
@@ -2090,7 +2103,8 @@ Zillow scrapes dominate) and the webhook action would time out otherwise.
 - The **Auto-underwrites** strip at the top of History — live runs only, with
   the phase and elapsed time; it disappears when nothing is running.
 - The **AI review** filter chip (violet, last in the row, hidden entirely until
-  the location has run one). It holds every auto-underwritten offer nobody has
+  the location has run one; since 2026-12-10 it is **Draft → Machine-made**,
+  the window's machine drafts, with older ones under Draft → Older). It held every auto-underwritten offer nobody has
   acted on: held drafts *and* offers that were built but not sent. The chip
   drains by itself — fix a draft and it becomes an offer, send an offer and it
   moves to `sent` — so there is no "reviewed" flag to remember to set. Rows
@@ -3197,7 +3211,7 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   The three stages of an offer (`shared/offer-stage.js` `offerStage`, derived
   on read; the stored statuses are unchanged) in `messaging-app/src/offer-tabs.js`:
   **Draft** (held drafts and priced offers whose number hasn't gone out;
-  oldest first, every agent unfolded) · **Sent** (the written offer went, or
+  newest first since 2026-12-10, every agent unfolded) · **Sent** (the written offer went, or
   our number went by text — `floatSentAt`, stamped on the offer when a
   `realm_check` draft actually sends; older floats get it from
   `POST /api/offers/backfill/float-sent {apply:true}`, or `floatedAt` attached
@@ -3205,10 +3219,17 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   Countered · Accepted (a live or closed deal) · Passed (they passed, we
   passed, gone, no reply after the follow-ups, or a deal that fell through —
   Matt: no reply counts as passed). A row a newer one on the house replaced
-  is in no stage. All offers, Off-market, No follow-up and AI review sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot. Until
-  you click a column (2026-12-05, `defaultSortFor`), Draft reads oldest paper
-  first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
+  is in no stage. All offers, Off-market, No follow-up and Needs you sit
+  under "Other". The page opens on Hot, or Draft when nothing is hot.
+  **Draft holds the last 14 days** (2026-12-10: 60 of 88 drafts were over
+  30 days old and sat on top): a draft priced, re-priced or floated in that
+  window (`draftedAt`), and any on Needs Matt whatever its age. Under it,
+  two chips: **Older than 14 days** (the rest, nothing dropped) and
+  **Machine-made** (the auto-underwrite's drafts in the window; it was
+  Other → AI review, and `?filter=ai` still opens it). The Draft KPI tile
+  still counts every draft. Until
+  you click a column (2026-12-05, `defaultSortFor`), Draft and its chips read
+  the newest draft first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
   long, "hot 6w"), and Needs you the house the bot passes soonest first
   (`passAt`), then the longest on the list (`landedAt`). Display only. The
   board's lanes sit under the same three headers. The agent's GHL card
@@ -5771,7 +5792,8 @@ thread, lessons and timeline are read ahead (`work-data.js`).
 **The same pane on Offers (2026-10-01).** Matt: getting context on an offer
 took two or three pages — the offer window had no conversation, and its agent
 name went out to GHL. Now a click on an offer row (not a draft — drafts still
-open the editor) opens **the split** (`OffersHistory.jsx`, `OfferRail.jsx`,
+open the editor, except a draft on Needs Matt, which opens the split so the
+thread sits beside the number; `opensInSplit`, 2026-12-10) opens **the split** (`OffersHistory.jsx`, `OfferRail.jsx`,
 `OfferPane.jsx`, `offers-split.js`):
 
 - The table shrinks to a **rail** of the rows it was showing, in its order:

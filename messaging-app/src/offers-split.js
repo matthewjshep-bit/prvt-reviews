@@ -20,6 +20,14 @@ export function offerPaneItem(o) {
   };
 }
 
+/**
+ * opensInSplit(o) → whether a row opens in the split (the thread beside the
+ * offer) rather than straight into the editor. A held draft opens the editor;
+ * one on Needs Matt opens the split, so what the agent said sits beside the
+ * number, and Edit offer (O) is one key away (2026-12-10, UX-7).
+ */
+export const opensInSplit = (o) => o?.status !== "draft" || Boolean(o?.needsMatt);
+
 const typing = (t) => {
   const tag = String(t?.tagName || "").toUpperCase();
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(t?.isContentEditable);

@@ -794,17 +794,18 @@ const MAX_PLAYBOOK = 4000;
 /* ---------- owners who answered (the Luxury page) ---------- */
 
 /**
- * repliesByOwner(events) → [{ contactId, at, street, replies }], newest answer first.
+ * repliesByOwner(events) → [{ contactId, at, street, replies, call }], newest answer first.
  * One row a person from their lot_owner_replied events: the newest answer,
- * the street it carries (the newest one that has one), and how many.
+ * the street it carries (the newest one that has one), how many, and
+ * whether the newest was a call.
  */
 export function repliesByOwner(events = []) {
   const by = new Map();
   for (const e of events || []) {
     if (e?.type !== LOT_OWNER_EVENTS.replied || !e.contactId) continue;
-    const r = by.get(e.contactId) || { contactId: e.contactId, at: "", street: "", streetAt: "", replies: 0 };
+    const r = by.get(e.contactId) || { contactId: e.contactId, at: "", street: "", streetAt: "", replies: 0, call: false };
     r.replies++;
-    if (String(e.at || "") > r.at) r.at = String(e.at || "");
+    if (String(e.at || "") > r.at) { r.at = String(e.at || ""); r.call = Boolean(e.data?.call); }
     const street = String(e.address || "").split(",")[0].trim();
     if (street && String(e.at || "") >= r.streetAt) { r.street = street; r.streetAt = String(e.at || ""); }
     by.set(e.contactId, r);
@@ -846,4 +847,29 @@ export function hasLotOffer(offers = [], { events = [] } = {}) {
     if (status === "passed") return passBy(o, status) !== "conversation";
     return false;
   });
+}
+
+const ownerMs = (o) => Date.parse(o?.statusAt || o?.createdAt || "") || 0;
+
+/**
+ * ownerSaid(offers, { call }) → { kind: "no" } | { kind: "number", amount } | { kind: "call" } | null
+ *
+ * The gist of what an owner on Owners who answered said, from what the
+ * record already holds and never their words (2026-12-10): the conversation
+ * filed their "no" as a pass on the lot offer, or their own number as a
+ * counter (amount 0 when it filed no figure); else their newest answer was a
+ * call. The newest lot offer that says either wins. Null: read the thread.
+ * Run it on an owner still on the list, where a pass is the conversation's.
+ */
+export function ownerSaid(offers = [], { call = false } = {}) {
+  const lots = (offers || []).filter((o) => o && isLuxuryLot(o)).sort((a, b) => ownerMs(b) - ownerMs(a));
+  for (const o of lots) {
+    const status = effectiveStatus(o);
+    if (status === "passed") return { kind: "no" };
+    if (status === "countered") {
+      const amount = Math.round(Number(o.counter?.amount) || Number((o.statusHistory || []).filter((h) => h?.status === "countered" && h.amount).at(-1)?.amount) || 0);
+      return { kind: "number", amount };
+    }
+  }
+  return call ? { kind: "call" } : null;
 }

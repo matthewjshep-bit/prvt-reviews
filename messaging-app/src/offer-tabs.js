@@ -2,36 +2,73 @@
 // drew them (2026-10-13), shared/offer-stage.js:
 //
 //   Draft      the written offer hasn't gone out yet — priced, held, or a
-//              number we only texted. Oldest first: send these.
+//              number we only texted. The last 14 days, newest first, and
+//              any on Needs Matt (2026-12-10: 60 of 88 were a month old and
+//              buried the week's); the rest under its Older chip, and the
+//              machine's under Machine-made (once Other → AI review).
 //   Sent       the written offer went out (2026-10-23: a texted number alone
 //              no longer counts here; the GHL card still treats it as Offer Out)
 //   Responded  Passed · Countered · 🔥 Hot · Accepted, one chip each
 //
-// Every current row is in exactly one stage. A row a newer one on the same
-// house replaced (supersededBy) is in none; "All offers" still shows it.
-// Off-market, no follow-up, AI review and Needs you stay under one "Other"
-// menu — they cut across the stages rather than being one.
+// Every current row is in exactly one stage (a Draft row past 14 days under
+// Draft's Older chip). A row a newer one on the same house replaced
+// (supersededBy) is in none; "All offers" still shows it.
+// Off-market, no follow-up and Needs you stay under one "Other" menu — they
+// cut across the stages rather than being one.
 //
 // Pure, so the tabs can be tested without the page.
 
 import { offerStage, floatedAt, OFFER_STAGES, RESPONDED_SUBS } from "@shared/offer-stage.js";
-import { needsAiReview, offerHeat } from "@shared/offer-status.js";
+import { isAiGenerated, offerHeat } from "@shared/offer-status.js";
 import { isOffMarket } from "@shared/off-market.js";
 import { pricedAt } from "@shared/current-offer.js";
 import { needsFollowUp } from "./NextFollowUp.jsx";
 
 const current = (o) => !o.supersededBy;
+const stageOf = (o) => offerStage(o, { texted: false });
+const DAY_MS = 86400000;
+const ms = (t) => (t == null ? null : typeof t === "number" ? t : Date.parse(t) || null);
+
+// The Draft tab's window: a draft priced, re-priced or floated in the last
+// 14 days, or one on Needs Matt whatever its age (it's on Matt either way).
+export const DRAFT_FRESH_DAYS = 14;
+/** When a draft last moved: its float, or its pricing (a send, a revision, a re-quote, its making), whichever is newer. */
+export function draftedAt(o) {
+  const t = [ms(floatedAt(o)), pricedAt(o) || null].filter((x) => x != null);
+  return t.length ? Math.max(...t) : null;
+}
+const freshDraft = (o, now = Date.now()) => {
+  if (o?.needsMatt) return true;
+  const at = draftedAt(o);
+  return at != null && now - at <= DRAFT_FRESH_DAYS * DAY_MS;
+};
+const inDraft = (o) => current(o) && stageOf(o).stage === "draft";
+/** Every current row in the Draft stage, whatever its age: the KPI counts these. */
+export const inDraftStage = inDraft;
 
 export const TABS = OFFER_STAGES.map((s) => ({
-  key: s.key, label: s.label, title: s.title,
-  test: (o) => current(o) && offerStage(o, { texted: false }).stage === s.key,
+  key: s.key, label: s.label,
+  title: s.key === "draft" ? `${s.title} — the last ${DRAFT_FRESH_DAYS} days, and any on Needs Matt` : s.title,
+  test: s.key === "draft" ? (o) => inDraft(o) && freshDraft(o) : (o) => current(o) && stageOf(o).stage === s.key,
 }));
 
 // Under Responded, one chip per answer.
 export const SUBS = RESPONDED_SUBS.map((s) => ({
   key: s.key, label: s.label, title: s.title, parent: "responded",
-  test: (o) => current(o) && offerStage(o, { texted: false }).sub === s.key,
+  test: (o) => current(o) && stageOf(o).sub === s.key,
 }));
+
+// Under Draft: the machine's own drafts in the tab's window (they were Other →
+// AI review, a fourth "price this" list; the key stays "ai" so an old link
+// opens), and the drafts past the window, folded so they don't bury the week's.
+export const DRAFT_SUBS = [
+  { key: "ai", label: "Machine-made", parent: "draft", onlyWhenUsed: true,
+    title: "Drafts the auto-underwrite made, in the Draft tab's window: yours to price or pass",
+    test: (o) => inDraft(o) && freshDraft(o) && isAiGenerated(o) },
+  { key: "olddraft", label: `Older than ${DRAFT_FRESH_DAYS} days`, parent: "draft",
+    title: `Drafts not touched in ${DRAFT_FRESH_DAYS} days that never went out`,
+    test: (o) => inDraft(o) && !freshDraft(o) },
+];
 
 export const OTHER = [
   { key: "all", label: "All offers", test: () => true },
@@ -39,23 +76,20 @@ export const OTHER = [
     test: (o) => current(o) && o.status !== "draft" && isOffMarket(o) },
   { key: "nofollow", label: "No follow-up", title: "Live offers with nothing scheduled, or a follow-up that's overdue",
     test: (o) => needsFollowUp(o) },
-  { key: "ai", label: "AI review", title: "Auto-underwritten offers nobody has acted on yet", test: needsAiReview, onlyWhenUsed: true },
   // GHL's Needs Matt stage, on the rows it is about (needs-view.js attaches
   // `needsMatt`). A filter, never the default: the pill's "Needs you" opens it.
   { key: "needs", label: "Needs you", title: "On GHL's Needs Matt stage: only you can do these", test: (o) => current(o) && Boolean(o.needsMatt), onlyWhenNeeds: true },
 ];
 
-export const ALL_VIEWS = [...TABS, ...SUBS, ...OTHER];
+export const ALL_VIEWS = [...TABS, ...SUBS, ...DRAFT_SUBS, ...OTHER];
 export const viewFor = (key) => ALL_VIEWS.find((v) => v.key === key) || TABS[0];
-/** The stage tab a view sits under: a Responded chip lights Responded. */
-export const tabOf = (key) => SUBS.find((s) => s.key === key)?.parent || key;
+/** The stage tab a view sits under: a Responded chip lights Responded, a Draft chip Draft. */
+export const tabOf = (key) => [...SUBS, ...DRAFT_SUBS].find((s) => s.key === key)?.parent || key;
 
 // Open on Hot; when nothing is hot, on Draft — the ones to get out.
 export function defaultTab(rows = []) {
   return rows.some(SUBS.find((s) => s.key === "hot").test) ? "hot" : "draft";
 }
-
-const ms = (t) => (t == null ? null : typeof t === "number" ? t : Date.parse(t) || null);
 
 // How long an offer has waited for paper: since the float went out, or since
 // we priced it when it was never floated.
@@ -66,12 +100,14 @@ export function waitingSince(o) {
 // The order a view reads in until you click a column (the page's default,
 // newest made first, stands in for "no column picked"). Display only: what
 // is hot or on Needs Matt is decided elsewhere (offerHeat, needs-matt.js).
-//   Draft  the offer that has waited longest for paper first
+//   Draft  the newest draft first (draftedAt), its chips too (2026-12-10:
+//          oldest first put month-old rows over the week's)
 //   Hot    the newest heat first (audit 2026-12-05: most of the tab was
 //          flags four to ten weeks old, sorted by when the offer was made)
 //   Needs  the house the bot passes soonest first, then the longest waiting
+const NEWEST_DRAFT = { key: "drafted", dir: "desc" };
 const VIEW_SORTS = {
-  draft: { key: "waiting", dir: "asc" },
+  draft: NEWEST_DRAFT, ai: NEWEST_DRAFT, olddraft: NEWEST_DRAFT,
   hot: { key: "heat", dir: "desc" },
   needs: { key: "needs", dir: "asc" },
 };
