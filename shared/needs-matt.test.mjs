@@ -604,3 +604,25 @@ test("a proof of funds ask stays on Needs Matt after we sent the offer again", (
   const resent = house({ sends: [{ ts: hoursAgo(24 * 6) }, { ts: hoursAgo(1) }] });
   assert.equal(needFor(d, [resent])?.kind, "paper", "a send isn't the proof of funds");
 });
+
+// Review of the held-replies change (PR #39): a failed send recorded on the
+// offer (sendOfferDocs keeps those too) reached nobody, so it settles nothing.
+test("a held yes stays on Needs Matt when the letter's send failed", () => {
+  const d = { id: "d-fs", contactId: "c-fs", party: "agent", status: "draft", intent: "acceptance", propertyAddress: "12 Spruce Rd, Kent, WA", createdAt: hoursAgo(30) };
+  const row = { id: "draft:d-fs", kind: "draft_waiting", draftId: d.id, contactId: "c-fs", address: d.propertyAddress };
+  const ours = { id: "o-fs", contactId: "c-fs", address: "12 Spruce Rd, Kent, WA", status: "accepted", sends: [{ ts: hoursAgo(24 * 5) }] };
+  const need = (offer) => needsMattByContact([row], { drafts: [d], offersById: new Map([[offer.id, offer]]), now: NOW }).get("c-fs");
+  const failed = { ts: hoursAgo(2), results: { sms: { ok: false }, email: { ok: false } } };
+  assert.equal(need({ ...ours, sends: [...ours.sends, failed] })?.kind, "yes", "both channels failed: nothing reached them");
+  const half = { ts: hoursAgo(2), results: { sms: { ok: false }, email: { ok: true } } };
+  assert.equal(need({ ...ours, sends: [...ours.sends, half] }), undefined, "the email went: the letter reached them");
+});
+
+// He pressed Send on a flagged draft himself (sendReplyDraft stores it sent,
+// autoSent false): that is his answer, not the bot's.
+test("a flagged reply Matt sent himself never lands on Needs Matt", async () => {
+  const { flaggedSentRows } = await import("./needs-matt.js");
+  const sent = bra({ id: "d-his", contactId: "c-his", status: "sent", autoSent: false, sentAt: hoursAgo(2), createdAt: hoursAgo(2) });
+  assert.equal(flaggedSentRows([sent], { now: NOW }).length, 0);
+  assert.equal(flaggedSentRows([{ ...sent, autoSent: true }], { now: NOW }).length, 1);
+});

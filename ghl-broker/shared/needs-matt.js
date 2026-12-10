@@ -51,6 +51,7 @@
 import { ownerOf, closeSignalFor, termsCallOwed, offerIsOut, houseRowsOf } from "./hand-off.js";
 import { isCounterDraft, CALL_INTENTS } from "./desk.js";
 import { houseKey, lastSentAt } from "./current-offer.js";
+import { sendWorked } from "./offer-stage.js";
 import { callEventConnected } from "./talked-to.js";
 import { saysTurnkey, saysCosmeticOnly, workBudgetIn } from "./flip-read.js";
 import { hasHouseNumber } from "./mentioned-houses.js";
@@ -81,10 +82,12 @@ const rankOf = (kind, reason) => (HELD_REASONS.has(reason) ? NEEDS_MATT_KINDS.le
 // Behind conversationAi.heldToNeedsMatt, off until Matt switches it on.
 //   HELD_REPLY_WAIT_HOURS  working hours (weekdays, not his days off) a held
 //                          reply waits on the Desk before it lands
-//   HELD_REPLY_MAX_DAYS    older than this it never lands: the 30- and
-//                          45-day backlog would bury the stage on day one
+//   HELD_REPLY_MAX_DAYS    older than this it never lands, and one that
+//                          landed drops off (the draft stays on the Desk):
+//                          the 30- and 45-day backlog would bury the stage
 //   FLAGGED_SENT_DAYS      a sent reply the bot flagged for a person stays
-//                          this long at most
+//                          this long at most (less if the read's last 1000
+//                          drafts reach back less far)
 export const HELD_REPLY_WAIT_HOURS = 4;
 export const HELD_REPLY_MAX_DAYS = 14;
 export const FLAGGED_SENT_DAYS = 7;
@@ -173,7 +176,9 @@ const SEND_DOESNT_SETTLE = new Set(["proof_of_funds", "paper_ask"]);
  * on the house the held draft is about (a send or a float) after their text.
  * By house only: the row's own offer, or the agent's rows at the draft's
  * address. Never a send on another of their houses (MO-4: three live price
- * cards had a different house sent or passed).
+ * cards had a different house sent or passed). A send counts when it worked
+ * (offer-stage.js sendWorked): sendOfferDocs records a failed one too, and
+ * that reached nobody.
  */
 function ourNumberWentSince(row, d, offersById) {
   const from = ms(waitedFrom(d));
@@ -187,7 +192,8 @@ function ourNumberWentSince(row, d, offersById) {
       if (houseKey(o?.address || "") === key) offers.push(o);
     }
   }
-  return offers.some((o) => Math.max(lastSentAt(o) || 0, ms(o?.floatSentAt) || 0) > from);
+  const wentAt = (o) => Math.max(lastSentAt({ sends: (o?.sends || []).filter(sendWorked), statusHistory: o?.statusHistory }) || 0, ms(o?.floatSentAt) || 0);
+  return offers.some((o) => wentAt(o) > from);
 }
 
 // The draft_waiting half of needsMattReason: a held (or open) draft's own
@@ -263,8 +269,8 @@ export function heldReplyReason(d, { now = Date.now(), offDays = null, events = 
 /**
  * flaggedSentRows(drafts, { events, now, days }) → [{ id, kind: "sent_flagged", contactId, draftId, address, at, detail }]
  *
- * BOT-5 (a): a reply to an agent's text that sent with needsHuman set (the
- * model said a person should take it from here). One row per agent, their
+ * BOT-5 (a): a reply to an agent's text the bot sent itself with needsHuman
+ * set (the model said a person should take it from here). One row per agent, their
  * newest such reply in the last `days`, until a text or a call of his since,
  * or a newer text of theirs (that gets its own draft). The runner builds
  * these only while conversationAi.heldToNeedsMatt is on.
@@ -273,7 +279,8 @@ export function flaggedSentRows(drafts = [], { events = [], now = Date.now(), da
   const from = now - days * 24 * HOUR_MS;
   const newest = new Map();
   for (const d of drafts || []) {
-    if (d?.status !== "sent" || !d.contactId || !d.needsHuman || !answersTheirText(d)) continue;
+    // One he sent himself (autoSent false) is his answer, not the bot's.
+    if (d?.status !== "sent" || !d.autoSent || !d.contactId || !d.needsHuman || !answersTheirText(d)) continue;
     const at = ms(d.sentAt || d.createdAt);
     if (at == null || at < from || at > now) continue;
     if (!newest.has(d.contactId) || at > newest.get(d.contactId).at) newest.set(d.contactId, { d, at });

@@ -7608,26 +7608,33 @@ puts them there as paper:
 | When | The card says |
 |---|---|
 | a reply to an agent's text held for a person (the model's `needsHuman`, or a gate flag "a person's call", "your answer", "yours to") 4 working hours after their text, under 14 days old | Their text on <street> is held for you: <the hold's reason> |
-| a reply that sent with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
+| a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
 
 - The reason is the model's `humanReason` or the gate's flag, anything in
-  quotes cut. Never their words, never the draft.
-- It leaves on a text, email, booked call or a call where somebody talked,
-  after their text; on the reply sent or dismissed; or on a new text of
-  theirs.
+  quotes cut. Never their words, never the draft. It is the model's own
+  line, so it can still paraphrase their ask or name them.
+- It leaves on a text, email (his Gmail's `email_sent`), booked call or a
+  call where somebody talked, after their text; on the reply sent or
+  dismissed; or on a new text of theirs. A flagged reply he sent himself
+  never lands.
+- Unanswered, it drops off Needs Matt once their text is 14 days old (a sent
+  one after 7, sooner if the last 1000 drafts reach back less far). The
+  reply stays on the Desk.
 - Never: replies held only for wording ("reads like a machine", an empty
   draft, low confidence; about 41 of 76), counters, calls they asked for
   (Manual Actions), small talk, buyers, texts after a call. A held reply ranks
   under every other kind, so it never pushes a price card off the pass clock.
-- No extra reads: the held drafts, the read's recent drafts (about the last
-  1000) and its timeline. It sends and holds nothing.
+- Reads: the held drafts, the read's recent drafts (about the last 1000)
+  and its timeline, plus one read of his sent emails over 14 days. It sends
+  and holds nothing.
 - Rules: `shared/needs-matt.js` `heldReplyReason`, `flaggedSentRows`.
 
 **A done row clears (2026-12-10 audit, MO-4).** A row from a held reply (a
 yes, a counter's price card, a lane hold, a held reply) clears on the next
 read once our number went out on that house after their text: a send or a
 float, matched by the row's offer or the draft's street, never another house
-of theirs. Two of 24 rows were that (the offer went after their counter, the
+of theirs. A send counts when a channel worked: a letter whose text and email
+both failed clears nothing. Two of 24 rows were that (the offer went after their counter, the
 letter after their yes). An ask for proof of funds or the paper stays: a send
 doesn't answer it. Our pass never clears a yes. A `number_owed` row on a house
 the held sweep passed still stays on purpose (the agent hasn't heard).

@@ -339,3 +339,25 @@ test("a held reply and a reply sent flagged for a person land on Needs Matt only
   assert.equal(r2.needs, 0);
   assert.deepEqual(left.seen.map((x) => x.need), [null, null]);
 });
+
+// Review of PR #39: the card says it leaves once he emails them, but the
+// Today read carries no email_sent events, so an email of his never cleared
+// it. The runner reads his sent emails itself while the switch is on.
+test("a held reply leaves Needs Matt once Matt emailed them", async () => {
+  const held = { id: "d-em", contactId: "em", party: "agent", status: "draft", intent: "question", inboundKind: "text",
+    inbound: "Can you send the terms over?", reply: "Sure", needsHuman: true,
+    humanReason: "they want the terms in writing", propertyAddress: "3 Ash Ct, Kent, WA", createdAt: hoursAgo(6), flags: [] };
+  const rows = [{ id: "draft:d-em", kind: "draft_waiting", draftId: held.id, contactId: "em", address: held.propertyAddress }];
+  const read = async () => ({ shownActions: rows, shownCalls: [], drafts: [held], recentDrafts: [], events: [] });
+  const loc = "loc-held-email";
+  const ghl = ghlWith(STAGES);
+  const on = { ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true } } };
+  const r = await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: on, now: NOW, deps: { pipelineFor: read, syncAgentCard: syncStub().fn } });
+  assert.equal(r.needs, 1);
+
+  await store.appendContactEvents(loc, "em", [{ type: "email_sent", at: hoursAgo(1), source: "gmail", dedupeKey: "gmail:test-em" }]);
+  const left = syncStub();
+  const r2 = await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: on, now: NOW + 900000, deps: { pipelineFor: read, syncAgentCard: left.fn } });
+  assert.equal(r2.needs, 0);
+  assert.deepEqual(left.seen, [{ contactId: "em", need: null }]);
+});

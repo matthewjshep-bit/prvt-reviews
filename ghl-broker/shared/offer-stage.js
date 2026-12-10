@@ -47,7 +47,7 @@ export const floatedAt = (o) => o?.floatSentAt || o?.floatedAt || null;
 
 // A send on the offer's own ledger that reached someone: no results recorded
 // (an older row), or at least one channel that worked.
-const sendWorked = (s) => Boolean(s?.ts) && (!s.results || Object.values(s.results).some((r) => r?.ok));
+export const sendWorked = (s) => Boolean(s?.ts) && (!s.results || Object.values(s.results).some((r) => r?.ok));
 // Statuses that say our number reached them. "countered" is not one: the bot
 // files their number as a counter even when ours never went (2026-11-09).
 const OUT_STATUSES = new Set(["sent", "accepted"]);

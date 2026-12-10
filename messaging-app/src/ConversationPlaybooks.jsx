@@ -914,7 +914,7 @@ export function HeldToNeedsMattCard({ config, patch }) {
   const h = config.heldToNeedsMatt || { enabled: false };
   return (
     <Section title="Held replies to Needs Matt"
-      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. So does a reply that went out with the model asking for a person. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
+      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. So does a reply the bot sent with the model asking for a person. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old (a sent one after a week); the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
       <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on Needs Matt</Toggle>
     </Section>
   );

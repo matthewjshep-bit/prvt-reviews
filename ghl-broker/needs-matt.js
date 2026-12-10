@@ -47,7 +47,7 @@ import { acquisitionsPipeline, pipelinesFor } from "./ghl-mirror.js";
 import { syncAgentCard } from "./tier-check.js";
 import { fieldId } from "./ghl-pings.js";
 import { normalizeGhlStages, stageKeys } from "./shared/ghl-stages.js";
-import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
+import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, HELD_REPLY_MAX_DAYS, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
 import { waitsOnRetry, stoppedEarlyOn, retryHoldFrom } from "./shared/underwrite-retry.js";
 import { engineNumberFor } from "./price-v2.js";
 import { effectiveStatus } from "./shared/offer-status.js";
@@ -137,9 +137,14 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   // Held replies (2026-12-10 audit, BOTOUT-2, BOT-5), while
   // heldToNeedsMatt is on: a reply that sent flagged for a person is a paper
   // row from the read's recent drafts; a held one is read off its draft
-  // (needsMattByContact's `heldReplies`). No extra read.
+  // (needsMattByContact's `heldReplies`). His sent emails are one light read
+  // of their own: Today's timeline carries none, and an email of his after
+  // their text settles a held reply like a text does.
   const heldOn = ai.heldToNeedsMatt?.enabled === true;
-  const events = read.events || [];
+  const emails = heldOn
+    ? (await Promise.resolve().then(() => store.listContactEventsSince?.(locationId, iso(now - HELD_REPLY_MAX_DAYS * 86400000), { types: ["email_sent"], limit: 2000 })).catch(() => null)) || []
+    : [];
+  const events = [...(read.events || []), ...emails];
   const flagged = heldOn ? flaggedSentRows([...(read.recentDrafts || []), ...(read.drafts || [])], { events, now }) : [];
   const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...flagged];
   // Each offer is read once per run, whichever check asks first.
