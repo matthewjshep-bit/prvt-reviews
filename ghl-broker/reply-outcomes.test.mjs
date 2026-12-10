@@ -106,3 +106,14 @@ test("the read takes the lean ledger, not the 1,000 whole drafts the history pag
   assert.equal(card.n, 1500);
   assert.equal(card.capped, false);
 });
+
+// The nightly read asked the timeline for three of our send types, so a
+// follow-up, an offer or a check-in between a bot reply and the answer was
+// never read, and the answer went to the reply (review, 2026-12-10).
+test("the nightly read sees the follow-up text, so an answer to it is not the bot reply's", async () => {
+  const drafts = [sent("d1", "c1", 100), { id: "a1", contactId: "c1", status: "superseded", createdAt: at(90), party: "agent", intent: "new_property", hasInbound: true }];
+  const events = [{ id: "f1", type: "follow_up_sent", contactId: "c1", at: at(95), data: { kind: "offer", step: 1 } }];
+  const { card } = await runReplyOutcomes({ store: fakeStore({ drafts, events }), locationId: "L", now: NOW });
+  assert.equal(card.byParty.agent.question.useful, 0);
+  assert.equal(card.byParty.agent.question.silence, 1);
+});

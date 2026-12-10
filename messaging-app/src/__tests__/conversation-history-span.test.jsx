@@ -48,3 +48,31 @@ test("the graduation table shows what came of each intent's texts, and the days 
     history={{ drafts: [], stats: { byParty: {}, totals: {} }, graduation, outcomes: { on: false } }} />);
   expect(off).toContain("is read once a night when What happened next is switched on");
 });
+
+// Review, 2026-12-10: the outcome columns hung off graduation's rows, which
+// list agents and investors and the intents it can promote, so a lot owner's
+// texts and the check-ins (the largest kind that sends itself) were scored
+// and never shown, and no rate said how many texts it stood on.
+test("a lot owner's texts and the check-ins show what came of them, with the count behind each rate", () => {
+  const graduation = { ready: 0, rule: { minAsWrittenPct: 90, minVerdicts: 20 }, byParty: {
+    agent: [{ party: "agent", intent: "question", label: "asked a question", state: "on", verdicts: 0, asWritten: 0, pct: null, needed: 20 }],
+    investor: [],
+  } };
+  const cell = (n, useful, stop, override) => ({ n, auto: n, useful, stop, override, replied: 0, silence: n - useful - stop - override,
+    rates: { useful: Math.round((useful / n) * 1000) / 10, stop: Math.round((stop / n) * 1000) / 10, override: Math.round((override / n) * 1000) / 10 }, small: n < 20 });
+  const card = { n: 130, minN: 20, byPrompt: [], byParty: {
+    agent: { question: cell(40, 8, 1, 3), agent_pulse: cell(60, 6, 3, 0) },
+    owner: { lot_owner_open: cell(30, 3, 2, 0) },
+  } };
+  const history = { drafts: [], stats: { byParty: { agent: { total: 0, byIntent: {} } }, totals: {} }, graduation, outcomes: { on: true, card, note: "x" } };
+  const html = renderToStaticMarkup(<HistorySection days={30} setDays={() => {}} onRefresh={() => {}} history={history} />);
+  expect(html).toContain(">scored</th>");
+  expect(html).toContain(">40</td>");
+  expect(html).toContain("Other texts the bot sent");
+  expect(html).toContain("checked in on the relationship");
+  expect(html).toContain(">60</td><td");
+  expect(html).toContain(">10%</td>");
+  expect(html).toContain("Lot owner · ");
+  expect(html).toContain(">30</td>");
+  expect(html).toContain(">6.7%</td>");
+});

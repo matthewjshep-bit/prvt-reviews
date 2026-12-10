@@ -30,6 +30,7 @@
 import { usefulReply } from "./flow.js";
 import { stopReply, templateHash } from "./outreach-scorecard.js";
 import { wasSent, sentAt as offerSentAt } from "./offer-stage.js";
+import { PARTIES } from "./conversation-ai.js";
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -50,22 +51,54 @@ export const OUTCOME_LABEL = { useful: "useful answer", stop: "STOP", override: 
 
 // The intents of an answer that say nothing (shared/flow.js usefulReply).
 const NOT_USEFUL_INTENTS = new Set(["opt_out", "other", "small_talk"]);
-// The machine's own texts that went without a draft row behind them.
-const OTHER_SEND_TYPES = new Set(["outreach_sent", "outreach_nudge_sent", "agent_pulse_texted"]);
+// Every timeline record of a text or email of ours (the union of the
+// follow-up clock's SEND_EVENT_TYPES, the follow-up sweep's OUR_LATER_TEXTS
+// and the check-in's OUR_TEXT_TYPES). One that names a draft in the ledger is
+// that draft's send, already counted; the rest are the next text of ours an
+// answer may belong to (review, 2026-12-10: a follow-up or an offer between a
+// bot reply and the answer left the answer on the reply).
+export const OTHER_SEND_TYPES = [
+  "outreach_sent", "outreach_nudge_sent", "outreach_enrolled", "agent_pulse_texted", "pulse_texted", "pass_texted",
+  "follow_up_sent", "checkin_sent", "address_chase_sent", "second_look_sent", "offer_sent", "blast_sent",
+];
+const OTHER_SENDS = new Set(OTHER_SEND_TYPES);
+// The promise sweep writes checkin_sent for a request a text already covered,
+// or one held again: no text went.
+const sentNothing = (e) => e.type === "checkin_sent" && Boolean(e.data?.covered || e.data?.heldAgain);
+// Their text is on the timeline when it came (inbound_received) and on the
+// answer draft when it was drafted, later when the reply waited (a debounce,
+// a batch, the evening audit). A text this long before an answer draft is the
+// one that draft read.
+export const ANSWER_COVER_MS = 12 * HOUR_MS;
 
 export const pacificDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(t));
 
 /**
- * promptVersionOf(systemPrompt) → "p" + a short stable fingerprint of the text, or ""
+ * promptVersionOf(promptText, { channel, lane }) → "p<fingerprint>[/<channel>[/<lane>]]", or ""
  *
  * BOT-9: every draft was stamped promptVersion 3 whatever prompt wrote it,
- * so a prompt change could not be read back. The system prompt is built
- * from the code's text and the saved playbook only (no contact in it), so
- * its fingerprint changes exactly when the prompt does.
+ * so a prompt change could not be read back. `promptText` is the system
+ * prompt and the fixed rule blocks of the user message (the reply agent's
+ * instructionsStatic), never a contact's own lines, so its fingerprint
+ * changes exactly when the rules do. The prompt is not the same for an
+ * email or a lot owner, so the channel and lane ride on the version: two
+ * versions in use at once read as two lanes, not as a before and after.
  */
-export function promptVersionOf(systemPrompt = "") {
-  const h = templateHash(systemPrompt);
-  return h ? `p${h}` : "";
+export function promptVersionOf(promptText = "", { channel = "", lane = "" } = {}) {
+  const h = templateHash(promptText);
+  if (!h) return "";
+  const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9_]/g, "");
+  const ln = clean(lane);
+  // draftReply's channel is "sms" unless it says otherwise.
+  const ch = clean(channel) || (ln ? "sms" : "");
+  return [`p${h}`, ch, ln].filter(Boolean).join("/");
+}
+
+// "pabc/sms/owner" → { hash: "pabc", channel: "sms", lane: "owner" }; null for 3 or "none".
+const VERSION_RX = /^(p[0-9a-z]+)(?:\/([a-z0-9_]+))?(?:\/([a-z0-9_]+))?$/;
+function parseVersion(v) {
+  const m = VERSION_RX.exec(String(v || ""));
+  return m ? { hash: m[1], channel: m[2] || "", lane: m[3] || "" } : null;
 }
 
 const isAnswer = (d) => !(d?.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
@@ -79,9 +112,8 @@ const intentOf = (d) => String(d?.intent || d?.outbound?.kind || "other");
  *           the sent ones are the texts scored; an answer draft is also
  *           their text, read by its intent
  *   events  text_summary, call_summary, unsubscribed, inbound_received,
- *           house_mentioned, referral_mentioned, hand_reply, and the
- *           machine's sends (outreach_sent, outreach_nudge_sent,
- *           agent_pulse_texted) that have no draft here
+ *           house_mentioned, referral_mentioned, hand_reply, and our other
+ *           sends (OTHER_SEND_TYPES) that have no draft here
  *
  *   sends    { id, contactId, at, kind: "draft"|"hand"|"other", party, intent, auto, promptVersion }
  *   inbound  { contactId, at, useful, stop }
@@ -107,6 +139,7 @@ export function replySignals({ drafts = [], events = [] } = {}) {
       inbound.push(row);
     }
   }
+  const received = [];
   for (const e of events || []) {
     const at = ms(e?.at);
     if (!e?.contactId || at == null) continue;
@@ -114,8 +147,11 @@ export function replySignals({ drafts = [], events = [] } = {}) {
     if (e.type === "hand_reply") {
       hands.push({ contactId: e.contactId, at });
       sends.push({ id: e.id || `hand:${e.contactId}:${at}`, contactId: e.contactId, at, kind: "hand" });
-    } else if (OTHER_SEND_TYPES.has(e.type)) {
-      if (!d.draftId || !ids.has(d.draftId)) sends.push({ id: e.id || `${e.type}:${e.contactId}:${at}`, contactId: e.contactId, at, kind: "other" });
+    } else if (OTHER_SENDS.has(e.type)) {
+      // A send that names a draft in the ledger (data.draftId, or the offer
+      // that went with a reply, ref) is that draft's: counted once, as the draft.
+      const mine = (d.draftId && ids.has(d.draftId)) || (e.ref && ids.has(e.ref));
+      if (!mine && !sentNothing(e)) sends.push({ id: e.id || `${e.type}:${e.contactId}:${at}`, contactId: e.contactId, at, kind: "other" });
     } else if (e.type === "text_summary") {
       const words = String(d.inbound || "").trim();
       const stop = d.intent === "opt_out" || stopReply(words);
@@ -132,9 +168,23 @@ export function replySignals({ drafts = [], events = [] } = {}) {
       inbound.push({ contactId: e.contactId, at, stop: false, useful: true });
     } else if (e.type === "inbound_received") {
       // They wrote; what it said is on the draft, when there is one.
-      if (!d.noise) inbound.push({ contactId: e.contactId, at, stop: false, useful: false });
+      if (!d.noise) received.push({ contactId: e.contactId, at, stop: false, useful: false });
     }
   }
+  // An answer draft is dated when it was drafted; their text, when it came.
+  // The texts it read (in the ANSWER_COVER_MS before it, not read by an
+  // earlier draft) are that one answer, dated by the latest of them, so a
+  // text of ours sent between the two takes no credit and the answer counts
+  // once (review, 2026-12-10). A text no draft read is an answer of its own.
+  const byContact = new Map();
+  for (const r of received) (byContact.get(r.contactId) || byContact.set(r.contactId, []).get(r.contactId)).push(r);
+  for (const list of byContact.values()) list.sort((a, b) => a.at - b.at);
+  for (const a of [...answers.values()].sort((x, y) => x.at - y.at)) {
+    const covered = (byContact.get(a.contactId) || []).filter((r) => !r.read && r.at <= a.at && a.at - r.at <= ANSWER_COVER_MS);
+    for (const r of covered) r.read = true;
+    if (covered.length) a.at = covered.at(-1).at;
+  }
+  for (const r of received) if (!r.read) inbound.push({ contactId: r.contactId, at: r.at, stop: false, useful: false });
   return { sends, inbound, hands };
 }
 
@@ -198,7 +248,11 @@ function finish(cell, minN) {
 /**
  * outcomeCard(scored, { now, days, minN, capped }) → the card
  *
- *   { generatedAt, from, through, days, windowHours, n, capped, totals,
+ *   capped  the reads that hit their ceiling: ["drafts"] (newest first, so
+ *           the oldest days are thin), ["timeline"] (oldest first, so the
+ *           newest days' answers are missing); true is the drafts
+ *
+ *   { generatedAt, from, through, days, windowHours, n, capped, cappedBy, minN, totals,
  *     byParty: { [party]: { [intent]: cell } }, byPrompt: [cell + { party, version, firstAt, lastAt }] }
  *   cell { n, auto, useful, stop, override, replied, silence, rates, small }
  *
@@ -229,10 +283,43 @@ export function outcomeCard(scored = [], { now = Date.now(), days = OUTCOME_DAYS
   }
   const byPrompt = [...prompts.values()].sort((a, b) => b.lastAt - a.lastAt).slice(0, 12)
     .map((g) => ({ ...finish(g, minN), firstAt: new Date(g.firstAt).toISOString(), lastAt: new Date(g.lastAt).toISOString() }));
+  const cappedBy = Array.isArray(capped) ? capped.filter(Boolean).map(String) : capped ? ["drafts"] : [];
   return {
     generatedAt: new Date(now).toISOString(), from: new Date(from).toISOString(), through: new Date(through).toISOString(),
-    days, windowHours: Math.round(windowMs / HOUR_MS), n: totals.n, capped: Boolean(capped), totals: finish(totals, minN), byParty: parties, byPrompt,
+    days, windowHours: Math.round(windowMs / HOUR_MS), n: totals.n, capped: cappedBy.length > 0, cappedBy, minN, totals: finish(totals, minN), byParty: parties, byPrompt,
   };
+}
+
+// The parties as the drafts columns count them (shared/conversation-ai.js
+// draftStats): a lot owner, or any party it doesn't know, is an agent.
+const statsParty = (p) => (PARTIES.includes(p) || p === "unknown" ? p : "agent");
+
+/**
+ * outcomeRows(card, graduation) → { cell(party, intent), rest: [{ party, intent, cell }] }
+ *
+ * What the History page shows. `cell` is a graduation row's outcomes, with
+ * the parties folded as its drafts column folds them, so one row describes
+ * one set of texts. `rest` is every party and intent the card scored that no
+ * graduation row lists (a lot owner's texts, the check-ins, the audit's own
+ * texts, an unknown party), each under its own party, most texts first.
+ */
+export function outcomeRows(card, graduation) {
+  const minN = Number(card?.minN) || OUTCOME_MIN_N;
+  const listed = new Set();
+  for (const [party, rows] of Object.entries(graduation?.byParty || {})) for (const r of rows || []) listed.add(`${party}:${r.intent}`);
+  const folded = new Map();
+  const rest = [];
+  for (const [party, intents] of Object.entries(card?.byParty || {})) {
+    for (const [intent, c] of Object.entries(intents || {})) {
+      const key = `${statsParty(party)}:${intent}`;
+      if (!listed.has(key)) { rest.push({ party, intent, cell: c }); continue; }
+      const sum = folded.get(key) || blank();
+      for (const k of Object.keys(sum)) sum[k] += Number(c[k]) || 0;
+      folded.set(key, sum);
+    }
+  }
+  rest.sort((a, b) => (b.cell.n - a.cell.n) || `${a.party}:${a.intent}`.localeCompare(`${b.party}:${b.intent}`));
+  return { cell: (party, intent) => (folded.has(`${party}:${intent}`) ? finish(folded.get(`${party}:${intent}`), minN) : null), rest };
 }
 
 const addDays = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
@@ -358,21 +445,40 @@ export function outcomeWindowNote(card) {
   if (!card?.from || !card?.through) return "";
   const d = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
   const n = Number(card.n || 0).toLocaleString("en-US");
-  return `texts sent ${d(card.from)} to ${d(card.through)}, each given ${card.windowHours || 72} hours: ${n} scored${card.capped ? " (the read was capped, so the oldest days are thin)" : ""}`;
+  // The ledger is read newest first and the timeline oldest first, so a
+  // ceiling thins opposite ends.
+  const by = Array.isArray(card.cappedBy) ? card.cappedBy : card.capped ? ["drafts"] : [];
+  const thin = [
+    by.includes("drafts") ? "the draft read was capped, so the oldest days are thin" : "",
+    by.includes("timeline") ? "the timeline read was capped, so the newest days' answers are missing" : "",
+  ].filter(Boolean).join("; ");
+  return `texts sent ${d(card.from)} to ${d(card.through)}, each given ${card.windowHours || 72} hours: ${n} scored${thin ? ` (${thin})` : ""}`;
 }
 
 /**
- * promptLine(byPrompt, { partyLabel, max }) → "Listing agents, prompt p1x2y3 (Dec 10 on): 120 scored, 18% useful, 2% STOP, 6% you · …"
+ * promptLine(byPrompt, { partyLabel, max }) → "Listing agent, by text, prompt p1x2y3 (Dec 10 on): 120 scored, 18% useful, 2% STOP, 6% you · …"
  *
- * The card's prompt groups, newest first, as one line: how the same intent
- * mix fared before and after a prompt change. A number (3) is a draft from
- * before the fingerprint (2026-12-10) or a fixed text no prompt wrote.
+ * The card's prompt groups as one line: how the same intent mix fared
+ * before and after a prompt change. Each party, lane and channel has its own
+ * prompt, so its versions sit together, newest first, and the lane and
+ * channel are named. A number (3) is a draft from before the fingerprint
+ * (2026-12-10) or a fixed text no prompt wrote.
  */
-export function promptLine(byPrompt = [], { partyLabel = {}, max = 4 } = {}) {
+const LANE_WORDS = { owner: "lot owners", builder: "builders" };
+const CHANNEL_WORDS = { sms: "by text", email: "by email" };
+export function promptLine(byPrompt = [], { partyLabel = {}, max = 6 } = {}) {
   const d = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
-  return (Array.isArray(byPrompt) ? byPrompt : []).slice(0, max).map((g) => {
-    const who = partyLabel[g.party] || g.party;
-    const name = /^p[0-9a-z]+$/.test(g.version) ? `prompt ${g.version} (${d(g.firstAt)} on)` : `version ${g.version}, no prompt fingerprint`;
+  const groups = (Array.isArray(byPrompt) ? byPrompt : []).map((g) => {
+    const v = parseVersion(g.version);
+    return { g, v, slot: `${g.party}|${v ? `${v.channel}|${v.lane}` : "-"}` };
+  });
+  // A slot's place is its newest version's; within it, newest first.
+  const newest = new Map();
+  for (const x of groups) newest.set(x.slot, Math.max(newest.get(x.slot) || 0, Date.parse(x.g.lastAt) || 0));
+  groups.sort((a, b) => (newest.get(b.slot) - newest.get(a.slot)) || a.slot.localeCompare(b.slot) || ((Date.parse(b.g.lastAt) || 0) - (Date.parse(a.g.lastAt) || 0)));
+  return groups.slice(0, max).map(({ g, v }) => {
+    const who = [partyLabel[g.party] || g.party, v && [LANE_WORDS[v.lane] || (v.lane ? `${v.lane} lane` : ""), CHANNEL_WORDS[v.channel] || (v.channel ? `by ${v.channel}` : "")].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    const name = v ? `prompt ${v.hash} (${d(g.firstAt)} on)` : `version ${g.version}, no prompt fingerprint`;
     const r = g.rates || {};
     return `${who}, ${name}: ${g.n} scored, ${r.useful ?? "—"}% useful, ${r.stop ?? "—"}% STOP, ${r.override ?? "—"}% you`;
   }).join(" · ");

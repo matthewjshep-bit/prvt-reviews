@@ -2509,9 +2509,15 @@ that judges each sent draft of the last four weeks by its next 72 hours:
 **useful** (an answer with something in it: a house, a number, a call, the
 answer), **STOP**, **you** (you texted them yourself, in the app or in GHL,
 before they answered), or nothing. Each answer counts for the last text we
-sent them, the text scoreboard's rule. The graduation table gets three
-columns, *useful*, *STOP* and *you*, greyed under 20 texts, with a line
-saying which days they cover. It reads the lean outbox ledger, not the
+sent them, the text scoreboard's rule: any text of ours, so an answer to a
+follow-up, an offer, a check-in or a blast that went after a bot reply is
+not the reply's. An answer the bot drafted late is dated by when their text
+came. The graduation table gets four columns, *scored* (how many texts the
+rates stand on), *useful*, *STOP* and *you*, greyed under 20 texts, with a
+line saying which days they cover (lot owners fold into agents there, as the
+drafts columns fold them). Every other kind the bot sent (a lot owner's
+texts, the check-ins, the nightly audit's own texts, an unknown party) gets
+a row in *Other texts the bot sent* below. It reads the lean outbox ledger, not the
 1,000-draft history read, so at 310 drafts a day it still covers its four
 weeks. Report only: it sends nothing, costs nothing, and no intent graduates
 or comes off the allowlist by it.
@@ -2524,11 +2530,17 @@ or comes off the allowlist by it.
   found them. History shows the last four weeks as one line ("useful answer
   12% → 19% · STOP … · held waiting …").
 - **Which prompt wrote it.** Every model-written draft now carries
-  `promptVersion` = `p` + a fingerprint of its system prompt (the code's
-  prompt plus your saved playbook), not the constant 3. Edit the persona,
-  rules or examples, or change the prompt in code, and new drafts carry a new
-  version; History's *By prompt* line puts the versions side by side. A
-  fixed text and every draft from before 12-10 still say 3.
+  `promptVersion` = `p` + a fingerprint of its system prompt and the rule
+  blocks in its user message (the goal, buy box, honesty and promise rules,
+  the owner and builder playbooks, your saved playbook and instructions;
+  not one contact's priced-anyway houses), then its channel and lane, e.g.
+  `p1x2y3/sms/owner`. Edit the persona, rules or examples, or change any of
+  those rules in code, and new drafts carry a new version; History's *By
+  prompt* line groups the versions by party, lane and channel, newest first.
+  Per-kind text the code writes into a machine text's request (a check-in's
+  hook, a nudge's step) is not in the fingerprint. A fixed text that
+  replaced the model's (desk first, the bank-sale pass, the photos pass, a
+  bare address ask) and every draft from before 12-10 still say 3.
 
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored

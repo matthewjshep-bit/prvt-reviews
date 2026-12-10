@@ -24,7 +24,7 @@
 // names, phones or message text are read into the card or logged.
 
 import {
-  replySignals, classifySends, outcomeCard, dailyRows, mergeHistory, outcomeTrend, outcomeWindowNote, OUTCOME_DAYS, HISTORY_DAYS,
+  replySignals, classifySends, outcomeCard, dailyRows, mergeHistory, outcomeTrend, outcomeWindowNote, OUTCOME_DAYS, HISTORY_DAYS, OTHER_SEND_TYPES,
 } from "./shared/reply-outcomes.js";
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { allEventsSince } from "./contact-events.js";
@@ -46,7 +46,8 @@ export const LEDGER_LIMIT = 50000;
 export const EVENT_CEILING = 100000;
 export const OUTCOME_EVENT_TYPES = [
   "text_summary", "call_summary", "unsubscribed", "inbound_received", "house_mentioned", "referral_mentioned", "hand_reply",
-  "outreach_sent", "outreach_nudge_sent", "agent_pulse_texted",
+  // Every text of ours an answer may belong to (a follow-up, an offer, a check-in, a blast).
+  ...OTHER_SEND_TYPES,
 ];
 
 const DAY_MS = 86400000;
@@ -67,12 +68,14 @@ export async function runReplyOutcomes({ store = defaultStore, locationId, now =
     store.listOffers(locationId, { limit: 5000, lean: true }).catch(() => []),
     Promise.resolve(store.countReplyDrafts?.(locationId, { status: "draft" })).catch(() => null),
   ]);
-  const capped = (drafts || []).length >= LEDGER_LIMIT || Boolean(eventsRead.truncated);
+  // The ledger is read newest first and the timeline oldest first: each
+  // ceiling thins a different end, and the card says which.
+  const capped = [(drafts || []).length >= LEDGER_LIMIT ? "drafts" : "", eventsRead.truncated ? "timeline" : ""].filter(Boolean);
   const signals = replySignals({ drafts, events: eventsRead.events || [] });
   const scored = classifySends({ ...signals, now });
   const card = outcomeCard(scored, { now, capped });
   const rows = dailyRows({ scored, sends: signals.sends, offers, now });
-  return { card, rows, held: Number.isFinite(held) ? held : null, truncated: capped };
+  return { card, rows, held: Number.isFinite(held) ? held : null, truncated: capped.length > 0 };
 }
 
 /**

@@ -15,7 +15,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  replySignals, classifySends, outcomeCard, dailyRows, mergeHistory, outcomeTrend, outcomeWindowNote, promptVersionOf, promptLine, pacificDay,
+  replySignals, classifySends, outcomeCard, outcomeRows, dailyRows, mergeHistory, outcomeTrend, outcomeWindowNote, promptVersionOf, promptLine, pacificDay,
   OUTCOME_WINDOW_MS, HISTORY_DAYS,
 } from "./reply-outcomes.js";
 
@@ -169,4 +169,89 @@ test("four weeks of history read as one line of text, oldest first", () => {
 
 test("the 72-hour window is the one the text scoreboard uses for a STOP", () => {
   assert.equal(OUTCOME_WINDOW_MS, 72 * HOUR);
+});
+
+/* ---------- review fixes on the first cut (2026-12-10) ---------- */
+
+// The machine's other texts (a follow-up, an offer, a check-in a person asked
+// for, a deal blast) were not "our next text", so an answer to one of them
+// was credited to the bot's reply before it and the reply's useful rate went up.
+test("an answer to the follow-up text is not counted for the bot reply before it", () => {
+  for (const type of ["follow_up_sent", "offer_sent", "checkin_sent", "address_chase_sent", "second_look_sent", "blast_sent", "pulse_texted", "pass_texted", "outreach_enrolled"]) {
+    const reply = sent(`c-${type}`, 100);
+    const out = scoreOf({ drafts: [reply, answer(`c-${type}`, 95, "new_property")],
+      events: [{ id: `e-${type}`, type, contactId: `c-${type}`, at: at(96), data: {} }] });
+    assert.equal(out[reply.id], "silence", `${type} came between: the answer is that text's, not the reply's`);
+  }
+  // A send that is the draft itself (its event names the draft) is not a second text.
+  const pass = sent("c-pass", 100, { intent: "kind_pass", outbound: { kind: "kind_pass" } });
+  const out = scoreOf({ drafts: [pass, answer("c-pass", 95, "new_property")],
+    events: [{ id: "pt", type: "pass_texted", contactId: "c-pass", at: at(99.95), data: { draftId: pass.id } },
+      { id: "os", type: "offer_sent", contactId: "c-pass", at: at(99.9), ref: pass.id, data: {} }] });
+  assert.equal(out[pass.id], "useful");
+  // A check-in the sweep marked as already covered sent nothing.
+  const covered = sent("c-cov", 100);
+  const out2 = scoreOf({ drafts: [covered, answer("c-cov", 95, "new_property")],
+    events: [{ id: "cv", type: "checkin_sent", contactId: "c-cov", at: at(96), data: { covered: true } }] });
+  assert.equal(out2[covered.id], "useful");
+});
+
+// Their text is on the timeline when it came (inbound_received) and on the
+// answer draft when it was drafted. When a text of ours went out between the
+// two, the one answer counted for both texts.
+test("one answer drafted late counts once, for the text it answered", () => {
+  const first = sent("c1", 100), between = sent("c1", 98, { intent: "agent_pulse", outbound: { kind: "agent_pulse" } });
+  const out = scoreOf({ drafts: [first, between, answer("c1", 97, "new_property")],
+    events: [{ id: "in1", type: "inbound_received", contactId: "c1", at: at(99), data: { channel: "sms" } }] });
+  assert.equal(out[first.id], "useful", "they wrote before the check-in went");
+  assert.equal(out[between.id], "silence", "and the check-in got nothing of its own");
+  // A text a day before a draft is its own answer.
+  const early = sent("c2", 100), later = sent("c2", 80, { intent: "agent_pulse", outbound: { kind: "agent_pulse" } });
+  const out2 = scoreOf({ drafts: [early, later, answer("c2", 70, "question")],
+    events: [{ id: "in2", type: "inbound_received", contactId: "c2", at: at(95), data: {} }] });
+  assert.equal(out2[early.id], "replied");
+  assert.equal(out2[later.id], "useful");
+});
+
+// The timeline is read oldest first, so its ceiling cuts the newest days; the
+// ledger is read newest first, so its ceiling cuts the oldest.
+test("the window note says which days a capped read left thin", () => {
+  const card = outcomeCard([], { now: NOW, capped: ["timeline"] });
+  assert.match(outcomeWindowNote(card), /\(the timeline read was capped, so the newest days' answers are missing\)$/);
+  assert.match(outcomeWindowNote(outcomeCard([], { now: NOW, capped: ["drafts"] })), /\(the draft read was capped, so the oldest days are thin\)$/);
+  assert.match(outcomeWindowNote(outcomeCard([], { now: NOW, capped: true })), /\(the draft read was capped, so the oldest days are thin\)$/);
+  assert.doesNotMatch(outcomeWindowNote(outcomeCard([], { now: NOW })), /capped/);
+});
+
+// A version per prompt, and the prompt differs by lane and channel, so one
+// party showed two versions side by side that read like before and after.
+test("the prompt line says which lane and channel each version is for", () => {
+  const sms = promptVersionOf("rules", { channel: "sms" });
+  const owner = promptVersionOf("rules", { channel: "sms", lane: "owner" });
+  assert.match(sms, /^p[0-9a-z]+\/sms$/);
+  assert.match(owner, /^p[0-9a-z]+\/sms\/owner$/);
+  const drafts = [sent("c1", 120, { promptVersion: sms }), sent("c2", 90, { promptVersion: owner }), sent("c3", 95, { promptVersion: promptVersionOf("rules v2", { channel: "sms" }) })];
+  const card = outcomeCard(classifySends({ ...replySignals({ drafts }), now: NOW }), { now: NOW });
+  const line = promptLine(card.byPrompt, { partyLabel: { agent: "Listing agent" } });
+  assert.match(line, /^Listing agent, lot owners by text, prompt p[0-9a-z]+ \(Dec 6 on\): 1 scored/);
+  // The two text versions for agents sit together, newest first.
+  assert.match(line, / · Listing agent, by text, prompt p[0-9a-z]+ \(Dec 6 on\): 1 scored, .* · Listing agent, by text, prompt p[0-9a-z]+ \(Dec 5 on\): 1 scored/);
+});
+
+// The graduation table lists only the intents it can promote, for agents
+// and investors, so lot owners, check-ins and the audit's own texts were
+// worked out and never shown.
+test("every party and intent the card scored has a row: the graduation's own, or the rest", () => {
+  const drafts = [
+    sent("c1", 100), sent("c2", 100, { intent: "agent_pulse", outbound: { kind: "agent_pulse" } }),
+    sent("c3", 100, { party: "owner", intent: "lot_owner_open", outbound: { kind: "lot_owner_open" } }),
+    sent("c4", 100, { party: "owner", intent: "question" }),
+    sent("c5", 100, { party: "unknown", intent: "other" }),
+  ];
+  const card = outcomeCard(classifySends({ ...replySignals({ drafts }), now: NOW }), { now: NOW });
+  const graduation = { byParty: { agent: [{ intent: "question" }], investor: [{ intent: "question" }] } };
+  const { cell, rest } = outcomeRows(card, graduation);
+  assert.equal(cell("agent", "question").n, 2, "an owner's question folds into agents, as the drafts column counts it");
+  assert.equal(cell("investor", "question"), null);
+  assert.deepEqual(rest.map((r) => `${r.party}:${r.intent}:${r.cell.n}`).sort(), ["agent:agent_pulse:1", "owner:lot_owner_open:1", "unknown:other:1"]);
 });
