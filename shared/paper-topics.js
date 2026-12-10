@@ -72,10 +72,21 @@ export const PAPER_TOPICS = [
 // read whole.
 const OUR_WRITE_UP_ASK = /\bfor\s+(?:us|me)\s+to\s+sign\b|\bfor\s+(?:our|my)\s+signature\b|\bfor\s+us\s+to\s+review\s+and\s+sign\b/gi;
 
+// Someone else's paper: the tenant's lease, the seller's listing agreement.
+// "No, tenant agreement signed for a year" is why a house is out, not a
+// signature of ours (the 2026-12-10 replay). Taken out of either side before
+// it is read, signed and all; anything else in the text is still read.
+const NOT_OUR_PAPER = [
+  /\b(?:tenants?'?|lease|leasing|rental|rent|listing|management)\s+(?:agreements?|contracts?)(?:\s+(?:is|was|were|are|has\s+been|have\s+been))?(?:\s+(?:already|just))?(?:\s+signed)?/gi,
+  /\b(?:signed|signing)\s+(?:a\s+new\s+|a\s+|the\s+|their\s+)?(?:lease|tenant\s+agreement|rental\s+agreement|listing\s+agreement)s?\b/gi,
+  /\blease\s+(?:is\s+|was\s+)?signed\b/gi,
+];
+
 /** paperTopicsIn(text, { ours }) → the kinds of paper the text is about, in PAPER_TOPICS order. */
 export function paperTopicsIn(text = "", { ours = false } = {}) {
   let t = String(text || "");
   if (ours) t = t.replace(OUR_WRITE_UP_ASK, " ");
+  for (const rx of NOT_OUR_PAPER) t = t.replace(rx, " ");
   if (!t.trim()) return [];
   return PAPER_TOPICS.filter(({ rx }) => rx.some((re) => re.test(t))).map(({ topic }) => topic);
 }

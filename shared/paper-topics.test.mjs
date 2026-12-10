@@ -70,3 +70,19 @@ test("a reply is held when their text or the reply is about paper, and says whic
 test("the word list is the six kinds and nothing else", () => {
   assert.deepEqual(PAPER_TOPICS.map((t) => t.topic), ["proof of funds", "a signature", "disclosures", "the PSA", "an addendum", "an agreement"]);
 });
+
+// The replay (2026-12-10): "No, Tenant agreement signed for a year." held a
+// plain "that rules it out, anything else?" for Matt. A tenant's lease or the
+// seller's listing agreement is someone else's paper, not ours.
+test("a tenant's signed lease or the seller's listing agreement is not our paper", () => {
+  for (const text of [
+    "No, Tenant agreement signed for a year.",
+    "There's a lease signed through August",
+    "Tenants just signed a new lease",
+    "The rental agreement runs month to month",
+    "Seller's listing agreement expires in March",
+  ]) assert.deepEqual(paperTopicsIn(text), [], text);
+  // Ours still is, in the same breath.
+  assert.deepEqual(paperTopicsIn("Tenant agreement signed for a year, and I'd need proof of funds"), ["proof of funds"]);
+  assert.deepEqual(paperTopicsIn("Lease is signed. Can you sign the PSA today?"), ["a signature", "the PSA"]);
+});
