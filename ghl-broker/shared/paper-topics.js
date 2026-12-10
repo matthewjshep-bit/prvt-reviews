@@ -15,9 +15,9 @@
 //   "pulling it up now to review before signing. Will get back to you
 //    shortly"                                           (status_check)
 //
-// Proof of funds, a signature, disclosures, the PSA, an addendum and an
-// agreement are Matt's: what he signs, sends or commits to. A reply to an
-// agent whose text, or whose own words, is about one of them waits for him,
+// Proof of funds, a signature, disclosures, the PSA, an addendum, an
+// agreement and documents sent to us to review are Matt's: what he signs,
+// sends, reads or commits to. A reply to an agent whose text, or whose own words, is about one of them waits for him,
 // whatever the intent. evaluateReplyGates (ghl-broker/reply-agent.js) reads
 // paperHoldFlags; the hold is never rewritten (redraftOnGate) and no guard or
 // audit releases it. It only ever adds a hold.
@@ -26,6 +26,12 @@
 
 import { handsWriteUpBack, dealSignalFromText } from "./conversation-ai.js";
 import { partnerTerms } from "./partner-terms.js";
+
+// Documents sent for someone to review, and their being sent.
+const DOCS = String.raw`(?:documents?|docs|paperwork|inspection\s+reports?|pre-?inspection(?:\s+reports?)?|(?:prelim(?:inary)?\s+)?title(?:\s+(?:report|commitment|work|docs?))?|hoa\s+(?:docs|documents|packet|financials|resale\s+cert(?:ificate)?)|resale\s+cert(?:ificate)?)`;
+const SENT = String.raw`(?:sent|send(?:ing)?|e-?mail(?:ed|ing)|attach(?:ed|ing)|forward(?:ed|ing)|upload(?:ed|ing)|shared|dropped|came\s+through)`;
+// Us, saying what we're doing or will do.
+const WE = String.raw`(?:i'?ll|i\s+will|we'?ll|we\s+will|let\s+me|i'?m|i\s+am|we'?re|we\s+are|i\s+can|i'?m\s+going\s+to|we'?re\s+going\s+to)`;
 
 // Each kind of paper, in the words agents and the bot use for it.
 export const PAPER_TOPICS = [
@@ -70,6 +76,29 @@ export const PAPER_TOPICS = [
     topic: "an agreement",
     rx: [/\bagreements?\b/i],
   },
+  // The replay, round 2 (2026-12-10, pa02): "I just emailed you the documents
+  // the listing agent sent over … let me know if you have any questions as you
+  // review!" read as no paper, and "Thanks, I'll go through them" would have
+  // gone out. Documents sent to us to review (inspection reports, title, HOA
+  // docs, a counter to review) are Matt's, and so is our saying we'll review
+  // them.
+  {
+    topic: "documents to review",
+    rx: [
+      // The documents beside their being sent, either way round.
+      new RegExp(String.raw`\b${DOCS}\b[^.?!\n]{0,60}?\b${SENT}\b`, "i"),
+      new RegExp(String.raw`\b${SENT}\b[^.?!\n]{0,60}?\b${DOCS}\b`, "i"),
+      // Something of theirs to review: "as you review", "for your review", a counter to review.
+      /\b(?:as|when|once|while|after)\s+you\s+(?:review|go\s+(?:through|over)|look\s+(?:through|over))\b|\bfor\s+your\s+review\b/i,
+      /\bcounter(?:\s*-?\s*offer)?s?\b[^.?!\n]{0,40}?\b(?:to\s+review|for\s+(?:you\s+to\s+)?review)\b/i,
+    ],
+    // Our reply only (an agent's "we'll review offers Monday" is the seller's
+    // side): we'll review them, go through the docs, look over the report.
+    oursRx: [
+      new RegExp(String.raw`\b${WE}\s+(?:\w+\s+){0,2}?review(?:ing)?\b(?!\s+(?:the\s+|your\s+|our\s+)?(?:comps|photos|pictures|listing|numbers)\b)`, "i"),
+      new RegExp(String.raw`\b${WE}\s+(?:\w+\s+){0,2}?(?:go(?:ing)?\s+(?:through|over)|look(?:ing)?\s+(?:over|through)|read(?:ing)?\s+(?:through|over))\s+(?:\w+\s+){0,2}?${DOCS}\b`, "i"),
+    ],
+  },
 ];
 
 // Our own ask for the agent to write it up on their forms for us to sign
@@ -102,7 +131,8 @@ export function paperTopicsIn(text = "", { ours = false } = {}) {
   if (ours) t = t.replace(OUR_WRITE_UP_ASK, " ");
   for (const rx of NOT_OUR_PAPER) t = t.replace(rx, " ");
   if (!t.trim()) return [];
-  return PAPER_TOPICS.filter(({ rx }) => rx.some((re) => re.test(t))).map(({ topic }) => topic);
+  return PAPER_TOPICS.filter(({ rx, oursRx = [] }) => rx.some((re) => re.test(t)) || (ours && oursRx.some((re) => re.test(t))))
+    .map(({ topic }) => topic);
 }
 
 // The write-up ask in our own words: "for us to sign", "for our signature",
@@ -168,5 +198,5 @@ export function paperHoldFlags({ reply = "", inbound = "", intent = "", writeUpR
     ours.length ? `the draft talks about ${andList(ours)}` : "",
     earlyAsk ? "the draft asks them to write it up for us to sign, or to represent us on it, before they've agreed to an approved number of ours or asked how we'd go ahead" : "",
   ].filter(Boolean).join("; ");
-  return [`${PAPER_HOLD_PREFIX}: ${said} — proof of funds, signing, disclosures, the PSA, an addendum or an agreement never go on their own`];
+  return [`${PAPER_HOLD_PREFIX}: ${said} — proof of funds, signing, disclosures, the PSA, an addendum, an agreement or documents to review never go on their own`];
 }

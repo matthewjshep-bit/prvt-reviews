@@ -67,8 +67,8 @@ test("a reply is held when their text or the reply is about paper, and says whic
   assert.deepEqual(paperHoldFlags({ reply: "Any word from the seller?", inbound: "Still waiting to hear back" }), []);
 });
 
-test("the word list is the six kinds and nothing else", () => {
-  assert.deepEqual(PAPER_TOPICS.map((t) => t.topic), ["proof of funds", "a signature", "disclosures", "the PSA", "an addendum", "an agreement"]);
+test("the word list is the seven kinds and nothing else", () => {
+  assert.deepEqual(PAPER_TOPICS.map((t) => t.topic), ["proof of funds", "a signature", "disclosures", "the PSA", "an addendum", "an agreement", "documents to review"]);
 });
 
 // The replay (2026-12-10): "No, Tenant agreement signed for a year." held a
@@ -157,4 +157,61 @@ test("a short congratulations on someone else's signed offer is not held as our 
   assert.deepEqual(paperTopicsIn("We have a signed offer in hand, but can you sign yours tonight as a backup?"), ["a signature"]);
   assert.deepEqual(paperTopicsIn("Here's the signed offer, I need your signature on page 3"), ["a signature"]);
   assert.deepEqual(paperTopicsIn("Seller signed the offer you sent"), ["a signature"]);
+});
+
+// The replay, round 2 (2026-12-10, pa02): the agent emailed us the documents
+// the listing agent sent over and asked for questions "as you review". Two
+// replies said we'd go through them and would have gone out: the gate read no
+// paper in "documents … as you review". Documents sent to us to review are
+// Matt's, and so is a reply that says we'll review them.
+test("documents an agent emails us to review wait for Matt, and so does a reply that says we'll go through them", () => {
+  const inbound = "Hi! I just emailed you the documents the other agent sent over for the house. \nLet me know if you have any questions as you review!";
+  assert.ok(paperTopicsIn(inbound).includes("documents to review"), String(paperTopicsIn(inbound)));
+  for (const reply of [
+    "Thanks, I'll go through them. I know I still owe you answers on the rest of your list. Call me whenever, or text here.",
+    "Thanks for sending those. I'll review and come back with any questions, along with the rest of your list. Call me whenever, or text here.",
+  ]) {
+    const flags = paperHoldFlags({ reply, inbound });
+    assert.equal(flags.length, 1, reply);
+    assert.ok(PAPER_HOLD_RX.test(flags[0]));
+    assert.match(flags[0], /their text is about documents to review/);
+  }
+  // Inspection reports, title, HOA docs, a counter to review.
+  for (const text of [
+    "Inspection report is attached",
+    "Sent you the title report this morning",
+    "Forwarding the HOA docs now",
+    "Here's the seller's counter for you to review",
+    "Prelim title came through, emailing it over",
+    "Any questions as you review, just let me know",
+    "Dropped the seller docs in your inbox",
+  ]) assert.ok(paperTopicsIn(text).includes("documents to review"), `${text}: ${paperTopicsIn(text)}`);
+  // Our reply saying we'll review what they sent, whatever their text said.
+  for (const reply of [
+    "Thanks, I'll go through the documents and come back with any questions.",
+    "Got it, I'll review them tonight.",
+    "I'll look over the inspection report and the title work.",
+    "Thanks for these, I'm reviewing the docs now.",
+  ]) {
+    const flags = paperHoldFlags({ reply, inbound: "There you go" });
+    assert.equal(flags.length, 1, reply);
+    assert.match(flags[0], /the draft talks about documents to review/);
+  }
+});
+
+test("talk about sending or reviewing that isn't documents for us is not read as paper", () => {
+  for (const text of [
+    "Can you send me the addresses?",
+    "Did you get my email?",
+    "The seller will review offers Monday",
+    "I'll send your offer to the seller to review",
+    "I can get the inspection reports on Elm",
+    "Sent you a text earlier",
+    "We'll review the comps with the seller tonight",
+  ]) assert.deepEqual(paperTopicsIn(text), [], text);
+  for (const reply of [
+    "What's the seller hoping to get, and how soon do they need to move?",
+    "Send over the addresses when you can.",
+    "Thanks for the photos. Is the roof original?",
+  ]) assert.deepEqual(paperHoldFlags({ reply, inbound: "Here are the photos" }), [], reply);
 });

@@ -10620,3 +10620,32 @@ test("the write-up ask at an approved number of ours, or once they're warm on it
   const hot = gate({ intent: "hot_push", reply }, { inboundMessage: "", ourAmount: 410000, writeUpOk: true });
   assert.equal(hot.flags.some((f) => /^paper is yours/.test(f)), false, hot.flags.join(" · "));
 });
+
+/* ---------- nobody is working on it (the 2026-12-10 replay, round 2) ---------- */
+
+// st04: the seller's counter sat unanswered, and "I have the seller's counter
+// and terms and I'm working through them on my side" would have gone out.
+// Nobody was working on it. Held the way "running numbers" is, on a priced
+// house too, and written once more without the claim when it can be.
+test("a reply that says it's working through a counter nobody is working on doesn't go out", () => {
+  const reply = "Yes, still interested. Sorry for the slow reply. I have the seller's counter and terms and I'm working through them on my side. Call me whenever, or text here.";
+  const g = gate({ intent: "status_check", reply }, { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /nobody is working on it/.test(f)), g.flags.join(" · "));
+  assert.equal(g.locked, null, "not the intent lock a guard may open");
+  const plain = gate({ intent: "status_check", reply: "Still very interested. I have his counter in front of me, the net and the terms both. Call me whenever, or text here." },
+    { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(plain.flags.some((f) => /nobody is working on it/.test(f)), false, plain.flags.join(" · "));
+});
+
+test("a reply caught saying it's working on it is written once more, and the clean rewrite is the one that goes", async () => {
+  const { redraftOnGate } = await import("./reply-agent.js");
+  const draft = { ...DRAFT, intent: "status_check", reply: "Still interested, I have the counter and I'm working through it on my side." };
+  const gateFor = (d) => evaluateReplyGates({ draft: d, allowedAmounts: [410000], inboundMessage: "Let me know if you are still interested" });
+  let fixes = null;
+  const r = await redraftOnGate({ draft, gate: gateFor(draft), gateFor,
+    redraft: async (fix) => { fixes = fix; return { reply: "Still interested, and I have his counter. What's driving the shorter inspection window for him?" }; } });
+  assert.ok(fixes?.some((f) => /nobody is working on it/.test(f)), String(fixes));
+  assert.equal(r.gate.ok, true, (r.gate.flags || []).join(" · "));
+  assert.match(r.draft.reply, /What's driving/);
+});

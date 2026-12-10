@@ -148,7 +148,7 @@ import { followWithCard, defaultCardBaseUrl, mintCardToken } from "./contact-car
 import { quoteGateFlags, awaitingReprice, otherAgentsNumber, typedAboveBook } from "./shared/current-offer.js";
 import { sellerOwnNumber, workAfterPricing } from "./shared/number-stance.js";
 import { repriceStaleRow } from "./price-v2.js";
-import { numberTimeFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
+import { numberTimeFlags, workingOnItFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
 import { laneHoldFlags, closeOutFlags, LANE_HOLD_RX, CLOSE_OUT_RX } from "./shared/lane-holds.js";
 import { paperHoldFlags, PAPER_HOLD_RX } from "./shared/paper-topics.js";
 import { floatHold } from "./shared/float-hold.js";
@@ -1280,6 +1280,10 @@ export function evaluateReplyGates({
   // canned replies (desk first, number first) are his words. These only add holds.
   const claimed = draft.deskFirst || draft.numberFirst ? "" : draft.reply;
   flags.push(...(party === "agent" ? numberTimeFlags(claimed, { numberUnpriced }) : []));
+  // "I'm working through them on my side" about a counter nobody is working on
+  // (the 2026-12-10 replay, round 2, st04; BOT-3): priced house or not. Words
+  // in the reply, so a rewrite may take them out (redraftOnGate).
+  flags.push(...(party === "agent" ? workingOnItFlags(claimed) : []));
   // A reply confirming the slot they picked is the owed call being booked, not another promise.
   flags.push(...(party === "agent" ? callPromiseFlags(claimed, { callOwedUnkept: callOwedUnkept && !String(draft.chosenSlot || "").trim() }) : []));
   flags.push(...(party === "agent" || party === "investor" ? inventedPeopleFlags(claimed) : []));

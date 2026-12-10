@@ -2568,6 +2568,17 @@ it; it is never redrafted; the audit never releases it. It only adds holds.
 It also holds the yes to a buyer agency agreement that BUYER_AGENT_RULE
 (2026-11-04) lets go.
 
+Documents sent to us to review are paper too (the replay, round 2, pa02: "I
+just emailed you the documents the listing agent sent over … any questions as
+you review!" read as nothing, and "Thanks, I'll go through them" would have
+gone out). Their text or ours holds when it puts documents, docs, paperwork,
+an inspection report, title (prelim, report, commitment) or HOA docs beside
+their being sent, emailed, attached, forwarded or shared; says "as you
+review" or "for your review"; or sends a counter to review. Our reply also
+holds when it says we'll review, go through or look over the documents they
+sent ("I'll review and come back with any questions"). An agent's "we'll
+review offers Monday" is the seller's side and is not read.
+
 **After the blind replay (2026-12-10).** Three changes, each with a test:
 
 - **Representing us is the write-up step.** With the rules reaching the model,
@@ -4255,6 +4266,7 @@ Each one only adds a hold:
 |---|---|---|
 | A number or a time on an unpriced house (agents) | the house has no number on its row, nothing of ours went out on it (no send, no float that left, no live engine number), and it's priced by hand (draft, skeleton or engine mode, or a draft-only, skeleton or engine-held draft); and the reply promises our number (`detectPromise` "number"), the written offer by a time, or puts a time word within 8 words of a promise verb and our number or offer | rewritten once, told the rule; still there, held |
 | A second call (agents) | a call we promised in the last 14 days (`promise_made` or `promise_owed` with what "call", or a text of ours that promised a call beside a number) with no connected call, no dismissal and no booking for a time still ahead since, and the reply promises another ("let me give you a quick call", "I'll be calling you shortly"). A reply confirming the slot they picked is the call being booked and passes | held for you, never rewritten: "we already promised them a call that didn't happen" |
+| Someone working on it that nobody is (agents) | priced house or not: "I'm working through them on my side", "still working on it", "running numbers on both today", "we're going over the counter now", "I'm pricing it myself", anything "on my side / our end" beside working, running, checking or confirming (the 2026-12-10 audit BOT-3; the replay round 2, st04, about a seller's counter nobody had answered). "Running it by" someone is the check above's, and "I have his counter" passes | rewritten once, told to say we have it and ask what moves it; still there, held |
 | Someone who doesn't exist (agents and investors) | first person only: my or our partner, a team with my, our or the in front of it, an underwriting team, our underwriter, "our underwriting came back", "confirm internally". Their partner, the seller's partner, and a thank-you to them and their team pass | rewritten once; still there, held |
 | A call that didn't happen (agents and investors) | "we connected", "I spoke with", "spoke to the owner", "like we talked", "per our call" with no connected call in 14 days; "I called", "sorry I missed you" with no call either way in 14 days. "As we discussed" and "per our conversation" pass: a text thread is a discussion too. Their talk ("when you spoke to the seller") passes | rewritten once; still there, held |
 | An email that never went (everyone) | the emailed words (`CLAIMS_EMAIL_RX`: "just emailed it", "check your inbox") when no email went in this run. It used to run only when the reply had automatic actions, and most plans have none | held; checked after the actions run (step 5), whether or not any ran |
