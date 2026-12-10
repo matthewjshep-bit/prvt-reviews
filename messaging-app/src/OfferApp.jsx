@@ -320,7 +320,7 @@ export default function OfferApp() {
                   </button>
                   {p.key === "offers" && <NeedsChip count={needCounts.offers} page="Offers" onClick={() => focusNeeds("offers")} />}
                   {p.key === "deals" && <NeedsChip count={needCounts.deals} page="Deals" onClick={() => focusNeeds("deals")} />}
-                  {p.key === "luxury" && <OwnersChip count={answered.total} onClick={() => go({ lane: "luxury", view: showsOwnersAnswered(route) ? view : p.view })} />}
+                  {p.key === "luxury" && <OwnersChip count={answered.total} plus={answered.plus} onClick={() => go({ lane: "luxury", view: showsOwnersAnswered(route) ? view : p.view })} />}
                 </span>
               ))}
               <Menu label="More pages" align="left" items={moreItems}

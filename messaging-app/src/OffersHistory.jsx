@@ -760,7 +760,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
           {!draft && !o.deal && !old && effectiveStatus(o) === "new" && (
             <span className={`ml-1.5 whitespace-nowrap text-[11px] ${floatedAt(o) ? "text-amber-700" : "text-slate-400"}`}
               title={floatedAt(o) ? "Our number went out by text — the written offer hasn't" : "Priced, never floated or sent"}>
-              {notSentAge(o)}
+              {notSentAge(o, Date.now(), { drafted: tabOf(view) === "draft" })}
             </span>
           )}
         </td>

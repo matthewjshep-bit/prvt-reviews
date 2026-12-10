@@ -136,3 +136,32 @@ test("the machine's drafts are a chip under Draft, not a separate AI review list
   expect(tabOf("ai")).toBe("draft");
   expect(ALL_VIEWS.some((v) => v.key === "ai")).toBe(true);   // an old ?filter=ai link still opens
 });
+
+// Review of the 14-day window (2026-12-10): publishing a held draft keeps its
+// createdAt and writes no revision, only its status, so a draft made weeks
+// ago and priced today read as weeks old and sat under Older.
+test("a month-old draft Matt priced today is on the Draft tab, not under Older", () => {
+  const priced = row({ id: "priced-today", status: "new", createdAt: ago(30), statusAt: ago(0),
+    statusHistory: [{ status: "draft", ts: ago(30) }, { status: "new", ts: ago(0) }] });
+  const approved = row({ id: "approved-today", status: "new", createdAt: ago(30), approved: { amount: 300000, at: ago(1), by: "revise" } });
+  const draft = TABS.find((t) => t.key === "draft");
+  const older = DRAFT_SUBS.find((s) => s.key === "olddraft");
+  for (const o of [priced, approved]) {
+    expect(draft.test(o), o.id).toBe(true);
+    expect(older.test(o), o.id).toBe(false);
+  }
+  expect(draftedAt(priced)).toBe(NOW);
+  // A status that isn't a pricing doesn't make an old row fresh.
+  const marked = row({ id: "old-mark", status: "draft", createdAt: ago(30), statusHistory: [{ status: "we_passed", ts: ago(0) }] });
+  expect(draftedAt(marked)).toBe(Date.parse(ago(30)));
+});
+
+// A row floated 20 days ago and re-quoted yesterday sat at the top of Draft
+// reading "Floated 20d ago": the age didn't match the order.
+test("a Draft row says when it last moved, the moment its place in the list comes from", () => {
+  const requoted = row({ status: "new", createdAt: ago(30), floatedAt: ago(20), requotes: [{ ts: ago(1) }] });
+  expect(notSentAge(requoted, NOW)).toBe("Floated 20d ago");
+  expect(notSentAge(requoted, NOW, { drafted: true })).toBe("Priced 1d ago");
+  const floated = row({ status: "new", createdAt: ago(30), floatedAt: ago(2) });
+  expect(notSentAge(floated, NOW, { drafted: true })).toBe("Floated 2d ago");
+});

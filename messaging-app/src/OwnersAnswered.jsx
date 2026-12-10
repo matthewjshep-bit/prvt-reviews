@@ -2,14 +2,15 @@
 // (2026-11-24). A homeowner who answers a lot text is Matt's call: he prices
 // every lot himself, and the Desk row that used to say "call now" is gone.
 // This lists each owner who answered with no lot offer from him yet, newest
-// first; a name opens their record. One cheap read
-// (GET /api/lot-finder/answered), made by the shell so the Luxury pill can
-// count them; nothing here sends anything.
+// first; a name opens their record. One read (GET /api/lot-finder/answered),
+// made by the shell so the Luxury pill can count them: on app load it takes
+// the broker's few-minute copy, coming into Luxury a fresh one. Nothing here
+// sends anything.
 //
 // 2026-12-10 (audit UX10-F4): on Luxury's landing tab (Buyers) too, a count
 // on the Luxury pill, the gist of what each owner said when the record holds
 // it (the conversation's filing, a call; never their words), and past the
-// route's 50, how many more answered.
+// route's 50, that more answered (50+: past the cap it is a ceiling).
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { PhoneCall } from "lucide-react";
@@ -34,7 +35,7 @@ export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
     <section aria-label="Owners who answered" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-amber-900">
         <PhoneCall size={15} aria-hidden="true" />
-        <span>Owners who answered · {owners.length + (more > 0 ? more : 0)}</span>
+        <span>Owners who answered · {owners.length}{more > 0 ? "+" : ""}</span>
         <span className="font-normal text-amber-800">yours to call and price</span>
         {more > 0 && (
           <span className="font-normal text-amber-800" title="The list shows the newest 50 answers from the last 60 days">
@@ -60,37 +61,39 @@ export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
 }
 
 /**
- * <OwnersChip count onClick /> — beside the Luxury pill: how many owners
- * answered and wait on Matt. A click opens Luxury, where the strip is.
- * Nothing when no one does.
+ * <OwnersChip count plus onClick /> — beside the Luxury pill: how many owners
+ * answered and wait on Matt (`plus`: more past the list's cap, so "50+"). A
+ * click opens Luxury, where the strip is. Nothing when no one does.
  */
-export function OwnersChip({ count, onClick }) {
+export function OwnersChip({ count, plus = false, onClick }) {
   if (!(count > 0)) return null;
+  const n = `${count}${plus ? "+" : ""}`;
   return (
     <button type="button" onClick={onClick}
-      title={`${count} owner${count === 1 ? "" : "s"} answered a lot text and wait on your call: show them`}
-      aria-label={`Owners who answered: ${count}`}
+      title={`${n} owner${count === 1 && !plus ? "" : "s"} answered a lot text and wait on your call: show them`}
+      aria-label={`Owners who answered: ${n}`}
       className="-ml-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-200">
-      <span className="hidden sm:inline">Owners · </span>{count}
+      <span className="hidden sm:inline">Owners · </span>{n}
     </button>
   );
 }
 
 /**
- * useAnsweredOwners(enabled, lane) → { owners, more, total } — read once when
- * the shell mounts and again each time Matt comes into Luxury, never on a timer.
+ * useAnsweredOwners(enabled, lane) → { owners, more, total, plus } — read once
+ * when the shell mounts (the broker's few-minute copy, unless it opens on
+ * Luxury) and fresh each time Matt comes into Luxury, never on a timer.
  */
 export function useAnsweredOwners(enabled, lane) {
   const [state, setState] = useState({ owners: [], more: 0 });
-  const load = useCallback(() => getAnsweredLotOwners()
+  const load = useCallback((fresh) => getAnsweredLotOwners({ fresh })
     .then((r) => setState({ owners: Array.isArray(r?.owners) ? r.owners : [], more: Math.max(0, Number(r?.more) || 0) }))
     .catch(() => {}), []);
   const inLuxury = lane === "luxury";
   const first = useRef(true);
   useEffect(() => {
     if (!enabled) return;
-    if (first.current || inLuxury) load();
+    if (first.current || inLuxury) load(inLuxury);
     first.current = false;
   }, [enabled, inLuxury]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return { ...state, total: state.owners.length + state.more };
+  return { ...state, total: state.owners.length, plus: state.more > 0 };
 }

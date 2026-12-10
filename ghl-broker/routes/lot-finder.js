@@ -3,7 +3,7 @@
 //
 //   GET  /api/lot-finder                 settings, counts per pocket, switches, last run
 //   GET  /api/lot-finder/owners          { pocketId?, status?, limit? } → owner rows
-//   GET  /api/lot-finder/answered        → { owners, more }: owners who answered with no lot offer yet (the Luxury page)
+//   GET  /api/lot-finder/answered        { fresh? } → { owners, more }: owners who answered with no lot offer yet (the Luxury page); a few-minute copy unless fresh=1
 //   POST /api/lot-finder/owners/:key/status   { status: skipped | do_not_contact | new }
 //   POST /api/lot-finder/suggest         { address, radiusMiles? } → the pocket's numbers off Zillow
 //   GET  /api/lot-finder/teardowns       { lat, lng } → the pocket around a house and its sold teardowns (comps to add)
@@ -20,7 +20,7 @@ import { store } from "../store.js";
 import { geocodeAddress } from "../geocode.js";
 import { normalizeLotFinder, normalizePocket, OWNER_STATUSES, milesApart } from "../shared/lot-finder.js";
 import { teardownSuggestions } from "../shared/lot-underwrite.js";
-import { startLotFinder, getLotFinderJob, scanPocketZillow, CURSOR_NAME, OWNER_SMS_ENABLED, traceKeyOf, propertyKeyOf, answeredOwners } from "../lot-finder.js";
+import { startLotFinder, getLotFinderJob, scanPocketZillow, CURSOR_NAME, OWNER_SMS_ENABLED, traceKeyOf, propertyKeyOf, cachedAnsweredOwners } from "../lot-finder.js";
 
 const fail = (res, err) => res.status(err?.http || 500).json({ error: err?.message || String(err) });
 const OUTREACH_IMPORTS_ENABLED = () => process.env.OUTREACH_IMPORTS_ENABLED === "true";
@@ -108,7 +108,7 @@ export default function createLotFinderRouter({ resolveLocation, getSettings = (
   router.get("/answered", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
-      res.json(await answeredOwners({ store, locationId }));
+      res.json(await cachedAnsweredOwners({ store, locationId, fresh: req.query?.fresh === "1" }));
     } catch (err) { fail(res, err); }
   });
 

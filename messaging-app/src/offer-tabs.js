@@ -32,9 +32,19 @@ const ms = (t) => (t == null ? null : typeof t === "number" ? t : Date.parse(t) 
 // The Draft tab's window: a draft priced, re-priced or floated in the last
 // 14 days, or one on Needs Matt whatever its age (it's on Matt either way).
 export const DRAFT_FRESH_DAYS = 14;
-/** When a draft last moved: its float, or its pricing (a send, a revision, a re-quote, its making), whichever is newer. */
+/**
+ * When a draft last moved: its float, or its pricing (a send, a revision, a
+ * re-quote, its making), whichever is newer. Pricing counts a held draft's
+ * publish too: that keeps its createdAt and writes no revision, only the
+ * status "new" (routes/offers.js promote), and Matt's approval of the number.
+ * Other status changes don't count: a mark doesn't make an old row fresh.
+ */
 export function draftedAt(o) {
-  const t = [ms(floatedAt(o)), pricedAt(o) || null].filter((x) => x != null);
+  const published = (o?.statusHistory || []).filter((h) => h?.status === "new").map((h) => ms(h.ts));
+  const t = [
+    ms(floatedAt(o)), pricedAt(o) || null, ...published,
+    o?.status === "new" ? ms(o.statusAt) : null, ms(o?.approved?.at),
+  ].filter((x) => x != null);
   return t.length ? Math.max(...t) : null;
 }
 const freshDraft = (o, now = Date.now()) => {
@@ -63,7 +73,7 @@ export const SUBS = RESPONDED_SUBS.map((s) => ({
 // opens), and the drafts past the window, folded so they don't bury the week's.
 export const DRAFT_SUBS = [
   { key: "ai", label: "Machine-made", parent: "draft", onlyWhenUsed: true,
-    title: "Drafts the auto-underwrite made, in the Draft tab's window: yours to price or pass",
+    title: `Drafts the auto-underwrite made in the last ${DRAFT_FRESH_DAYS} days, or on Needs Matt: yours to price or pass. Older ones are under Older`,
     test: (o) => inDraft(o) && freshDraft(o) && isAiGenerated(o) },
   { key: "olddraft", label: `Older than ${DRAFT_FRESH_DAYS} days`, parent: "draft",
     title: `Drafts not touched in ${DRAFT_FRESH_DAYS} days that never went out`,
@@ -132,10 +142,14 @@ export function needsOrder(o) {
   return landed != null ? NO_PASS + landed : null;
 }
 
-export function notSentAge(o, now = Date.now()) {
-  const at = waitingSince(o);
+// `drafted`: on the Draft tab and its chips, which read newest first by
+// draftedAt, the age is that moment, so a re-quote over an old float reads
+// "Priced 1d ago" where it sits, not "Floated 20d ago".
+export function notSentAge(o, now = Date.now(), { drafted = false } = {}) {
+  const float = ms(floatedAt(o));
+  const at = drafted ? draftedAt(o) : waitingSince(o);
   if (at == null) return "";
   const days = Math.max(0, Math.floor((now - at) / 86400000));
   const when = days === 0 ? "today" : `${days}d ago`;
-  return `${floatedAt(o) ? "Floated" : "Priced"} ${when}`;
+  return `${float != null && (!drafted || float >= at) ? "Floated" : "Priced"} ${when}`;
 }

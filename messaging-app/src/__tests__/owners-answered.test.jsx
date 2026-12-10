@@ -47,15 +47,28 @@ test("past the 50 it shows, the strip says how many more answered", () => {
   const owners = [{ contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date().toISOString(), replies: 1 }];
   const html = renderToStaticMarkup(
     <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} more={12} /></ContactDrawerContext.Provider>);
-  expect(html).toContain("Owners who answered · 13");
   expect(html).toContain("up to 12 more answered earlier");
   expect(renderToStaticMarkup(
     <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} /></ContactDrawerContext.Provider>)).not.toContain("more answered");
 });
 
+// "more" counts every answer past the cap, some of whom may have a lot offer
+// since, so a sum read as exact when it was only a ceiling.
+test("past the cap the count says 50+, not a sum it can't vouch for", () => {
+  const owners = [{ contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date().toISOString(), replies: 1 }];
+  const html = renderToStaticMarkup(
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} more={12} /></ContactDrawerContext.Provider>);
+  expect(html).toContain("Owners who answered · 1+");
+  expect(html).not.toContain("Owners who answered · 13");
+  const pill = renderToStaticMarkup(<OwnersChip count={50} plus onClick={() => {}} />);
+  expect(pill).toContain("50+");
+  expect(pill).toContain('aria-label="Owners who answered: 50+"');
+});
+
 test("the Luxury pill carries how many owners answered, and nothing when no one did", () => {
   const html = renderToStaticMarkup(<OwnersChip count={48} onClick={() => {}} />);
   expect(html).toContain("48");
+  expect(html).not.toContain("48+");
   expect(html).toContain('aria-label="Owners who answered: 48"');
   expect(renderToStaticMarkup(<OwnersChip count={0} onClick={() => {}} />)).toBe("");
 });
@@ -71,4 +84,18 @@ test("the strip asks for the cheap answered list, nothing heavier", async () => 
   await getAnsweredLotOwners();
   expect(urls).toHaveLength(1);
   expect(urls[0]).toMatch(/\/api\/lot-finder\/answered\?/);
+  expect(urls[0]).not.toMatch(/fresh=1/);
+});
+
+// Review 2026-12-10: the shell reads this on every app load for the pill's
+// count, so it takes the broker's few-minute copy; only coming into Luxury,
+// where the strip is, asks for a fresh read.
+test("the pill's count takes the broker's recent copy; opening Luxury asks for a fresh one", async () => {
+  const urls = [];
+  globalThis.fetch = vi.fn(async (url) => { urls.push(String(url)); return { ok: true, json: async () => ({ owners: [] }) }; });
+  const { getAnsweredLotOwners } = await import("../api.js");
+  await getAnsweredLotOwners();
+  await getAnsweredLotOwners({ fresh: true });
+  expect(urls[0]).not.toMatch(/fresh=1/);
+  expect(urls[1]).toMatch(/\/api\/lot-finder\/answered\?.*fresh=1/);
 });

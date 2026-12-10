@@ -849,20 +849,25 @@ export function hasLotOffer(offers = [], { events = [] } = {}) {
   });
 }
 
-const ownerMs = (o) => Date.parse(o?.statusAt || o?.createdAt || "") || 0;
+// When the record last filed the offer's status: statusAt, else its ledger's newest row, else its making.
+const ownerMs = (o) => Date.parse(o?.statusAt || (o?.statusHistory || []).at(-1)?.ts || o?.createdAt || "") || 0;
 
 /**
- * ownerSaid(offers, { call }) → { kind: "no" } | { kind: "number", amount } | { kind: "call" } | null
+ * ownerSaid(offers, { call, at }) → { kind: "no" } | { kind: "number", amount } | { kind: "call" } | null
  *
  * The gist of what an owner on Owners who answered said, from what the
  * record already holds and never their words (2026-12-10): the conversation
  * filed their "no" as a pass on the lot offer, or their own number as a
  * counter (amount 0 when it filed no figure); else their newest answer was a
- * call. The newest lot offer that says either wins. Null: read the thread.
- * Run it on an owner still on the list, where a pass is the conversation's.
+ * call. The newest lot offer that says either wins, but only a filing at or
+ * after their newest answer (`at`): one from before it is stale, an owner
+ * who said no weeks ago and wrote back since is live (review 2026-12-10).
+ * Null: read the thread. Run it on an owner still on the list, where a pass
+ * is the conversation's.
  */
-export function ownerSaid(offers = [], { call = false } = {}) {
-  const lots = (offers || []).filter((o) => o && isLuxuryLot(o)).sort((a, b) => ownerMs(b) - ownerMs(a));
+export function ownerSaid(offers = [], { call = false, at = null } = {}) {
+  const since = Date.parse(at || "") || 0;
+  const lots = (offers || []).filter((o) => o && isLuxuryLot(o) && ownerMs(o) >= since).sort((a, b) => ownerMs(b) - ownerMs(a));
   for (const o of lots) {
     const status = effectiveStatus(o);
     if (status === "passed") return { kind: "no" };

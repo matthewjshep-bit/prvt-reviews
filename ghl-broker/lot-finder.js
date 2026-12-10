@@ -322,7 +322,8 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
  * for the window, then one offer read and one profile read per person shown,
- * and their pass events when an offer of theirs is passed. `said` is the gist
+ * and their pass events when an offer of theirs is passed, a few people at a
+ * time (ANSWERED_READS_AT_ONCE; one by one took 3.9 s). `said` is the gist
  * off the offers already read (ownerSaid), never their words. `more`: how
  * many answered past the `limit` shown, not read further, so an upper bound
  * (one of them may have a lot offer since).
@@ -332,10 +333,7 @@ export async function answeredOwners({ store = defaultStore, locationId, now = D
   const events = (await store.listContactEventsSince(locationId, since, { types: [LOT_OWNER_EVENTS.replied], limit: 5000 }).catch(() => [])) || [];
   const out = [];
   const people = repliesByOwner(events);
-  let i = 0;
-  for (; i < people.length; i++) {
-    const r = people[i];
-    if (out.length >= limit) break;
+  const readOne = async (r) => {
     const [offers, profile] = await Promise.all([
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
       store.getContactProfile?.(locationId, r.contactId).catch(() => null),
@@ -344,11 +342,42 @@ export async function answeredOwners({ store = defaultStore, locationId, now = D
     const passes = (offers || []).some((o) => ["passed", "we_passed"].includes(o?.status))
       ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
       : [];
-    if (hasLotOffer(offers, { events: passes })) continue;
-    out.push({ ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call }) });
+    if (hasLotOffer(offers, { events: passes })) return null;
+    return { ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call, at: r.at }) };
+  };
+  // Never more at once than the list still has room for, so nobody past the
+  // cap is read and `more` counts exactly the people not read.
+  let i = 0;
+  while (i < people.length && out.length < limit) {
+    const batch = people.slice(i, i + Math.min(ANSWERED_READS_AT_ONCE, limit - out.length));
+    for (const row of await Promise.all(batch.map(readOne))) if (row) out.push(row);
+    i += batch.length;
   }
   return { owners: out, more: people.length - i };
 }
+
+const ANSWERED_READS_AT_ONCE = 6;
+const ANSWERED_TTL_MS = 3 * 60000;
+const answeredCache = new Map();   // locationId → { at, promise }
+
+/**
+ * cachedAnsweredOwners({ store, locationId, now, fresh }) → answeredOwners'
+ * result, kept a few minutes per location (review 2026-12-10). The shell
+ * reads it on every app load for the Luxury pill's count; this keeps that
+ * from redoing the read each time (heavy reads were the 12-01 outage).
+ * Loads at once share one read. `fresh` (Matt coming into Luxury, where the
+ * strip is) reads anew and refreshes the copy. A failed read isn't kept.
+ */
+export function cachedAnsweredOwners({ store = defaultStore, locationId, now = Date.now(), fresh = false } = {}) {
+  const hit = answeredCache.get(locationId);
+  if (hit && !fresh && now - hit.at < ANSWERED_TTL_MS) return hit.promise;
+  const entry = { at: now, promise: answeredOwners({ store, locationId, now }) };
+  answeredCache.set(locationId, entry);
+  entry.promise.catch(() => { if (answeredCache.get(locationId) === entry) answeredCache.delete(locationId); });
+  return entry.promise;
+}
+/** For tests. */
+export const _resetAnsweredCache = () => answeredCache.clear();
 
 /** ownersWhoAnswered(opts) → the rows of answeredOwners alone. */
 export async function ownersWhoAnswered(opts = {}) {

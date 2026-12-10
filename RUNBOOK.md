@@ -635,13 +635,17 @@ them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
 he made himself; 2026-12-05). The bot filing their own number as "countered",
 or their "no" as "passed", leaves them on the list. Since 2026-12-10 the
 strip sits atop Luxury → **Buyers** (where the lane opens) as well as Offers
-and Lots, and the **Luxury pill** carries its count (amber, beside the pill;
-read when the app opens and each time Luxury does). Each owner says what
+and Lots, and the **Luxury pill** carries its count (amber, beside the pill).
+The broker keeps the list a few minutes per location (`cachedAnsweredOwners`,
+3 min): opening the app takes that copy for the pill, coming into Luxury
+reads it fresh (`?fresh=1`), and it reads six owners at a time. Each owner says what
 they said when the record already holds it (`ownerSaid`, off the offers the
 list reads anyway): **said no** (the bot's pass), **named $2.4M** (the bot's
 counter), or **called**; nothing when it doesn't know, so read the thread.
-Their words are never stored for it. The list still stops at the newest 50
-from 60 days; past that the strip says "up to N more answered earlier"
+A filing from before their newest answer doesn't count: an owner who said no
+weeks ago and wrote back since shows no gist. Their words are never stored
+for it. The list still stops at the newest 50 from 60 days; past that the
+count reads **50+** and the strip says "up to N more answered earlier"
 (`GET /api/lot-finder/answered` → `{ owners, more }`; `more` isn't checked
 for a lot offer, hence "up to"). "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
@@ -3223,10 +3227,14 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   under "Other". The page opens on Hot, or Draft when nothing is hot.
   **Draft holds the last 14 days** (2026-12-10: 60 of 88 drafts were over
   30 days old and sat on top): a draft priced, re-priced or floated in that
-  window (`draftedAt`), and any on Needs Matt whatever its age. Under it,
+  window (`draftedAt`: a send, revision, re-quote, float, Matt's approval, or
+  a held draft published, which keeps its old createdAt), and any on Needs
+  Matt whatever its age. A Draft row's age reads from that same moment
+  ("Priced 1d ago" over an older float). Under it,
   two chips: **Older than 14 days** (the rest, nothing dropped) and
   **Machine-made** (the auto-underwrite's drafts in the window; it was
-  Other → AI review, and `?filter=ai` still opens it). The Draft KPI tile
+  Other → AI review, and `?filter=ai` still opens it, now showing only the
+  window: older machine drafts sit unmarked under Older). The Draft KPI tile
   still counts every draft. Until
   you click a column (2026-12-05, `defaultSortFor`), Draft and its chips read
   the newest draft first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
