@@ -829,6 +829,40 @@ test("an owner filed as a no who answered again since doesn't read 'said no'", a
   ]);
 });
 
+// Review 2026-12-10: the "filed before their newest answer" cut dropped a
+// counter's number too. On real data the one owner with a figure on file
+// ($2.4M, filed 12-04) wrote again 12-07 and showed nothing. A stale "no" is
+// dropped; a number they named stays, marked as named earlier.
+test("an owner who named a number and texted again still shows the number", async () => {
+  const { answeredOwners } = await import("./lot-finder.js");
+  const L = "L46";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, data = {}) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Spruce Way`, source: "conversation", ref: `ra-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:ra-${contactId}-${minutes}`,
+    data: { channel: "sms", call: false, ...data } });
+  const countered = (contactId, minutes) => store.createOffer({ locationId: L, contactId, address: `${minutes} Spruce Way, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT,
+    status: "countered", statusAt: at(minutes), statusHistory: [{ status: "countered", ts: at(minutes), amount: 2400000 }], counter: { amount: 2400000, at: at(minutes), source: "conversation" } });
+  // Named $2.4M three days ago, texted again today.
+  await replied("c-texted", 4400);
+  await countered("c-texted", 4390);
+  await replied("c-texted", 10);
+  // Named $2.4M three days ago, called today.
+  await replied("c-rang", 4400);
+  await countered("c-rang", 4390);
+  await replied("c-rang", 20, { channel: "call", call: true });
+  // Named it today: no "earlier".
+  await replied("c-now", 30);
+  await countered("c-now", 29);
+
+  const { owners } = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(owners.map((r) => [r.contactId, r.said]), [
+    ["c-texted", { kind: "number", amount: 2400000, earlier: true }],
+    ["c-rang", { kind: "number", amount: 2400000, earlier: true, call: true }],
+    ["c-now", { kind: "number", amount: 2400000 }],
+  ]);
+});
+
 // Review 2026-12-10: the shell reads Owners who answered on every app load for
 // the Luxury pill. Measured at 3.9 s, one owner after another; heavy reads
 // were the 12-01 outage. A few-minute copy per location answers the pill, the

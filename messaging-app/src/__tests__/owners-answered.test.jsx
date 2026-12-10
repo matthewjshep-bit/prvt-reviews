@@ -42,6 +42,14 @@ test("an owner's chip says what they said when the record already knows it", () 
   for (const s of ["said no", "named $2.4M", "named a number", "called"]) expect(html).toContain(s);
 });
 
+// Review 2026-12-10: an owner who named a number and wrote again showed
+// nothing; the number stays, marked as named before their newest answer.
+test("an owner who named a number and texted again still shows the number", () => {
+  expect(saidLabel({ kind: "number", amount: 2400000, earlier: true })).toBe("named $2.4M earlier");
+  expect(saidLabel({ kind: "number", amount: 0, earlier: true })).toBe("named a number earlier");
+  expect(saidLabel({ kind: "number", amount: 2400000, earlier: true, call: true })).toBe("called; named $2.4M earlier");
+});
+
 // The route stops at 50 and the rest fell off with no word.
 test("past the 50 it shows, the strip says how many more answered", () => {
   const owners = [{ contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date().toISOString(), replies: 1 }];

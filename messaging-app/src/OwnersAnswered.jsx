@@ -19,11 +19,19 @@ import { getAnsweredLotOwners } from "./api.js";
 import ContactLink from "./ContactLink.jsx";
 import { ago } from "./ui.jsx";
 
-/** saidLabel(said) → the gist as a word or two ("said no", "named $2.4M", "called"), or "" when unknown. */
+/**
+ * saidLabel(said) → the gist as a word or two ("said no", "named $2.4M",
+ * "called"), or "" when unknown. A number named before their newest answer
+ * reads "named $2.4M earlier" ("called; named $2.4M earlier" after a call).
+ */
 export function saidLabel(said) {
   if (!said) return "";
   if (said.kind === "no") return "said no";
-  if (said.kind === "number") return Number(said.amount) > 0 ? `named ${shortMoney(said.amount)}` : "named a number";
+  if (said.kind === "number") {
+    const named = Number(said.amount) > 0 ? `named ${shortMoney(said.amount)}` : "named a number";
+    if (!said.earlier) return named;
+    return `${said.call ? "called; " : ""}${named} earlier`;
+  }
   if (said.kind === "call") return "called";
   return "";
 }

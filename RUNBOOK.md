@@ -642,9 +642,15 @@ reads it fresh (`?fresh=1`), and it reads six owners at a time. Each owner says 
 they said when the record already holds it (`ownerSaid`, off the offers the
 list reads anyway): **said no** (the bot's pass), **named $2.4M** (the bot's
 counter), or **called**; nothing when it doesn't know, so read the thread.
-A filing from before their newest answer doesn't count: an owner who said no
-weeks ago and wrote back since shows no gist. Their words are never stored
-for it. The list still stops at the newest 50 from 60 days; past that the
+A "no" filed before their newest answer doesn't count: an owner who said no
+weeks ago and wrote back since shows no gist. A number they named still
+stands, so a counter filed before their newest answer reads **named $2.4M
+earlier** ("called; named $2.4M earlier" when that newest answer was a call).
+Their words are never stored for it. The gist only appears when the
+conversation has filed something on a luxury-lot offer for them, or they
+called: most owners who answer have no offer on file, so most chips show no
+gist for now (2026-12-10: 47 of 48 showed none, the one that did a call).
+Reading the thread is still the normal case. The list still stops at the newest 50 from 60 days; past that the
 count reads **50+** and the strip says "up to N more answered earlier"
 (`GET /api/lot-finder/answered` → `{ owners, more }`; `more` isn't checked
 for a lot offer, hence "up to"). "Worth way more than

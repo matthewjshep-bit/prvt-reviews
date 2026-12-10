@@ -859,21 +859,25 @@ const ownerMs = (o) => Date.parse(o?.statusAt || (o?.statusHistory || []).at(-1)
  * record already holds and never their words (2026-12-10): the conversation
  * filed their "no" as a pass on the lot offer, or their own number as a
  * counter (amount 0 when it filed no figure); else their newest answer was a
- * call. The newest lot offer that says either wins, but only a filing at or
- * after their newest answer (`at`): one from before it is stale, an owner
- * who said no weeks ago and wrote back since is live (review 2026-12-10).
- * Null: read the thread. Run it on an owner still on the list, where a pass
- * is the conversation's.
+ * call. The newest lot offer that says either wins. A pass filed before
+ * their newest answer (`at`) is stale and skipped: an owner who said no
+ * weeks ago and wrote back since is live. A counter counts whenever it was
+ * filed, since the number they named still stands; one from before their
+ * newest answer carries `earlier: true`, and `call: true` when that newest
+ * answer was a call (review 2026-12-10). Null: read the thread. Run it on an
+ * owner still on the list, where a pass is the conversation's.
  */
 export function ownerSaid(offers = [], { call = false, at = null } = {}) {
   const since = Date.parse(at || "") || 0;
-  const lots = (offers || []).filter((o) => o && isLuxuryLot(o) && ownerMs(o) >= since).sort((a, b) => ownerMs(b) - ownerMs(a));
+  const lots = (offers || []).filter((o) => o && isLuxuryLot(o)).sort((a, b) => ownerMs(b) - ownerMs(a));
   for (const o of lots) {
     const status = effectiveStatus(o);
-    if (status === "passed") return { kind: "no" };
+    const earlier = ownerMs(o) < since;
+    if (status === "passed" && !earlier) return { kind: "no" };
     if (status === "countered") {
       const amount = Math.round(Number(o.counter?.amount) || Number((o.statusHistory || []).filter((h) => h?.status === "countered" && h.amount).at(-1)?.amount) || 0);
-      return { kind: "number", amount };
+      if (!earlier) return { kind: "number", amount };
+      return call ? { kind: "number", amount, earlier: true, call: true } : { kind: "number", amount, earlier: true };
     }
   }
   return call ? { kind: "call" } : null;
