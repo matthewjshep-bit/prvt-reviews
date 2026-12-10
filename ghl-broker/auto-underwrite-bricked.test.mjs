@@ -161,6 +161,30 @@ test("when Bricked fails the draft is still made, and the run says why", async (
   } finally { restore(); }
 });
 
+// 2026-12-10 audit R2: Bricked answered 402 from about 11-27 and the only
+// trace was a warning on the in-memory job, gone at the next deploy.
+test("a Bricked refusal is kept on the offer and where the machine strip reads it, not only on the job", async () => {
+  _resetJobs();
+  const { restore } = stubFetch({ bricked: { status: 402, body: { error: "An active subscription is required." } } });
+  const { client } = ghl();
+  try {
+    const { job } = await startUnderwrite({ client, locationId: "LOC-bk-kept", saved: { ...base, autoUnderwriteMode: "skeleton" }, store,
+      contactId: "agent-b9", address: ADDRESS, deps: noOffer });
+    assert.ok(await settle(job), `still ${job.status}/${job.phase}`);
+    const draft = await store.getOffer(job.offerId);
+    assert.equal(draft.autoUnderwrite.providerFailed, "Bricked 402");
+    let errs = [];
+    for (let i = 0; i < 50 && !errs.length; i++) {
+      errs = await store.listAppErrorsSince("LOC-bk-kept", new Date(Date.now() - 600000).toISOString());
+      if (!errs.length) await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(errs.length, 1);
+    assert.equal(errs[0].area, "underwrite-provider");
+    assert.equal(errs[0].message, "Bricked 402: An active subscription is required.");
+    assert.equal(errs[0].context.jobId, job.id);
+  } finally { restore(); }
+});
+
 test("an address Bricked has no value for leaves a plain draft", async () => {
   _resetJobs();
   const { restore } = stubFetch({ bricked: { status: 200, body: { ...BRICKED, arv: null, cmv: null } } });

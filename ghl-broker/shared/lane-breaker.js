@@ -325,6 +325,84 @@ export function slackTripLine({ kind, why = "", held = 0, mattUserId = "" } = {}
   return `${at}Lane breaker: ${laneLabel(kind)} are stopped. ${why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ""}${queued} back to drafts and nothing more of that kind sends by itself. Nothing was sent. Clear it on the Offers page when you want the lane back.`;
 }
 
+/* ---------- held drafts, added up (2026-12-10 audit UX10-F2, ARC-04) ---------- */
+//
+// On 12-10, 930 drafts were held and the one line about them called them
+// replies the nightly check handles. 48 of the 50 newest were lot owner
+// first texts held for one reason (a greeting with no name), and 458 agent
+// nudges sat held behind a nine-day-old trip, most too old to go back on the
+// clock. Nothing here sends, closes or deletes a draft: it says what's held.
+
+// Machine-started drafts sharing one reason make a line from this many.
+export const HELD_LINE_MIN = 10;
+
+/** holdReasonKey(reason) → the hold's reason in a few words, its counts and tail cut off, so one reason groups. */
+export function holdReasonKey(reason = "") {
+  const s = String(reason || "").replace(/\s+/g, " ").trim()
+    .replace(/^needs a person:\s*/i, "").replace(/^held:\s*/i, "")
+    .split(/\s[—–]\s/)[0].split(/\.\s/)[0].replace(/\.$/, "").trim();
+  return s.slice(0, 100) || "no reason given";
+}
+
+/**
+ * heldSummary(rows) → { replies, machine, groups: [{ kind, label, reason, n, stale, lane }] }
+ *
+ * rows: store.heldDraftGroups. A person's reply is counted, never grouped;
+ * a machine-started draft is grouped by kind and reason: the lane breaker's
+ * hold first (it is the newest word on the draft), else why the draft waits
+ * for a person, else the send decision. `stale`: held more than
+ * LANE_BACK_ON_CLOCK_MS, so it stays a draft even when its lane is let go.
+ */
+export function heldSummary(rows = []) {
+  let replies = 0;
+  let machine = 0;
+  const groups = new Map();
+  for (const r of rows || []) {
+    const n = Number(r?.n) || 0;
+    if (!n) continue;
+    if (!r.machine) { replies += n; continue; }
+    machine += n;
+    const lane = isHoldFlag(r.autoReason);
+    const reason = holdReasonKey(lane ? r.autoReason : r.humanReason || r.autoReason);
+    const kind = String(r.kind || "") || "machine_text";
+    const key = `${kind}|${reason}`;
+    const g = groups.get(key) || { kind, label: laneLabel(kind), reason, n: 0, stale: 0, lane };
+    g.n += n;
+    g.stale += Number(r.stale) || 0;
+    groups.set(key, g);
+  }
+  return { replies, machine, groups: [...groups.values()].sort((a, b) => b.n - a.n) };
+}
+
+const staleWords = (g) => {
+  if (!g?.stale) return "";
+  const days = Math.round(LANE_BACK_ON_CLOCK_MS / DAY_MS);
+  const them = g.stale >= g.n ? (g.n === 1 ? "It is" : "All are") : `${g.stale} ${g.stale === 1 ? "is" : "are"}`;
+  return ` ${them} over ${days} days old.`;
+};
+
+/** heldLine(group) → the strip's words for one reason many machine texts wait on. Counts only. */
+export function heldLine(g = {}) {
+  return `${g.n} ${g.label} held: ${g.reason}.${staleWords(g)}`;
+}
+
+/** heldStaleNote(group) → for a stopped lane's line: how many of its held texts are too old to go back on the clock. */
+export function heldStaleNote(g = {}) {
+  if (!g?.stale) return "";
+  const days = Math.round(LANE_BACK_ON_CLOCK_MS / DAY_MS);
+  return `${g.stale} of the held ${g.stale === 1 ? "text is" : "texts are"} over ${days} days old and stay${g.stale === 1 ? "s" : ""} a draft when you let it go.`;
+}
+
+/**
+ * heldLines(summary, { min, tripped }) → the groups worth a line: HELD_LINE_MIN
+ * or more machine texts sharing one reason. A stopped lane's own hold is left
+ * to its lane line (`tripped`: the kinds stopped now), which carries its count.
+ */
+export function heldLines(summary = {}, { min = HELD_LINE_MIN, tripped = [] } = {}) {
+  const stopped = new Set(tripped || []);
+  return (summary?.groups || []).filter((g) => g.n >= min && !(g.lane && stopped.has(g.kind)));
+}
+
 /* ---------- the tick's gate ---------- */
 
 export const LANE_EVERY_MS = 14 * MIN_MS;

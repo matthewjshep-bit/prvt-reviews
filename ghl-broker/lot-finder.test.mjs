@@ -214,6 +214,20 @@ test("the weekly pass reads the new builds that sold in the pocket and puts thei
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; }
 });
 
+// 2026-12-10 audit CG-4: on 12-09 every pocket's builder scan said only
+// "Apify 403", while the same key pulled comps that night. Apify's own words
+// (a usage limit? a bad key?) came back on the error and were thrown away.
+test("the lot finder keeps the reason Apify gave when it refuses a builder scan", async () => {
+  const saved = { ...ON({ traceDailyCap: 0, dailyNew: 0 }), apifyToken: "apify" };
+  const refused = async () => { throw Object.assign(new Error("Zillow new-build lookup failed (Apify 403)"), { http: 400, detail: '{"error":{"type":"platform-feature-disabled","message":"Monthly usage hard limit exceeded"}}' }); };
+  const out = await runLotFinder({ client: {}, locationId: "L-403", saved, store, deps: { fetch: fetchStub(PHONES), scanPocketZillow: refused }, now: T0 });
+  assert.equal(out.pockets[0].builders, "scan failed: Zillow new-build lookup failed (Apify 403) — Apify said: platform-feature-disabled: Monthly usage hard limit exceeded");
+  const errs = await store.listAppErrorsSince("L-403", new Date(T0 - 60000).toISOString());
+  assert.equal(errs.length, 1, "kept where the strip and #machine read errors");
+  assert.equal(errs[0].area, "lot-finder");
+  assert.match(errs[0].message, /Apify 403.*Monthly usage hard limit exceeded/);
+});
+
 test("a house from a lot owner, or inside a pocket, belongs to the luxury lane; any other house doesn't", async () => {
   const { luxuryLaneFor } = await import("./auto-underwrite.js");
   const saved = ON();

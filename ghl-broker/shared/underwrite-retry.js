@@ -174,3 +174,33 @@ export function storedRetries(offers = [], { keyHealth = {}, now = Date.now(), m
   }
   return out;
 }
+
+/**
+ * stoppedEarlyTrouble(offers, { keyHealth, timersOn, keyCheckOn, now }) → { id, text, since, level: "warn" } | null
+ *
+ * The machine strip's line for the stopped-early drafts no retry is coming
+ * for (2026-12-10 audit R3): young enough to retry, on a house nobody has a
+ * number for, and not retryable now: a rejected key the key check hasn't
+ * read good again, or the Today timers off. On 12-10 seven sat unpriced with
+ * the key check off, so a rejected key could never read good again. The
+ * line says why nothing retries them; it retries nothing itself.
+ */
+export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = false, keyCheckOn = false, now = Date.now() } = {}) {
+  const stuck = [];
+  for (const o of offers || []) {
+    if (!o?.id) continue;
+    const failure = retryEligible(o, { now });
+    if (!failure || (timersOn && retryableNow(failure, keyHealth))) continue;
+    if (houseSettled(o, offers)) continue;
+    stuck.push({ o, failure });
+  }
+  if (!stuck.length) return null;
+  const n = stuck.length;
+  const oldest = stuck.map((s) => ms(s.o.createdAt)).filter((t) => t != null).sort((a, b) => a - b)[0];
+  const auth = stuck.some((s) => s.failure.auth);
+  const why = !timersOn ? "the Today timers are off, so nothing retries them"
+    : auth && !keyCheckOn ? "the daily key check is off, so a refused key never reads good again and nothing retries them"
+      : "they retry once the key check reads that key good again";
+  return { id: "stopped-early", level: "warn", since: oldest != null ? new Date(oldest).toISOString() : null,
+    text: `${n} underwrite${n === 1 ? "" : "s"} stopped early on a provider's error and ${n === 1 ? "has" : "have"} no number: ${why}. Price or pass ${n === 1 ? "it" : "them"} in History.` };
+}

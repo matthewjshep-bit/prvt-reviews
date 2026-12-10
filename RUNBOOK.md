@@ -6887,6 +6887,21 @@ on that number at risk, agents' answers included.
   run also rewrites an unsent owner first text in the current words and
   schedules it by itself.
   The cleared trip is kept on the cursor (`history`, last 20).
+- **Held machine texts on the strip (2026-12-10 audit UX10-F2, ARC-04).** The
+  same strip reads `GET /automations/conversation?counts=1` (counts, no rows;
+  `store.heldDraftGroups` on both backends). Ten or more drafts the machine
+  started (an `outbound` kind), held for one reason, are one "Held" line:
+  "12 lot owner first texts held: reads like a machine: a greeting with no
+  name. 5 are over 4 days old." A stopped lane's line adds how many of its
+  held texts are over 4 days old and stay drafts when it's let go; its own
+  hold is not repeated as a Held line. At most three. Nothing to click:
+  nothing is sent, closed or deleted. Autopilot → Advanced's line now splits
+  held replies (to something they wrote) from held texts the machine started
+  and names the biggest reason, and says what happens to each kind: the
+  nightly check closes held replies with nothing to answer and may send a
+  holding reply (loose), the rest wait for you; held machine texts wait for
+  your Send unless their own run rewrites or reschedules them (the lot
+  finder lifts a "reads like a machine" hold once the words read clean).
 - **Not built, Matt's call:** whether to slow the lot lane's day-1 follow-up,
   or spread a big Monday (469 owner first texts) over two days.
 - **Index:** `reply_drafts_lane_sends_idx` on `(location_id,
@@ -7795,6 +7810,34 @@ were a #machine line nobody was tagged on and Reports → Line. Now:
   `machineTrouble`, which the Slack runner writes each tick) and the
   settings row (is the key check on). Hidden when all is well; stoppers
   older than an hour are dropped, so with Slack off only the key lines show.
+- **The amber line** under it (2026-12-10 audit R3): what's degraded but not
+  stopped. On 12-10 the strip was empty while Bricked had refused every call
+  for two weeks, seven stopped underwrites waited on a retry that couldn't
+  come, and the buyer pulse started 30 and drafted none. Now, at most four
+  amber lines, always after the red ones, from the same route (read again
+  every five minutes per location; `?fresh=1` reads now):
+  - a paid provider (Bricked, Apify, RentCast, RealEstateAPI) that refused
+    two or more underwrites, the last in the past day. Each run keeps its
+    refusal as an app error under `underwrite-provider` (provider, status
+    and the provider's words, the job id; never the house), and the offer
+    keeps `autoUnderwrite.providerFailed` ("Bricked 402"). Not a stopper
+    area: #machine tells it once as a new error, no daily @Matt. The line
+    says when it started: today, yesterday, a weekday within the week, else
+    the date ("since Nov 27, 13 days ago"). A provider back to refusing
+    after three quiet days (the row's `reopenedAt`) reads "refused
+    underwrites again since …", with no count: the row's count still holds
+    the old outage;
+  - stopped-early underwrites with no number that no retry will reach, and
+    why (the Today timers off, or the key check off so a refused key never
+    reads good again). Price or pass them by hand;
+  - a pulse (buyer or agent check-in) whose latest day in the last 26 hours
+    started 10 or more and drafted none.
+  Display only: nothing retries, sends or closes from these lines.
+- **The lot finder's builder scan** keeps Apify's own reason beside its
+  status ("Apify 403 — Apify said: …"), so a usage limit reads apart from a
+  rejected key, and the first failure of a run is an app error under
+  `lot-finder` (an Apify 401/402/403 there is a stopper, as before for that
+  area: the red line, and #machine's @Matt once a day while it lasts).
 - **The outreach listing check** asks Apify whether the token works before
   the day's pull, so a rejected token stops the day before any RentCast
   request is spent.

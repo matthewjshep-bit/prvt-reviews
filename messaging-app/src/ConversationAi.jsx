@@ -23,15 +23,23 @@ import {
 import { IntentPill, PartyPill, ago } from "./ConversationOutbox.jsx";
 
 /**
- * heldReplies(outbox) → { held, scheduled } — from the outbox's `counts`
- * (every row; audit 2026-12-05: the list stops at 50 a status, and this
- * line counted the list), else from the list as before.
+ * heldReplies(outbox) → { held, scheduled, replies?, machine?, top? } — from
+ * the outbox's `counts` (every row; audit 2026-12-05: the list stops at 50 a
+ * status, and this line counted the list), else from the list as before.
+ * With the outbox's `held` (2026-12-10 audit UX10-F2): how many are a
+ * person's replies and how many texts the machine started, and the reason
+ * most of the machine's wait on.
  */
 export function heldReplies(r = {}) {
   const c = r?.counts;
-  if (c && Number.isFinite(c.draft) && Number.isFinite(c.scheduled)) return { held: c.draft, scheduled: c.scheduled };
   const list = r?.drafts || [];
-  return { held: list.filter((d) => d?.status === "draft").length, scheduled: list.filter((d) => d?.status === "scheduled").length };
+  const base = c && Number.isFinite(c.draft) && Number.isFinite(c.scheduled)
+    ? { held: c.draft, scheduled: c.scheduled }
+    : { held: list.filter((d) => d?.status === "draft").length, scheduled: list.filter((d) => d?.status === "scheduled").length };
+  const h = r?.held;
+  if (!h || !Number.isFinite(h.replies) || !Number.isFinite(h.machine)) return base;
+  const top = (h.groups || [])[0];
+  return { ...base, replies: h.replies, machine: h.machine, ...(top ? { top: { label: top.label, reason: top.reason, n: top.n } } : {}) };
 }
 
 /**
@@ -53,9 +61,33 @@ export function historyKpis({ totals, days, graduation, span } = {}) {
   ];
 }
 
-// How many replies are held. There is no Today to open (2026-10-20): the
-// nightly check sends a clean one, closes one with nothing to say, and puts
-// a call in GHL; the rest wait for their own clocks.
+/**
+ * heldWords(n) → the line's words: a person's held replies apart from the
+ * texts the machine started (2026-12-10 audit UX10-F2: 930 held drafts, most
+ * of them the machine's own first texts, read as "held replies" the nightly
+ * check handles), and what happens to each kind. Held replies: the nightly
+ * check closes a quiet one (quietHolds) and, loose, may send a holding reply;
+ * the rest wait. Machine texts: their own run may rewrite or schedule one
+ * (the lot finder lifts a "reads like a machine" hold once the words read
+ * clean); the rest wait for a Send.
+ */
+export function heldWords(n = {}) {
+  const later = n.scheduled ? ` · ${n.scheduled} set to send themselves` : "";
+  const pl = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const nightly = "the nightly check closes ones with nothing to answer and may send a holding reply; the rest wait for you";
+  const ownRun = (k) => (k === 1 ? "it waits for your Send unless its own run rewrites or reschedules it"
+    : "they wait for your Send unless their own run rewrites or reschedules them");
+  if (!n.held) return `No held drafts: every inbound text has been answered or is being drafted${later}.`;
+  if (!Number.isFinite(n.replies) || !Number.isFinite(n.machine)) {
+    return `${pl(n.held, "held draft", "held drafts")}: the nightly check closes held replies with nothing to answer and may send a holding reply, and a machine text's own run may reschedule it; the rest wait for you${later}.`;
+  }
+  const parts = [];
+  if (n.replies) parts.push(`${pl(n.replies, "held reply", "held replies")} to something they wrote: ${nightly}`);
+  if (n.machine) parts.push(`${pl(n.machine, "held text", "held texts")} the machine started${n.top ? ` (${n.top.n} ${n.top.label}: ${n.top.reason})` : ""}: ${ownRun(n.machine)}`);
+  return `${parts.join(" · ")}${later}.`;
+}
+
+// How many drafts are held, and whose. There is no Today to open (2026-10-20).
 function DraftsWaiting({ refreshKey }) {
   const [n, setN] = useState(null);
   useEffect(() => {
@@ -64,11 +96,9 @@ function DraftsWaiting({ refreshKey }) {
     return () => { live = false; };
   }, [refreshKey]);
   if (n == null) return null;
-  const later = n.scheduled ? ` · ${n.scheduled} set to send themselves` : "";
   return (
     <div className="flex items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm">
-      {n.held ? <span><b>{n.held}</b> held repl{n.held === 1 ? "y" : "ies"} — the nightly check sends, closes or hands each one to GHL{later}</span>
-        : <span className="text-slate-500">No held replies — every inbound text has been answered or is being drafted{later}.</span>}
+      <span className={n.held ? "" : "text-slate-500"}>{heldWords(n)}</span>
     </div>
   );
 }
