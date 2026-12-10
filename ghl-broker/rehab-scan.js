@@ -274,6 +274,52 @@ export async function fetchZillowListings(addresses = [], apifyToken) {
 }
 
 /**
+ * fetchZestimates(addresses, apifyToken) → Map(streetKey → zestimate)
+ *
+ * Zillow's Zestimate for each house, off the same detail actor, in runs of
+ * MAX_LISTING_LOOKUPS, `parallel` at a time, for at most `budgetMs` (the lot
+ * finder's follow-ups quote it; Matt, 2026-12-10). A house Zillow can't read,
+ * or has no Zestimate for, is absent. A run that fails ends the lookups; what
+ * came back before it is kept.
+ */
+export async function fetchZestimates(addresses = [], apifyToken, { parallel = 4, budgetMs = 20 * 60000 } = {}) {
+  const list = [...new Set(addresses.filter(Boolean))];
+  const out = new Map();
+  if (!list.length || !apifyToken) return out;
+  const parts = [];
+  for (let i = 0; i < list.length; i += MAX_LISTING_LOOKUPS) parts.push(list.slice(i, i + MAX_LISTING_LOOKUPS));
+  const until = Date.now() + budgetMs;
+  let failed = null;
+  const one = async (part) => {
+    const r = await fetch(
+      `https://api.apify.com/v2/acts/${APIFY_ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}&timeout=180`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ addresses: part }), signal: AbortSignal.timeout(200000) }
+    );
+    if (!r.ok) throw new Error(`Zestimate lookup failed (Apify ${r.status})`);
+    const items = await r.json();
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item || item.isValid === false) continue;
+      const a = item.address && typeof item.address === "object" ? item.address : null;
+      const key = streetKey(a?.streetAddress || item.streetAddress || item.addressOrUrlFromInput || "");
+      const z = Number(item.zestimate);
+      if (key && z > 0) out.set(key, Math.round(z));
+    }
+  };
+  // A few runs at once, and none started past the budget: the lot finder's
+  // run is called stale at 45 minutes and would be retried.
+  let next = 0;
+  const worker = async () => {
+    while (next < parts.length && !failed && Date.now() < until) {
+      const part = parts[next++];
+      await one(part).catch((e) => { failed = e; });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker));
+  if (failed && !out.size) throw failed;
+  return out;
+}
+
+/**
  * zillowAgentFrom(item) → { name, phone, email, fields }
  *
  * The listing agent a Zillow detail row names. RentCast leaves the phone off

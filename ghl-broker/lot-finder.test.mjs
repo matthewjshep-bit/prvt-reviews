@@ -812,3 +812,78 @@ test("with Text cells on the do-not-call list on, a dry run only counts the owne
   assert.equal(row.status, "traced");
   assert.equal(row.doc.phones[0].number, "+14255550199", "the owner's own top cell, never the landline under it");
 });
+
+test("an owner's follow-up says Zillow's number only when it's under 90% of the land value, and Zillow is asked only about owners whose follow-up is due", async () => {
+  const { streetKey } = await import("./comps-zillow.js");
+  const seed = async (loc) => {
+    const owners = [
+      { key: "under", street: "21 Cedar Ln", land: 2_000_000 },    // Zestimate 1.5M: quoted
+      { key: "over", street: "23 Cedar Ln", land: 2_000_000 },     // Zestimate 2.5M: no number
+      { key: "noland", street: "25 Cedar Ln", land: null },         // no county land value: never asked
+      { key: "notdue", street: "27 Cedar Ln", land: 2_000_000, fresh: true }, // first text went an hour ago
+    ];
+    for (const o of owners) {
+      await store.upsertLotOwners(loc, [{ ownerKey: o.key, pocketId: pocket.id, doc: { first: "Robin", last: "Example", house: { street: o.street, city: "Clyde Hill", state: "WA", zip: "98004" }, landValue: o.land } }]);
+      await store.setLotOwner(loc, o.key, { status: "imported", contactId: `c-${o.key}`, importedAt: new Date(T0 - 3 * 86400000).toISOString() });
+      const ev = (type, at, data) => recordEvent({ store, locationId: loc, contactId: `c-${o.key}`, party: "owner", type, at: new Date(at).toISOString(), source: "lot-finder", data });
+      await ev("import", T0 - 3 * 86400000);
+      await ev("lot_owner_queued", T0 - 3 * 86400000, { step: "open" });
+      await ev("lot_owner_sent", o.fresh ? T0 - 3600000 : T0 - 2 * 86400000, { step: "open" });
+    }
+  };
+  const asked = [];
+  const zest = { "21 Cedar Ln": 1_496_000, "23 Cedar Ln": 2_500_000, "25 Cedar Ln": 900_000, "27 Cedar Ln": 1_000_000 };
+  const fetchZestimates = async (addresses, token) => {
+    assert.equal(token, "apify-key");
+    asked.push(...addresses);
+    return new Map(addresses.map((a) => [streetKey(a.split(",")[0]), zest[a.split(",")[0]]]));
+  };
+  const g = ghl();
+  const follows = async (loc) => Object.fromEntries((await store.listReplyDrafts(loc, { limit: 50 })).filter((x) => x.outbound?.kind === "lot_owner_follow").map((x) => [x.outbound.ownerKey, x.reply]));
+
+  // Off (the default): Zillow isn't asked, and no follow-up has a number.
+  await seed("LZ1");
+  await runLotFinder({ client: {}, locationId: "LZ1", saved: { ...ON({ traceDailyCap: 0, pockets: [{ ...pocket, enabled: true }] }), apifyToken: "apify-key" }, store, deps: { fetch: fetchStub({}), fetchZestimates, ...g.deps }, now: T0 });
+  assert.deepEqual(asked, []);
+  const off = await follows("LZ1");
+  assert.ok(off.under && !/1\.5M|pay close/.test(off.under), off.under);
+
+  // On: only the due owners with a land value are asked; only the one under 90% is quoted.
+  await seed("LZ2");
+  const out = await runLotFinder({ client: {}, locationId: "LZ2", saved: { ...ON({ traceDailyCap: 0, quoteZestimate: true }), apifyToken: "apify-key" }, store, deps: { fetch: fetchStub({}), fetchZestimates, ...g.deps }, now: T0 });
+  assert.deepEqual(asked.map((a) => a.split(",")[0]).sort(), ["21 Cedar Ln", "23 Cedar Ln"]);
+  assert.equal(out.zestimates.asked, 2);
+  assert.equal(out.zestimates.quoted, 1);
+  const on = await follows("LZ2");
+  assert.match(on.under, /1\.5M/);
+  assert.match(on.under, /pay close to/);
+  assert.doesNotMatch(on.under, /\$/);
+  assert.ok(on.over && !/2\.5M|pay close/.test(on.over), on.over);
+  assert.ok(on.noland && !/pay close/.test(on.noland), on.noland);
+  assert.equal(on.notdue, undefined, "not due yet: no follow-up");
+  const row = await store.getLotOwner("LZ2", "under");
+  assert.equal(row.doc.zestimate, 1_496_000, "kept on the owner, so a second run doesn't pay to ask again");
+  assert.ok(row.doc.zestimateAt);
+});
+
+test("the Zestimate lookup asks Zillow in runs of 40, keeps each house's Zestimate, and leaves out a house Zillow can't read", async () => {
+  const { fetchZestimates } = await import("./rehab-scan.js");
+  const { streetKey } = await import("./comps-zillow.js");
+  const real = globalThis.fetch;
+  const runs = [];
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /zillow-detail-scraper/);
+    const { addresses } = JSON.parse(init.body);
+    runs.push(addresses.length);
+    return { ok: true, status: 200, json: async () => addresses.map((a, i) => (i === 0 ? { isValid: false } : { address: { streetAddress: a.split(",")[0] }, zestimate: 1_000_000 + i })) };
+  };
+  try {
+    const addrs = Array.from({ length: 85 }, (_, i) => `${i + 1} Test Way, Bellevue, WA 98004`);
+    const got = await fetchZestimates(addrs, "apify-key");
+    assert.deepEqual(runs.sort((a, b) => b - a), [40, 40, 5]);
+    assert.equal(got.size, 82, "the first house of each run couldn't be read");
+    assert.equal(got.get(streetKey("2 Test Way")), 1_000_001);
+    assert.equal(got.has(streetKey("1 Test Way")), false);
+    assert.equal((await fetchZestimates(addrs, "")).size, 0, "no token: nothing asked");
+  } finally { globalThis.fetch = real; }
+});
