@@ -146,8 +146,13 @@ export function autopilotSummary({ config = {}, sendsEnabled = false, underwrite
     sendsEnabled ? "" : "CARD_SENDS_ENABLED is not set — nothing leaves, by you or by itself", "broker"));
   out.push(sw("conversation", "Conversation AI", config.enabled ? (sendsEnabled ? "on" : "drafting") : "off",
     config.enabled ? "" : "no drafts, no actions", "broker"));
+  // A clean underwrite goes to the agent when the playbook sends it (Playbooks:
+  // send the offer after a clean underwrite); otherwise it waits on Offers.
+  const sendsClean = sendsEnabled && Boolean(parties.agent?.sendOffer?.onClearUnderwrite);
   out.push(sw("underwrite", "Auto-underwrite", !underwriteWired ? "off" : underwriteLive ? "on" : "drafting",
-    !underwriteWired ? "no webhook secret configured" : underwriteLive ? "publishes offers to History" : "AUTO_UNDERWRITE_ENABLED is not set — every run is a dry run", "broker"));
+    !underwriteWired ? "no webhook secret configured"
+      : underwriteLive ? (sendsClean ? "makes offers; a clean one goes to the agent (Playbooks: send the offer after a clean underwrite)" : "makes offers; each waits for you on Offers")
+        : "AUTO_UNDERWRITE_ENABLED is not set — every run is a dry run", "broker"));
 
   const mr = mirror || {};
   out.push(sw("mirror", "GHL Opportunities mirror", mr.enabled && (mr.acquisitions?.pipelineId || mr.dispositions?.pipelineId) ? "on" : "off",

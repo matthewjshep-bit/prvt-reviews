@@ -1032,29 +1032,37 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
               </div>
             </div>
           )}
-          {deal.outcome && !outcomeForm && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">{outcomeLine(deal)}</span>
-              <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
-                onClick={() => {
-                  const o = deal.outcome;
-                  // A sale recorded with no price starts from the assignment (outcomeDraft).
-                  const d = o.price == null ? outcomeDraft(deal, offer) : null;
-                  setOutcomeForm({ stage: null, buyerContactId: o.buyerContactId || "", buyerName: o.buyerName || "",
-                    price: o.price != null ? String(o.price) : d.price, fee: o.fee != null ? String(o.fee) : d?.fee || "",
-                    closedAt: o.closedAt || "", from: d?.from || "" });
-                }}>
-                edit
-              </button>
-            </div>
-          )}
+          {deal.outcome && !outcomeForm && (() => {
+            const o = deal.outcome;
+            const edit = () => {
+              // A sale recorded with no price starts from the assignment (outcomeDraft).
+              const d = o.price == null ? outcomeDraft(deal, offer) : null;
+              setOutcomeForm({ stage: null, buyerContactId: o.buyerContactId || "", buyerName: o.buyerName || "",
+                price: o.price != null ? String(o.price) : d.price, fee: o.fee != null ? String(o.fee) : d?.fee || "",
+                closedAt: o.closedAt || "", from: d?.from || "" });
+            };
+            // Audit 2026-12-10 CG-3: a sale saved with no price read as finished.
+            const noPrice = !(Number(o.price) > 0) && (deal.stage === "assigned" || deal.stage === "closed");
+            return (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">{outcomeLine(deal)}</span>
+                {noPrice && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">No sale price yet</span>}
+                <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900" onClick={edit}>
+                  {noPrice ? "Add what the buyer paid" : "edit"}
+                </button>
+              </div>
+            );
+          })()}
           {/* Assigned or closed with nothing recorded (moved before the form
               asked, or "fill this in later"): record it, from the assignment. */}
           {!deal.outcome && !outcomeForm && (deal.stage === "assigned" || deal.stage === "closed") && (
-            <button type="button" className="mt-1.5 text-xs text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
-              onClick={() => setOutcomeForm({ ...outcomeDraft(deal, offer), stage: null })}>
-              Record who bought it
-            </button>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">No sale price yet</span>
+              <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+                onClick={() => setOutcomeForm({ ...outcomeDraft(deal, offer), stage: null })}>
+                Record who bought it
+              </button>
+            </div>
           )}
         </div>
 
@@ -1277,6 +1285,7 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
                   title={`${ceiling.pct}% × ARV ${fmtMoney(ceiling.arv)} − repairs ${fmtMoney(ceiling.repairs)}. Every deal that fell through sat above this line; every one that sold sat at it.`}>
                   Buyer ceiling ({ceiling.pct}% rule): <b>{fmtMoney(ceiling.noFee)}</b>
                   {asking ? (overBy > 0 ? <> — this asks <b>{fmtMoney(overBy)}</b> more</> : <> — <b>{fmtMoney(-overBy)}</b> of room</>) : null}
+                  {ceiling.typed ? <> · off the ARV you typed, not an underwrite</> : null}
                 </div>
               )}
             </div>

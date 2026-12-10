@@ -254,3 +254,12 @@ test("without the thread the agent checks say they weren't read", () => {
   for (const key of ["agent_words", "competing", "their_number"]) assert.equal(state(checks, key), "unknown", key);
 });
 
+// Audit 2026-12-10 DD-3: "600,000" on a hand-priced draft read as no ARV.
+test("a hand-typed ARV with commas is read before we sign", () => {
+  const o = hot({ draft: { inputs: { arv: "600,000", repairs: "130,000" } } });
+  const k = byKey(preContractChecks({ offer: o, settings: { maoPctOfArv: 75, wholesaleFee: 20000 }, price: 310000 }));
+  assert.doesNotMatch(k.our_number.detail, /no ARV/);
+  assert.match(k.our_number.detail, /over the buyer ceiling/);
+  assert.doesNotMatch(k.rehab_floor.detail, /no rehab figure/);
+});
+

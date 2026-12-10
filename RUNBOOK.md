@@ -402,7 +402,11 @@ big and old enough (`pocketFor` in `shared/lot-finder.js`; `luxuryLaneFor` in
   `luxury lot — …` reason (`lotHold`) and the lane stamped on the draft, so no
   flip math ever runs on it, not even a fill run;
 - the nightly held sweep leaves it as yours (`triageHeldUnderwrite` → `yours`):
-  never passed, never a read asked of the agent;
+  never passed, never a read asked of the agent. Only the house being over
+  for us closes it (they unsubscribed, the bot is off, a closed GHL
+  opportunity, they or we passed, they said it's sold). Silence never does:
+  until 2026-12-10 (audit LX-5) the 14-day "held and nothing since" check ran
+  first and passed a warm owner's lot draft;
 - any save of an offer on such a house (the editor, a re-quote) stamps
   `asset.lane = "luxury"` whoever made it, so the Luxury page's Offers and
   Deals list every one and the lot analyzer opens it. The editor reads the
@@ -5133,7 +5137,13 @@ signed and backed out of, one was signed with no buyer. `preContractChecks`
 - **ARV under today's listings**: the buyer-view listings cap
   (`snapshot.checks.cap` / `arv.capped`).
 - **At or under our number and the buyer ceiling**: the agreed (or contract)
-  price vs `cashAmount` and `buyerCeiling().withFee`.
+  price vs `cashAmount` and `buyerCeiling().withFee`. A hand-priced offer has
+  no calc: its ARV and rehab are what was typed on the draft ("600,000"), read
+  as money since 2026-12-10 (audit DD-3: they read as zero, and two signed
+  contracts had no ceiling). The draft is read only when there is no calc, and
+  never on land or a lot. The Deals readout then says "off the ARV you typed,
+  not an underwrite". The rehab-floor and listings checks still need a size
+  and a listings check the hand-priced draft doesn't have.
 - **An extension, not their deadline**: ticked by hand only.
 - **Pre-sold to 3 buyers** (listed houses; none for off-market).
 
@@ -5192,7 +5202,12 @@ workflows wrote, and they drifted; these are derived on every read
   `ghl-broker/agent-pulse.js`, which reads the agent check-in's own load and
   verdicts, `evaluateAgent`; cached five minutes, `?fresh=1`). The roster also
   counts agents we made an offer to who have no contact profile; the check-in's
-  own audience is unchanged.
+  own audience is unchanged. Since 2026-12-10 (audit LX-7) it leaves out every
+  contact on the lot finder's owner list (`listLotOwners`): the reply agent
+  files an owner's texts as an agent's (the owner playbook), and 22 of 105
+  Tier 1 rows were owners who had sent us their own lot. They stay on the
+  Luxury page ("Owners who answered"), and so the GHL Tier 1 list's "belongs"
+  has none either. The check-in's own plan is not changed by this.
 - **Buyers — Dispositions.** The tabs are **Tier 1 · on a deal**, **Tier 2 ·
   talking**, **Not talking yet**, Everyone, Opted out. It opens on Tier 1 when
   somebody is on a deal, else Tier 2. The old `?who=talking|replied|no_reply|never`
@@ -10868,6 +10883,7 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 
 - **The outcome.** Moving a deal to Assigned or Closed in the Deals modal asks who bought it, what they paid in all, our fee (blank: the difference) and the date. `PATCH /:id/deal { outcome: { buyerContactId, buyerName, price, fee, closedAt } }` stores it on the offer as `deal.outcome` (no schema change). `outcome: null` takes it off. A price under 10,000 is refused as a typo. Nothing is guessed: a stage change with no outcome returns `askOutcome: true`, and a row's Mark closed says to record it. The stage event carries `price` and `fee`.
 - **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `DealsView.jsx`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **edit** on a sale recorded with no price, and to **Record who bought it**, which an Assigned or Closed deal with nothing recorded now shows. Nothing saves until a person presses Save.
+- **A missing sale price shows (2026-12-10 audit, CG-3).** An Assigned or Closed deal whose outcome has no price, or no outcome at all, carries an amber **No sale price yet** beside the outcome line, and its link reads **Add what the buyer paid** (it opens the same form). At the audit 7 deals were closed, 3 had an outcome and none had a price. Nothing is written for you: the price stays empty until you save it.
 - **Pass codes.** `PATCH /:id/deal/feedback { contactId, code, to }` moves a buyer's reason to another code and keeps their words (`correctedFrom` says what it was). `{ contactId, code, remove: true }` takes it off. The buyer's own `reason` follows. The Buyers tab has **Fix a reason**.
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
@@ -11437,10 +11453,16 @@ Notes for whoever maintains this:
   `AUTO_UNDERWRITE_ENABLED`. A dry run still does all the work (and spends the
   Apify/Anthropic money); it just saves a draft instead of publishing an offer.
   Three further rails, because this is the one feature that spends money with
-  nobody watching: the endpoint **requires** the location to be in
-  `GHL_LOCATION_KEYS`, a per-location daily cap (Settings, default 25) counted
+  nobody watching: the endpoint **requires** a credential — the
+  `AUTO_UNDERWRITE_SECRET` in the webhook, or a `GHL_LOCATION_KEYS` entry for
+  the location (corrected 2026-12-10, audit CG-1: this said only the location
+  key, and production runs on the secret with no location key set) — a
+  per-location daily cap (Settings, default 25) counted
   from the database rather than memory so a crash loop can't reset it, and a
-  24-hour dedupe on contact + address. An auto-underwrite never sends.
+  24-hour dedupe on contact + address. The underwrite itself sends nothing; the
+  offer it makes goes to the agent when Playbooks → "send the offer after a
+  clean underwrite" is on (and, for the offer engine, grade A is live), the
+  way any clean underwrite does (corrected 2026-12-10, audit SIA-2).
   Addresses past the cap wait in `job_cursors` row `uwQueue` and the tick
   starts them when there's room — **one house per agent per tick**: two from
   the same agent in one pass collide with each other's in-flight run and the
