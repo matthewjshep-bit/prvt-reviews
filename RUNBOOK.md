@@ -7598,6 +7598,40 @@ or a call of his since, his own pass after it, or reopening the house. After
 two weeks it's history (`THEIR_YES_DAYS`). On a live offer the hot flag and
 Before you sign already carry a yes.
 
+**Held replies to agents (2026-12-10 audit, BOTOUT-2, MO-1, BOT-5).** 89
+held replies had an agent's text waiting, a median of 8 days, and 8 reached
+Needs Matt: a buyer-rep agreement, a referral fee, a list-back. The machine
+owned them and could never send them. Conversation AI → **Held replies to
+Needs Matt** (`conversationAi.heldToNeedsMatt.enabled`, **off** by default)
+puts them there as paper:
+
+| When | The card says |
+|---|---|
+| a reply to an agent's text held for a person (the model's `needsHuman`, or a gate flag "a person's call", "your answer", "yours to") 4 working hours after their text, under 14 days old | Their text on <street> is held for you: <the hold's reason> |
+| a reply that sent with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
+
+- The reason is the model's `humanReason` or the gate's flag, anything in
+  quotes cut. Never their words, never the draft.
+- It leaves on a text, email, booked call or a call where somebody talked,
+  after their text; on the reply sent or dismissed; or on a new text of
+  theirs.
+- Never: replies held only for wording ("reads like a machine", an empty
+  draft, low confidence; about 41 of 76), counters, calls they asked for
+  (Manual Actions), small talk, buyers, texts after a call. A held reply ranks
+  under every other kind, so it never pushes a price card off the pass clock.
+- No extra reads: the held drafts, the read's recent drafts (about the last
+  1000) and its timeline. It sends and holds nothing.
+- Rules: `shared/needs-matt.js` `heldReplyReason`, `flaggedSentRows`.
+
+**A done row clears (2026-12-10 audit, MO-4).** A row from a held reply (a
+yes, a counter's price card, a lane hold, a held reply) clears on the next
+read once our number went out on that house after their text: a send or a
+float, matched by the row's offer or the draft's street, never another house
+of theirs. Two of 24 rows were that (the offer went after their counter, the
+letter after their yes). An ask for proof of funds or the paper stays: a send
+doesn't answer it. Our pass never clears a yes. A `number_owed` row on a house
+the held sweep passed still stays on purpose (the agent hasn't heard).
+
 A text GHL turns away without taking it (429 or 503) goes again after 10,
 30 and 60 minutes before it comes back to a person
 (`conversation-scheduler.js` SEND_RETRY_MINUTES). Any other failure may have

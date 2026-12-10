@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PartyPlaybooks, BookingCard, BootPassCard, AutoSendCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
+import { PartyPlaybooks, BookingCard, BootPassCard, HeldToNeedsMattCard, AutoSendCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
 import { normalizeConversationAi, NEVER_AUTO, INTENT_LABEL } from "@shared/conversation-ai.js";
 
 test("the playbook grid offers every eligible intent as a box and every locked one as a lock", () => {
@@ -91,4 +91,16 @@ test("the boot pass has a switch on the page, off by default, and turning it on 
   const saved = normalizeConversationAi({ ...config, ...patched[0] });
   expect(saved.nightlyAudit).toEqual({ ...config.nightlyAudit, bootPass: true });
   expect(renderToStaticMarkup(<BootPassCard config={saved} patch={() => {}} />)).toContain("checked=\"\"");
+});
+
+// The 2026-12-10 audit (BOTOUT-2): held replies to agents reached no one. The
+// switch ships off, says what lands and that it never sends.
+test("the held replies to Needs Matt box starts unticked and keeps a tick through a save", () => {
+  const config = normalizeConversationAi({});
+  const off = renderToStaticMarkup(<HeldToNeedsMattCard config={config} patch={() => {}} />);
+  expect(off).toContain("Put held replies to agents on Needs Matt");
+  expect(off).toContain("never sends or holds anything");
+  expect(off).not.toContain("checked=\"\"");
+  const saved = normalizeConversationAi({ ...config, heldToNeedsMatt: { enabled: true } });
+  expect(renderToStaticMarkup(<HeldToNeedsMattCard config={saved} patch={() => {}} />)).toContain("checked=\"\"");
 });

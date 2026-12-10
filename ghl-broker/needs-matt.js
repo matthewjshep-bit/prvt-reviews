@@ -30,6 +30,11 @@
 //   - Our answer to an agent's text that never arrived (the delivery check,
 //     delivery-watch.js, while conversationAi.deliveryWatch is on) lands as
 //     paper until a call, an email, a hand text or a new text from them.
+//   - A reply to an agent's text held for a person, or one that sent with
+//     needsHuman set, while conversationAi.heldToNeedsMatt is on (off by
+//     default, 2026-12-10): paper with the hold's reason, from the read's
+//     own drafts and timeline (shared/needs-matt.js heldReplyReason,
+//     flaggedSentRows).
 //
 // Never sends a text itself: the pass note goes through pass-note.js. Ids and
 // kinds in the cursor and logs, no names.
@@ -42,7 +47,7 @@ import { acquisitionsPipeline, pipelinesFor } from "./ghl-mirror.js";
 import { syncAgentCard } from "./tier-check.js";
 import { fieldId } from "./ghl-pings.js";
 import { normalizeGhlStages, stageKeys } from "./shared/ghl-stages.js";
-import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
+import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
 import { waitsOnRetry, stoppedEarlyOn, retryHoldFrom } from "./shared/underwrite-retry.js";
 import { engineNumberFor } from "./price-v2.js";
 import { effectiveStatus } from "./shared/offer-status.js";
@@ -123,12 +128,20 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   out.stage = Boolean(acq && stageKeys(acq).needsMatt);
 
   const read = await deps.pipelineFor({ locationId, client, now });
+  const ai = normalizeConversationAi(saved?.conversationAi);
   // An answer of ours that never arrived (delivery-watch.js), while the
   // delivery check is on: a paper row until something reaches them.
-  const undelivered = normalizeConversationAi(saved?.conversationAi).deliveryWatch?.enabled
+  const undelivered = ai.deliveryWatch?.enabled
     ? await undeliveredRows({ store, locationId, now })
     : [];
-  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered];
+  // Held replies (2026-12-10 audit, BOTOUT-2, BOT-5), while
+  // heldToNeedsMatt is on: a reply that sent flagged for a person is a paper
+  // row from the read's recent drafts; a held one is read off its draft
+  // (needsMattByContact's `heldReplies`). No extra read.
+  const heldOn = ai.heldToNeedsMatt?.enabled === true;
+  const events = read.events || [];
+  const flagged = heldOn ? flaggedSentRows([...(read.recentDrafts || []), ...(read.drafts || [])], { events, now }) : [];
+  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...flagged];
   // Each offer is read once per run, whichever check asks first.
   const offersRead = new Map();
   const offerOf = (id) => {
@@ -164,7 +177,9 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   }
   // The offers ride along: a held reply that quotes our terms, or asks for
   // the paper where our number is out, is read against them (hand-off.js).
-  const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer });
+  const offDays = ai.autoSend?.offDays || [];
+  const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer,
+    heldReplies: heldOn ? { offDays } : null, events });
   const cur = await store.getJobCursor?.(locationId, NEEDS_MATT_CURSOR).catch(() => null);
   const prev = needsMattFromCursor(cur?.doc);
   // A held-draft read that hit its cap (routes/dashboard.js, 2026-11-09): a
@@ -199,7 +214,6 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   out.entered = entered.map((id) => ({ contactId: id, kind: needs.get(id).kind }));
   out.left = left.map((id) => ({ contactId: id }));
   // Working days only, and not his days off (2026-11-10).
-  const offDays = normalizeConversationAi(saved?.conversationAi).autoSend?.offDays || [];
   out.passDue = [...needs].filter(([id, v]) => !unknown.has(id) && needsMattPassDue(v, now, { offDays })).map(([id, v]) => ({ contactId: id, offerId: v.offerId }));
   if (dryRun) return done();
 

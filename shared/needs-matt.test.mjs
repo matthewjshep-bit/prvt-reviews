@@ -463,3 +463,144 @@ test("a held answer to 'what's your best' on a house our number already went out
   const row = { kind: "draft_waiting", contactId: "c-best", draftId: d.id, offerId: offer.id, address: d.propertyAddress };
   assert.equal(needsMattKind(row, { draftsById: new Map([[d.id, d]]), offersById: new Map([[offer.id, offer]]), now: NOW }), null);
 });
+
+/* ---------- held replies to agents (2026-12-10 audit, BOTOUT-2, MO-1, BOT-5) ---------- */
+
+// 89 held replies had a text of theirs waiting, a median of 8 days, and 8
+// reached Needs Matt: a buyer-rep agreement, a referral fee, a list-back, a
+// call wanted now. Each was a held draft owned by "the machine" that the
+// machine could never send. Behind conversationAi.heldToNeedsMatt, off until
+// Matt switches it on. The houses, words and reasons below are made up.
+const HELD_ON = { offDays: [] };
+const bra = (over = {}) => ({ id: "d-bra", contactId: "c-bra", party: "agent", status: "draft", intent: "question", inboundKind: "text",
+  inbound: "Before we go further, will your buyer sign our brokerage's buyer agency agreement?",
+  reply: "Happy to look at it.", needsHuman: true, humanReason: "they asked whether we'll sign a buyer-rep agreement",
+  flags: ["reads like a machine: happy to"], propertyAddress: "8 Cedar Ct, Kent, WA 98031", createdAt: hoursAgo(5), ...over });
+const heldRow = (d) => ({ id: `draft:${d.id}`, kind: "draft_waiting", draftId: d.id, contactId: d.contactId, address: d.propertyAddress });
+const heldNeed = (d, { heldReplies = HELD_ON, events = [], offers = [], now = NOW } = {}) =>
+  needsMattByContact([heldRow(d)], { drafts: [d], offersById: new Map(offers.map((o) => [o.id, o])), now, heldReplies, events }).get(d.contactId);
+
+test("held replies reaching Needs Matt ships off, and a saved on survives the next save", () => {
+  assert.deepEqual(normalizeConversationAi({}).heldToNeedsMatt, { enabled: false });
+  assert.deepEqual(normalizeConversationAi(null).heldToNeedsMatt, { enabled: false });
+  assert.deepEqual(normalizeConversationAi({ heldToNeedsMatt: { enabled: "yes" } }).heldToNeedsMatt, { enabled: false });
+  const saved = normalizeConversationAi({ heldToNeedsMatt: { enabled: true } });
+  assert.equal(normalizeConversationAi(JSON.parse(JSON.stringify(saved))).heldToNeedsMatt.enabled, true, "a second save keeps it");
+});
+
+test("a held reply about a buyer-rep agreement lands on Needs Matt", () => {
+  const need = heldNeed(bra());
+  assert.equal(need?.kind, "paper");
+  assert.equal(need.why, "Their text on 8 Cedar Ct is held for you: they asked whether we'll sign a buyer-rep agreement");
+  assert.doesNotMatch(need.why, /brokerage|Happy to/, "never their words or the bot's");
+  // Off unless Matt switches it on.
+  assert.equal(heldNeed(bra(), { heldReplies: null }), undefined);
+  // Not before four working hours.
+  assert.equal(heldNeed(bra({ createdAt: hoursAgo(3) })), undefined);
+});
+
+test("a held reply the bot couldn't place lands with the gate's reason when the model gave none", () => {
+  const d = bra({ id: "d-place", contactId: "c-place", intent: "other", needsHuman: false, humanReason: "", flags: ["a reply the bot couldn't place is a person's call"] });
+  assert.equal(heldNeed(d)?.why, "Their text on 8 Cedar Ct is held for you: a reply the bot couldn't place is a person's call");
+});
+
+test("a reason that quotes their text carries no words of theirs onto the card", () => {
+  const d = bra({ humanReason: "they wrote \"can you cover my 2.5% referral fee\" — fee terms are yours" });
+  assert.equal(heldNeed(d)?.why, "Their text on 8 Cedar Ct is held for you: they wrote … — fee terms are yours");
+});
+
+test("a reply held only for its wording stays on the Desk, not Needs Matt", () => {
+  assert.equal(heldNeed(bra({ needsHuman: false, humanReason: "" })), undefined);
+  assert.equal(heldNeed(bra({ needsHuman: false, humanReason: "", flags: ["the draft came back empty"] })), undefined);
+});
+
+test("a held counter, a call they asked for, small talk, a buyer and a text after a call never land as a held reply", () => {
+  assert.equal(heldNeed(bra({ intent: "counter", counterAmount: 540000 })), undefined, "the counter hold has it");
+  assert.equal(heldNeed(bra({ intent: "wants_call" })), undefined, "GHL's Manual Actions have it");
+  assert.equal(heldNeed(bra({ intent: "small_talk" })), undefined);
+  assert.equal(heldNeed(bra({ party: "investor" })), undefined);
+  assert.equal(heldNeed(bra({ party: "unknown" })), undefined);
+  assert.equal(heldNeed(bra({ inboundKind: "call" })), undefined);
+  assert.equal(heldNeed(bra({ inbound: "" })), undefined);
+});
+
+test("a held reply older than two weeks doesn't land, so an old backlog never floods the stage", () => {
+  assert.equal(heldNeed(bra({ createdAt: hoursAgo(24 * 15) })), undefined);
+  assert.equal(heldNeed(bra({ createdAt: hoursAgo(24 * 13) }))?.kind, "paper");
+});
+
+test("a held reply leaves Needs Matt once Matt texted or talked to them", () => {
+  assert.equal(heldNeed(bra(), { events: [{ type: "hand_reply", contactId: "c-bra", at: hoursAgo(1) }] }), undefined);
+  assert.equal(heldNeed(bra(), { events: [{ type: "call_summary", contactId: "c-bra", at: hoursAgo(1), data: { durationSec: 240 } }] }), undefined);
+  // A missed call reached nobody; a text before theirs answers nothing.
+  assert.equal(heldNeed(bra(), { events: [{ type: "call_summary", contactId: "c-bra", at: hoursAgo(1), data: { missed: true } }] })?.kind, "paper");
+  assert.equal(heldNeed(bra(), { events: [{ type: "hand_reply", contactId: "c-bra", at: hoursAgo(9) }] })?.kind, "paper");
+  // Someone else's call is not his answer to this one.
+  assert.equal(heldNeed(bra(), { events: [{ type: "hand_reply", contactId: "c-other", at: hoursAgo(1) }] })?.kind, "paper");
+});
+
+test("a held reply never pushes a house waiting on his price off the card", () => {
+  const price = { id: "price_it:o-p", kind: "price_it", contactId: "c-bra", offerId: "o-p", address: "9 Elm St, Auburn, WA", readyAt: hoursAgo(30) };
+  const need = needsMattByContact([heldRow(bra()), price], { drafts: [bra()], now: NOW, heldReplies: HELD_ON }).get("c-bra");
+  assert.equal(need?.kind, "price", "the pass clock keeps running on the house");
+});
+
+test("a sent reply the bot flagged for a person lands on Needs Matt until he texts or calls them", async () => {
+  const { flaggedSentRows } = await import("./needs-matt.js");
+  const sent = bra({ id: "d-sent", contactId: "c-sent", status: "sent", autoSent: true, sentAt: hoursAgo(2), createdAt: hoursAgo(2),
+    humanReason: "they asked for proof of funds and the lender's contact" });
+  const rows = flaggedSentRows([sent], { now: NOW });
+  assert.equal(rows.length, 1);
+  const need = needsMattByContact(rows, { now: NOW, heldReplies: HELD_ON }).get("c-sent");
+  assert.equal(need?.kind, "paper");
+  assert.equal(need.why, "The bot answered their text on 8 Cedar Ct and flagged it for you: they asked for proof of funds and the lender's contact");
+  // Off, it never lands.
+  assert.equal(needsMattByContact(rows, { now: NOW }).size, 0);
+  // His text or a call since settles it; so does their next text (it gets its own draft).
+  assert.equal(flaggedSentRows([sent], { now: NOW, events: [{ type: "hand_reply", contactId: "c-sent", at: hoursAgo(1) }] }).length, 0);
+  assert.equal(flaggedSentRows([sent], { now: NOW, events: [{ type: "call_booked", contactId: "c-sent", at: hoursAgo(1) }] }).length, 0);
+  const next = { id: "d-next", contactId: "c-sent", party: "agent", status: "sent", inbound: "ok", createdAt: hoursAgo(1) };
+  assert.equal(flaggedSentRows([sent, next], { now: NOW }).length, 0);
+  // Not flagged, a week old, a buyer, or a counter: nothing.
+  assert.equal(flaggedSentRows([{ ...sent, needsHuman: false }], { now: NOW }).length, 0);
+  assert.equal(flaggedSentRows([{ ...sent, sentAt: hoursAgo(24 * 8) }], { now: NOW }).length, 0);
+  assert.equal(flaggedSentRows([{ ...sent, party: "investor" }], { now: NOW }).length, 0);
+  assert.equal(flaggedSentRows([{ ...sent, intent: "counter", counterAmount: 500000 }], { now: NOW }).length, 0);
+});
+
+/* ---------- a done matter clears (2026-12-10 audit, MO-4) ---------- */
+
+// Two of 24 rows were done: our offer on the house went out after their
+// counter, and the letter went after their yes. The held draft stayed open,
+// so the row kept saying "price it or pass" and "send the terms".
+test("a held counter on a house whose offer went out since leaves Needs Matt", () => {
+  const noOffer = { ok: false, name: "offer_live", detail: "no open offer" };
+  const d = { id: "d-eu", contactId: "c-eu", party: "agent", status: "draft", intent: "counter", counterAmount: 610000, propertyAddress: "77 Union Pl, Seattle, WA",
+    createdAt: hoursAgo(48), exception: { kind: "counter_band", passed: false, checks: [noOffer] } };
+  const o = { id: "o-eu", contactId: "c-eu", address: "77 Union Pl, Seattle, WA", status: "draft", sends: [] };
+  const row = { id: "draft_waiting:o-eu", kind: "draft_waiting", draftId: d.id, contactId: "c-eu", offerId: o.id, address: o.address };
+  const need = (offer) => needsMattByContact([row], { drafts: [d], offersById: new Map([[o.id, offer]]), now: NOW }).get("c-eu");
+  assert.equal(need(o)?.kind, "price");
+  assert.equal(need({ ...o, status: "sent", sends: [{ ts: hoursAgo(20) }] }), undefined, "our number went out after their counter");
+  assert.equal(need({ ...o, floatSentAt: hoursAgo(20) }), undefined, "floated after their counter");
+  assert.equal(need({ ...o, status: "sent", sends: [{ ts: hoursAgo(60) }] })?.kind, "price", "a send before their counter answers nothing");
+});
+
+test("a held yes leaves Needs Matt once the letter went on that house, not on another of theirs", () => {
+  const d = { id: "d-rn", contactId: "c-rn", party: "agent", status: "draft", intent: "acceptance", propertyAddress: "5 Renton Ave, Renton, WA", createdAt: hoursAgo(30) };
+  const row = { id: "draft:d-rn", kind: "draft_waiting", draftId: d.id, contactId: "c-rn", address: d.propertyAddress };
+  const need = (offers) => needsMattByContact([row], { drafts: [d], offersById: new Map(offers.map((o) => [o.id, o])), now: NOW }).get("c-rn");
+  const ours = { id: "o-rn", contactId: "c-rn", address: "5 Renton Ave, Renton, WA", status: "accepted", sends: [{ ts: hoursAgo(24 * 5) }] };
+  assert.equal(need([ours])?.kind, "yes");
+  assert.equal(need([{ ...ours, sends: [...ours.sends, { ts: hoursAgo(2) }] }]), undefined, "the letter went");
+  const other = { id: "o-x", contactId: "c-rn", address: "99 Other St, Renton, WA", status: "sent", sends: [{ ts: hoursAgo(2) }] };
+  assert.equal(need([ours, other])?.kind, "yes", "a send on another of their houses settles nothing here");
+  // Our pass after their yes doesn't settle it: a yes waits for a person.
+  assert.equal(need([{ ...ours, status: "we_passed", statusAt: hoursAgo(2) }])?.kind, "yes");
+});
+
+test("a proof of funds ask stays on Needs Matt after we sent the offer again", () => {
+  const d = held("Can you send a bank letter with it?", { intent: "proof_of_funds", createdAt: hoursAgo(5) });
+  const resent = house({ sends: [{ ts: hoursAgo(24 * 6) }, { ts: hoursAgo(1) }] });
+  assert.equal(needFor(d, [resent])?.kind, "paper", "a send isn't the proof of funds");
+});

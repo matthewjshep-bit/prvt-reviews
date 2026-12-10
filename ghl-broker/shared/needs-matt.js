@@ -25,6 +25,11 @@
 //              2026-11-23 a reply held for turning down land, a lot, a
 //              teardown or a multi-unit, or for a canned close-out on a
 //              house they handed us (shared/lane-holds.js)
+//              since 2026-12-10, while conversationAi.heldToNeedsMatt is on,
+//              a reply to an agent's text held for a person (the model's
+//              needsHuman, or a gate that says it's a person's call) after
+//              HELD_REPLY_WAIT_HOURS working hours, and a reply that sent
+//              with needsHuman set (flaggedSentRows); see heldReplyReason
 //   price      a house an agent surfaced that has waited PRICE_WAIT_HOURS
 //              for his number, or their number on a house we never priced.
 //              PASS_AFTER_HOURS working hours after it landed (weekdays,
@@ -43,8 +48,10 @@
 // Pure. The runner is ghl-broker/needs-matt.js; the stage move is
 // shared/ghl-stages.js planCard's `needsMatt`.
 
-import { ownerOf, closeSignalFor, termsCallOwed, offerIsOut } from "./hand-off.js";
-import { isCounterDraft } from "./desk.js";
+import { ownerOf, closeSignalFor, termsCallOwed, offerIsOut, houseRowsOf } from "./hand-off.js";
+import { isCounterDraft, CALL_INTENTS } from "./desk.js";
+import { houseKey, lastSentAt } from "./current-offer.js";
+import { callEventConnected } from "./talked-to.js";
 import { saysTurnkey, saysCosmeticOnly, workBudgetIn } from "./flip-read.js";
 import { hasHouseNumber } from "./mentioned-houses.js";
 import { isOffMarket } from "./off-market.js";
@@ -64,6 +71,23 @@ export const NEEDS_MATT_EVENT = "needs_matt_noted";
 // Most pressing first: one per agent, the top one names the card's note.
 export const NEEDS_MATT_KINDS = Object.freeze(["yes", "paper", "price"]);
 const RANK = Object.fromEntries(NEEDS_MATT_KINDS.map((k, i) => [k, i]));
+// A held reply (or a flagged sent one) only lands for an agent with nothing
+// else on the card: it never pushes a price card off the pass clock.
+const HELD_REASONS = new Set(["held_reply", "sent_flagged"]);
+const rankOf = (kind, reason) => (HELD_REASONS.has(reason) ? NEEDS_MATT_KINDS.length : RANK[kind]);
+
+// Held replies (the 2026-12-10 audit, BOTOUT-2, MO-1, BOT-5): 89 held replies
+// had a text of theirs waiting, a median of 8 days, and 8 reached Needs Matt.
+// Behind conversationAi.heldToNeedsMatt, off until Matt switches it on.
+//   HELD_REPLY_WAIT_HOURS  working hours (weekdays, not his days off) a held
+//                          reply waits on the Desk before it lands
+//   HELD_REPLY_MAX_DAYS    older than this it never lands: the 30- and
+//                          45-day backlog would bury the stage on day one
+//   FLAGGED_SENT_DAYS      a sent reply the bot flagged for a person stays
+//                          this long at most
+export const HELD_REPLY_WAIT_HOURS = 4;
+export const HELD_REPLY_MAX_DAYS = 14;
+export const FLAGGED_SENT_DAYS = 7;
 
 // Pipeline row kinds that are his on sight (hand-off.js says "ping" for
 // them; buyers' and closing rows stay on Deals). `undelivered`: our answer
@@ -110,43 +134,158 @@ export function needsMattKind(row, ctx = {}) {
  *   paper  proof_of_funds, paper_ask  a held agent reply, at once
  *          terms_call                 a call we owe after they sent terms,
  *                                     on a house where our number is out
+ *
+ * 2026-12-10 audit (BOTOUT-2, BOT-5), only with `heldReplies` ({ offDays }:
+ * conversationAi.heldToNeedsMatt on):
+ *   paper  held_reply    a reply to their text held for a person (heldReplyReason)
+ *          sent_flagged  a reply that sent with needsHuman (flaggedSentRows)
+ * `events`: the read's timeline, for a text or a call of his since.
+ *
+ * And (MO-4): a held draft's row is done once our number went out on its
+ * house after their text (a send or a float), except an ask for proof of
+ * funds or the paper, which a send doesn't answer. A pass never settles one.
  */
-export function needsMattReason(row, { draftsById = new Map(), offersById = new Map(), now = Date.now() } = {}) {
+export function needsMattReason(row, { draftsById = new Map(), offersById = new Map(), now = Date.now(), heldReplies = null, events = [] } = {}) {
   const kind = String(row?.kind || "");
   if (kind === "approve_number") return { kind: "yes", reason: "approve" };
   if (kind === "their_yes") return { kind: "yes", reason: row.signal || "writing_up" };
+  if (kind === "sent_flagged") return heldReplies ? { kind: "paper", reason: "sent_flagged", detail: row.detail || "" } : null;
   if (kind === "draft_waiting") {
     const d = draftsById.get(row.draftId) || null;
     if (!d || d.party === "investor") return null;
-    const close = closeSignalFor(row, d, { offersById });
-    if (row.yesAfterPass || d.yesAfterPass?.offerId || d.intent === "acceptance") return { kind: "yes", reason: close?.kind === "yes" ? close.reason : "accepted" };
-    if (close) return close;
-    // A pass the gates held for him (shared/lane-holds.js, the 2026-11-23
-    // audit): land, a lot, a teardown or a multi-unit the bot would have
-    // turned down, or a canned close-out on a house they handed us.
-    const held = (d.flags || []).some((f) => LANE_HOLD_RX.test(f)) ? "lane" : (d.flags || []).some((f) => CLOSE_OUT_RX.test(f)) ? "close_out" : "";
-    if (held && d.status === "draft") return { kind: "paper", reason: held };
-    // A counter is the bot's: it holds our number (reply-agent.js). Only
-    // their number on a house with no offer of ours to hold is his to price,
-    // or one far over ours that never went out (`unsentCounter`, the
-    // 2026-11-09 audit): float ours or pass.
-    if (isCounterDraft(d) && (noNumberOfOurs(d) || d.unsentCounter?.offerId)) {
-      const at = ms(waitedFrom(d));
-      return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "their_number" } : null;
-    }
-    // They asked what we'd pay and the answer sat held (the 2026-11-23
-    // audit, R1): a day on, the number is his to give, or the pass.
-    if (d.status === "draft" && asksOurNumber(d.inbound || "") && !offerIsOut(offersById.get(row.offerId))) {
-      const at = ms(waitedFrom(d));
-      return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "asked_our_number" } : null;
-    }
-    return null;
+    const found = heldDraftReason(row, d, { offersById, now, heldReplies, events });
+    if (found && !SEND_DOESNT_SETTLE.has(found.reason) && ourNumberWentSince(row, d, offersById)) return null;
+    return found;
   }
   // The bot answered their terms with "calling you shortly" (2026-11-09: a
   // seller at our number, three of those, no call): the terms are his.
   if (kind === "call_owed") return termsCallOwed(row, { offersById }) ? { kind: "paper", reason: "terms_call" } : null;
   const plain = needsMattPlainKind(kind, row, now);
   return plain ? { kind: plain, reason: "" } : null;
+}
+
+// What a send of ours on the house doesn't answer: the proof of funds, the
+// terms of the paper.
+const SEND_DOESNT_SETTLE = new Set(["proof_of_funds", "paper_ask"]);
+
+/**
+ * ourNumberWentSince(row, draft, offersById) → true when our number went out
+ * on the house the held draft is about (a send or a float) after their text.
+ * By house only: the row's own offer, or the agent's rows at the draft's
+ * address. Never a send on another of their houses (MO-4: three live price
+ * cards had a different house sent or passed).
+ */
+function ourNumberWentSince(row, d, offersById) {
+  const from = ms(waitedFrom(d));
+  if (from == null || !(offersById instanceof Map)) return false;
+  const offers = [];
+  const pinned = row?.offerId ? offersById.get(row.offerId) : null;
+  if (pinned) offers.push(pinned);
+  const key = houseKey(d.propertyAddress || row?.address || "");
+  if (key) {
+    for (const o of houseRowsOf({ contactId: d.contactId || row?.contactId, address: d.propertyAddress || row?.address || "" }, { offersById })) {
+      if (houseKey(o?.address || "") === key) offers.push(o);
+    }
+  }
+  return offers.some((o) => Math.max(lastSentAt(o) || 0, ms(o?.floatSentAt) || 0) > from);
+}
+
+// The draft_waiting half of needsMattReason: a held (or open) draft's own
+// reason, before the MO-4 check that our number went out since.
+function heldDraftReason(row, d, { offersById, now, heldReplies, events }) {
+  const close = closeSignalFor(row, d, { offersById });
+  if (row.yesAfterPass || d.yesAfterPass?.offerId || d.intent === "acceptance") return { kind: "yes", reason: close?.kind === "yes" ? close.reason : "accepted" };
+  if (close) return close;
+  // A pass the gates held for him (shared/lane-holds.js, the 2026-11-23
+  // audit): land, a lot, a teardown or a multi-unit the bot would have
+  // turned down, or a canned close-out on a house they handed us.
+  const held = (d.flags || []).some((f) => LANE_HOLD_RX.test(f)) ? "lane" : (d.flags || []).some((f) => CLOSE_OUT_RX.test(f)) ? "close_out" : "";
+  if (held && d.status === "draft") return { kind: "paper", reason: held };
+  // A counter is the bot's: it holds our number (reply-agent.js). Only
+  // their number on a house with no offer of ours to hold is his to price,
+  // or one far over ours that never went out (`unsentCounter`, the
+  // 2026-11-09 audit): float ours or pass.
+  if (isCounterDraft(d) && (noNumberOfOurs(d) || d.unsentCounter?.offerId)) {
+    const at = ms(waitedFrom(d));
+    return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "their_number" } : null;
+  }
+  // They asked what we'd pay and the answer sat held (the 2026-11-23
+  // audit, R1): a day on, the number is his to give, or the pass.
+  if (d.status === "draft" && asksOurNumber(d.inbound || "") && !offerIsOut(offersById.get(row.offerId))) {
+    const at = ms(waitedFrom(d));
+    return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "asked_our_number" } : null;
+  }
+  return heldReplies ? heldReplyReason(d, { now, offDays: heldReplies.offDays, events }) : null;
+}
+
+// Held replies nobody else picks up (2026-12-10 audit, BOTOUT-2, MO-1).
+// A gate that says the reply is a person's: "a reply the bot couldn't place
+// is a person's call", "your answer", "partner terms are yours to answer".
+// Not a wording hold ("reads like a machine", an empty draft, low
+// confidence): that is the bot's to redraft, and 41 of 76 held agent
+// replies were only that.
+const PERSON_FLAG_RX = /person's call|\byour (?:answer|call)\b|\byours to\b/i;
+// Nothing to answer (hand-off.js QUIET): their opt-out, small talk, a photo.
+const QUIET_INTENTS = new Set(["opt_out", "small_talk", "media"]);
+// A text, an email or a booked call of his since: he has the thread. A call
+// counts when somebody talked (a missed call reached nobody).
+const HIS_TOUCH = new Set(["hand_reply", "call_booked", "email_sent"]);
+const touchedSince = (events, contactId, from) => (events || []).some((e) => e?.contactId === contactId && (ms(e.at) ?? 0) > from
+  && (HIS_TOUCH.has(e.type) || (e.type === "call_summary" && callEventConnected(e))));
+// Their words never go on the card: anything quoted in the reason is cut.
+const unquoted = (s) => String(s || "").replace(/"[^"]*"|“[^”]*”/g, "…").replace(/\s+/g, " ").trim();
+const personsReason = (d) => unquoted(d.needsHuman && String(d.humanReason || "").trim() ? d.humanReason
+  : (d.flags || []).find((f) => PERSON_FLAG_RX.test(String(f))) || (d.needsHuman ? "the model asked for a person" : ""));
+// A reply to an agent's own text: not after a call, not a counter (the
+// counter hold has it), not a call they asked for (GHL's Manual Actions).
+const answersTheirText = (d) => d?.party === "agent" && Boolean(String(d.inbound || "").trim()) && d.inboundKind !== "call"
+  && !QUIET_INTENTS.has(d.intent) && !CALL_INTENTS.has(d.intent) && !isCounterDraft(d);
+
+/**
+ * heldReplyReason(draft, { now, offDays, events }) → { kind: "paper", reason: "held_reply", detail } | null
+ *
+ * A reply to an agent's text held for a person (the model's needsHuman, or a
+ * gate's "a person's call"), still held HELD_REPLY_WAIT_HOURS working hours
+ * after their text, at most HELD_REPLY_MAX_DAYS old, with no text or call of
+ * his since. `detail` is the hold's reason, never their words.
+ */
+export function heldReplyReason(d, { now = Date.now(), offDays = null, events = [] } = {}) {
+  if (d?.status !== "draft" || !answersTheirText(d)) return null;
+  const detail = personsReason(d);
+  if (!detail) return null;
+  const from = ms(waitedFrom(d));
+  if (from == null || now - from > HELD_REPLY_MAX_DAYS * 24 * HOUR_MS) return null;
+  if (workingHoursBetween(from, now, WORK_TZ, { offDays }) < HELD_REPLY_WAIT_HOURS) return null;
+  if (touchedSince(events, d.contactId, from)) return null;
+  return { kind: "paper", reason: "held_reply", detail: clip(detail, 160) };
+}
+
+/**
+ * flaggedSentRows(drafts, { events, now, days }) → [{ id, kind: "sent_flagged", contactId, draftId, address, at, detail }]
+ *
+ * BOT-5 (a): a reply to an agent's text that sent with needsHuman set (the
+ * model said a person should take it from here). One row per agent, their
+ * newest such reply in the last `days`, until a text or a call of his since,
+ * or a newer text of theirs (that gets its own draft). The runner builds
+ * these only while conversationAi.heldToNeedsMatt is on.
+ */
+export function flaggedSentRows(drafts = [], { events = [], now = Date.now(), days = FLAGGED_SENT_DAYS } = {}) {
+  const from = now - days * 24 * HOUR_MS;
+  const newest = new Map();
+  for (const d of drafts || []) {
+    if (d?.status !== "sent" || !d.contactId || !d.needsHuman || !answersTheirText(d)) continue;
+    const at = ms(d.sentAt || d.createdAt);
+    if (at == null || at < from || at > now) continue;
+    if (!newest.has(d.contactId) || at > newest.get(d.contactId).at) newest.set(d.contactId, { d, at });
+  }
+  const rows = [];
+  for (const [contactId, { d, at }] of newest) {
+    const theirsSince = (drafts || []).some((x) => x?.contactId === contactId && x.id !== d.id && String(x.inbound || "").trim() && (ms(x.createdAt) ?? 0) > at);
+    if (theirsSince || touchedSince(events, contactId, at)) continue;
+    rows.push({ id: `sent_flagged:${d.id}`, kind: "sent_flagged", contactId, draftId: d.id, address: d.propertyAddress || "",
+      at: new Date(at).toISOString(), detail: clip(personsReason(d), 160) });
+  }
+  return rows;
 }
 
 function needsMattPlainKind(kind, row, now) {
@@ -195,6 +334,9 @@ export function needsMattWhy(x = {}) {
     return clip(`They said yes${at}: the bot's reply is held for you`, 300);
   }
   if (x.kind === "paper" && PAPER_WHY[x.reason]) return clip(PAPER_WHY[x.reason](at), 300);
+  // The hold's reason, never their words (2026-12-10 audit, BOTOUT-2, BOT-5).
+  if (x.kind === "paper" && x.reason === "held_reply") return clip(`Their text${at} is held for you: ${x.detail || "a person's call"}`, 300);
+  if (x.kind === "paper" && x.reason === "sent_flagged") return clip(`The bot answered their text${at} and flagged it for you: ${x.detail || "a person's call"}`, 300);
   if (x.kind === "paper") return clip(`${x.title || "Something only you can do"}${x.title && on && !String(x.title).includes(on) ? ` (${on})` : ""}`, 300);
   if (x.kind === "price" && x.theirs && x.ours) return clip(`They named ${k$(x.theirs)}${at}, over our ${k$(x.ours)} that never went out: float ours or pass`, 300);
   if (x.kind === "price" && x.theirs) return clip(`They named ${k$(x.theirs)}${at}: price it or pass`, 300);
@@ -261,16 +403,21 @@ export function engineOn({ offer = null, record = null } = {}) {
  * `engineByOffer`: offer id → the engine's number on that house (engineOn).
  * A price card carries it as `engine`: its why line names it, and at grade A
  * or B the pass clock never passes it (needsMattPassDue, engineKeeps).
+ *
+ * `heldReplies` ({ offDays }) while conversationAi.heldToNeedsMatt is on, and
+ * `events` (the read's timeline): needsMattReason. A held reply ranks under
+ * everything else, so it only lands for an agent with nothing else open.
  */
-export function needsMattByContact(rows = [], { drafts = [], offers = null, offersById = null, now = Date.now(), screened = null, walkedAway = null, engineByOffer = null } = {}) {
+export function needsMattByContact(rows = [], { drafts = [], offers = null, offersById = null, now = Date.now(), screened = null, walkedAway = null, engineByOffer = null, heldReplies = null, events = [] } = {}) {
   const draftsById = new Map((drafts || []).filter((d) => d?.id).map((d) => [d.id, d]));
   const byId = offersById instanceof Map ? offersById : new Map((offers || []).filter((o) => o?.id).map((o) => [o.id, o]));
   const out = new Map();
+  const ranks = new Map();
   for (const row of rows || []) {
     for (const r of [row, ...(row?.also || [])]) {
       const contactId = r?.contactId || row?.contactId;
       if (!contactId) continue;
-      const found = needsMattReason(r, { draftsById, offersById: byId, now });
+      const found = needsMattReason(r, { draftsById, offersById: byId, now, heldReplies, events });
       const kind = found?.kind || null;
       if (!kind) continue;
       // A house the bot settles itself (botTakesHouse) never lands.
@@ -281,11 +428,12 @@ export function needsMattByContact(rows = [], { drafts = [], offers = null, offe
       const since = r.owedAt || r.readyAt || r.promisedAt || waitedFrom(d) || r.at || null;
       const theirs = kind === "price" && d && isCounterDraft(d) ? Math.round(Number(d.counterAmount) || 0) || null : null;
       const engine = kind === "price" && r.offerId ? engineByOffer?.get?.(r.offerId) || null : null;
-      const item = { kind, reason: found.reason || "", rowKind: r.kind, offerId: r.offerId || null, address: r.address || d?.propertyAddress || "",
+      const item = { kind, reason: found.reason || "", detail: found.detail || "", rowKind: r.kind, offerId: r.offerId || null, address: r.address || d?.propertyAddress || "",
         amount: r.amount || null, title: r.title || "", since, now, theirs, engine,
         ours: kind === "price" && d?.unsentCounter?.ours ? Math.round(Number(d.unsentCounter.ours) || 0) || null : null };
       const prev = out.get(contactId);
-      if (prev && RANK[prev.kind] <= RANK[kind]) continue;
+      if (prev && ranks.get(contactId) <= rankOf(kind, item.reason)) continue;
+      ranks.set(contactId, rankOf(kind, item.reason));
       out.set(contactId, { kind, rowKind: r.kind, offerId: item.offerId, address: item.address, at: since,
         why: needsMattWhy(item), key: `${NEEDS_MATT_EVENT}:${r.id || `${r.kind}:${contactId}`}`, ...(engine ? { engine } : {}) });
     }
