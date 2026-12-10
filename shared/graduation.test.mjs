@@ -81,12 +81,14 @@ test("a ladder that is on with its intent unticked is drafting; ticked, it is on
 // Audit 2026-12-10 SIA-2: the switchboard said auto-underwrite only
 // "publishes offers to History" while a clean one went to the agent.
 test("the auto-underwrite switch says a clean offer goes to the agent when the playbook sends it", () => {
-  const sending = normalizeConversationAi({ parties: { agent: { sendOffer: { onClearUnderwrite: true } } } });
+  const sending = normalizeConversationAi({ enabled: true, parties: { agent: { sendOffer: { onClearUnderwrite: true } } } });
   const on = autopilotSummary({ config: sending, sendsEnabled: true, underwriteLive: true }).switches.find((x) => x.key === "underwrite");
   assert.match(on.note, /goes to the agent/);
   assert.doesNotMatch(on.note, /History/);
   const quiet = autopilotSummary({ config: normalizeConversationAi({}), sendsEnabled: true, underwriteLive: true }).switches.find((x) => x.key === "underwrite");
   assert.match(quiet.note, /waits for you/);
+  const aiOff = autopilotSummary({ config: { ...sending, enabled: false }, sendsEnabled: true, underwriteLive: true }).switches.find((x) => x.key === "underwrite");
+  assert.match(aiOff.note, /waits for you/);
 });
 
 test("with broker sends off, nothing can be on except the switch that says so", () => {

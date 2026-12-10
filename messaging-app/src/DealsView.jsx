@@ -269,17 +269,27 @@ function DispoCell({ deal, now = Date.now() }) {
   );
 }
 
+// Audit 2026-12-10 CG-3: an assigned or closed deal whose sale has no price
+// (or no outcome at all) read as finished, so nothing asked for the number.
+export function noSalePrice(deal = {}) {
+  return (deal.stage === "assigned" || deal.stage === "closed") && !(Number(deal.outcome?.price) > 0);
+}
+
+const NoSalePriceChip = () => <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">No sale price yet</span>;
+
 // Contract → what the buyer pays · our fee, in one cell, measured against the
 // buyer ceiling recorded at promote: amber over it, green with room.
 function MoneyCell({ deal }) {
   const m = moneyLine(deal);
-  if (!m) return <span className="text-slate-400">—</span>;
+  const chip = noSalePrice(deal) ? <div className="mt-0.5"><NoSalePriceChip /></div> : null;
+  if (!m) return <>{chip || <span className="text-slate-400">—</span>}</>;
   const overCls = m.over > 0 ? "text-amber-800" : m.over === 0 ? "text-emerald-800" : "text-slate-800";
   return (
     <div className="min-w-0 tabular-nums" title={m.ceiling ? `Buyer ceiling at contract: ${fmtMoney(m.ceiling)}` : "No buyer ceiling recorded at contract"}>
       <div className={`text-sm font-semibold ${overCls}`}>{m.line}</div>
       {m.over > 0 && <div className="text-[11px] text-amber-800">{fmtMoney(m.over)} over the buyer ceiling</div>}
       {m.over === 0 && <div className="text-[11px] text-emerald-800">at or under the buyer ceiling</div>}
+      {chip}
     </div>
   );
 }
@@ -1041,12 +1051,11 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
                 price: o.price != null ? String(o.price) : d.price, fee: o.fee != null ? String(o.fee) : d?.fee || "",
                 closedAt: o.closedAt || "", from: d?.from || "" });
             };
-            // Audit 2026-12-10 CG-3: a sale saved with no price read as finished.
-            const noPrice = !(Number(o.price) > 0) && (deal.stage === "assigned" || deal.stage === "closed");
+            const noPrice = noSalePrice(deal);
             return (
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">{outcomeLine(deal)}</span>
-                {noPrice && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">No sale price yet</span>}
+                {noPrice && <NoSalePriceChip />}
                 <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900" onClick={edit}>
                   {noPrice ? "Add what the buyer paid" : "edit"}
                 </button>
@@ -1057,7 +1066,7 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
               asked, or "fill this in later"): record it, from the assignment. */}
           {!deal.outcome && !outcomeForm && (deal.stage === "assigned" || deal.stage === "closed") && (
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">No sale price yet</span>
+              <NoSalePriceChip />
               <button type="button" className="underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
                 onClick={() => setOutcomeForm({ ...outcomeDraft(deal, offer), stage: null })}>
                 Record who bought it

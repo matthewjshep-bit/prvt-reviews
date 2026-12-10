@@ -1178,12 +1178,18 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
             draft becomes an offer and goes out the way a clean underwrite does (More → Autopilot settings → Playbooks: send the offer after a clean underwrite). It's priced at the
             share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
           </p>
-          {(form.autoUnderwriteMode === "engine" || form.pricingV2?.liveA) && (
-            <p className="mb-2 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">
-              Not used now: {form.autoUnderwriteMode === "engine" ? "with \"Price it ourselves\" the offer engine prices every house and Bricked never sends" : "with grade A live, the offer engine's number replaces Bricked's send"}, so
-              this switch, the rehab-by-size box and the two send numbers under it do nothing. The lookups a day still count.
-            </p>
-          )}
+          {(() => {
+            const mode = ["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full";
+            const why = mode === "engine" ? "with \"Price it ourselves\" the offer engine prices every house and Bricked never sends"
+              : mode === "full" ? "with \"Underwrite it\" our own comps and photo scan price the offer and Bricked never sends"
+                : form.pricingV2?.liveA ? "with grade A live, the offer engine's number replaces Bricked's send" : "";
+            return why ? (
+              <p className="mb-2 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">
+                Not used now: {why}, so
+                this switch, the rehab-by-size box and the two send numbers under it do nothing.{mode === "full" ? "" : " The lookups a day still count."}
+              </p>
+            ) : null;
+          })()}
           <label className="mb-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={Boolean(form.brickedRepairsBySize)} disabled={!form.brickedSendsConfident}
               onChange={(e) => set("brickedRepairsBySize")(e.target.checked)} />
