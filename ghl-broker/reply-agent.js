@@ -1072,7 +1072,7 @@ export function voiceKindOf(kind = "", outbound = null) {
 }
 
 export function evaluateReplyGates({
-  draft, party = "agent", allowedAmounts = [], forbiddenAmounts = [], staleAmounts = [], hiddenAmounts = [], ranges = [], inboundMessage = "", channel = "sms", style = null,
+  draft, party = "agent", allowedAmounts = [], forbiddenAmounts = [], staleAmounts = [], hiddenAmounts = [], ranges = [], inboundMessage = "", theirLatest = "", channel = "sms", style = null,
   minConfidence = "high", holdOnNeedsHuman = true, selfName = "", contactName = "", signOff = "", botAnswer = "", ourAmount = 0,
   vacantOk = false, carrierCheck = false, houseWords = "", writeUpOk = true, theirValue = 0, ourValue = 0,
   quotes = null,
@@ -1306,10 +1306,13 @@ export function evaluateReplyGates({
     // agreement, in their text or ours (shared/paper-topics.js, the 2026-12-10
     // audit): Matt's, whatever the model labelled it. Not the intent lock, so
     // no guard opens it, and never redrafted. Only adds a hold.
+    // Their side is read from this text and everything they've said since our
+    // last one (`theirLatest`), whatever the draft says: a hold keyed on the
+    // model's words kept missing new ones (the replay, round 3, pa07).
     // Our own "write it up for us to sign" / "represent us" is the write-up
     // step: held when they haven't opened it (the 2026-12-10 replay, pr03),
     // and left to the write-up gate above at a number of ours Matt approved.
-    flags.push(...paperHoldFlags({ reply: draft.reply, inbound: inboundMessage, intent: draft.intent,
+    flags.push(...paperHoldFlags({ reply: draft.reply, inbound: inboundMessage, theirLatest, intent: draft.intent,
       writeUpReady: Boolean(writeUpOk) && Number(ourAmount) > 0 }));
   }
   flags.push(...formsFlags(draft.reply, { state: formsState }));
@@ -6286,6 +6289,7 @@ async function runReply(job, ctx) {
   const gateFor = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
     draft: d, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [],
     hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: inboundText, channel: job.channel, style: config.style,
+    theirLatest: isCall ? "" : theirLatestWords(a.transcript, job.originalMessage || job.message),
     selfName: a.signer, contactName: a.contactName, signOff: config.persona?.signOff, botAnswer: config.persona?.ifAskedIfBot,
     // What went out and which calls happened (shared/reply-claims.js). Whether an offer went
     // with this reply is known only once its actions ran: step 5 checks that claim.
@@ -8060,7 +8064,7 @@ export async function previewConversation({
     });
   if (SILENT_INTENTS.has(draft.intent)) return optOutView(draft.confidence, draft.summary || "the model read an opt-out");
   const gate = evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
-    draft, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [], hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: message, channel, style: config.style,
+    draft, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [], hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: message, theirLatest: theirLatestWords(a.transcript, message), channel, style: config.style,
     selfName: a.signer, contactName: a.contactName, signOff: config.persona?.signOff, botAnswer: config.persona?.ifAskedIfBot,
     ...claimGateInputs(context.claims, { address: draft.propertyAddress }), offerWentOut: true,
     ourAmount: ourNumberFor(context.offers?.numbers, draft.propertyAddress),

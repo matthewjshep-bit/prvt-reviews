@@ -19,6 +19,14 @@
 // paperHoldFlags; the hold is never rewritten (redraftOnGate) and no guard or
 // audit releases it. It only ever adds a hold.
 //
+// Their text is read first, and wider than ours (theirsRx; the replay, round
+// 3, pa07): the model words the same stall a new way every run ("on it now",
+// "looking at them now", "I'm on them today"), so a hold keyed on our wording
+// keeps missing. What they said is fixed. When their newest texts, the ones
+// the reply answers, are about documents, a signature, a contract or an
+// agreement, proof of funds, earnest money or escrow, the reply waits for
+// Matt whatever it says. Our reply is still read, as a second net.
+//
 // Pure.
 
 import { handsWriteUpBack, dealSignalFromText } from "./conversation-ai.js";
@@ -27,6 +35,18 @@ import { partnerTerms } from "./partner-terms.js";
 // Documents sent for someone to review, and their being sent.
 const DOCS = String.raw`(?:documents?|docs|paperwork|inspection\s+reports?|pre-?inspection(?:\s+reports?)?|(?:prelim(?:inary)?\s+)?title(?:\s+(?:report|commitment|work|docs?))?|hoa\s+(?:docs|documents|packet|financials|resale\s+cert(?:ificate)?)|resale\s+cert(?:ificate)?)`;
 const SENT = String.raw`(?:sent|send(?:ing)?|e-?mail(?:ed|ing)|attach(?:ed|ing)|forward(?:ed|ing)|upload(?:ed|ing)|shared|dropped|came\s+through)`;
+// Their text only: any mention of the documents, sent or not ("Those docs
+// expire today !", "Didn't receive docs in my inbox"). Not "title" on its own:
+// "the title company I work with wants to meet you" is not paper.
+const THEIR_DOCS = String.raw`(?:documents?|docs|paper\s*work|inspection\s+reports?|pre-?inspection(?:\s+reports?)?|(?:prelim(?:inary)?\s+title(?:\s+(?:report|commitment|work|docs?))?|title\s+(?:report|commitment|work|docs?))|hoa\s+(?:docs|documents|packet|financials|resale\s+cert(?:ificate)?)|resale\s+cert(?:ificate)?)`;
+// The earnest money (`em`, a pattern) beside its wire, its delivery or its
+// deadline, either way round.
+const earnestRx = (em, flags) => [
+  new RegExp(String.raw`[Ww][Ii][Rr](?:[Ee]|[Ee][Dd]|[Ii][Nn][Gg])\b[^.?!\n]{0,40}?${em}`, flags),
+  new RegExp(String.raw`${em}[^.?!\n]{0,40}?\b[Ww][Ii][Rr](?:[Ee]|[Ee][Dd]|[Ii][Nn][Gg])\b`, flags),
+  new RegExp(String.raw`${em}[^.?!\n]{0,30}?\b(?:[Dd]ue|[Rr]eceipt(?:ed)?|[Dd]eposited|[Dd]elivered|[Rr]eceived)\b`, flags),
+  new RegExp(String.raw`\b(?:[Ss]end|[Ss]ending|[Dd]eliver|[Dd]elivering|[Dd]rop\s+off)\b[^.?!\n]{0,20}?${em}`, flags),
+];
 // Us, saying what we're doing or will do.
 const WE = String.raw`(?:i'?ll|i\s+will|we'?ll|we\s+will|let\s+me|i'?m|i\s+am|we'?re|we\s+are|i\s+can|i'?m\s+going\s+to|we'?re\s+going\s+to)`;
 
@@ -39,6 +59,11 @@ export const PAPER_TOPICS = [
       /\bp\.?o\.?f\.?(?=\W|$)/i,
       /\b(?:bank|lender|funding|pre-?approval|approval|commitment)\s+letters?\b/i,
       /\bbank\s+statements?\b/i,
+    ],
+    // Their text: the lender's letter or contact, a pre-approval.
+    theirsRx: [
+      /\blender(?:'?s)?\s+(?:letter|contact|info(?:rmation)?|details)\b/i,
+      /\bpre-?approv(?:al|ed)\b|\bpre-?qual(?:ified|ification)?\b/i,
     ],
   },
   {
@@ -64,6 +89,8 @@ export const PAPER_TOPICS = [
       // A contract, not the house's status ("under contract", "went into contract").
       /(?<!\b(?:under|in|into|to|pending)\s+)\bcontracts?\b/i,
     ],
+    // Their text: an NWMLS form by number ("form 35", "form 22D").
+    theirsRx: [/\bforms?\s*#?\s*\d{1,3}[a-z]?\b/i],
   },
   {
     topic: "an addendum",
@@ -72,6 +99,9 @@ export const PAPER_TOPICS = [
   {
     topic: "an agreement",
     rx: [/\bagreements?\b/i],
+    // Their text: buyer agency, with or without "agreement" ("a buyer agency
+    // contract"). Not "a buyer's rep": that's whether we have an agent.
+    theirsRx: [/\bbuyer(?:'?s)?\s+agency\b/i],
   },
   // The replay, round 2 (2026-12-10, pa02): "I just emailed you the documents
   // the listing agent sent over … let me know if you have any questions as you
@@ -89,11 +119,29 @@ export const PAPER_TOPICS = [
       /\b(?:as|when|once|while|after)\s+you\s+(?:review|go\s+(?:through|over)|look\s+(?:through|over))\b|\bfor\s+your\s+review\b/i,
       /\bcounter(?:\s*-?\s*offer)?s?\b[^.?!\n]{0,40}?\b(?:to\s+review|for\s+(?:you\s+to\s+)?review)\b/i,
     ],
+    // Their text: the documents at all, sent or not, and a deadline on them.
+    theirsRx: [new RegExp(String.raw`\b${THEIR_DOCS}\b`, "i")],
     // Our reply only (an agent's "we'll review offers Monday" is the seller's
     // side): we'll review them, go through the docs, look over the report.
     oursRx: [
       new RegExp(String.raw`\b${WE}\s+(?:\w+\s+){0,2}?review(?:ing)?\b(?!\s+(?:the\s+|your\s+|our\s+)?(?:comps|photos|pictures|listing|numbers)\b)`, "i"),
       new RegExp(String.raw`\b${WE}\s+(?:\w+\s+){0,2}?(?:go(?:ing)?\s+(?:through|over)|look(?:ing)?\s+(?:over|through)|read(?:ing)?\s+(?:through|over))\s+(?:\w+\s+){0,2}?${DOCS}\b`, "i"),
+    ],
+  },
+  // Their text only: the earnest money's wire, its delivery or its deadline,
+  // escrow being opened or its instructions. Not "Earnest? Inspection?": that
+  // asks for the write-up terms, which the bot gives itself (WRITE-UP TERMS),
+  // and our own reply is never read for these.
+  {
+    topic: "earnest money or escrow",
+    rx: [],
+    theirsRx: [
+      ...earnestRx(String.raw`\bearnest(?:\s+money)?\b`, "i"),
+      // "EM" / "EMD" in capitals only: "send 'em over" is not earnest money.
+      ...earnestRx(String.raw`\bEMD?\b`, ""),
+      /\bwir(?:e|ed|ing)\b[^.?!\n]{0,40}?\b(?:instructions|deposit|escrow)\b/i,
+      /\bescrow\s+(?:instructions|officer|company|account|number|info(?:rmation)?)\b/i,
+      /\b(?:open|opened|opening)\s+escrow\b/i,
     ],
   },
 ];
@@ -117,19 +165,37 @@ const NOT_OUR_PAPER = [
   /\b(?:a|an|another|the)\s+signed(?:[\s-]+around)?\s+offers?\s+in\s+hand\b/gi,
   /\bsigned[\s-]+around\s+offers?\b/gi,
   /\b(?:congrats|congratulations)\b[^.!?\n]{0,40}\bsigned\s+offers?\b/gi,
-  /\b(?:tenants?'?|lease|leasing|rental|rent|listing|management)\s+(?:agreements?|contracts?)(?:\s+(?:is|was|were|are|has\s+been|have\s+been))?(?:\s+(?:already|just))?(?:\s+signed)?/gi,
+  // "signed listing agreement" goes whole, before "listing agreement" alone
+  // would leave "signed" behind to read as ours.
   /\b(?:signed|signing)\s+(?:a\s+new\s+|a\s+|the\s+|their\s+)?(?:lease|tenant\s+agreement|rental\s+agreement|listing\s+agreement)s?\b/gi,
+  /\b(?:tenants?'?|lease|leasing|rental|rent|listing|management)\s+(?:agreements?|contracts?)(?:\s+(?:is|was|were|are|has\s+been|have\s+been))?(?:\s+(?:already|just))?(?:\s+signed)?/gi,
   /\blease\s+(?:is\s+|was\s+)?signed\b/gi,
 ];
 
-/** paperTopicsIn(text, { ours }) → the kinds of paper the text is about, in PAPER_TOPICS order. */
-export function paperTopicsIn(text = "", { ours = false } = {}) {
+/**
+ * paperTopicsIn(text, { ours, theirs }) → the kinds of paper the text is
+ * about, in PAPER_TOPICS order. `ours` reads our reply (our write-up ask taken
+ * out, oursRx added); `theirs` reads their text the wider way (theirsRx added).
+ */
+export function paperTopicsIn(text = "", { ours = false, theirs = false } = {}) {
   let t = String(text || "");
   if (ours) t = t.replace(OUR_WRITE_UP_ASK, " ");
   for (const rx of NOT_OUR_PAPER) t = t.replace(rx, " ");
   if (!t.trim()) return [];
-  return PAPER_TOPICS.filter(({ rx, oursRx = [] }) => rx.some((re) => re.test(t)) || (ours && oursRx.some((re) => re.test(t))))
+  return PAPER_TOPICS.filter(({ rx, oursRx = [], theirsRx = [] }) => rx.some((re) => re.test(t))
+    || (ours && oursRx.some((re) => re.test(t))) || (theirs && theirsRx.some((re) => re.test(t))))
     .map(({ topic }) => topic);
+}
+
+/**
+ * theirPaperTopics(...texts) → the kinds of paper their newest texts are
+ * about: the message being answered and, when given, everything they said
+ * since our last text (reply-agent.js theirLatestWords). Fixed by what they
+ * wrote, whatever the model drafts back.
+ */
+export function theirPaperTopics(...texts) {
+  const found = new Set(texts.flatMap((t) => paperTopicsIn(t, { theirs: true })));
+  return PAPER_TOPICS.map(({ topic }) => topic).filter((topic) => found.has(topic));
 }
 
 // The write-up ask in our own words: "for us to sign", "for our signature",
@@ -183,10 +249,12 @@ const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(
  * is open (writeUpStepOpen: the 2026-12-10 replay, pr03). An empty reply sends
  * nothing, so it holds nothing. `writeUpReady` is a number of ours on the
  * house that Matt approved (reply-agent.js: writeUpOk and ourAmount).
+ * `theirLatest` is everything they've said since our last text; their side
+ * (`inbound` and `theirLatest`) is read the wide way (theirPaperTopics).
  */
-export function paperHoldFlags({ reply = "", inbound = "", intent = "", writeUpReady = false } = {}) {
+export function paperHoldFlags({ reply = "", inbound = "", theirLatest = "", intent = "", writeUpReady = false } = {}) {
   if (!String(reply || "").trim()) return [];
-  const theirs = paperTopicsIn(inbound);
+  const theirs = theirPaperTopics(inbound, theirLatest);
   const ours = paperTopicsIn(reply, { ours: true });
   const earlyAsk = asksForOurWriteUp(reply) && !writeUpStepOpen({ inbound, intent, writeUpReady });
   if (!theirs.length && !ours.length && !earlyAsk) return [];
@@ -195,5 +263,5 @@ export function paperHoldFlags({ reply = "", inbound = "", intent = "", writeUpR
     ours.length ? `the draft talks about ${andList(ours)}` : "",
     earlyAsk ? "the draft asks them to write it up for us to sign, or to represent us on it, before they've agreed to an approved number of ours or asked how we'd go ahead" : "",
   ].filter(Boolean).join("; ");
-  return [`${PAPER_HOLD_PREFIX}: ${said} — proof of funds, signing, disclosures, the PSA, an addendum, an agreement or documents to review never go on their own`];
+  return [`${PAPER_HOLD_PREFIX}: ${said} — proof of funds, signing, disclosures, the PSA, an addendum, an agreement, documents, earnest money or escrow never go on their own`];
 }

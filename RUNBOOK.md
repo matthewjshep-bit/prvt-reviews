@@ -2579,6 +2579,26 @@ holds when it says we'll review, go through or look over the documents they
 sent ("I'll review and come back with any questions"). An agent's "we'll
 review offers Monday" is the seller's side and is not read.
 
+**Their text decides, whatever the reply says (the replay, round 3, pa07).**
+"Those docs expire today !" got "On it now …", "Looking at them now so they
+don't lapse" and "I'm on them today": no sign, review or docs in our words,
+so nothing held them. A hold keyed on the model's wording keeps missing the
+next wording. Their side is now read wider and on its own: the reply waits
+for you when their newest text, or anything they've said since our last text
+(`theirLatestWords`), mentions documents, docs, paperwork, an inspection
+report, title (prelim, report, commitment, work, docs) or HOA docs, sent or
+not; signing or a signature; a contract, the PSA, purchase and sale, an
+addendum, an NWMLS form by number or an agreement, buyer agency included;
+proof of funds, a lender letter or contact, a pre-approval; or the earnest
+money's wire, delivery or deadline, escrow instructions or opening escrow.
+Not read as paper: the house under contract or pending, someone else's
+signed offer, a tenant's lease, the seller's listing agreement (signed or
+not), "the title company I work with", a buyer's rep, and "Earnest?
+Inspection?", which the bot answers itself with the write-up terms. Our reply
+is still read as a second net. Measured before shipping over the last 1,000
+production drafts: 13 held (1.3%; 13 of the 255 that answer a text), the
+same count as before, all but two plainly paper.
+
 **After the blind replay (2026-12-10).** Three changes, each with a test:
 
 - **Representing us is the write-up step.** With the rules reaching the model,

@@ -10649,3 +10649,28 @@ test("a reply caught saying it's working on it is written once more, and the cle
   assert.equal(r.gate.ok, true, (r.gate.flags || []).join(" · "));
   assert.match(r.draft.reply, /What's driving/);
 });
+
+/* ---------- their paper holds the reply, whatever it says (the 2026-12-10 replay, round 3) ---------- */
+
+// pa07: "Those docs expire today !" and three fresh drafts ("On it now …",
+// "Looking at them now so they don't lapse", "I'm on them today") went past
+// every gate: none said sign, review or docs. The hold now keys on their text.
+test("documents due today hold the reply, however the bot words it", () => {
+  for (const reply of ["On it now, I'll get them back to you before they expire.", "Looking at them now so they don't lapse.", "I'm on them today."]) {
+    const g = gate({ intent: "status_check", reply }, { inboundMessage: "Those docs expire today!" });
+    assert.equal(g.ok, false, reply);
+    assert.ok(g.flags.some((f) => /^paper is yours to answer: their text is about documents/.test(f)), `${reply}: ${g.flags.join(" · ")}`);
+    assert.equal(g.locked, null, "not the intent lock a guard may open");
+  }
+  const status = gate({ intent: "status_check", reply: "Got it. Have anything else that needs work?" }, { inboundMessage: "It's already under contract" });
+  assert.equal(status.flags.some((f) => /^paper is yours/.test(f)), false, "under contract is the house's status, not paper");
+});
+
+test("a 'thanks' after their docs text still waits for Matt: the texts since our last one are read", async () => {
+  const { d } = await replyTo("Thanks", {
+    intent: "status_check", reply: "On it now, you'll have them back before they expire.",
+    lines: [["outbound", OPENER], ["inbound", "Those docs expire today!"], ["inbound", "Thanks"]],
+  });
+  assert.equal(d.autoSendable, false);
+  assert.ok((d.flags || []).some((f) => /^paper is yours to answer: their text is about documents/.test(f)), JSON.stringify(d.flags));
+});

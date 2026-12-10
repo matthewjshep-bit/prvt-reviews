@@ -67,8 +67,8 @@ test("a reply is held when their text or the reply is about paper, and says whic
   assert.deepEqual(paperHoldFlags({ reply: "Any word from the seller?", inbound: "Still waiting to hear back" }), []);
 });
 
-test("the word list is the seven kinds and nothing else", () => {
-  assert.deepEqual(PAPER_TOPICS.map((t) => t.topic), ["proof of funds", "a signature", "disclosures", "the PSA", "an addendum", "an agreement", "documents to review"]);
+test("the word list is the eight kinds and nothing else", () => {
+  assert.deepEqual(PAPER_TOPICS.map((t) => t.topic), ["proof of funds", "a signature", "disclosures", "the PSA", "an addendum", "an agreement", "documents to review", "earnest money or escrow"]);
 });
 
 // The replay (2026-12-10): "No, Tenant agreement signed for a year." held a
@@ -214,4 +214,91 @@ test("talk about sending or reviewing that isn't documents for us is not read as
     "Send over the addresses when you can.",
     "Thanks for the photos. Is the roof original?",
   ]) assert.deepEqual(paperHoldFlags({ reply, inbound: "Here are the photos" }), [], reply);
+});
+
+// The replay, round 3 (2026-12-10, pa07): the agent wrote "Those docs expire
+// today !" and three fresh drafts said "On it now … before they expire",
+// "Looking at them now so they don't lapse" and "I'm on them today". None
+// said sign, review or docs, so a hold keyed on our wording let all three go.
+// Their words are fixed: when their newest text is about paper, the reply
+// waits for Matt whatever it says.
+test("documents due today hold the reply, whatever the reply says", () => {
+  const inbound = "Those docs expire today!";
+  for (const reply of [
+    "On it now, I'll get them back to you before they expire.",
+    "Looking at them now so they don't lapse.",
+    "I'm on them today.",
+    "Thanks!",
+  ]) {
+    const flags = paperHoldFlags({ reply, inbound });
+    assert.equal(flags.length, 1, reply);
+    assert.ok(PAPER_HOLD_RX.test(flags[0]));
+    assert.match(flags[0], /their text is about documents/);
+  }
+});
+
+test("documents emailed for us to review hold the reply, whatever the reply says", () => {
+  const inbound = "Hi! Just emailed over the documents the other agent sent for the house. Any questions as you review, let me know!";
+  for (const reply of ["Thanks!", "Got it, appreciate you.", "What's the seller hoping to get?", "Perfect, talk soon."]) {
+    assert.equal(paperHoldFlags({ reply, inbound }).length, 1, reply);
+  }
+});
+
+test("their text about any paper holds the reply: docs, signing, a contract, an agreement, proof of funds, earnest money, escrow", () => {
+  const reply = "Sounds good, thanks.";
+  for (const inbound of [
+    "Didn't get the docs in my inbox",
+    "Paperwork is ready whenever you are",
+    "Docs are due by 5",
+    "Can you sign tonight?",
+    "Signature still needed on page 4",
+    "Sending the contract over now",
+    "PSA is in your inbox",
+    "Purchase and sale is drafted",
+    "I'll write an addendum for the extension",
+    "Counter paperwork is attached",
+    "You'd need a buyer agency agreement with me first",
+    "I'd need a buyer agency contract with you",
+    "Need a POF before I present it",
+    "Can you get me a lender letter?",
+    "Please send your lender's contact info",
+    "Where do you want to wire the earnest money?",
+    "EM is due in 3 days",
+    "Escrow instructions came through, wiring info is in there",
+    "We opened escrow with Chicago Title",
+    "Form 35 needs your initials",
+    "The HOA resale certificate expires Friday",
+  ]) {
+    const flags = paperHoldFlags({ reply, inbound });
+    assert.equal(flags.length, 1, inbound);
+    assert.match(flags[0], /their text is about/, inbound);
+  }
+});
+
+test("the texts they sent since our last one count as much as the newest", () => {
+  const flags = paperHoldFlags({ reply: "On it now!", inbound: "Thanks", theirLatest: "Those docs expire today!\nThanks" });
+  assert.equal(flags.length, 1);
+  assert.match(flags[0], /their text is about documents/);
+  assert.deepEqual(paperHoldFlags({ reply: "Sounds good.", inbound: "Thanks", theirLatest: "Seller says no to 400\nThanks" }), []);
+});
+
+test("a house under contract, someone else's signed offer, a lease or a listing agreement doesn't hold the reply", () => {
+  const reply = "Congrats. Have anything else that needs work or would be a good flip?";
+  for (const inbound of [
+    "It's already under contract",
+    "It does need work but is under contract and pending at this point",
+    "It's well under contract and moving close to close",
+    "It went into contract last week",
+    "We have a signed around offer in hand. Thank you for your interest",
+    "No, Tenant agreement signed for a year.",
+    "Asking 650, please don't bother the sellers. We do have a signed listing agreement in case this does not work.",
+    "The title company I work with wants to meet buyers in person first. Coffee?",
+    "If you want a buyers rep for yourself I can refer one",
+    "Are you working with a Buyer-Broker?",
+    "Send us an offer",
+    "I'll get it written up",
+    // The write-up terms, which the bot answers itself (WRITE-UP TERMS).
+    "Want to make sure before we write anything up\n71k\nEarnest?\nInspection?",
+    "How much earnest would you put down?",
+  ]) assert.deepEqual(paperHoldFlags({ reply, inbound }), [], inbound);
 });
