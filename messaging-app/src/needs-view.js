@@ -19,25 +19,33 @@
 export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.js";
 
 /**
- * shellNeedCounts(needs, { reported, heldBuyers }) → { offers, deals, rows, nowhere }
+ * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals }) → { offers, deals, rows, nowhere, byDeal }
  *
  * The header's two chips, from the list alone:
  *   offers    items with a row on Offers, plus the ones with no row anywhere
  *             (they're listed under Offers' Needs you filter)
- *   deals     items on a live deal, plus buyers' replies held on one
+ *   deals     live deals waiting on you: one an item marks (`dealIds`) or one
+ *             a buyer's reply is held on (`heldBuyerDeals`), each deal once,
+ *             as the Deals filter counts them (2026-12-10 review)
  *   rows      of `offers`, how many have a row
  *   nowhere   the items with no offer and no live deal
+ *   byDeal    `deals` counts deals; false from a broker that doesn't send the
+ *             deal ids, where it's items on a deal plus held buyers
  * A broker that doesn't say `where` yet: the counts the pages reported.
  */
-export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0 } = {}) {
+export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null } = {}) {
   const list = (needs || []).filter((n) => n?.contactId && n.kind);
   const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
   if (list.some((n) => !n.where)) {
-    return { offers: reported?.offers || 0, deals: (reported?.deals || 0) + held, rows: reported?.offers || 0, nowhere: [] };
+    return { offers: reported?.offers || 0, deals: (reported?.deals || 0) + held, rows: reported?.offers || 0, nowhere: [], byDeal: false };
   }
   const nowhere = list.filter((n) => !n.where.offers && !n.where.deals);
   const rows = list.filter((n) => n.where.offers).length;
-  return { offers: rows + nowhere.length, deals: list.filter((n) => n.where.deals).length + held, rows, nowhere };
+  const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where.deals || Array.isArray(n.dealIds));
+  const deals = byDeal
+    ? new Set([...list.flatMap((n) => n.dealIds || []), ...heldBuyerDeals]).size
+    : list.filter((n) => n.where.deals).length + held;
+  return { offers: rows + nowhere.length, deals, rows, nowhere, byDeal };
 }
 
 /** The Offers chip's hover line: what its number is made of. */
@@ -47,8 +55,9 @@ export function offersChipTitle({ offers = 0, rows = 0, nowhere = [] } = {}) {
 }
 
 /** The Deals chip's hover line. */
-export function dealsChipTitle({ deals = 0 } = {}, heldBuyers = 0) {
+export function dealsChipTitle({ deals = 0, byDeal = false } = {}, heldBuyers = 0) {
   const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
+  if (byDeal) return `${deals} live deal${deals === 1 ? "" : "s"} waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them`;
   const onStage = deals - held;
   if (!held) return `${deals} on GHL's Needs Matt stage with a live deal: show just them`;
   return `${onStage} on GHL's Needs Matt stage with a live deal, ${held} buyer${held === 1 ? "'s reply" : "s' replies"} held on one: show just them`;

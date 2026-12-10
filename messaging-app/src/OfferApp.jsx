@@ -205,11 +205,12 @@ export default function OfferApp() {
   // while the broker doesn't say where yet.
   const shell = !LEGACY_NAV && !IS_COMPANION;
   const [needs, setNeeds] = useState([]);
-  const [heldBuyers, setHeldBuyers] = useState(0);
+  const [held, setHeld] = useState({ heldBuyers: 0, heldBuyerDeals: null });
+  const heldBuyers = held.heldBuyers;
   const [needCounts, setNeedCounts] = useState({ offers: 0, deals: 0 });
   const [needsFocus, setNeedsFocus] = useState(null); // "offers" | "deals": filter that page to them once
-  const loadNeeds = () => getNeedsMatt().then((r) => { setNeeds(r.needs); setHeldBuyers(r.heldBuyers); }).catch(() => { /* the rows just carry no reason */ });
-  const chips = shellNeedCounts(needs, { reported: needCounts, heldBuyers });
+  const loadNeeds = () => getNeedsMatt().then((r) => { setNeeds(r.needs); setHeld({ heldBuyers: r.heldBuyers, heldBuyerDeals: r.heldBuyerDeals }); }).catch(() => { /* the rows just carry no reason */ });
+  const chips = shellNeedCounts(needs, { reported: needCounts, ...held });
   useEffect(() => { if (shell) loadNeeds(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useLightPoll(loadNeeds, { enabled: shell });
   const reportNeeds = React.useCallback((counts) => setNeedCounts((cur) => ({ ...cur, ...counts })), []);

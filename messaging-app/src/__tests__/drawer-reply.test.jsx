@@ -51,6 +51,26 @@ test("the drawer's plain box sends through the same hand-reply route as the work
 
 test("a preview to someone who opted out says they did, and that your own text would still go", () => {
   expect(previewNote({ dryRun: true })).toBe("Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.");
-  expect(previewNote({ dryRun: true, optedOut: { via: "sms_keyword", at: null } }))
-    .toBe("Previewed only — set CARD_SENDS_ENABLED=true on the broker to send. They opted out of texts (sms keyword): your own text would still go to them.");
+  expect(previewNote({ dryRun: true, optedOut: { via: "sms_dnd", at: null } }))
+    .toBe("Previewed only — set CARD_SENDS_ENABLED=true on the broker to send. They opted out (texted STOP): your own text would still go to them.");
+});
+
+// 2026-12-10 review of PR #40. Words invented.
+test("the preview names how they opted out in plain words, not the broker's code", () => {
+  const note = (o) => previewNote({ dryRun: true, optedOut: o });
+  expect(note({ via: "tag", tag: "dnc" })).toContain("They opted out (tagged dnc):");
+  expect(note({ via: "event", at: null })).toContain("They opted out (asked to be left alone):");
+  expect(note({ via: "maybe", at: null })).toContain("They may have opted out (a reply of theirs waits for you):");
+  expect(note({ via: "something_new" })).toContain("They opted out: your own text would still go to them.");
+  expect(note({ via: "sms_dnd" })).not.toMatch(/sms dnd|sms_dnd/);
+});
+
+test("a Hold's words for the work pane's person never land in the drawer's box for someone else", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "ContactDrawer.jsx"), "utf8");
+  const boxes = src.match(/<(HandReply|DraftComposer)\b[^>]*\/>/g) || [];
+  expect(boxes.length).toBe(2);
+  for (const b of boxes) expect(b).toContain("takesCompose={false}");
+  for (const f of ["ConversationPanel.jsx", "Composer.jsx"]) {
+    expect(fs.readFileSync(path.join(__dirname, "..", f), "utf8")).toContain("if (!takesCompose) return undefined;");
+  }
 });

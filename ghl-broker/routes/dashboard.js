@@ -74,7 +74,7 @@ import { normalizeSlack, slackOn, SLACK_STREAMS } from "../shared/slack-notify.j
 import { runSlackEventsNow, reconcileSlackNow, runSlackPings, postMorning, postEvening, testSlack, CURSOR_NAME as SLACK_CURSOR, PINGS_CURSOR as SLACK_PINGS_CURSOR, MORNING_CURSOR as SLACK_MORNING_CURSOR, EVENING_CURSOR as SLACK_EVENING_CURSOR } from "../slack-notify.js";
 import { runNeedsMatt } from "../needs-matt.js";
 import { NEEDS_MATT_CURSOR, needsMattPassAt } from "../shared/needs-matt.js";
-import { needWhere, heldBuyerCount } from "../shared/needs-where.js";
+import { needWhere, needDealIds, heldOnAgentDeals } from "../shared/needs-where.js";
 import { foldDesk, heldVerdicts, nameRows, deskKpis, TODAY_SECTIONS, urgentReasons, pacificStart, machineDrives, withoutQueuedCalls, GHL_CALLS_EMPTY } from "../shared/desk.js";
 import { ghlCallsOn, liveGhlQueues, GHL_CALL_EVENT_TYPES, ghlCallWindow } from "../shared/ghl-calls.js";
 import { runGhlCalls, startGhlCalls, getGhlCallsJob, summarizeRun, patchCursor as patchGhlCallsCursor, pacificDay, CURSOR_NAME as GHL_CALLS_CURSOR } from "../ghl-calls.js";
@@ -1062,29 +1062,38 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
 
   // Where each Needs Matt item lands, for the header's chips (UX10-F1). At
   // most NEEDS_WHERE_MAX agents are read; past that an item has no `where`
-  // and the shell keeps the counts the pages reported.
+  // and the shell keeps the counts the pages reported. contactId → { where,
+  // dealIds, name }.
   const NEEDS_WHERE_MAX = 100;
   async function needsWhereFor(locationId, needs) {
-    const out = [];
+    const out = {};
     const nameless = [];
-    for (const [i, n] of needs.entries()) {
-      if (i >= NEEDS_WHERE_MAX) { out.push(n); continue; }
+    for (const n of needs.slice(0, NEEDS_WHERE_MAX)) {
       const rows = await store.listOffers(locationId, { contactId: n.contactId, limit: 200, lean: true }).catch(() => null);
-      if (!rows) { out.push(n); continue; }
+      if (!rows) continue;
       const name = rows.find((o) => o?.contactName)?.contactName || "";
       if (!name) nameless.push(n.contactId);
-      out.push({ ...n, where: needWhere(n, rows), name });
+      out[n.contactId] = { where: needWhere(n, rows), dealIds: needDealIds(n, rows), name };
     }
     const names = nameless.length && typeof store.contactNamesByIds === "function"
       ? await store.contactNamesByIds(locationId, nameless).catch(() => ({})) : {};
-    return out.map((n) => (n.where && !n.name ? { ...n, name: names[n.contactId] || "" } : n));
+    for (const id of nameless) out[id].name = names[id] || "";
+    return out;
   }
+  // The buyers' replies held on one of the agents' live deals (a luxury lot
+  // is the Luxury lane's: shared/needs-where.js heldOnAgentDeals). The deals
+  // are read only when a reply is held.
   async function heldBuyersFor(locationId) {
     const held = await store.listReplyDrafts(locationId, { status: "draft", party: "investor", answersOnly: true, limit: 200 }).catch(() => []);
-    if (!held.length) return 0;
+    if (!held.length) return { buyers: 0, dealIds: [] };
     const deals = await store.listDeals(locationId, { limit: 200 }).catch(() => []);
-    return heldBuyerCount(deals, held);
+    return heldOnAgentDeals(deals, held);
   }
+  // GET /needs-matt is the shell's light poll (every three minutes a tab),
+  // and a buyer's reply can be held for days: without this every poll read
+  // the deal book and each listed agent's rows (2026-12-10 review). Kept a
+  // minute a location; a changed list starts over, and ?fresh=1 skips it.
+  const needsPlaceMemo = createMemo({ ttlMs: 60000 });
 
   // The "Needs Matt" stage (needs-matt.js, 2026-10-22). GET: who's on the
   // list and the last runs (ids and kinds). POST /run { dryRun } (the
@@ -1107,10 +1116,17 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // them whichever page is open: `where` { offers, deals } by the pages'
       // own rules (shared/needs-where.js), and a `name` for the drawer link.
       // Each agent's own rows, one indexed read apiece; never the whole book.
-      // Then the buyers' replies held on a live deal, for the Deals chip; the
-      // deals are read only when one is held.
-      const [placed, heldBuyers] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId)]);
-      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed, heldBuyers });
+      // `dealIds` are the live deals an item marks and `heldBuyerDeals` the
+      // deals a buyer's reply is held on, so the Deals chip counts deals as
+      // its filter does; `heldBuyers` counts the buyers. Kept a minute.
+      const sig = settingsSig(needs.map((n) => [n.contactId, n.kind, n.offerId]));
+      const { places, held } = await needsPlaceMemo.get(locationId, async () => {
+        const [p, h] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId)]);
+        return { places: p, held: h };
+      }, { sig, fresh: req.query?.fresh === "1" });
+      const placed = needs.map((n) => (places[n.contactId] ? { ...n, ...places[n.contactId] } : n));
+      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed,
+        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds });
     } catch (err) { fail(res, err); }
   });
   router.post("/needs-matt/run", async (req, res) => {

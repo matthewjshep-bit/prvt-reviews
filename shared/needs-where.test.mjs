@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needWhere, heldBuyerCount } from "./needs-where.js";
+import { needWhere, needDealIds, heldBuyerCount, heldOnAgentDeals, attachNeeds } from "./needs-where.js";
 
 const need = (o = {}) => ({ contactId: "a1", kind: "paper", offerId: null, ...o });
 
@@ -47,4 +47,24 @@ test("held buyer replies count each buyer once, and only on a live deal", () => 
   ];
   assert.equal(heldBuyerCount(deals, drafts), 1);
   assert.equal(heldBuyerCount(deals, []), 0);
+});
+
+// 2026-12-10 review of PR #40. Names invented.
+test("a closed or fallen-through deal's row isn't marked as needing you, so the Offers filter and the count agree it's nowhere", () => {
+  const closed = { id: "o3", contactId: "a1", address: "9 Pine Rd, Kent, WA", status: "accepted", deal: { stage: "closed" } };
+  const fell = { id: "o4", contactId: "a1", address: "3 Fir St, Kent, WA", status: "accepted", deal: { stage: "fell_through" } };
+  const sent = { id: "o1", contactId: "a1", address: "12 Elm St, Kent, WA", status: "sent" };
+  const marked = attachNeeds([closed, fell, sent], [{ contactId: "a1", kind: "paper" }]);
+  assert.deepEqual(marked.filter((o) => o.needsMatt).map((o) => o.id), ["o1"]);
+});
+
+test("the Deals chip counts deals: which live deals an item lands on, and which hold a buyer's reply, luxury lots left to their lane", () => {
+  const live = { id: "o2", contactId: "a1", address: "4 Oak Ave, Kent, WA", status: "accepted", deal: { stage: "under_contract", investors: [{ contactId: "b1" }] } };
+  const live2 = { id: "o5", contactId: "a1", address: "8 Ash Ct, Kent, WA", status: "accepted", deal: { stage: "buyer_found", investors: [] } };
+  assert.deepEqual(needDealIds(need(), [live, live2]).sort(), ["o2", "o5"]);
+  assert.deepEqual(needDealIds(need({ offerId: "o2" }), [live, live2]), ["o2"]);
+  const lot = { id: "l1", contactId: "a9", address: "7 Cedar Ct, Bellevue, WA", status: "accepted", asset: { type: "sfr", lane: "luxury" },
+    deal: { stage: "buyer_found", investors: [{ contactId: "b2" }] } };
+  const drafts = [{ id: "x1", party: "investor", status: "draft", contactId: "b1" }, { id: "x2", party: "investor", status: "draft", contactId: "b2" }];
+  assert.deepEqual(heldOnAgentDeals([live, lot], drafts), { buyers: 1, dealIds: ["o2"] });
 });

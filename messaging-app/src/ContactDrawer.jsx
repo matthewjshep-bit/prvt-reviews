@@ -42,6 +42,8 @@ export const DRAWER_REPLY_ID = "drawer-reply";
  * work pane: the bot's one open draft when it has one (DraftComposer, through
  * the outbox's send), else a plain box that goes out as you (HandReply,
  * POST /api/contacts/:id/reply). Same sends switch, same dry-run preview.
+ * It doesn't take a Hold's words (COMPOSE_EVENT): those are for the work
+ * pane's person, and the drawer may show someone else (2026-12-10 review).
  *   data  GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
  */
 export function DrawerReplyBody({ contactId, name = "", data = null, error = "", onDone }) {
@@ -52,8 +54,8 @@ export function DrawerReplyBody({ contactId, name = "", data = null, error = "",
   const sendsEnabled = Boolean(data.sendsEnabled);
   const serverOffsetMs = data.now ? Date.now() - Date.parse(data.now) : 0;
   return targets.draft
-    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} />
-    : <HandReply key={contactId} contactId={contactId} offerId={null} name={name} sendsEnabled={sendsEnabled} onSent={onDone} textareaId={DRAWER_REPLY_ID} />;
+    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />
+    : <HandReply key={contactId} contactId={contactId} offerId={null} name={name} sendsEnabled={sendsEnabled} onSent={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />;
 }
 
 function DrawerReply({ contactId, name, onSent }) {

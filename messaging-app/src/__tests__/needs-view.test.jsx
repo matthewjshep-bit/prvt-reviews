@@ -128,7 +128,20 @@ test("the header counts every Needs Matt item from the list itself, whichever pa
 
 test("a broker that doesn't say where yet: the chips keep the counts the pages reported", () => {
   const old = placed.map(({ where, ...n }) => n);
-  expect(shellNeedCounts(old, { reported: { offers: 3, deals: 1 } })).toEqual({ offers: 3, deals: 1, rows: 3, nowhere: [] });
+  expect(shellNeedCounts(old, { reported: { offers: 3, deals: 1 } })).toEqual({ offers: 3, deals: 1, rows: 3, nowhere: [], byDeal: false });
+});
+
+// 2026-12-10 review of PR #40: the Deals chip added agents to buyers while
+// its filter counts deals, so a deal with a Needs Matt item and a held buyer
+// reply read 2 on the chip and 1 in the filter. Names invented.
+test("a deal with a Needs Matt item and a buyer's held reply counts once on the Deals chip, as its filter counts it", () => {
+  const withDeals = placed.map((n) => ({ ...n, dealIds: n.contactId === "a-deal" ? ["deal-1"] : [] }));
+  const c = shellNeedCounts(withDeals, { heldBuyers: 2, heldBuyerDeals: ["deal-1", "deal-2"] });
+  expect(c.deals).toBe(2);           // deal-1 (both) + deal-2 (a held reply)
+  expect(c.byDeal).toBe(true);
+  expect(dealsChipTitle(c, 2)).toBe("2 live deals waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them");
+  // One buyer held on no house in particular sits on each of their deals: each deal counts.
+  expect(shellNeedCounts([], { heldBuyers: 1, heldBuyerDeals: ["deal-3", "deal-4"] }).deals).toBe(2);
 });
 
 test("under Needs you, the items with no offer and no deal are named, and each name opens their record", () => {

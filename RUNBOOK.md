@@ -899,11 +899,16 @@ reports (Flow, Line, Follow-up, Lessons) and the Companion window.
   items with an offer row plus the ones with no offer or deal anywhere (a
   carrier-blocked answer, a draft with no offer); under **Needs you** one
   line names those, "N more on Needs Matt with no offer here", and each name
-  opens the drawer. **Deals · N** is items on a live deal plus held buyer
-  replies; its filter keeps both. The route reads each listed agent's own
-  rows (one indexed read apiece, never the whole book) and the deals only
-  when a buyer's reply is held. Display only. Check:
-  `GET /api/dashboard/needs-matt` → `needs[].where`, `heldBuyers`.
+  opens the drawer. **Deals · N** counts agents' live deals waiting on you,
+  each deal once, as its filter does: one a Needs Matt item marks
+  (`needs[].dealIds`) or one a buyer's reply is held on (`heldBuyerDeals`).
+  A luxury lot is the Luxury lane's and isn't counted there, and a closed or
+  fallen-through deal is never marked. The route reads each listed agent's
+  own rows (one indexed read apiece, never the whole book) and the deals only
+  when a buyer's reply is held, and keeps the answer a minute a location (the
+  shell polls it every three minutes a tab). Display only. Check:
+  `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldBuyers`,
+  `heldBuyerDeals`.
 - The Offers table: an agent with one house is one row (no fold); a folded
   agent shows "a send failed"; documents, AI enrichment and Delete sit
   behind each row's ⋯; Edit opens the offer in a sheet over the table, and
@@ -7978,9 +7983,11 @@ reply box, so a lot owner, a Needs Matt item with no offer, or a buyer
 outside a deal can be answered without GHL: the bot's one open draft when it
 has one (Send, Dismiss, Hold, through the outbox), else a plain box that goes
 out as you (`POST /api/contacts/:id/reply`, the bot leaves the thread to you
-for three days). Same switch: with `CARD_SENDS_ENABLED` off it previews only,
-and a preview to someone who opted out says so (your own text still goes,
-Matt 2026-11-09). Still no list of past drafts.
+for three days). Same switch: with `CARD_SENDS_ENABLED` off it previews only.
+Only that preview says when they opted out ("They opted out (texted STOP)");
+with sends on the box sends with no warning, like every reply box (your own
+text still goes, Matt 2026-11-09). The drawer's box doesn't take a Hold's
+words; those go to the work pane's box. Still no list of past drafts.
 
 **The pane's strip** (2026-10-01). `GET /api/contacts/:id/timeline?offerId=&party=`
 (`ghl-broker/contact-timeline.js`) is the work pane's header: the house's

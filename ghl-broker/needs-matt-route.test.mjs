@@ -83,9 +83,32 @@ test("no buyer reply held: the deals aren't read at all", async () => {
   store.listDeals = async (...a) => { dealReads++; return real.apply(store, a); };
   try {
     for (const d of await store.listReplyDrafts(LOC, { party: "investor", status: "draft", limit: 50 })) await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
-    const r = await (await fetch(`${B}/api/dashboard/needs-matt`)).json();
+    const r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json();
     assert.equal(r.ok, true, r.error);
     assert.equal(r.heldBuyers, 0);
     assert.equal(dealReads, 0, "the deal book is read only when a buyer's reply is held");
   } finally { store.listDeals = real; }
+});
+
+// 2026-12-10 review of PR #40: the Deals chip opens the agents' deals, which
+// leave luxury lots out, but a builder's held reply on a luxury lot deal was
+// counted on it: the chip said 1 and its filter showed nothing. Names invented.
+test("a builder's held reply on a luxury lot deal doesn't count on the Deals chip, whose page leaves luxury lots out", async () => {
+  await store.createOffer({ id: "w-lux", locationId: LOC, contactId: "agent-lux", contactName: "Rae Lund", address: "7 Cedar Ct, Bellevue, WA 98004", status: "accepted", cashAmount: 900000,
+    asset: { type: "sfr", lane: "luxury" }, deal: { stage: "buyer_found", createdAt: "2026-12-02T18:00:00Z", investors: [{ contactId: "builder-held" }] } });
+  await store.createReplyDraft({ locationId: LOC, contactId: "builder-held", party: "investor", status: "draft", intent: "question", propertyAddress: "7 Cedar Ct, Bellevue, WA 98004" });
+  const r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json();
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.heldBuyers, 0, "the luxury lot's held reply is the Luxury lane's");
+  assert.deepEqual(r.heldBuyerDeals, []);
+});
+
+test("a deal with a Needs Matt item and a buyer's held reply is one deal on the chip, the way its filter counts it", async () => {
+  await store.createReplyDraft({ locationId: LOC, contactId: "buyer-held", party: "investor", status: "draft", intent: "price_pushback", propertyAddress: "4 Oak Ave, Kent, WA 98030" });
+  const r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json();
+  assert.equal(r.ok, true, r.error);
+  const by = Object.fromEntries(r.needs.map((x) => [x.contactId, x]));
+  assert.deepEqual(by["agent-deal"].dealIds, ["w-deal"]);
+  assert.deepEqual(by["agent-row"].dealIds, []);
+  assert.deepEqual(r.heldBuyerDeals, ["w-deal"]);
 });

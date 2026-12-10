@@ -16,7 +16,12 @@ import { isLuxuryLot } from "./asset-type.js";
 /** A deal that is still going: promoted, not closed, not fallen through. */
 export const liveDeal = (o) => Boolean(o?.deal) && !["closed", "fell_through"].includes(o.deal.stage);
 
-/** attachNeeds(rows, needs) → rows, a matched row carrying `needsMatt`. */
+/**
+ * attachNeeds(rows, needs) → rows, a matched row carrying `needsMatt`. A
+ * closed or fallen-through deal is never marked: nothing on it waits for you,
+ * and counted nowhere it would still have shown under Offers' Needs you
+ * filter (2026-12-10 review).
+ */
 export function attachNeeds(rows = [], needs = []) {
   const byContact = new Map();
   for (const n of needs || []) if (n?.contactId && n.kind) byContact.set(n.contactId, n);
@@ -32,7 +37,7 @@ export function attachNeeds(rows = [], needs = []) {
   const target = new Map([...byContact.values()].map((n) => [n.contactId, named(n)]));
   return rows.map((o) => {
     const n = o.contactId ? byContact.get(o.contactId) : null;
-    if (!n || o.supersededBy || o.status === "draft" && n.kind !== "price") return o;
+    if (!n || o.supersededBy || o.deal && !liveDeal(o) || o.status === "draft" && n.kind !== "price") return o;
     const t = target.get(o.contactId);
     if (t && t !== o.id) return o;
     return { ...o, needsMatt: n };
@@ -60,9 +65,21 @@ export function needsCounts(rows = []) {
  * way the agents' pages read them (a luxury lot is the Luxury lane's).
  */
 export function needWhere(need, rows = []) {
-  const mine = (rows || []).filter((o) => o && o.contactId === need?.contactId && !isLuxuryLot(o));
-  const c = needsCounts(attachNeeds(annotateCurrent(mine), [need]));
+  const c = needsCounts(markedFor(need, rows));
   return { offers: c.offers > 0, deals: c.deals > 0 };
+}
+
+/**
+ * needDealIds(need, rows) → the ids of the live deals this item marks on the
+ * Deals page, so the header counts deals, as Deals' own filter does.
+ */
+export function needDealIds(need, rows = []) {
+  return markedFor(need, rows).filter((o) => o.needsMatt && liveDeal(o)).map((o) => o.id);
+}
+
+function markedFor(need, rows) {
+  const mine = (rows || []).filter((o) => o && o.contactId === need?.contactId && !isLuxuryLot(o));
+  return attachNeeds(annotateCurrent(mine), [need]);
 }
 
 /* ---------- a buyer's reply held for you (2026-12-05) ---------- */
@@ -98,6 +115,18 @@ export function heldBuyerDrafts(deals = [], drafts = []) {
     for (const o of here.length ? here : theirs) out.set(o.id, [...(out.get(o.id) || []), d]);
   }
   return out;
+}
+
+/**
+ * heldOnAgentDeals(deals, drafts) → { buyers, dealIds } — the buyers' held
+ * replies the header's Deals chip counts. That chip opens the agents' deals,
+ * which leave luxury lots to the Luxury lane, so a reply held on a luxury lot
+ * isn't counted (2026-12-10 review): the chip read 1 and its filter showed
+ * none. `dealIds` are the deals a held reply sits on.
+ */
+export function heldOnAgentDeals(deals = [], drafts = []) {
+  const mine = (deals || []).filter((o) => o && !isLuxuryLot(o));
+  return { buyers: heldBuyerCount(mine, drafts), dealIds: [...heldBuyerDrafts(mine, drafts).keys()] };
 }
 
 /** heldBuyerCount(deals, drafts) → how many buyers have a held reply on a live deal. */

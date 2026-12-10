@@ -24,6 +24,7 @@ import { BTN_PRIMARY } from "./ui.jsx";
 import { useLoad } from "./work-data.js";
 import { AnswerBox } from "./RowOps.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
+import { optOutVia } from "@shared/opt-out.js";
 
 export const REPLY_BOX_ID = "work-reply";
 export const threadKey = (contactId) => (contactId ? `thread:${contactId}` : null);
@@ -33,25 +34,32 @@ const THREAD_POLL_MS = 30000;
 /**
  * previewNote(r) → the words under the box after a dry run. Someone who
  * opted out still gets your own text (Matt, 2026-11-09); the dry run says
- * that they did (hand-reply.js), and so does this.
+ * that they did (hand-reply.js), and so does this, in plain words
+ * (shared/opt-out.js optOutVia). Only the preview says it: with sends on,
+ * the box sends with no warning, as every reply box does.
  */
 export function previewNote(r) {
-  const out = r?.optedOut ? ` They opted out of texts${r.optedOut.via ? ` (${String(r.optedOut.via).replace(/_/g, " ")})` : ""}: your own text would still go to them.` : "";
-  return `Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.${out}`;
+  const o = r?.optedOut;
+  const how = o ? optOutVia(o) : "";
+  const who = !o ? "" : o.via === "maybe" ? "They may have opted out (a reply of theirs waits for you)"
+    : `They opted out${how && how !== "opted out" ? ` (${how})` : ""}`;
+  return `Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.${who ? ` ${who}: your own text would still go to them.` : ""}`;
 }
 
 /** The reply box when the bot has nothing drafted. */
-export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, textareaId = REPLY_BOX_ID }) {
+export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, textareaId = REPLY_BOX_ID, takesCompose = true }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);   // { tone, text }
   // Hold under a counter (OfferPanel CounterAnswers) writes here
-  // (COMPOSE_EVENT); nothing sends until Send.
+  // (COMPOSE_EVENT); nothing sends until Send. Not the contact drawer's box
+  // (`takesCompose` false): a Hold is for the work pane's person.
   useEffect(() => {
+    if (!takesCompose) return undefined;
     const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setNote(null); document.getElementById(textareaId)?.focus(); } };
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
-  }, [textareaId]);
+  }, [textareaId, takesCompose]);
   const chars = text.length;
   async function send() {
     if (!text.trim() || busy) return;

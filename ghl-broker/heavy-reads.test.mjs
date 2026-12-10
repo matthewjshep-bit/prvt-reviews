@@ -245,3 +245,19 @@ test("a memo joins a compute in flight, keeps a result, forgets a failure, and a
   assert.notEqual(settingsSig({ a: 1 }), settingsSig({ a: 2 }));
   assert.equal(settingsSig(null), settingsSig({}));
 });
+
+// 2026-12-10 review of PR #40: GET /needs-matt is the shell's light poll,
+// every three minutes a tab. While a buyer's reply was held (it can be held
+// for days) each poll read the whole deal book and each listed agent's rows.
+// Kept a minute a location now, like Line. Names invented.
+test("polling the Needs Matt list while a buyer's reply is held doesn't read the deal book every time", async () => {
+  const draft = await store.createReplyDraft({ locationId: LOC, contactId: "buyer-heavy", party: "investor", status: "draft", intent: "question" });
+  try {
+    const n = await counting(["listDeals"], async () => {
+      for (let i = 0; i < 3; i++) await get("/api/dashboard/needs-matt");
+    });
+    assert.equal(n.listDeals, 1, "the deal book read once for three polls");
+  } finally {
+    await store.updateReplyDraft(draft.id, { ...draft, status: "dismissed" });
+  }
+});
