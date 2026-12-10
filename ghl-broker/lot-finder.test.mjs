@@ -887,3 +887,44 @@ test("the Zestimate lookup asks Zillow in runs of 40, keeps each house's Zestima
     assert.equal((await fetchZestimates(addrs, "")).size, 0, "no token: nothing asked");
   } finally { globalThis.fetch = real; }
 });
+
+test("a first text held for reading like a machine goes out once the rewrite reads clean, instead of staying held for the old words", async () => {
+  // 2026-12-10: 113 no-name first texts were held for a bare "Hi,". The fix
+  // rewrote them, but each kept its old flag and stayed a draft.
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  process.env.OWNER_SMS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const saved = ON({ traceDailyCap: 5, autoSend: true });
+    await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+    const d = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.outbound?.kind === "lot_owner_open");
+    const flag = "reads like a machine: a greeting with no name";
+    await store.updateReplyDraft(d.id, { ...d, status: "draft", sendAt: null, reply: "Hi, Matt Shepherd here. I work with builders in Clyde Hill. Would you ever consider selling 9 Lakeview Ln?",
+      flags: [flag], needsHuman: true, humanReason: "reads like a machine: a greeting with no name", autoSendable: false, autoSend: { decided: false, reason: "it waits for you: it reads like a machine" } });
+    const again = await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 600000 });
+    assert.equal(again.texts.refreshed, 1);
+    const fresh = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.doesNotMatch(fresh.reply, /^Hi,/);
+    assert.deepEqual(fresh.flags, []);
+    assert.equal(fresh.needsHuman, false);
+    assert.equal(fresh.status, "scheduled");
+    assert.ok(fresh.sendAt);
+
+    // Already in the new words but still held (rewritten before this fix): the hold goes too.
+    const clean = fresh.reply;
+    await store.updateReplyDraft(d.id, { ...fresh, status: "draft", sendAt: null, flags: [flag], needsHuman: true, humanReason: flag, autoSendable: false });
+    const third = await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 900000 });
+    assert.equal(third.texts.refreshed, 0);
+    const same = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.equal(same.reply, clean);
+    assert.equal(same.status, "scheduled");
+    assert.deepEqual(same.flags, []);
+
+    // A flag that isn't about the words (a hold someone else put on it) stays, and so does the draft.
+    await store.updateReplyDraft(d.id, { ...fresh, status: "draft", sendAt: null, reply: "Hi, old words", flags: ["Matt is handling this one"] });
+    await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 1200000 });
+    const kept = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.equal(kept.status, "draft");
+    assert.deepEqual(kept.flags, ["Matt is handling this one"]);
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
+});

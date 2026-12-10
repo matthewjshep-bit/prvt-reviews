@@ -749,17 +749,33 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       // Scheduled is still unsent too: its words are refreshed and its send time kept.
       const openOf = (status) => store.listReplyDrafts(locationId, { contactId: row.contactId, status, limit: 10 }).catch(() => []);
       const open = [...(await openOf("draft")), ...(await openOf("scheduled"))].find((x) => x.outbound?.kind === "lot_owner_open" && !x.outbound?.retryOf);
+      let open2 = open;
       if (fresh && open && open.reply !== fresh) {
-        await store.updateReplyDraft(open.id, { ...open, reply: fresh, updatedAt: iso(now) });
+        open2 = { ...open, reply: fresh, updatedAt: iso(now) };
+        await store.updateReplyDraft(open.id, open2);
         out.texts.refreshed++;
+      }
+      // The words are judged as they stand now: a hold for reading like a
+      // machine goes once they read clean (2026-12-10: 113 no-name first texts
+      // kept their bare-greeting hold after the fix rewrote them). Any other
+      // flag stays.
+      const wordFlag = (x) => /^reads like a machine\b/.test(String(x));
+      if (open2 && open2.status === "draft" && (open2.flags || []).some(wordFlag)) {
+        const nowHard = [...voiceFlags({ text: open2.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard"), ...carrierFlags(open2.reply)];
+        if (!nowHard.length) {
+          open2 = { ...open2, flags: open2.flags.filter((x) => !wordFlag(x)), autoSendable: true, updatedAt: iso(now),
+            ...(wordFlag(open2.humanReason) ? { needsHuman: false, humanReason: "" } : {}) };
+          await store.updateReplyDraft(open2.id, open2);
+          out.texts.unheld = (out.texts.unheld || 0) + 1;
+        }
       }
       // Once every switch is on, a first text drafted while they were off
       // schedules itself too (Matt turned OWNER_SMS_ENABLED on after the
       // first ten were drafted, 2026-11-23).
-      const hardNow = open ? voiceFlags({ text: open.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
-      if (open && open.status === "draft" && schedule && !hardNow.length && !(open.flags || []).length) {
+      const hardNow = open2 ? voiceFlags({ text: open2.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
+      if (open2 && open2.status === "draft" && schedule && !hardNow.length && !(open2.flags || []).length) {
         const sendAt = spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: [...(config.autoSend?.offDays || []), ...(f.offDays || [])] });
-        await store.updateReplyDraft(open.id, { ...open, reply: fresh || open.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
+        await store.updateReplyDraft(open2.id, { ...open2, reply: fresh || open2.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
         out.texts.scheduled++;
         out.rows.push({ ownerKey: row.ownerKey, step: "open", draftId: open.id, status: "scheduled", sendAt });
       }
