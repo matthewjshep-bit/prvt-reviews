@@ -130,3 +130,48 @@ test("the lessons block shows the houses we lost, how close we were, and links e
   expect(none).toContain("No house we lost has a sale or a number of theirs on record yet.");
   expect(renderToStaticMarkup(<LessonsBody data={{ ...base, digestSaved: "" }} />)).not.toContain("Houses we lost");
 });
+
+// Audit 2026-12-10 (ARC-02, L9): with the offer engine pricing, Lessons read the old calculator's dials.
+test("in engine mode the lessons say the engine's line and mark the old dials as hand pricing only", () => {
+  const engine = { ...settings, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const data = { ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings: engine })], controls: [dealScorecard({ offer: vashon, settings: engine })], settings: engine }), digestSaved: "" };
+  const html = renderToStaticMarkup(<LessonsBody data={data} />);
+  expect(html).toContain("the engine prices at 70%");
+  expect(html).toContain("Contract price + fee must sit at or under 70% of ARV minus repairs");
+  expect(html).toContain("Hand pricing only");
+  expect(html).toContain("the offer engine prices at 70% of ARV less rehab, opens with a $30,000 fee and walks away at $15,000");
+  expect(data.digest).not.toContain("75%");
+  // The old calculator's mode: no engine line, and the dial is every offer's.
+  const old = renderToStaticMarkup(<LessonsBody data={{ ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings })], controls: [], settings }), digestSaved: "" }} />);
+  expect(old).not.toContain("the engine prices at");
+  expect(old).toContain("Every offer");
+});
+
+// Audit 2026-12-10 (U1, L2): the card counted engine drafts published unchanged as Matt's own numbers.
+test("the engine's scorecard counts drafts kept at the engine's own figures apart from yours and reads under-pricing per grade", () => {
+  const now = Date.parse("2026-11-20T03:00:00Z");
+  const at = new Date(now - 86400000).toISOString();
+  const kept = { v2: { arv: 600000, rehab: 90000, walkAway: 300000, grade: "A", at }, reads: { sellerNumber: 450000 },
+    outcome: { mattArv: 600000, mattRehab: 90000, mattNumber: 285000, mattOwn: { arv: false, rehab: false, number: false }, engineKept: true, sent: true, agreed: false } };
+  const html = renderToStaticMarkup(<EngineScorecard data={{ switches: { shadow: true }, records: 1, card: scorecard([kept], { now }) }} />);
+  expect(html).toContain("0 with your own number");
+  expect(html).toContain("1 kept at the engine&#x27;s own figures");
+  expect(html).toContain("Under-pricing, grade A (a read, not a bar): 0 of 1 house whose number went out agreed; the walk-away sits at 67% of their number at the median (1 house).");
+});
+
+// Audit 2026-12-10 (L4, L6): the engine era, and a counter at or under our offer.
+test("the houses we lost show the engine's walk-away beside theirs, the houses it priced that never went out, and the counters set aside", async () => {
+  const out = (id, over) => ({ id, cashAmount: 300000, status: "passed", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-21T18:00:00Z" }],
+    statusHistory: [{ status: "sent", ts: "2026-11-21T18:00:00Z" }, { status: "passed", ts: "2026-11-25T18:00:00Z" }], ...over });
+  const note = "Their number ($345,000) is more than 10% over the most we'd pay ($300,000) — filed as a pass.";
+  const report = lostBy([
+    out("lost0004", { address: "12 Fir Ln, Kent, WA 98030", soldAfter: { price: 330000, at: "2026-12-05" } }),
+    out("lost0005", { counter: { amount: 290000, at: "2026-11-23T18:00:00Z" } }),
+    { id: "lost0006", address: "9 Ash Pl, Kent, WA 98030", cashAmount: 290000, status: "we_passed", statusNote: note, statusAt: "2026-11-22T18:00:00Z", statusHistory: [{ status: "we_passed", ts: "2026-11-22T18:00:00Z" }] },
+  ], { engineByHouse: new Map([["12firln", { grade: "B", walkAway: 310000 }], ["9ashpl", { grade: "A", walkAway: 300000 }]]) });
+  const html = renderToStaticMarkup(<LostBy data={report} />);
+  expect(html).toContain("The engine priced 1 of these: 1 lost by 10% or less of its walk-away (100%), median gap +6.5%.");
+  expect(html).toContain("It also priced 1 house whose number never went out and that ended dead: theirs +15% against its walk-away at the median (0 within 10%).");
+  expect(html).toContain("1 house left out: the only number of theirs was a counter at or under our offer");
+  expect(html).toContain("B $310,000");
+});

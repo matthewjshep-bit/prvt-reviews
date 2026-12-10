@@ -343,3 +343,29 @@ test("the digest does not compare groups the metric cannot tell apart", () => {
   assert.equal(apart.metrics.find((m) => m.key === "buyerPctOfArv").separates, true);
   assert.match(apart.digest, /Deals that fell through asked buyers for 72% of ARV; deals that sold asked 62%\./);
 });
+
+// Audit 2026-12-10 (ARC-02, L9): with the offer engine pricing, Lessons still
+// read the old calculator's 75% and fee, and the digest said 75%.
+test("in engine mode the lessons read the engine's line and say the old dials change hand pricing only", () => {
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const pms = [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE }));
+  const controls = [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE }));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  assert.match(L.digest, /about 70% of ARV/);
+  assert.doesNotMatch(L.digest, /75%/, "the digest says the engine's line, not the old 75%");
+  assert.match(L.recommendations.find((r) => r.id === "ceiling_rule").title, /at or under 70% of ARV/);
+  for (const id of ["mao_pct", "fee_reality", "underwrite_mode"]) {
+    const r = L.recommendations.find((x) => x.id === id);
+    assert.equal(r.affects, "hand", id);
+    assert.match(r.affectsNote, /Hand pricing only: the offer engine prices at 70% of ARV less rehab, opens with a \$30,000 fee and walks away at \$15,000/, id);
+  }
+  assert.equal(L.recommendations.find((r) => r.id === "rehab_floor").affects, undefined, "a process lesson names no dial");
+  assert.deepEqual(L.current.engine, { maoPct: 70, targetFee: 30000, minFee: 15000 });
+  assert.match(L.engineLine.text, /^Buyers paid 70\.9% of ARV all-in on the deals that sold \(2\); the engine prices at 70%\./);
+  assert.match(L.engineLine.text, /Fees buyers paid: \$14,000 at the median; the engine opens with \$30,000 and walks away at \$15,000\./);
+  // The old calculator's mode: the dials drive every offer, and there is no engine line.
+  const old = lessons({ postMortems: pms, controls, settings: SETTINGS });
+  assert.equal(old.recommendations.find((r) => r.id === "mao_pct").affects, "all");
+  assert.equal(old.engineLine, null);
+  assert.equal(old.current.engine, null);
+});

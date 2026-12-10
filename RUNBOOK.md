@@ -1002,6 +1002,24 @@ has no box for it. The key is kept so a saved value isn't dropped.
   - none over a sold price;
   - no walk-away above the seller's stated number (2026-11-09, Matt's cap: the machine never offers
     over it).
+- **Matt's own figures only (audit 2026-12-10, U1).** A row approved by `publish`, `revise` or
+  `send` counted as Matt's number even when it was the engine's draft published unchanged, so the
+  card scored the engine against itself (ARV off yours 0%, walk-away 100%). Now `outcomeOf` reads
+  the engine's read on the row (`pricing`, `draft.engine`, or `snapshot.engine` on a published
+  draft) and keeps `mattOwn { arv, rehab, number }`: a figure equal to the engine's is not his.
+  The ARV gap uses only his own ARV, the rehab bar only his own rehab, the walk-away only when one
+  of the two is his, and grade B's open only against his own number. `withMatt` counts houses with
+  a figure of his own. A house kept at all three of the engine's figures is `engineKept`, counted
+  on its own: the card and the Slack line say "N kept at the engine's own figures". A number he
+  only texts never reaches the row, so the card still can't see it. `machineSent` and
+  `sentByGrade` count a machine number only when it went out (`wasSent`): passed and never-sent
+  rows were counted (12 grade A "sends" against 2 real ones on 12-10). Expect `withMatt` to drop
+  and the ARV gap to move on the first evening run: the bars got stricter, nothing was switched.
+- **Under-pricing, a read beside the bars (audit 2026-12-10, L2).** `graduated()` adds
+  `underPricing { sent, agreed, agreedPct, withTheir, walkVsTheir, line }`: of the houses whose
+  number went out, how many were agreed, and the walk-away against their number at the median.
+  Lessons shows it per grade ("Under-pricing, grade A (a read, not a bar)") and the Slack line ends
+  with it. It is not a bar: it never holds a grade back and switches nothing.
 - **The backtest** (`scripts/price-engine-backtest.mjs`, read-only): a deal with no size is priced on
   the $60k rehab ballpark instead of skipped; why a deal fell through is passed as the agent's words
   only with `--hindsight`; and when `shared/fixtures/price-golden.json` is committed it prints a
@@ -1992,9 +2010,27 @@ The data was stored and nothing read it.
   backends: `leanDocSql` (`jsonb_strip_nulls`) and `leanOfferDoc`, kept by
   `toListOffer`. Never `priceWatch` or `pricing` themselves: machines read
   those off a row.
+- **The engine era (audit 2026-12-10, L4/L6).** Most houses the engine
+  prices it prices in the shadow, so its grade and walk-away are on the
+  house's record, not the row. The route reads `house_pricing` once
+  (`listHousePricing`, `v2.grade` / `v2.walkAway`) and passes it as
+  `engineByHouse`. A lost house the engine priced carries `engine { grade,
+  walkAway, gapPct }`: theirs against the engine's walk-away. *Ours* stays
+  what went out. The summary adds `engine` (those rows, against the
+  walk-away) and `engineUnsent`: houses the engine priced whose number never
+  went out, every row dead, with a sale or a number of theirs. They are not
+  lost by us, so they stay out of `n`.
+- **A counter at or under our offer is not their number.** The model
+  sometimes files our own number, or an agreed price, as their counter. In
+  `agentsNumber` a counter at or under the cash offer is skipped. A house
+  whose only number of theirs was such a counter is left out and counted as
+  `counterAtOrUnder`. A sale under ours still counts in `atOrUnder`. On the
+  12-10 book: 84 rows → 79, median gap 25.2% → 25.9%, 5 set aside.
 - **Shown.** Lessons → *Houses we lost and what they went for*: the summary
-  line, by month and by grade, then one row per house closest first (offer id
-  link, our number, theirs, gap, source).
+  line, by month and by grade, the engine lines (its walk-away, the houses it
+  priced that never went out, the counters set aside), then one row per
+  house closest first (offer id link, our number, theirs, gap, source, the
+  engine's grade and walk-away).
 - **Report only.** It never moves the counter band, a price or a setting, and
   nothing but Lessons reads it.
 
@@ -10872,6 +10908,7 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
 - **`fee_reality`** uses `realizedFee` from sold deals only.
+- **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then reads the engine's %: the `ceiling_rule` line and the digest say `pricingV2.maoPct` (70), not the calculator's 75. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Lessons shows it at the top. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
 
 #### The Deals page shows how each dispo is going (2026-11-23)
 

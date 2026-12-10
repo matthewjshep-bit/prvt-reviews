@@ -15,6 +15,9 @@ import { BTN, BTN_PRIMARY, ErrorBar, KpiRow, SkeletonRows } from "./ui.jsx";
 const pctText = (n) => (n == null ? "—" : `${Math.round(n * 10) / 10}%`);
 const CONF = { high: "bg-emerald-100 text-emerald-800", medium: "bg-amber-100 text-amber-800", low: "bg-slate-100 text-slate-600" };
 const KIND = { negotiation: "At the table", settings: "Settings", process: "Process" };
+// Which pricing a settings change moves (audit 2026-12-10): in engine mode the calculator's dials
+// move hand pricing only.
+const AFFECTS = { hand: ["Hand pricing only", "bg-amber-50 text-amber-800 ring-1 ring-amber-200"], all: ["Every offer", "bg-slate-100 text-slate-600"] };
 const SETTING_LABEL = { underwriteMode: "Underwrite mode", maoPctOfArv: "Buyer line (% of ARV)", wholesaleFee: "Assignment fee in the model", cashPctOfArv: "Cash % of ARV", repairBuffer: "Repair buffer", underwriteChecks: "Buyer view checks",
   underwriteCalibration: "Calibration from your revisions" };
 // The calibration block (shared/calibration.js): the rehab floors by era and the ARV haircut.
@@ -62,14 +65,16 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
   }
   const row = (g) => card.byGrade?.[g] || {};
   const ready = card.ready?.A || {};
+  const kept = card.total?.engineKept || 0;
   return (
     <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4" data-testid="engine-scorecard">
       <div className="mb-1 flex items-baseline justify-between gap-2">
         <div className="font-semibold text-slate-800">Offer engine (shadow)</div>
-        <div className="text-xs text-slate-500">{card.total?.n || 0} houses priced · {card.total?.withMatt || 0} with your own number · {card.total?.withTheir || 0} with their number · last {card.days} days</div>
+        <div className="text-xs text-slate-500">{card.total?.n || 0} houses priced · {card.total?.withMatt || 0} with your own number{kept ? ` · ${kept} kept at the engine's own figures` : ""} · {card.total?.withTheir || 0} with their number · last {card.days} days</div>
       </div>
       <p className="mb-3 text-xs text-slate-500">
         Its numbers are never sent. ARV and rehab are measured against yours and against the agent's own read; the walk-away against your inputs at the same formula (so 100% means it lands where you would), and against the number the seller said.
+        {" "}A figure counts as yours only where you moved it off the engine's: a draft sent as the engine priced it is counted on its own, and a number you only texted never reaches the offer.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
@@ -95,6 +100,9 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
       <p className={`mt-3 text-sm ${ready.ready ? "text-emerald-700" : "text-slate-600"}`}>
         {ready.ready ? "Grade A has cleared the bars: ready for your switch." : `Grade A isn't ready: ${(ready.missing || []).join("; ") || "—"}.`}
       </p>
+      {["A", "B"].map((g) => (card.ready?.[g]?.underPricing?.line ? (
+        <p key={g} className="mt-1 text-sm text-slate-600">{`Under-pricing, grade ${g} (a read, not a bar): ${card.ready[g].underPricing.line}.`}</p>
+      ) : null))}
       {gradeBLine(row("B").gradeB)}
       {card.trend?.prior30?.n ? (
         <p className="mt-1 text-xs text-slate-500">ARV off yours: {pct1(card.trend.last30.arvGap)} the last 30 days, {pct1(card.trend.prior30.arvGap)} the 30 before.</p>
@@ -142,6 +150,19 @@ const LOST_SOURCE = { sold: "Sold for", counter: "Their counter", pass_note: "Th
 const gapText = (n) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`);
 const monthText = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 const lostLine = (s) => `${s.n} · ${s.within10Pct ?? 0}% lost by 10% or less · median ${gapText(s.medianGapPct)}`;
+const houses = (n) => `${n} house${n === 1 ? "" : "s"}`;
+// The engine era (audit 2026-12-10): its walk-away beside theirs, the houses it priced that never
+// went out, and the "counters" at or under our offer set aside as misreads.
+function lostEngineLines(data) {
+  const e = data.engine;
+  const u = data.engineUnsent;
+  const lines = [
+    e?.n ? `The engine priced ${e.n} of these: ${e.within10} lost by 10% or less of its walk-away (${e.within10Pct}%), median gap ${gapText(e.medianGapPct)}.` : "",
+    u?.n ? `It also priced ${houses(u.n)} whose number never went out and that ended dead: theirs ${gapText(u.medianGapPct)} against its walk-away at the median (${u.within10} within 10%).` : "",
+    data.counterAtOrUnder ? `${houses(data.counterAtOrUnder)} left out: the only number of theirs was a counter at or under our offer (a misread, or an agreed price that fell through).` : "",
+  ].filter(Boolean);
+  return lines.length ? <p className="mt-1 text-xs text-slate-500" data-testid="lost-by-engine">{lines.join(" ")}</p> : null;
+}
 
 export function LostBy({ data }) {
   if (!data) return null;
@@ -152,7 +173,10 @@ export function LostBy({ data }) {
         Ours is the higher of the engine&apos;s walk-away and the offer. Theirs is what the house sold for after we offered, else the agent&apos;s own number. Lost by 5% or 10% or less counts only houses that went over ours; one that went at or under ours is counted on its own. Read only: nothing here moves a price, the counter band or a setting.
       </p>
       {!data.n ? (
-        <p className="text-sm text-slate-500">No house we lost has a sale or a number of theirs on record yet.</p>
+        <>
+          <p className="text-sm text-slate-500">No house we lost has a sale or a number of theirs on record yet.</p>
+          {lostEngineLines(data)}
+        </>
       ) : (
         <>
           <p className="text-sm text-slate-700">
@@ -165,10 +189,11 @@ export function LostBy({ data }) {
           {data.byGrade?.length ? (
             <p className="mt-0.5 text-xs text-slate-500">By engine grade: {data.byGrade.map((g) => `${g.grade} ${lostLine(g)}`).join("; ")}.</p>
           ) : null}
+          {lostEngineLines(data)}
           <div className="mt-3 max-h-96 overflow-auto">
-            <table className="w-full min-w-[520px] text-left text-sm">
+            <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="text-xs uppercase tracking-wide text-slate-500">
-                <tr><th className="py-1">Offer</th><th>Our number</th><th>Theirs</th><th>Gap</th><th>Source</th></tr>
+                <tr><th className="py-1">Offer</th><th>Our number</th><th>Theirs</th><th>Gap</th><th>Source</th><th>Engine walk-away</th></tr>
               </thead>
               <tbody>
                 {data.rows.map((r) => (
@@ -180,6 +205,7 @@ export function LostBy({ data }) {
                     <td className="tabular-nums">{fmtMoney(r.theirs)}</td>
                     <td className={`tabular-nums ${r.gapPct > 0 && r.gapPct <= 10 ? "font-semibold text-slate-900" : ""}`}>{gapText(r.gapPct)}</td>
                     <td className="text-xs text-slate-600">{LOST_SOURCE[r.source] || r.source}</td>
+                    <td className="tabular-nums text-xs text-slate-600">{r.engine ? `${r.engine.grade || "?"} ${fmtMoney(r.engine.walkAway)} (${gapText(r.engine.gapPct)})` : "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -199,6 +225,11 @@ export function LessonsBody({ data, onApply, onDigest, applying = "", digestBusy
   const sep = data.metrics.filter((m) => m.separates);
   return (
     <div className="space-y-4">
+      {data.engineLine?.text && (
+        <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700" data-testid="engine-line">
+          <span className="font-semibold text-slate-800">The offer engine prices every house now. </span>{data.engineLine.text}
+        </p>
+      )}
       <PassThemes themes={data.passThemes || []} />
       <LostBy data={data.lostBy} />
       <div className="text-xs text-slate-500">
@@ -221,6 +252,7 @@ export function LessonsBody({ data, onApply, onDigest, applying = "", digestBusy
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{KIND[r.kind] || r.kind}</span>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${CONF[r.confidence] || CONF.low}`}>{r.confidence} confidence</span>
+                  {AFFECTS[r.affects] && <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${AFFECTS[r.affects][1]}`}>{AFFECTS[r.affects][0]}</span>}
                 </div>
                 <h3 className="mt-1 text-sm font-bold">{r.title}</h3>
               </div>
@@ -241,6 +273,7 @@ export function LessonsBody({ data, onApply, onDigest, applying = "", digestBusy
                 Now: {Object.keys(r.suggestedSettings).map((k) => `${SETTING_LABEL[k] || k} ${fmtSetting(k, data.current[k])}`).join(" · ")}
               </div>
             )}
+            {r.affectsNote && <div className="mt-1 text-[11px] text-slate-500">{r.affectsNote}</div>}
           </li>
         ))}
       </ul>
@@ -278,7 +311,8 @@ export default function LessonsView({ onSettingsSaved }) {
 
   async function apply(r) {
     const lines = Object.entries(r.suggestedSettings).map(([k, v]) => `${SETTING_LABEL[k] || k}: ${fmtSetting(k, data.current[k])} → ${fmtSetting(k, v)}`).join("\n");
-    if (!window.confirm(`Change these settings?\n\n${lines}\n\nEvery new offer underwrites with them from now on. Existing offers keep their snapshot.`)) return;
+    const reach = r.affects === "hand" ? "Every new offer you price by hand underwrites with them from now on; the offer engine doesn't read them." : "Every new offer underwrites with them from now on.";
+    if (!window.confirm(`Change these settings?\n\n${lines}\n\n${reach} Existing offers keep their snapshot.`)) return;
     setApplying(r.id); setError("");
     try {
       const cur = await getSettings();

@@ -16,6 +16,14 @@
 // Pure. It reads lean offer rows: the sale and the engine's walk-away ride on
 // them as `soldAfter` and `engineWalkAway` (toListOffer), and a full document's
 // `priceWatch.sold` and `pricing.walkAway` are read the same way.
+//
+// The engine era (audit 2026-12-10, L4/L6): the engine prices most houses in
+// the shadow, so its grade and walk-away sit on the house's record
+// (house_pricing), not the offer row. `engineByHouse` (houseKey → { grade,
+// walkAway }) sets them beside what each house went for, and the houses it
+// priced whose number never went out get a line of their own. A "counter" at
+// or under our offer is a misread (or an agreed price that fell through), not
+// the number we lost by: it is set aside and counted.
 
 import { effectiveStatus, DEAD_STATUSES } from "./offer-status.js";
 import { wasSent, sentAt } from "./offer-stage.js";
@@ -61,13 +69,16 @@ const keepsOpen = (o) => {
 };
 
 // The agent's own number on the house: the newest counter amount or pass-note
-// figure across its rows, whichever was said last.
-function agentsNumber(rows) {
+// figure across its rows, whichever was said last. A counter at or under
+// `floor` (our cash offer) is left out: the agent asking for no more than we
+// offered is a misread, not a number we lost by.
+function agentsNumber(rows, floor = 0) {
   const said = [];
+  const counter = (amount, at) => { if (amount > floor) said.push({ amount, at, source: "counter" }); };
   for (const o of rows) {
-    if (num(o.counter?.amount)) said.push({ amount: num(o.counter.amount), at: ms(o.counter.at), source: "counter" });
+    if (num(o.counter?.amount)) counter(num(o.counter.amount), ms(o.counter.at));
     for (const h of o.statusHistory || []) {
-      if (h?.status === "countered" && num(h.amount)) said.push({ amount: num(h.amount), at: ms(h.ts), source: "counter" });
+      if (h?.status === "countered" && num(h.amount)) counter(num(h.amount), ms(h.ts));
       const fromNote = theirNumberInNote(h?.note);
       if (fromNote) said.push({ amount: fromNote, at: ms(h.ts), source: "pass_note" });
     }
@@ -93,6 +104,21 @@ function summarize(items) {
     atOrUnder: items.filter((i) => i.gapPct <= 0).length,
   };
 }
+
+// The engine's read on a house: a live send's walk-away on the row, the
+// Price-it draft's read on a full document, else the house's record.
+function engineOf(rows, record) {
+  for (const o of [...rows].sort((a, b) => pricedAt(b) - pricedAt(a))) {
+    const live = num(o.engineWalkAway ?? o.pricing?.walkAway);
+    const read = o.draft?.engine || o.snapshot?.engine || null;
+    const walkAway = live || num(read?.walkAway);
+    if (walkAway) return { grade: (o.autoUnderwrite?.basis === "engine" ? o.autoUnderwrite.grade : null) || o.pricing?.grade || read?.grade || record?.grade || null, walkAway };
+  }
+  const walkAway = num(record?.walkAway);
+  return walkAway ? { grade: record.grade || null, walkAway } : null;
+}
+const gapOf = (theirs, ours) => round1(((theirs - ours) / ours) * 100);
+const recordFor = (map, k) => (map instanceof Map ? map.get(k) : map?.[k]) || null;
 
 const groupBy = (items, key) => {
   const out = new Map();
@@ -132,8 +158,16 @@ const groupBy = (items, key) => {
  * atOrUnder, the houses that went at or under ours (in neither band). It is
  * given for all of them, by the month our number went out, and by the
  * engine's grade where the engine priced it. Rows come closest first.
+ *
+ * `engineByHouse` (houseKey → { grade, walkAway }, from house_pricing): a row
+ * the engine priced carries `engine` { grade, walkAway, gapPct }, theirs
+ * against the engine's walk-away. `engine` sums those rows the same way.
+ * `engineUnsent` sums the houses the engine priced whose number never went
+ * out, every row dead, against its walk-away: not lost by us, so not in `n`.
+ * `counterAtOrUnder`: houses left out because the only number of theirs was a
+ * counter at or under our offer.
  */
-export function lostBy(offers = []) {
+export function lostBy(offers = [], { engineByHouse = null } = {}) {
   const houses = new Map();
   for (const o of offers || []) {
     if (!o || isDraftOffer(o)) continue;
@@ -143,24 +177,38 @@ export function lostBy(offers = []) {
   }
 
   const items = [];
-  for (const rows of houses.values()) {
+  const unsent = [];
+  let counterAtOrUnder = 0;
+  for (const [k, rows] of houses.entries()) {
     if (rows.some((o) => o.deal) || rows.some(keepsOpen)) continue;
     const out = rows.filter(wasSent);
-    if (!out.length) continue;
+    const engine = engineOf(rows, recordFor(engineByHouse, k));
+    const sold = rows.map(saleOf).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
+    if (!out.length) {
+      // Never went out: the engine's walk-away against theirs, on its own line.
+      if (!engine || !rows.every((o) => DEAD_STATUSES.has(effectiveStatus(o)))) continue;
+      const newest = [...rows].sort((a, b) => pricedAt(b) - pricedAt(a))[0];
+      const theirs = sold ? { ...sold, source: "sold" } : agentsNumber(rows, num(newest.cashAmount));
+      if (theirs) unsent.push({ id: newest.id, gapPct: gapOf(theirs.amount, engine.walkAway) });
+      continue;
+    }
     const last = [...out].sort((a, b) => pricedAt(b) - pricedAt(a))[0];
     const walk = num(last.engineWalkAway ?? last.pricing?.walkAway);
     const cash = num(last.cashAmount);
     const ours = Math.max(walk, cash);
     if (!ours) continue;
-    const sold = rows.map(saleOf).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
-    const theirs = sold ? { ...sold, source: "sold" } : agentsNumber(out);
-    if (!theirs) continue;
+    const theirs = sold ? { ...sold, source: "sold" } : agentsNumber(out, cash || ours);
+    if (!theirs) {
+      if (agentsNumber(out)) counterAtOrUnder++;
+      continue;
+    }
     const when = sentAt(last);
     items.push({
       id: last.id, ours, oursIs: walk && walk >= cash ? "walk_away" : "offer", theirs: theirs.amount, source: theirs.source,
-      gapPct: round1(((theirs.amount - ours) / ours) * 100),
+      gapPct: gapOf(theirs.amount, ours),
       month: when ? new Date(when).toISOString().slice(0, 7) : null,
-      grade: (last.autoUnderwrite?.basis === "engine" ? last.autoUnderwrite.grade : null) || last.pricing?.grade || null,
+      grade: (last.autoUnderwrite?.basis === "engine" ? last.autoUnderwrite.grade : null) || last.pricing?.grade || engine?.grade || null,
+      ...(engine ? { engine: { grade: engine.grade, walkAway: engine.walkAway, gapPct: gapOf(theirs.amount, engine.walkAway) } } : {}),
     });
   }
   // Closest first, over or under.
@@ -175,6 +223,9 @@ export function lostBy(offers = []) {
       .sort((a, b) => a.month.localeCompare(b.month)),
     byGrade: [...groupBy(items, (i) => i.grade).entries()].map(([grade, list]) => ({ grade, ...summarize(list) }))
       .sort((a, b) => a.grade.localeCompare(b.grade)),
+    engine: summarize(items.filter((i) => i.engine).map((i) => ({ gapPct: i.engine.gapPct }))),
+    engineUnsent: summarize(unsent),
+    counterAtOrUnder,
     rows: items,
   };
 }
