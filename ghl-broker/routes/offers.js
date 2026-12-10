@@ -3857,7 +3857,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // What has to happen before closing (shared/deal-checklist.js), written
       // down now so a later change to the template never rewrites this deal.
       // Earnest money due after the inspection is chased from the inspection.
-      checklist: checklistForTerms(null, { earnestDue: dates.earnestDue }),
+      // Under contract means both sides signed, so "Purchase & sale signed"
+      // starts ticked: left open it read overdue the next day on every deal
+      // (2026-12-10 audit, UX10-F6). Untick it on the deal if it isn't.
+      checklist: tickById(checklistForTerms(null, { earnestDue: dates.earnestDue }), "psa_signed", now),
     };
     // Under contract IS the accepted state — keep the two from disagreeing.
     recordStatus(offer, "accepted", "", ts);

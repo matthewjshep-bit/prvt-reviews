@@ -1066,7 +1066,7 @@ function DealModal({ offer, settings, onClose, onUpdated, onRemoved, onAssignmen
               className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition-colors ${tab === t.key ? "border-blue-600 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
               {t.label}
               {t.key === "overview" && checklist.open.length > 0 && (
-                <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${checklist.next?.state === "overdue" ? "bg-rose-100 text-rose-800" : "bg-slate-100 text-slate-700"}`}>{checklist.open.length}</span>
+                <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${checklist.urgent?.state === "overdue" ? "bg-rose-100 text-rose-800" : "bg-slate-100 text-slate-700"}`}>{checklist.open.length}</span>
               )}
               {t.key === "buyers" && (deal.investors || []).length > 0 && (
                 <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] tabular-nums text-slate-700">{deal.investors.length}</span>
