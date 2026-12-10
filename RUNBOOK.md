@@ -2568,6 +2568,49 @@ it; it is never redrafted; the audit never releases it. It only adds holds.
 It also holds the yes to a buyer agency agreement that BUYER_AGENT_RULE
 (2026-11-04) lets go.
 
+**After the blind replay (2026-12-10).** Three changes, each with a test:
+
+- **Representing us is the write-up step.** With the rules reaching the model,
+  "we'd love to have you represent us, so you'd earn the buyer side too" went
+  to agents who hadn't asked (9 of 129 takes against 1 on main: a buy-box
+  answer, a backup offer, an asking price, a house and lot they brought, and 3
+  to an agent whose seller's price assumed no buyer-side commission).
+  `AGENT_REPRESENT_RULE` now says: asking them to represent us, write it up on
+  NWMLS forms for us to sign or earn the buyer side is step 5 only, once they
+  agreed to our number on a house the book doesn't mark NOT APPROVED, or they
+  ask how we'd go ahead (who writes it, who our agent is, whether we have a
+  buyer's agent). Never before; never when the thread says the seller won't
+  pay a buyer-side commission or the agent can't represent us. Asked whether
+  the seller pays a buyer's agent commission, it says we have no agent on this
+  one, so there's none. `REPRESENT_US_LINE` and "when it fits — your reply to
+  their first answer, a check-in, a house they bring us" (2026-10-15) are gone.
+  The buy box says an answer about what we buy never pitches it. When an agent
+  offers to represent us, `BUYER_AGENT_RULE` still says yes.
+- **Our write-up ask is read on our side too.** The paper gate took "for us to
+  sign" out of our reply before reading it, so "would you write it up on NWMLS
+  forms for us to sign? Happy to have you represent us" went out after "They
+  are open to back up offers". `paperHoldFlags` now holds a reply that asks
+  them to write it up for us to sign, names NWMLS or OREF forms, or puts
+  "represent us" beside a write-up or a signing, unless the write-up step is
+  open (`writeUpStepOpen`): the hot push; a number of ours on the house that
+  you approved (`writeUpOk` and `ourAmount`); or their text is warm on our
+  number, presenting it or writing it up (`dealSignalFromText`, plus "get it
+  written up"), hands the write-up back to us (`handsWriteUpBack`), asks who
+  our agent is or how we'd go ahead, or offers to represent us. Where the two
+  meet, the existing write-up flow wins: the "we're not agents" answer to a
+  hand-back and the yes to an offer to represent us are not held, and the
+  write-up gate still holds an ask at a number you haven't approved. Our own
+  signature ("sign it on my end", "get it signed") and proof of funds were
+  already read and still are, step open or not.
+- **Someone else's signed offer is not ours.** "We have a signed around offer
+  in hand" and our "Congrats on the signed offer" were held as paper. Those
+  words ("a signed offer in hand", "signed-around offer", a congratulations on
+  a signed offer) are taken out before reading; "can you sign", "your
+  signature" beside them still hold.
+- **An open counter gets no time.** `PROMISE_RULE` adds: an open counter of
+  theirs, a number or terms we haven't answered, is a number we don't have;
+  never "today" or any time on it.
+
 ### Opt-outs: any channel stops every machine send (2026-11)
 
 Matt, 2026-11-09: anyone who opts out by text or email never gets another
@@ -8721,12 +8764,11 @@ represent us, and the agents we let represent us became off-market sources.
 No switch: one rule, a wider detector, and a hold (these only tighten).
 
 - **The rule.** `AGENT_REPRESENT_RULE` (in `AGENT_GOAL_RULE`,
-  `shared/conversation-ai.js`) tells the bot that when it fits — its reply to
-  their first answer, a check-in, a house they bring us — it may say
-  `REPRESENT_US_LINE`: "we'd love to have you represent us on the purchase, so
-  you'd earn the buyer side too". Once in a thread at most, never as a
-  condition, never beside a number of ours (the write-up gate reads "represent
-  us" beside a price as a write-up ask).
+  `shared/conversation-ai.js`). Until 2026-12-10 it told the bot that when it
+  fits — its reply to their first answer, a check-in, a house they bring us —
+  it may say "we'd love to have you represent us on the purchase, so you'd
+  earn the buyer side too". Since 2026-12-10 asking them to represent us is
+  the write-up step only (see "After the blind replay").
 - **Their offer to be our agent is partner terms.** `buyer_agent` in
   `shared/partner-terms.js` now also reads "I'd love to be your agent", "happy
   to be your agent", "work as your buyer's agent", "a buyer's agreement", "a

@@ -86,3 +86,75 @@ test("a tenant's signed lease or the seller's listing agreement is not our paper
   assert.deepEqual(paperTopicsIn("Tenant agreement signed for a year, and I'd need proof of funds"), ["proof of funds"]);
   assert.deepEqual(paperTopicsIn("Lease is signed. Can you sign the PSA today?"), ["a signature", "the PSA"]);
 });
+
+// The replay (2026-12-10, pr03): the agent said only "They are open to back up
+// offers", and the draft asked them to write a backup on NWMLS forms "for us
+// to sign" and represent us. It was not held: the gate read signing in their
+// text, and took our "for us to sign" out of ours before reading it.
+test("a draft that asks them to write it up for us to sign before they've agreed to anything waits for Matt", () => {
+  const backup = paperHoldFlags({
+    reply: "Good to hear. We're not agents and don't have one on this, so if we go backup, would you write it up on NWMLS forms for us to sign? Happy to have you represent us.",
+    inbound: "They are open to back up offers",
+  });
+  assert.equal(backup.length, 1, "held");
+  assert.ok(PAPER_HOLD_RX.test(backup[0]));
+  assert.match(backup[0], /the draft asks them to write it up for us to sign/);
+  for (const reply of [
+    "Could you write it up for our signature?",
+    "If it pencils, we'd love to have you represent us and write it up on NWMLS forms.",
+    "Happy to have you represent us and get it signed.",
+  ]) assert.equal(paperHoldFlags({ reply, inbound: "Seller is asking 895, open to offers" }).length, 1, reply);
+  // Our own signature and proof of funds were already read, and still are.
+  for (const reply of [
+    "I'll look over the disclosures and the paperwork and sign it on my end.",
+    "Thanks, send it over when it's ready and I'll get it signed.",
+    "I'll get you proof of funds today.",
+  ]) assert.equal(paperHoldFlags({ reply, inbound: "Just sent it over" }).length, 1, reply);
+});
+
+// The write-up step itself (AGENT_PAPER_RULE, BUYER_AGENT_RULE, the hot push,
+// the "we're not agents" answer when they hand the write-up back) is how the
+// existing flow asks; reply-agent.js's write-up gate holds it at a number Matt
+// hasn't approved. None of those are held here.
+test("our write-up ask once the agent is at the write-up step is not held as paper", () => {
+  const ask = "Great, could you represent us and write it up on NWMLS forms at 410 for us to sign?";
+  for (const inbound of [
+    "410 might work for them",                       // they're warm on our number
+    "I'll take it to the seller tonight",            // presenting
+    "I'll get it written up",                        // writing it up
+    "Write up whatever you like and send it over",   // handed the write-up back to us
+    "Who's your agent?",
+    "Are you working with a buyer's agent?",
+    "Do you have a realtor on your side?",
+    "How do you want to proceed?",
+    "What are the next steps?",
+    "I can be your buyer's agent on this one",       // they offered to represent us
+  ]) assert.deepEqual(paperHoldFlags({ reply: ask, inbound }), [], inbound);
+  // The hot push is the machine's own write-up ask at an approved, agreed number.
+  assert.deepEqual(paperHoldFlags({ reply: ask, inbound: "", intent: "hot_push" }), []);
+  // A number of ours that Matt approved is on the house: the write-up gate's.
+  assert.deepEqual(paperHoldFlags({ reply: ask, inbound: "ok", writeUpReady: true }), []);
+  assert.equal(paperHoldFlags({ reply: ask, inbound: "ok" }).length, 1, "no approved number and no sign they're there yet");
+  // The step being open never clears our own signature or proof of funds.
+  assert.equal(paperHoldFlags({ reply: "Sure, send it over and I'll sign it tonight.", inbound: "I'll get it written up" }).length, 1);
+});
+
+// The replay (2026-12-10, co08): "We have a signed around offer in hand. Thank
+// you for your interest" is someone else's deal. Every take was a short
+// congratulations and an ask for the next one, and every take was held.
+test("a short congratulations on someone else's signed offer is not held as our paper", () => {
+  const inbound = "We have a signed around offer in hand. Thank you for your interest";
+  assert.deepEqual(paperTopicsIn(inbound), []);
+  for (const reply of [
+    "Congrats on getting Macleod under contract. If it falls through, I'm still around. Have anything else that needs work or would be a good flip?",
+    "Congrats on the signed offer. Have anything else, listed or off-market, that needs work or would be a good flip?",
+    "Good to hear it's spoken for, congrats. Have anything else that needs work or would be a good flip?",
+  ]) assert.deepEqual(paperHoldFlags({ reply, inbound }), [], reply);
+  for (const text of ["We have a signed offer in hand", "Got another signed offer in hand this morning", "Seller has a signed-around offer"]) {
+    assert.deepEqual(paperTopicsIn(text), [], text);
+  }
+  // Paper of ours beside it is still read.
+  assert.deepEqual(paperTopicsIn("We have a signed offer in hand, but can you sign yours tonight as a backup?"), ["a signature"]);
+  assert.deepEqual(paperTopicsIn("Here's the signed offer, I need your signature on page 3"), ["a signature"]);
+  assert.deepEqual(paperTopicsIn("Seller signed the offer you sent"), ["a signature"]);
+});

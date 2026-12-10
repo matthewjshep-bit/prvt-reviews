@@ -24,6 +24,9 @@
 //
 // Pure.
 
+import { handsWriteUpBack, dealSignalFromText } from "./conversation-ai.js";
+import { partnerTerms } from "./partner-terms.js";
+
 // Each kind of paper, in the words agents and the bot use for it.
 export const PAPER_TOPICS = [
   {
@@ -79,7 +82,15 @@ const OUR_WRITE_UP_ASK = /\bfor\s+(?:us|me)\s+to\s+sign\b|\bfor\s+(?:our|my)\s+s
 // "No, tenant agreement signed for a year" is why a house is out, not a
 // signature of ours (the 2026-12-10 replay). Taken out of either side before
 // it is read, signed and all; anything else in the text is still read.
+//
+// Someone else's signed offer (the 2026-12-10 replay, co08): "We have a signed
+// around offer in hand. Thank you for your interest" is another buyer's deal,
+// and "Congrats on the signed offer" is our goodbye to it. Only those words go;
+// "can you sign", "your signature" and the rest beside them are still read.
 const NOT_OUR_PAPER = [
+  /\b(?:a|an|another|the)\s+signed(?:[\s-]+around)?\s+offers?\s+in\s+hand\b/gi,
+  /\bsigned[\s-]+around\s+offers?\b/gi,
+  /\b(?:congrats|congratulations)\b[^.!?\n]{0,40}\bsigned\s+offers?\b/gi,
   /\b(?:tenants?'?|lease|leasing|rental|rent|listing|management)\s+(?:agreements?|contracts?)(?:\s+(?:is|was|were|are|has\s+been|have\s+been))?(?:\s+(?:already|just))?(?:\s+signed)?/gi,
   /\b(?:signed|signing)\s+(?:a\s+new\s+|a\s+|the\s+|their\s+)?(?:lease|tenant\s+agreement|rental\s+agreement|listing\s+agreement)s?\b/gi,
   /\blease\s+(?:is\s+|was\s+)?signed\b/gi,
@@ -94,25 +105,68 @@ export function paperTopicsIn(text = "", { ours = false } = {}) {
   return PAPER_TOPICS.filter(({ rx }) => rx.some((re) => re.test(t))).map(({ topic }) => topic);
 }
 
+// The write-up ask in our own words: "for us to sign", "for our signature",
+// NWMLS (or OREF) forms, or "represent us" beside a write-up or a signing.
+const WRITE_UP_ASK_RX = [
+  OUR_WRITE_UP_ASK,
+  /\b(?:nwmls|oref)\b/i,
+  /\brepresent\s+us\b[^.?!\n]{0,60}\b(?:write|written|sign(?:ed|ing)?|forms?)\b/i,
+  /\b(?:write|written|sign(?:ed|ing)?|forms?)\b[^.?!\n]{0,60}\brepresent\s+us\b/i,
+];
+/** asksForOurWriteUp(reply) → true when our draft asks them to write it up for us to sign, on their forms, or to represent us on it. */
+export function asksForOurWriteUp(reply = "") {
+  const t = String(reply || "");
+  return WRITE_UP_ASK_RX.some((re) => { re.lastIndex = 0; return re.test(t); });
+}
+
+// They asked how we'd go ahead: who writes it, who our agent is, whether we
+// have a buyer's agent, what's next. With their deal signal (warm on our
+// number, presenting it, writing it up), their handing the write-up back to us
+// and their offer to represent us, that is the write-up step being open.
+const ASKS_HOW_WE_GO_AHEAD_RX = /\bwho(?:'?s| is| would be| will be)?\s+(?:your|ur)\s+(?:agent|realtor|broker|buyer'?s?\s+(?:agent|broker)|buyer[- ]?broker)\b|\b(?:are|r)\s+(?:you|u)\s+(?:working\s+with|using|represented\s+by|repped\s+by)\s+(?:an?\s+)?(?:agent|realtor|broker|buyer'?s?\s+(?:agent|broker)|buyer[- ]?broker)\b|\bdo\s+(?:you|u)\s+have\s+(?:an?\s+|your\s+own\s+)?(?:agent|realtor|broker|buyer'?s?\s+(?:agent|broker)|buyer[- ]?broker)\b|\bhow\s+(?:do|would|should|did)\s+(?:you|u|we)\s+(?:want\s+to\s+|like\s+to\s+)?(?:proceed|move\s+forward|go\s+ahead|do\s+this|write\s+(?:it|this)\s+up)\b|\bwhat(?:'s|\s+is|\s+are)\s+(?:the\s+)?next\s+steps?\b|\bwho(?:'?s|\s+is)\s+(?:writing|going\s+to\s+write|gonna\s+write|drafting)\s+(?:it|this|the\s+offer)\b|\b(?:write|submit|send)\s+(?:us\s+|me\s+)?(?:an|the|your)\s+offer\b|\b(?:get|have)\s+(?:it|this|that|one|the\s+offer)\s+written\s+up\b/i;
+
+/**
+ * writeUpStepOpen({ inbound, intent, writeUpReady }) → true when asking them to
+ * write it up for us to sign is the existing write-up flow's to judge: the hot
+ * push (the machine's own ask, at an agreed number Matt approved), a number of
+ * ours Matt approved on the house (writeUpReady), or their text opening the
+ * step. reply-agent.js's write-up gate still holds the ask at a number Matt
+ * hasn't approved.
+ */
+export function writeUpStepOpen({ inbound = "", intent = "", writeUpReady = false } = {}) {
+  if (intent === "hot_push" || writeUpReady) return true;
+  const t = String(inbound || "");
+  if (!t.trim()) return false;
+  if (handsWriteUpBack(t) || dealSignalFromText(t) || ASKS_HOW_WE_GO_AHEAD_RX.test(t)) return true;
+  const terms = partnerTerms(t);
+  const kinds = Array.isArray(terms?.kinds) && terms.kinds.length ? terms.kinds : terms?.kind ? [terms.kind] : [];
+  return kinds.includes("buyer_agent");
+}
+
 export const PAPER_HOLD_PREFIX = "paper is yours to answer";
 export const PAPER_HOLD_RX = /^paper is yours to answer\b/;
 const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /**
- * paperHoldFlags({ reply, inbound }) → [flag] | []
+ * paperHoldFlags({ reply, inbound, intent, writeUpReady }) → [flag] | []
  *
  * Their newest text, or our reply, is about proof of funds, a signature,
- * disclosures, the PSA, an addendum or an agreement. An empty reply sends
- * nothing, so it holds nothing.
+ * disclosures, the PSA, an addendum or an agreement; or our reply asks them to
+ * write it up for us to sign (or represent us on it) before the write-up step
+ * is open (writeUpStepOpen: the 2026-12-10 replay, pr03). An empty reply sends
+ * nothing, so it holds nothing. `writeUpReady` is a number of ours on the
+ * house that Matt approved (reply-agent.js: writeUpOk and ourAmount).
  */
-export function paperHoldFlags({ reply = "", inbound = "" } = {}) {
+export function paperHoldFlags({ reply = "", inbound = "", intent = "", writeUpReady = false } = {}) {
   if (!String(reply || "").trim()) return [];
   const theirs = paperTopicsIn(inbound);
   const ours = paperTopicsIn(reply, { ours: true });
-  if (!theirs.length && !ours.length) return [];
+  const earlyAsk = asksForOurWriteUp(reply) && !writeUpStepOpen({ inbound, intent, writeUpReady });
+  if (!theirs.length && !ours.length && !earlyAsk) return [];
   const said = [
     theirs.length ? `their text is about ${andList(theirs)}` : "",
     ours.length ? `the draft talks about ${andList(ours)}` : "",
+    earlyAsk ? "the draft asks them to write it up for us to sign, or to represent us on it, before they've agreed to an approved number of ours or asked how we'd go ahead" : "",
   ].filter(Boolean).join("; ");
   return [`${PAPER_HOLD_PREFIX}: ${said} — proof of funds, signing, disclosures, the PSA, an addendum or an agreement never go on their own`];
 }

@@ -8512,12 +8512,14 @@ test("the write-up gate reads the house's number from the book", () => {
 
 /* ---------- 2026-10-15: agents work for us ---------- */
 
-test("the agent rules say we'd love them to represent us on the purchase, never beside a number", async () => {
-  const { AGENT_GOAL_RULE, REPRESENT_US_LINE } = await import("./shared/conversation-ai.js");
-  assert.match(AGENT_GOAL_RULE, /AGENTS WORK FOR US/);
-  assert.ok(AGENT_GOAL_RULE.includes(REPRESENT_US_LINE));
-  assert.match(AGENT_GOAL_RULE, /never in the same text as a number of ours/);
-  assert.equal(asksWriteUp(`Thanks! If anything rough comes up, ${REPRESENT_US_LINE}.`), false, "the line itself never trips the write-up gate");
+// 2026-12-10 replay: "when it fits" had the bot pitch the buyer side to agents
+// who hadn't asked. Representing us is the write-up step (AGENT_REPRESENT_RULE).
+test("the agent rules keep asking them to represent us for the write-up step, and a passing wish is not a write-up ask", async () => {
+  const { AGENT_GOAL_RULE } = await import("./shared/conversation-ai.js");
+  assert.match(AGENT_GOAL_RULE, /REPRESENTING US IS THE WRITE-UP STEP/);
+  assert.doesNotMatch(AGENT_GOAL_RULE, /AGENTS WORK FOR US: when it fits/);
+  assert.equal(asksWriteUp("Thanks! If anything rough comes up, we'd love to have you represent us on the purchase, so you'd earn the buyer side too."), false,
+    "the write-up gate still reads only a write-up ask");
 });
 
 /* ---------- a house the agent brings us gets the screen too (qualifyFirst.brought) ---------- */
@@ -10594,4 +10596,27 @@ test("a reply held for paper is never written again into one that sends", async 
   assert.equal(asked, false, "no second call");
   assert.equal(r.gate.ok, false);
   assert.equal(r.draft.reply, draft.reply);
+});
+
+/* ---------- the write-up ask waits for the write-up step (the 2026-12-10 replay) ---------- */
+
+// pr03: "They are open to back up offers", no number of ours on the house, and
+// the draft asked them to write a backup on NWMLS forms "for us to sign" and
+// represent us. Nothing held it: no number, so the write-up gate had nothing
+// to check, and the paper gate took "for us to sign" out of our reply.
+test("a reply that asks them to write a backup up for us to sign, when they only said the seller takes backups, waits for Matt", () => {
+  const reply = "Good to hear. We're not agents and don't have one on this, so if we go backup, would you write it up on NWMLS forms for us to sign? Happy to have you represent us.";
+  const g = gate({ intent: "deal_available", confidence: "high", needsHuman: false, reply }, { inboundMessage: "They are open to back up offers", allowedAmounts: [] });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /^paper is yours to answer: .*the draft asks them to write it up for us to sign/.test(f)), g.flags.join(" · "));
+});
+
+test("the write-up ask at an approved number of ours, or once they're warm on it, is not held as paper", () => {
+  const reply = "Great, could you write it up on NWMLS forms at 410 for us to sign?";
+  const approved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: true });
+  assert.equal(approved.flags.some((f) => /^paper is yours/.test(f)), false, approved.flags.join(" · "));
+  const unapproved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: false });
+  assert.ok(unapproved.flags.some((f) => /haven't approved/.test(f)), "the write-up gate still holds an unapproved number");
+  const hot = gate({ intent: "hot_push", reply }, { inboundMessage: "", ourAmount: 410000, writeUpOk: true });
+  assert.equal(hot.flags.some((f) => /^paper is yours/.test(f)), false, hot.flags.join(" · "));
 });

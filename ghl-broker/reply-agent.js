@@ -1302,7 +1302,11 @@ export function evaluateReplyGates({
     // agreement, in their text or ours (shared/paper-topics.js, the 2026-12-10
     // audit): Matt's, whatever the model labelled it. Not the intent lock, so
     // no guard opens it, and never redrafted. Only adds a hold.
-    flags.push(...paperHoldFlags({ reply: draft.reply, inbound: inboundMessage }));
+    // Our own "write it up for us to sign" / "represent us" is the write-up
+    // step: held when they haven't opened it (the 2026-12-10 replay, pr03),
+    // and left to the write-up gate above at a number of ours Matt approved.
+    flags.push(...paperHoldFlags({ reply: draft.reply, inbound: inboundMessage, intent: draft.intent,
+      writeUpReady: Boolean(writeUpOk) && Number(ourAmount) > 0 }));
   }
   flags.push(...formsFlags(draft.reply, { state: formsState }));
   // They asked whether this is a bot (shared/check-in.js, 2026-11-09): Matt

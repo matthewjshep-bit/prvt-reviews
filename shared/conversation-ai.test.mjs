@@ -991,3 +991,36 @@ test("machine texts a day: off by default, kept on save, clamped to a day's wort
   assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: 99999 } }).autoSend.machineDailyMax, 5000);
   assert.equal(normalizeConversationAi({ autoSend: { machineDailyMax: -4 } }).autoSend.machineDailyMax, 0);
 });
+
+// The replay (2026-12-10): with the fixed rules reaching the model, the bot
+// offered "we'd love to have you represent us, so you'd earn the buyer side
+// too" in 9 takes where the agent hadn't asked: a buy-box answer, a backup
+// offer, a seller's asking price, a house and lot they brought, and three
+// times to an agent whose seller's price assumed no buyer-side commission.
+// The old rule told it to, "when it fits — your reply to their first answer,
+// a check-in, a house they bring us". Representing us is the write-up step.
+test("the bot never offers the buyer side before the agent has agreed to our number", async () => {
+  const { AGENT_GOAL_RULE: goal, AGENT_PAPER_RULE: paper, BUY_BOX_RULE: box, buyBoxRule } = await import("./conversation-ai.js");
+  const rules = goal + paper + box;
+  assert.doesNotMatch(rules, /when it fits/i);
+  assert.doesNotMatch(rules, /your reply to their first answer, a check-in, a house they bring us/);
+  assert.match(goal, /REPRESENTING US IS THE WRITE-UP STEP/);
+  assert.match(goal, /only once the agent has agreed to our number on a house the offer book doesn't mark NOT APPROVED, or asks how we'd go ahead/);
+  assert.match(goal, /Never before that step: not in a reply to their first answer, a check-in, an answer about what we buy, a house they bring us, a price or a counter they give, a backup offer, or a status reply\./);
+  assert.match(goal, /never when the thread says the seller won't pay a buyer-side commission \(or their price assumes none\), or the agent says they can't or won't represent us/i);
+  assert.match(goal, /we don't have an agent on this one, so there's no buyer-side commission/);
+  // Step 5 is still there, and still asks them to write it up and represent us.
+  assert.match(goal, /\(5\) once the agent has agreed to our number on an approved house, or asks how we'd go ahead, get the AGENT to write it up — ask them to represent us and put it on NWMLS forms for us to sign\./);
+  assert.match(paper, /When they say the number works, ask for a formal offer/);
+  // The buy box answers what we buy, and nothing else.
+  assert.match(box, /An answer about what we buy never asks them to represent us or offers the buyer side\./);
+  assert.match(buyBoxRule({ outreachAutopilot: { counties: ["King, WA"] } }), /never asks them to represent us or offers the buyer side\./);
+});
+
+// The replay (2026-12-10, st04): a seller's counter sat unanswered, and the
+// reply to "let me know if you're still interested" said "I'm confirming the
+// number on our side today and will come right back".
+test("the promise rule says an open counter gets no time either", async () => {
+  const { PROMISE_RULE: rule } = await import("./conversation-ai.js");
+  assert.match(rule, /An open counter of theirs, a number or terms we haven't answered, is a number we don't have: never say you'll confirm, answer or come back on it today, or by any time; say you have it, and set needsHuman\./);
+});
