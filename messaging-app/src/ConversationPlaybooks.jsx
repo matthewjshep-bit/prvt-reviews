@@ -770,7 +770,7 @@ function VoiceCheckFields({ config, patch }) {
 // below (by contact, so each agent stays in one arm), the rest the control.
 const COMPOSER_LABEL = { off: "Off", shadow: "Shadow (write beside, send the fixed one)", on: "On" };
 export function CheckInComposerFields({ config, patch }) {
-  const ci = { composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, ...(config.checkIns || {}) };
+  const ci = { composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, buyerFallback: false, ...(config.checkIns || {}) };
   const set = (k) => (v) => patch({ checkIns: { ...(config.checkIns || {}), ...ci, [k]: v } });
   const [samples, setSamples] = useState({ loading: false, list: null, error: "" });
   const [report, setReport] = useState({ loading: false, data: null, error: "" });
@@ -801,6 +801,7 @@ export function CheckInComposerFields({ config, patch }) {
           <Text type="number" value={ci.skipDays} onChange={(v) => set("skipDays")(Number(v))} />
         </Field>
         <div className="flex items-end pb-2"><Toggle checked={ci.skipEmpty} onChange={set("skipEmpty")}>Wait instead of a general check-in</Toggle></div>
+        <div className="flex items-end pb-2"><Toggle checked={ci.buyerFallback} onChange={set("buyerFallback")}>Buyers with nothing new still get the standard check-in</Toggle></div>
         <div className="flex items-end pb-2"><Toggle checked={ci.personal} onChange={set("personal")}>A detail they shared may be the one thing</Toggle></div>
       </div>
       <div className="mt-2 flex flex-wrap gap-2">

@@ -5322,7 +5322,7 @@ async function runReply(job, ctx) {
     job.partySource = a.partySource;
     job.contactName = a.contactName;
     await handleOptOut(job, { ...ctx, config: cfg, party: a.party, partySource: a.partySource, matchedTags: a.matchedTags, confidence: "high",
-      reason: "they said no to \"should I take you off my list\"", via: "sms_keyword", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
+      reason: "they said no to \"should I take you off my list\"", via: "last_word_no", inbound: theirTexts.length > 1 ? theirTexts.join("\n") : job.message });
     return;
   }
   // A longer text that opens with a keyword ("Stop, not interested"), or

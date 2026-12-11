@@ -7155,6 +7155,11 @@ on that number at risk, agents' answers included.
     (`store.listLaneSends` takes `untilIso`, both backends);
   - never on fewer than 4 of either (`minCount`).
 
+  A STOP here is a carrier keyword or a typed opt-out. A plain "no" to the
+  last word ("should I take you off my list", `via: "last_word_no"`,
+  2026-12-11) still takes them off every list but does not count: the last
+  word shares the day-2 kind, and those answers stood day 2 down from 12-01.
+
   Why these numbers: healthy agent texts run about 0.6% 30007 and 2.3% STOP
   (stats.json, Oct–Nov); the bad days ran 30% blocked (lot owners 11-23) and
   11% STOP (recent-lister first texts). By chance alone, a healthy lane shows
@@ -7196,8 +7201,10 @@ on that number at risk, agents' answers included.
   at a time from `spreadAcrossDay` (the machine's hours, nudgeSpreadHours,
   weekends and days off, as the dial's release-held does), and the send loop
   runs its own checks when each comes due. Older held texts lose the flag and
-  stay drafts (`laneCleared` says when). The route defaults `backOnClock` to
-  false. The click itself sends nothing; the strip then says how many went
+  stay drafts (`laneCleared` says when). `includeStale: true` with
+  `backOnClock: true` (2026-12-11) puts every held text back on its clock,
+  old ones too; the strip's button does not pass it. The route defaults
+  `backOnClock` and `includeStale` to false. The click itself sends nothing; the strip then says how many went
   back on the clock and how many wait for a hand Send. The lot finder's next
   run also rewrites an unsent owner first text in the current words and
   schedules it by itself.
@@ -9646,6 +9653,10 @@ and none of those is a house.
   and never reaches the Desk. Dated, lead and our-word check-ins are written
   either way. Every draft and texted event carries `checkIn { arm, hook,
   detailKind, key }`. `personal` (on) lets a shared detail be the one thing.
+  `buyerFallback` (off, 2026-12-11; "Buyers with nothing new still get the
+  standard check-in"): a buyer pulse with nothing real to name is written
+  from the standard buyer brief (confirm the buy box or ask for it) instead
+  of waiting. Agents still wait.
   About 1 to 1.5 cents a check-in on the Batch API, double in shadow.
 - **How to roll it out.** Conversation AI page → "Texting rules" → "Check-ins:
   one real thing". Set Composer to Shadow for about a week; press **Read 3

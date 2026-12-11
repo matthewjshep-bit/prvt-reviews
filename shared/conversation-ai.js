@@ -1172,9 +1172,11 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // of contacts (by contact id), the rest the control. It is new automation
   // and ships off. `skipEmpty` (composer on only): nothing real to name, the
   // check-in waits `skipDays`. `personal`: a detail they shared may be it.
+  // `buyerFallback` (2026-12-11): a buyer with nothing real to name gets the
+  // standard buyer check-in instead of waiting; agents still wait. Ships off.
   checkIns: { lint: true, pools: "v2",
     noRepeat: true, repeatTouches: 6, respectLastWord: true, afterNoDays: 30, aiComplaintDays: 30,
-    composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true },
+    composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, buyerFallback: false },
   // The delivery check (ghl-broker/delivery-watch.js, 2026-11-09): reads back
   // whether each app text arrived. A blocked answer goes on Needs Matt and
   // Slack #machine, a dead number stops getting machine texts. Off until Matt
@@ -1636,6 +1638,7 @@ export function normalizeConversationAi(doc, seed = {}) {
         skipEmpty: bool(c.skipEmpty, C.skipEmpty),
         skipDays: int(c.skipDays, C.skipDays, 7, 60),
         personal: bool(c.personal, C.personal),
+        buyerFallback: bool(c.buyerFallback, C.buyerFallback),
       };
     })(),
     driver: (() => {

@@ -161,7 +161,10 @@ export function stoppedSends(sends = [], stops = [], { stopHours = LANE_BREAKER_
   for (const e of stops || []) {
     const at = ms(e?.at);
     if (!e?.contactId || at == null) continue;
-    if (e.data?.via === "backfill" || e.data?.channel === "email") continue;
+    // A "no" to "should I take you off my list" (via "last_word_no",
+    // 2026-12-11) is their opt-out, not the carrier's view of us: it stood
+    // the day-2 lane for ten days in December.
+    if (e.data?.via === "backfill" || e.data?.via === "last_word_no" || e.data?.channel === "email") continue;
     const mine = (byContact.get(e.contactId) || []).filter((s) => ms(s.sentAt) <= at && at - ms(s.sentAt) <= stopHours * HOUR_MS);
     if (!mine.length) continue;
     const newest = mine.reduce((a, b) => (ms(b.sentAt) > ms(a.sentAt) ? b : a));

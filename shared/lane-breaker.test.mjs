@@ -66,6 +66,16 @@ test("a STOP the day after a nudge counts against the nudge, not the first text"
   assert.deepEqual([...stoppedSends([nudge], [{ ...stop, at: minsAgo(60 * 8) }])], [], "a STOP before the text isn't the text's");
 });
 
+// 2026-12-11 (audit O1): the day-2 lane stood ten days because agents who
+// said "no" to "should I take you off my list" were counted as STOPs. They
+// are still taken off; they just aren't the carrier's view of us.
+test("an agent who says no to the last word doesn't count as a STOP against the nudge lane, and a real STOP still does", () => {
+  const nudge = { id: "n1", contactId: "c1", sentAt: minsAgo(60 * 6), kind: "outreach_nudge" };
+  const no = { contactId: "c1", at: minsAgo(60 * 2), type: "unsubscribed", data: { via: "last_word_no" } };
+  assert.deepEqual([...stoppedSends([nudge], [no])], [], "a no to the last word");
+  assert.deepEqual([...stoppedSends([nudge], [{ ...no, data: { via: "sms_keyword" } }])], ["n1"], "STOP");
+});
+
 test("four STOPs in the first twenty of a kind today trip it, and three do not", () => {
   const early = Array.from({ length: 12 }, (_, i) => send(i, { kind: "outreach_nudge" }));
   const v = laneVerdict({ kind: "outreach_nudge", early, recent: early, stopped: new Set(["s2", "s5", "s9", "s11"]) });

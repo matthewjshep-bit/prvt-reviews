@@ -462,7 +462,10 @@ export function goesByOf(facts = {}) {
 // arm), the rest the control. `skipEmpty` (with the composer on only): a
 // check-in with nothing real to name waits `skipDays` instead of sending a
 // general line. `personal`: a detail they shared may be the one thing.
-export const CHECK_IN_COMPOSER_DEFAULTS = Object.freeze({ composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true });
+// `buyerFallback` (Matt, 2026-12-11): a buyer pulse with nothing real to name
+// gets the standard buyer check-in (confirm the buy box, or ask for it)
+// instead of waiting. Agents still wait. Ships off.
+export const CHECK_IN_COMPOSER_DEFAULTS = Object.freeze({ composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, buyerFallback: false });
 export const COMPOSER_MODES = Object.freeze(["off", "shadow", "on"]);
 export function normalizeCheckInComposer(v = {}) {
   const o = v && typeof v === "object" ? v : {};
@@ -474,6 +477,7 @@ export function normalizeCheckInComposer(v = {}) {
     skipEmpty: bool(o.skipEmpty, D.skipEmpty),
     skipDays: clamp(o.skipDays, D.skipDays, 7, 60),
     personal: bool(o.personal, D.personal),
+    buyerFallback: bool(o.buyerFallback, D.buyerFallback),
   };
 }
 
@@ -756,7 +760,8 @@ export const composerArm = (contactId = "", share = 100) => (openerVariant(Strin
  *   control   the contact is in the control arm: today's text, stamped
  *   model     the model writes it from hooks[0] (a dated check-in they asked
  *             for is written whether or not there's a hook)
- *   fallback  the model's arm with nothing to name and skipEmpty off: today's text
+ *   fallback  the model's arm with nothing to name and skipEmpty off (or a
+ *             buyer pulse with `buyerFallback` on): today's text
  *   skip      the model's arm with nothing to name: waits `skipDays` (a week
  *             for the weekly deal-source check-in), never on the Desk
  *
@@ -771,6 +776,7 @@ export function composeRoute({ pack = {}, kind = "", sourceKind = "", reason = "
   const arm = composerArm(contactId, s.composerShare);
   if (arm === "control") return { mode: "control", arm, hook, critical };
   if (hook || (kind === "checkin_due" && critical)) return { mode: "model", arm, hook, critical };
+  if (kind === "buyer_pulse" && s.buyerFallback) return { mode: "fallback", arm, hook: null, critical };
   if (s.skipEmpty && !critical) {
     const days = kind === "checkin_due" && sourceKind === "source" ? 7 : s.skipDays;
     return { mode: "skip", arm, hook: null, critical, why: sourceKind === "source" ? "nothing new since last week's check-in" : "nothing real to say", until: iso(now + days * DAY_MS) };

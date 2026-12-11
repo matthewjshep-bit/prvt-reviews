@@ -405,6 +405,29 @@ test("letting a lane send again puts its held texts back on their clock across t
   assert.equal(ghl.sends().length, 0, "nothing sent by the click");
 });
 
+test("the strip's clear can put every held text back on its clock, old ones too", async () => {
+  const L = "loc-route-all";
+  await goLive(L);
+  for (let i = 0; i < 4; i++) await sentText(L, i, "lot_owner_follow", { sentAt: minsAgo(30 + i) });
+  const ghl = ghlStub(Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${L}-m${i}`, BLOCKED])));
+  await runLaneBreaker({ client: ghl, locationId: L, saved: {}, store, now: NOW, pace: 0 });
+  const old = await queued(L, 8, "lot_owner_follow");
+  const o0 = await store.getReplyDraft(old.id);
+  await store.updateReplyDraft(old.id, { ...o0, status: "draft", sendAt: null, heldAt: minsAgo(60 * 24 * 9), laneHold: { kind: "lot_owner_follow", at: minsAgo(60 * 24 * 9), rule: "early_blocked" } });
+  const app = express();
+  app.use(express.json());
+  app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation: () => ({ locationId: L, client: ghl }), getSettings: async () => ({}), deps: { now: () => NOW + 60000 } }));
+  const server = app.listen(0);
+  const B = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const ok = await (await fetch(`${B}/api/lane-breaker/clear`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "lot_owner_follow", backOnClock: true, includeStale: true }) })).json();
+    assert.equal(ok.ok, true);
+    assert.equal(ok.rescheduled, 1);
+    assert.equal((await store.getReplyDraft(old.id)).status, "scheduled", "held nine days ago, and back on its clock");
+    assert.equal(ghl.sends().length, 0);
+  } finally { server.close(); }
+});
+
 test("the tick writes the cursor before the run and doesn't run twice in fifteen minutes", async () => {
   _resetLaneBreaker();
   const L = "loc-tick";
@@ -424,6 +447,37 @@ test("the tick writes the cursor before the run and doesn't run twice in fifteen
 });
 
 /* ---------- the route ---------- */
+
+// Matt, 2026-12-11: "turn it back on and follow up with every single one
+// that has been held". The day-2 lane stood ten days; most of its held texts
+// were older than the four days that go back on their own.
+test("letting a lane send again with every held text puts the old ones back on their clock too, and sends nothing", async () => {
+  const L = "loc-clock-all";
+  await goLive(L);
+  for (let i = 0; i < 5; i++) await sentText(L, i, "outreach_nudge", { party: "agent", sentAt: minsAgo(50 + i) });
+  const ghl = ghlStub(Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${L}-m${i}`, BLOCKED])));
+  const young = await queued(L, 1, "outreach_nudge", { party: "agent" });
+  await runLaneBreaker({ client: ghl, locationId: L, saved: {}, store, now: NOW, pace: 0 });
+  const old = await queued(L, 9, "outreach_nudge", { party: "agent" });
+  const stale = await store.getReplyDraft(old.id);
+  await store.updateReplyDraft(old.id, { ...stale, status: "draft", sendAt: null, heldAt: minsAgo(60 * 24 * 10), laneHold: { kind: "outreach_nudge", at: minsAgo(60 * 24 * 10), rule: "rolling_stops" }, flags: ["held: the lane breaker stopped agent nudges. Nothing sent"] });
+  // Another lane's held text stays where it is.
+  const other = await queued(L, 7, "lot_owner_open");
+  const o0 = await store.getReplyDraft(other.id);
+  await store.updateReplyDraft(other.id, { ...o0, status: "draft", sendAt: null, heldAt: minsAgo(60), laneHold: { kind: "lot_owner_open", at: minsAgo(60), rule: "rolling_stops" } });
+
+  const saved = { conversationAi: { autoSend: { quietHours: { start: "09:00", end: "19:00", timeZone: "America/Los_Angeles" }, machineUntil: "17:00", nudgeSpreadHours: 8 } } };
+  const c = await clearLane({ store, locationId: L, kind: "outreach_nudge", now: NOW + 60000, backOnClock: true, includeStale: true, saved, random: () => 0.5 });
+  assert.deepEqual(c, { cleared: true, kind: "outreach_nudge", released: 2, rescheduled: 2 });
+  for (const d of [young, old]) {
+    const h = await store.getReplyDraft(d.id);
+    assert.equal(h.status, "scheduled", d.id);
+    assert.equal(h.laneHold, undefined);
+    assert.equal(h.autoSend.reason, "back on its clock: you let the lane send again");
+  }
+  assert.equal((await store.getReplyDraft(other.id)).status, "draft", "only the lane cleared");
+  assert.equal(ghl.sends().length, 0, "nothing sent by the click");
+});
 
 test("the Offers strip lists a stopped lane and Matt's click clears it without sending", async () => {
   const L = "loc-route";
