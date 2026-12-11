@@ -162,3 +162,80 @@ test("the scorecard tells a grade-B send from a grade-A one and counts the numbe
   assert.match(scorecardLine(card), /Grade B at the lower open: 3 priced, 1 would have gone out in the shadow, 1 went; it opened at 90% of yours \(1\)\./);
   assert.doesNotMatch(scorecardLine(scorecard([rec(undefined)], { now: NOW })), /Grade B at the lower open/, "nothing said with grade B off");
 });
+
+/* ---------- audit 2026-12-10 (U1, L2): the card graded the engine against itself ---------- */
+
+// An engine draft Matt published: the row's inputs are the engine's, stamped approved by "publish".
+const published = (over = {}) => ({
+  id: "p1", address: "77 Spruce Way, Kent, WA 98030", status: "sent", cashAmount: 405000, sends: [{ ts: day(3) }],
+  approved: { by: "publish", at: day(3) }, autoUnderwrite: { leadSource: "hook" },
+  calc: { inputs: { arv: 810000, repairs: 132000 } },
+  snapshot: { engine: { grade: "A", arv: 810000, rehab: 132000, open: 405000, walkAway: 420000 } },
+  createdAt: day(4), updatedAt: day(3), ...over,
+});
+const engineRec = (outcome) => ({ v2: { arv: 810000, rehab: 132000, walkAway: 420000, open: 405000, grade: "A", at: day(3) }, outcome });
+
+test("an engine draft Matt published without changing it is not counted as his own number", () => {
+  const o = outcomeOf({ address: published().address, offers: [published()] });
+  assert.deepEqual(o.mattOwn, { arv: false, rehab: false, number: false });
+  assert.equal(o.engineKept, true);
+  const m = measure(engineRec(o));
+  assert.equal(m.arvGap, null, "the engine's ARV against itself is no gap");
+  assert.equal(m.rehabBelow, null);
+  assert.equal(m.walkVsMatt, null);
+  const card = scorecard([engineRec(o)], { now: NOW });
+  assert.equal(card.total.withMatt, 0, "not a house with his own price");
+  assert.equal(card.total.engineKept, 1, "counted on its own line instead");
+  assert.match(scorecardLine(card), /0 with your own number, 1 kept at the engine's own figures/);
+});
+
+test("a published engine draft where Matt changed only the rehab counts his rehab and not the engine's ARV", () => {
+  const offer = published({ calc: { inputs: { arv: 810000, repairs: 160000 } }, cashAmount: 380000 });
+  const o = outcomeOf({ address: offer.address, offers: [offer] });
+  assert.deepEqual(o.mattOwn, { arv: false, rehab: true, number: true });
+  assert.equal(o.engineKept, false);
+  const m = measure(engineRec(o));
+  assert.equal(m.arvGap, null);
+  assert.equal(m.rehabBelow, true, "the engine's 132k is under his 160k");
+  assert.ok(m.walkVsMatt != null, "his rehab moves the walk-away at the same formula");
+  assert.equal(scorecard([engineRec(o)], { now: NOW }).total.withMatt, 1);
+  // A row with no engine read on it (a skeleton or Bricked draft) is all his, as before.
+  const hand = published({ snapshot: {} });
+  assert.deepEqual(outcomeOf({ address: hand.address, offers: [hand] }).mattOwn, { arv: true, rehab: true, number: true });
+});
+
+test("a machine number that never went out is not counted as a machine send", () => {
+  const passed = { id: "m1", address: "8 Larch St, Kent, WA 98030", status: "we_passed", cashAmount: 250000, autoUnderwrite: { basis: "engine", grade: "A" },
+    pricing: { live: true, grade: "A", open: 250000, walkAway: 265000 }, statusHistory: [{ status: "we_passed", ts: day(2) }], createdAt: day(3), updatedAt: day(2) };
+  const o = outcomeOf({ address: passed.address, offers: [passed] });
+  assert.equal(o.machineSent, null);
+  assert.equal(o.machineGrade, null);
+  assert.equal(o.sent, false);
+  const went = { ...passed, id: "m2", status: "passed", sends: [{ ts: day(2) }] };
+  assert.equal(outcomeOf({ address: went.address, offers: [went] }).machineSent, 250000);
+});
+
+test("the readiness report says how often our sent numbers were agreed and where the walk-away sits against their number", () => {
+  const rec = (i) => ready(i, { reads: { sellerNumber: 470000 }, outcome: { mattArv: 610000, mattRehab: 90000, sent: i < 10, agreed: i === 0 } });
+  const card = scorecard(Array.from({ length: 22 }, (_, i) => rec(i)), { now: NOW });
+  const under = card.ready.A.underPricing;
+  assert.deepEqual([under.sent, under.agreed, under.withTheir], [10, 1, 22]);
+  assert.equal(under.walkVsTheir, 0.66);
+  assert.match(under.line, /1 of 10 houses whose number went out agreed; the walk-away sits at 66% of their number at the median \(22 houses\)/);
+  assert.equal(card.ready.A.ready, true, "a read, not a bar: it holds nothing back");
+  assert.ok(!card.ready.A.missing.some((x) => /agreed/.test(x)));
+  assert.match(scorecardLine(card), /1 of 10 houses whose number went out agreed/);
+});
+
+// Review of PR #42: a draft at the engine's ARV and rehab where Matt raised only the number fell
+// out of every count: not his own figures, and not kept at the engine's either.
+test("a published engine draft where Matt changed only the number shows on the card", () => {
+  const offer = published({ cashAmount: 458000 });
+  const o = outcomeOf({ address: offer.address, offers: [offer] });
+  assert.deepEqual(o.mattOwn, { arv: false, rehab: false, number: true });
+  const card = scorecard([engineRec(o)], { now: NOW });
+  assert.equal(card.total.withMatt, 0, "his ARV and rehab are the engine's: nothing to measure them by");
+  assert.equal(card.total.engineKept, 0);
+  assert.deepEqual(card.total.numberOnly, { n: 1, vsOpen: 1.131, vsWalk: 1.09, overWalk: 1 });
+  assert.match(scorecardLine(card), /1 where you changed only the number \(yours 113% of the engine's open and 109% of its walk-away at the median; 1 over its walk-away\)/);
+});

@@ -20,7 +20,7 @@
 //
 // Pure. Threads, events and the AI's reading come in as plain data.
 
-import { calculateOffers, effectiveSettings } from "./offer-calc.js";
+import { calculateOffers, effectiveSettings, underwriteMode } from "./offer-calc.js";
 import { PASS_REASONS, PASS_REASON_LABEL, normalizePassReason, summarizeFeedback } from "./conversation-ai.js";
 import { normalizeUnderwriteChecks, summarizeChecks } from "./underwrite-checks.js";
 import { parseThread, PASS_RE } from "./deal-feedback.js";
@@ -589,6 +589,8 @@ const METRICS = [
   { key: "days.toFirstPass", label: "Days to the first pass", unit: "d", failedHigher: false },
 ];
 const get = (o, path) => path.split(".").reduce((a, k) => (a == null ? a : a[k]), o);
+// The buyer-view checks move the ARV and rehab before any pricing, the engine's included.
+const CHECKS_DIAL = Object.freeze({ affects: "all", affectsNote: "Every new offer: the checks set the ARV and rehab before the engine or the calculator prices it." });
 
 /**
  * lessons({ postMortems, controls, settings }) → { sample, metrics, recommendations, digest, current }
@@ -600,9 +602,23 @@ const get = (o, path) => path.split(".").reduce((a, k) => (a == null ? a : a[k])
  * Every recommendation is gated on evidence from these rows and says which
  * rows. One with `suggestedSettings` is a settings delta the operator can
  * apply; one with `negotiationRule` is a line for the negotiating table.
+ *
+ * Engine mode (autoUnderwriteMode "engine"; audit 2026-12-10, ARC-02 / L9):
+ * the machine prices with `pricingV2` (maoPct, targetFee, minFee), not the
+ * calculator's `maoPctOfArv` / `wholesaleFee`. The buyer line and the digest
+ * read the engine's %, a settings recommendation says which pricing it moves
+ * (`affects`: "hand" when only hand pricing reads the dial, "all" when every
+ * offer does; `affectsNote` in words), and `engineLine` sets what buyers paid
+ * beside what the engine prices at. A read: nothing here changes the engine.
  */
 export function lessons({ postMortems = [], controls = [], settings = {}, now = Date.now() } = {}) {
   const s = effectiveSettings(settings);
+  const engineMode = underwriteMode(settings) === "engine";
+  const ev = engineMode ? { maoPct: s.pricingV2.maoPct, targetFee: s.pricingV2.targetFee, minFee: s.pricingV2.minFee } : null;
+  // The calculator's own dials (maoPctOfArv, wholesaleFee, underwriteMode): every offer, or hand pricing only.
+  const calcDial = ev
+    ? { affects: "hand", affectsNote: `Hand pricing only: the offer engine prices at ${ev.maoPct}% of ARV less rehab, opens with a ${money(ev.targetFee)} fee and walks away at ${money(ev.minFee)}. Applying this does not move it.` }
+    : { affects: "all", affectsNote: "Every new offer, the machine's and yours." };
   const failed = postMortems.map((pm) => pm?.scorecard).filter(Boolean);
   const ctrl = controls.filter(Boolean);
   const name = (sc) => sc.street || sc.address || sc.offerId;
@@ -619,6 +635,12 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   const recs = [];
   const over = failed.filter((x) => x.overCeiling);
   const ctrlUnder = ctrl.filter((x) => x.gapPctOfArv != null && x.gapPctOfArv <= 1.5);
+  // Engine mode: the line to compute is the engine's own %, the one dial that prices; each deal's
+  // evidence still says the % its ceiling was measured at (75 on most). A median of those old
+  // ceilings (72.5 on 12-10) is no setting, so it is never the line (review of PR #42, round 2).
+  // The calculator's mode reads its own dial, as it did.
+  const linePct = ev ? ev.maoPct : s.maoPctOfArv;
+  const engineWalk = ev ? `The engine walks away at ${ev.maoPct}% of ARV less rehab and the fee.` : "";
 
   // 1. The line itself.
   if (over.length) {
@@ -626,14 +648,14 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
     const allCtrlAt = ctrl.length > 0 && ctrlUnder.length === ctrl.filter((x) => x.gap != null).length;
     recs.push({
       id: "ceiling_rule", kind: "negotiation",
-      title: `Contract price + fee must sit at or under ${s.maoPctOfArv}% of ARV minus repairs`,
+      title: `Contract price + fee must sit at or under ${ev ? "the engine's " : ""}${linePct}% of ARV minus repairs`,
       confidence: allFailedOver && allCtrlAt ? "high" : allFailedOver || allCtrlAt ? "medium" : "low",
       evidence: [
-        ...over.map((x) => `${name(x)}: buyers were asked ${money(x.askedPrice ?? x.buyerPrice)} against a ceiling of ${money(x.ceiling.noFee)} — ${money(x.gap)} over (${pctS(x.gapPctOfArv)} of ARV); ${x.buyers.passed} of ${x.buyers.contacted} passed`),
-        ...ctrlUnder.map((x) => `${name(x)} (${x.outcome.replace(/_/g, " ")}): ${x.buyerPrice != null && x.buyerPriceSource && x.buyerPriceSource !== "asked" ? `paid ${money(x.buyerPrice)}` : `asked ${money(x.askedPrice ?? x.buyerPrice)}`} against ${money(x.ceiling.noFee)} — at the line`),
+        ...over.map((x) => `${name(x)}: buyers were asked ${money(x.askedPrice ?? x.buyerPrice)} against a ${pctS(x.ceiling.pct)} ceiling of ${money(x.ceiling.noFee)} — ${money(x.gap)} over (${pctS(x.gapPctOfArv)} of ARV); ${x.buyers.passed} of ${x.buyers.contacted} passed`),
+        ...ctrlUnder.map((x) => `${name(x)} (${x.outcome.replace(/_/g, " ")}): ${x.buyerPrice != null && x.buyerPriceSource && x.buyerPriceSource !== "asked" ? `paid ${money(x.buyerPrice)}` : `asked ${money(x.askedPrice ?? x.buyerPrice)}`} against a ${pctS(x.ceiling.pct)} ceiling of ${money(x.ceiling.noFee)} — at the line`),
       ],
       suggestedSettings: null,
-      negotiationRule: `Before any counter, compute ${s.maoPctOfArv}% × ARV − repairs. Contract price + our fee never crosses it; if the seller can't get there, the answer is no, not a smaller fee.`,
+      negotiationRule: `Before any counter, compute ${linePct}% × ARV − repairs${ev ? ", the engine's walk-away line" : ""}. Contract price + our fee never crosses it; if the seller can't get there, the answer is no, not a smaller fee.`,
     });
   }
 
@@ -647,6 +669,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
       evidence: wrongMode.map((x) => `${name(x)}: "${x.underwrite.mode}" priced it at ${money(x.underwrite.systemAmount)} (${pctS(pct(x.underwrite.systemAmount, x.arv))} of ARV); a flipper's line was ${money(x.ceiling.withFee)} for the contract`),
       suggestedSettings: { underwriteMode: "mao" },
       negotiationRule: null,
+      ...calcDial,
     });
   }
 
@@ -665,6 +688,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
       ],
       suggestedSettings: { maoPctOfArv: to },
       negotiationRule: null,
+      ...calcDial,
     });
   }
 
@@ -686,6 +710,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
       ],
       suggestedSettings: { wholesaleFee: to },
       negotiationRule: null,
+      ...calcDial,
     });
   }
 
@@ -769,6 +794,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
       evidence: [`Across the deals that fell through: ${themeLines.join(", ")}.`],
       suggestedSettings: { underwriteChecks: { ...uwc, enabled: true } },
       negotiationRule: null,
+      ...CHECKS_DIAL,
     });
   }
   if (uwc.enabled) {
@@ -783,6 +809,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
         evidence: streetAfterCut.map((x) => `${name(x)}: cut ${x.checks.arvCutPct}% and ${codeCount(x, "location")} buyer${codeCount(x, "location") === 1 ? "" : "s"} still passed on the street`),
         suggestedSettings: { underwriteChecks: { ...uwc, site: { ...uwc.site, busyRoadPct: next } } },
         negotiationRule: null,
+        ...CHECKS_DIAL,
       });
     } else if (soldWithCut.length >= 2) {
       const next = Math.min(-2, uwc.site.busyRoadPct + 1);
@@ -793,6 +820,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
         evidence: soldWithCut.map((x) => `${name(x)} (${String(x.outcome).replace(/_/g, " ")}): cut ${x.checks.arvCutPct}%, no buyer named the street`),
         suggestedSettings: { underwriteChecks: { ...uwc, site: { ...uwc.site, busyRoadPct: next } } },
         negotiationRule: null,
+        ...CHECKS_DIAL,
       });
     }
     const rehabAfter = failed.filter((x) => Number(x?.checks?.rehabAdded || 0) > 0 && codeCount(x, "rehab_scope", "condition") >= 2);
@@ -805,6 +833,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
         evidence: rehabAfter.map((x) => `${name(x)}: +${money(x.checks.rehabAdded)} added and ${codeCount(x, "rehab_scope", "condition")} buyers still doubted the rehab`),
         suggestedSettings: { underwriteChecks: { ...uwc, rehab: { ...uwc.rehab, distressedMinPctOfArv: next } } },
         negotiationRule: null,
+        ...CHECKS_DIAL,
       });
     }
   }
@@ -813,17 +842,41 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
   // figures, so the money guard's allowance stays exactly the record book.
   const fm = metrics.find((m) => m.key === "buyerPctOfArv");
   const digestLines = [];
-  if (over.length) digestLines.push(`Buyers pay at most about ${s.maoPctOfArv}% of ARV minus repairs, all-in. Our contract price plus our fee has to sit under that line.`);
+  // Engine mode: what buyers paid is the data's, the engine's % its own clause. "Buyers pay at most
+  // about 70%" read the engine's dial as a fact about buyers, who paid 71-77% all-in (PR #42 review).
+  // The deals that fell through are set beside it only when the all-in metric tells the two apart:
+  // on 12-10 they asked 73.15% all-in against the 74.8% sold deals paid, and "fell through asked
+  // more than 72.5%" beside it read as "asking more sells" (PR #42 review, round 2; cf. 2026-12-05).
+  const am = metrics.find((m) => m.key === "allInPctOfArv");
+  if (over.length && ev) {
+    const failedAllIn = am?.separates && am.failed?.median != null ? `; the deals that fell through asked ${pctS(am.failed.median)} all-in` : "";
+    digestLines.push(ctrlLine != null
+      ? `Buyers paid about ${pctS(ctrlLine)} of ARV all-in on the deals that sold${failedAllIn}. ${engineWalk} Our contract price plus our fee has to sit under what buyers pay.`
+      : `${engineWalk} Our contract price plus our fee has to sit under what buyers pay.`);
+  } else if (over.length) digestLines.push(`Buyers pay at most about ${linePct}% of ARV minus repairs, all-in. Our contract price plus our fee has to sit under that line.`);
   // Only when the metric tells the two apart: "fell through asked 58.5%, sold
   // asked 63.5%" with separates false read as "asking more sells" (2026-12-05).
   if (fm?.separates && fm.failed?.median != null && fm.controls?.median != null) digestLines.push(`Deals that fell through asked buyers for ${pctS(fm.failed.median)} of ARV; deals that sold asked ${pctS(fm.controls.median)}.`);
   for (const r of recs) if (r.negotiationRule && r.id !== "ceiling_rule") digestLines.push(r.negotiationRule);
   const digest = digestLines.join(" ").replace(/\$\s?[\d,.]+[kKmM]?/g, "the line").slice(0, 900);
 
+  // What buyers paid beside what the engine prices at (engine mode only).
+  const engineLine = ev ? {
+    buyersPaidPct: ctrlLine, n: ctrlAllIn.length, enginePct: ev.maoPct, feeMedian, targetFee: ev.targetFee, minFee: ev.minFee,
+    text: [
+      ctrlLine != null
+        ? `Buyers paid ${pctS(ctrlLine)} of ARV all-in on the deals that sold (${ctrlAllIn.length}); the engine prices at ${ev.maoPct}%.`
+        : `No deal that sold has a price on record yet; the engine prices at ${ev.maoPct}% of ARV less rehab.`,
+      feeMedian != null ? `Fees buyers paid: ${money(feeMedian)} at the median; the engine opens with ${money(ev.targetFee)} and walks away at ${money(ev.minFee)}.` : "",
+    ].filter(Boolean).join(" "),
+  } : null;
+
   return {
     generatedAt: new Date(now).toISOString(),
     sample: { failed: failed.length, controls: ctrl.length, failedDeals: failed.map(name), controlDeals: ctrl.map(name) },
-    current: { underwriteMode: s.underwriteMode, maoPctOfArv: s.maoPctOfArv, wholesaleFee: s.wholesaleFee, cashPctOfArv: s.cashPctOfArv, repairBuffer: s.repairBuffer, underwriteChecks: uwc },
+    current: { underwriteMode: s.underwriteMode, maoPctOfArv: s.maoPctOfArv, wholesaleFee: s.wholesaleFee, cashPctOfArv: s.cashPctOfArv, repairBuffer: s.repairBuffer, underwriteChecks: uwc,
+      autoUnderwriteMode: underwriteMode(settings), engine: ev },
+    engineLine,
     metrics,
     recommendations: recs,
     digest,

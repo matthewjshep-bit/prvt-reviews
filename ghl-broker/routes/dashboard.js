@@ -331,8 +331,15 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // two more settings recommendations, or a note that there's not enough yet.
       const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
       const calib = calibrationReport({ offers: book, settings });
-      out.recommendations = [...out.recommendations, ...calib.recommendations];
+      // The calibration moves the ARV and rehab before any pricing, the engine's included.
+      out.recommendations = [...out.recommendations, ...calib.recommendations.map((r) => ({ affects: "all", affectsNote: "Every new offer: it moves the ARV and rehab before the engine or the calculator prices it.", ...r }))];
       out.current = { ...out.current, underwriteCalibration: settings.underwriteCalibration || null };
+      // The engine's grade and walk-away on each house it priced (house_pricing), most in the shadow,
+      // beside what the houses we lost went for (audit 2026-12-10, L4).
+      // A year of records, not the whole table on every page view.
+      const priced = (await store.listHousePricing?.(locationId, { since: new Date(Date.now() - 365 * 86400000).toISOString(), limit: 5000 }).catch(() => [])) || [];
+      const engineByHouse = new Map(priced.filter((r) => r?.houseKey && Number(r.doc?.v2?.walkAway) > 0)
+        .map((r) => [r.houseKey, { grade: r.doc.v2.grade || null, walkAway: Math.round(Number(r.doc.v2.walkAway)) }]));
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
       res.json({ ok: true, ...out,
         // Why buyers passed in the last 30 days, every deal, by the reason
@@ -340,7 +347,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         passThemes: passThemes(deals, { days: 30 }),
         // Houses we lost and what they went for (shared/lost-by.js): the sale
         // or their number against ours, off the same lean rows. A report only.
-        lostBy: lostBy(book),
+        lostBy: lostBy(book, { engineByHouse }),
         calibration: { note: calib.note, sample: calib.sample },
         deals: all.map((pm) => ({ offerId: pm.offerId, address: pm.address, street: pm.street, hasPostMortem: Boolean(pm.analysis) || postMortems.includes(pm), generatedAt: pm.generatedAt || null, scorecard: pm.scorecard })),
         controls: controls.map((sc) => ({ offerId: sc.offerId, address: sc.address, street: sc.street, outcome: sc.outcome, scorecard: sc })),
