@@ -40,7 +40,7 @@ import CoachCard from "./CoachCard.jsx";
 import AgentsTab from "./AgentsTab.jsx";
 import GatekeepersTab from "./GatekeepersTab.jsx";
 import LotsTab from "./LotsTab.jsx";
-import OwnersAnswered from "./OwnersAnswered.jsx";
+import { OwnersAnsweredStrip, OwnersChip, useAnsweredOwners } from "./OwnersAnswered.jsx";
 import { isLuxuryLot } from "@shared/asset-type.js";
 import InvestorsTab from "./InvestorsTab.jsx";
 import LessonsTab from "./LessonsTab.jsx";
@@ -50,7 +50,7 @@ import { COMPANION_WINDOW } from "./companion.js";
 import { appHref, movedTo } from "./links.js";
 import { ContactDrawerContext } from "./ContactLink.jsx";
 import { getLocationId, getNeedsMatt, getOffer, getSettings } from "./api.js";
-import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf } from "./app-nav.js";
+import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered } from "./app-nav.js";
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
 import { dealsChipTitle, offersChipTitle, shellNeedCounts } from "./needs-view.js";
@@ -216,6 +216,9 @@ export default function OfferApp() {
   const reportNeeds = React.useCallback((counts) => setNeedCounts((cur) => ({ ...cur, ...counts })), []);
   const reportDealNeeds = React.useCallback((n) => setNeedCounts((cur) => ({ ...cur, deals: n })), []);
   const needsFocused = React.useCallback(() => setNeedsFocus(null), []);
+  // Owners who answered a lot text (OwnersAnswered.jsx): read here so the
+  // Luxury pill can count them; again each time Luxury opens.
+  const answered = useAnsweredOwners(shell, lane);
 
   // Push each page onto history so Back works and any page can be linked to:
   // the lane is the path (/, /luxury, /deals), the page is ?view=.
@@ -324,6 +327,7 @@ export default function OfferApp() {
                   </button>
                   {p.key === "offers" && <NeedsChip count={chips.offers} page="Offers" title={offersChipTitle(chips)} onClick={() => focusNeeds("offers")} />}
                   {p.key === "deals" && <NeedsChip count={chips.deals} page="Deals" title={dealsChipTitle(chips, heldBuyers)} onClick={() => focusNeeds("deals")} />}
+                  {p.key === "luxury" && <OwnersChip count={answered.total} plus={answered.plus} onClick={() => go({ lane: "luxury", view: showsOwnersAnswered(route) ? view : p.view })} />}
                 </span>
               ))}
               <Menu label="More pages" align="left" items={moreItems}
@@ -387,8 +391,9 @@ export default function OfferApp() {
           />
         )}
         {(view === "history" || view === "deals") && <LaneBreakerStrip />}
-        {/* Luxury: homeowners who answered a lot text and wait on Matt's call and number. */}
-        {lane === "luxury" && (view === "history" || view === "lots") && <OwnersAnswered />}
+        {/* Luxury: homeowners who answered a lot text and wait on Matt's call
+            and number, atop Buyers (where the lane opens), Offers and Lots. */}
+        {showsOwnersAnswered(route) && <OwnersAnsweredStrip owners={answered.owners} more={answered.more} />}
         {/* Luxury → Buyers: the book narrowed to builders and lot buyers, each
             with their buy box and what they've built, and the builders the
             finder found who aren't in the book yet (Dispositions lane="luxury"). */}

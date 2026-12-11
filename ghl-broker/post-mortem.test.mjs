@@ -176,9 +176,30 @@ test("the lessons endpoint shows a house we lost and what it sold for against th
   const r = await req("GET", `/api/dashboard/lessons`);
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const row = r.json.lostBy.rows.find((x) => x.id === o.id);
-  assert.deepEqual(row, { id: o.id, ours: 300000, oursIs: "walk_away", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: "A" });
+  assert.deepEqual(row, { id: o.id, ours: 300000, oursIs: "walk_away", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: "A",
+    engine: { grade: "A", walkAway: 300000, gapPct: 6 } });
   assert.equal(r.json.lostBy.n, r.json.lostBy.rows.length);
   assert.ok(r.json.lostBy.byGrade.some((g) => g.grade === "A"));
+});
+
+// Audit 2026-12-10 (L4): most houses the engine prices it prices in the shadow, so its grade and
+// walk-away live on the house's record, not the offer row the report reads.
+test("the lessons endpoint sets the engine's shadow walk-away beside a house we lost", async () => {
+  const address = "4410 Hemlock Ct, Kent, WA 98030";
+  const o = await store.createOffer({
+    id: crypto.randomUUID(), locationId: LOC, contactId: "agent-5", address, cashAmount: 250000, status: "passed",
+    createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-21T18:00:00Z" }],
+    statusHistory: [{ status: "sent", ts: "2026-11-21T18:00:00Z" }, { status: "passed", ts: "2026-11-25T18:00:00Z" }],
+    priceWatch: { status: "SOLD", sold: { price: 275000, at: "2026-12-05" } },
+  });
+  const { houseKey } = await import("./shared/current-offer.js");
+  await store.upsertHousePricing(LOC, houseKey(address), { houseKey: houseKey(address), address, v2: { grade: "B", walkAway: 262000, at: "2026-11-20T17:00:00Z" } });
+  const r = await req("GET", `/api/dashboard/lessons`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const row = r.json.lostBy.rows.find((x) => x.id === o.id);
+  assert.equal(row.ours, 250000, "ours is what went out");
+  assert.deepEqual(row.engine, { grade: "B", walkAway: 262000, gapPct: 5 });
+  assert.equal(row.grade, "B");
 });
 
 test.after(() => { server.close(); });

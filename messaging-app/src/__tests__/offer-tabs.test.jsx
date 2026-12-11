@@ -1,7 +1,10 @@
-import { test, expect } from "vitest";
-import { TABS, SUBS, OTHER, ALL_VIEWS, defaultTab, tabOf, notSentAge, waitingSince } from "../offer-tabs.js";
+import { test, expect, vi, beforeAll, afterAll } from "vitest";
+import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, defaultTab, defaultSortFor, tabOf, notSentAge, waitingSince, draftedAt } from "../offer-tabs.js";
 
 const NOW = Date.parse("2026-10-07T18:00:00Z");
+// The Draft tab keeps the last 14 days, so the rows are read on NOW's day.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
+afterAll(() => { vi.useRealTimers(); });
 const ago = (d) => new Date(NOW - d * 86400000).toISOString();
 const row = (extra = {}) => ({ id: Math.random().toString(36).slice(2), address: "1 Main St", cashAmount: 300000, createdAt: ago(3), ...extra });
 
@@ -39,6 +42,11 @@ test("Responded holds every answer, one chip each, and no reply after the follow
 });
 
 test("every current row is in exactly one stage, and a replaced row in none", () => {
+  const old = row({ id: "old-draft", status: "draft", createdAt: ago(40) });
+  // A draft past 14 days is still in Draft: under its Older chip, not the tab's first list.
+  expect(TABS.filter((t) => t.test(old))).toHaveLength(0);
+  expect(DRAFT_SUBS.find((s) => s.key === "olddraft").test(old)).toBe(true);
+  expect(tabOf("olddraft")).toBe("draft");
   for (const o of ROWS) {
     const n = TABS.filter((t) => t.test(o)).length;
     expect(n, o.id).toBe(o.id === "old" ? 0 : 1);
@@ -55,7 +63,7 @@ test("a Responded chip lights the Responded tab", () => {
 
 test("the tabs read Draft · Sent · Responded; the rest are under Other", () => {
   expect(TABS.map((t) => t.label)).toEqual(["Draft", "Sent", "Responded"]);
-  expect(OTHER.map((v) => v.key)).toEqual(["all", "offmarket", "nofollow", "ai", "needs"]);
+  expect(OTHER.map((v) => v.key)).toEqual(["all", "offmarket", "nofollow", "needs"]);
 });
 
 test("a number we texted says how long ago it floated; a priced one, how long since we priced it", () => {
@@ -81,4 +89,79 @@ test("Needs you shows the current rows on GHL's Needs Matt stage and never opens
     row({ id: "o", status: "new", needsMatt: { kind: "yes" }, supersededBy: { id: "n" } })];
   expect(rows.filter(OTHER.find((v) => v.key === "needs").test).map((o) => o.id)).toEqual(["n"]);
   expect(defaultTab(rows)).toBe("draft");
+});
+
+// Audit 2026-12-10 (UX10-F3): 60 of the 88 drafts were over 30 days old, and
+// the tab read oldest first, so the first screen was month-old rows and the
+// fresh ones sat under them.
+test("drafts older than 14 days no longer bury this week's on the Draft tab", () => {
+  const rows = [
+    row({ id: "month-old", status: "draft", createdAt: ago(45) }),
+    row({ id: "fresh", status: "draft", createdAt: ago(2) }),
+    row({ id: "requoted", status: "new", createdAt: ago(30), requotes: [{ ts: ago(1) }] }),
+    row({ id: "old-float", status: "new", createdAt: ago(40), floatedAt: ago(20) }),
+    row({ id: "edge", status: "draft", createdAt: ago(14) }),
+  ];
+  const draft = TABS.find((t) => t.key === "draft");
+  const older = DRAFT_SUBS.find((s) => s.key === "olddraft");
+  expect(rows.filter(draft.test).map((o) => o.id)).toEqual(["fresh", "requoted", "edge"]);
+  expect(rows.filter(older.test).map((o) => o.id)).toEqual(["month-old", "old-float"]);
+  // Newest first, on the Draft tab and its Older chip alike.
+  expect(defaultSortFor("draft")).toEqual({ key: "drafted", dir: "desc" });
+  expect(defaultSortFor("olddraft")).toEqual({ key: "drafted", dir: "desc" });
+  const order = rows.filter(draft.test).sort((a, b) => draftedAt(b) - draftedAt(a)).map((o) => o.id);
+  expect(order).toEqual(["requoted", "fresh", "edge"]);
+});
+
+test("a draft on Needs Matt stays on the Draft tab however old it is", () => {
+  const stale = row({ id: "stale-need", status: "draft", createdAt: ago(60), needsMatt: { kind: "price" } });
+  expect(TABS.find((t) => t.key === "draft").test(stale)).toBe(true);
+  expect(DRAFT_SUBS.find((s) => s.key === "olddraft").test(stale)).toBe(false);
+});
+
+// AI review was a fourth "price this" list under Other: the machine's drafts
+// nobody had acted on, every one of them a Draft row already.
+test("the machine's drafts are a chip under Draft, not a separate AI review list", () => {
+  const ai = { autoUnderwrite: { at: ago(1) } };
+  const rows = [
+    row({ id: "ai-draft", status: "draft", ...ai }),
+    row({ id: "ai-old", status: "draft", createdAt: ago(40), ...ai }),
+    row({ id: "ai-sent", status: "sent", sends: [{ ts: ago(1) }], ...ai }),
+    row({ id: "mine", status: "draft" }),
+  ];
+  expect(OTHER.some((v) => v.key === "ai")).toBe(false);
+  const machine = DRAFT_SUBS.find((s) => s.key === "ai");
+  expect(machine.parent).toBe("draft");
+  expect(rows.filter(machine.test).map((o) => o.id)).toEqual(["ai-draft"]);
+  expect(tabOf("ai")).toBe("draft");
+  expect(ALL_VIEWS.some((v) => v.key === "ai")).toBe(true);   // an old ?filter=ai link still opens
+});
+
+// Review of the 14-day window (2026-12-10): publishing a held draft keeps its
+// createdAt and writes no revision, only its status, so a draft made weeks
+// ago and priced today read as weeks old and sat under Older.
+test("a month-old draft Matt priced today is on the Draft tab, not under Older", () => {
+  const priced = row({ id: "priced-today", status: "new", createdAt: ago(30), statusAt: ago(0),
+    statusHistory: [{ status: "draft", ts: ago(30) }, { status: "new", ts: ago(0) }] });
+  const approved = row({ id: "approved-today", status: "new", createdAt: ago(30), approved: { amount: 300000, at: ago(1), by: "revise" } });
+  const draft = TABS.find((t) => t.key === "draft");
+  const older = DRAFT_SUBS.find((s) => s.key === "olddraft");
+  for (const o of [priced, approved]) {
+    expect(draft.test(o), o.id).toBe(true);
+    expect(older.test(o), o.id).toBe(false);
+  }
+  expect(draftedAt(priced)).toBe(NOW);
+  // A status that isn't a pricing doesn't make an old row fresh.
+  const marked = row({ id: "old-mark", status: "draft", createdAt: ago(30), statusHistory: [{ status: "we_passed", ts: ago(0) }] });
+  expect(draftedAt(marked)).toBe(Date.parse(ago(30)));
+});
+
+// A row floated 20 days ago and re-quoted yesterday sat at the top of Draft
+// reading "Floated 20d ago": the age didn't match the order.
+test("a Draft row says when it last moved, the moment its place in the list comes from", () => {
+  const requoted = row({ status: "new", createdAt: ago(30), floatedAt: ago(20), requotes: [{ ts: ago(1) }] });
+  expect(notSentAge(requoted, NOW)).toBe("Floated 20d ago");
+  expect(notSentAge(requoted, NOW, { drafted: true })).toBe("Priced 1d ago");
+  const floated = row({ status: "new", createdAt: ago(30), floatedAt: ago(2) });
+  expect(notSentAge(floated, NOW, { drafted: true })).toBe("Floated 2d ago");
 });

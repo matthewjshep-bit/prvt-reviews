@@ -27,6 +27,8 @@ export const GATE_LABEL = { under_contract: "Under contract", buyer_found: "Buye
 export const NEXT_STAGE = { under_contract: "buyer_found", buyer_found: "assigned", assigned: "closed" };
 export const RULE_FROM = ["contract", "inspection", "closing", "stage"];
 export const DUE_SOON_DAYS = 2;
+// The Deals page's Next shows nothing further out than this.
+export const NEXT_WITHIN_DAYS = 7;
 const TZ = "America/Los_Angeles";
 const DAY_MS = 86400000;
 
@@ -193,9 +195,12 @@ function walkthroughFacts(deal) {
  * }
  *
  * state: "done" | "overdue" | "due_soon" | "open" | "later" (its gate's stage
- * hasn't started, so its date isn't knowable yet). `next` is the most urgent
- * open item in the current gate or any earlier one — what a person should
- * chase first.
+ * hasn't started, so its date isn't knowable yet). `urgent` is the most
+ * urgent open item in the current gate or any earlier one — what Today
+ * chases first. `next` is the Deals page's Next: an open inspection decision
+ * first, and never an item with no date or more than NEXT_WITHIN_DAYS out
+ * (2026-12-10 audit, UX10-F6: an undated or far-off line read as the thing to
+ * do, and the inspection decision lost to older boilerplate).
  */
 export function resolveChecklist(deal = {}, { docs = [], now = Date.now() } = {}) {
   const { items } = normalizeChecklist(deal?.checklist);
@@ -232,10 +237,16 @@ export function resolveChecklist(deal = {}, { docs = [], now = Date.now() } = {}
   }));
   const open = out.filter((i) => !i.done && reached.includes(i.gate));
   const urgency = (i) => (i.state === "overdue" ? 0 : i.state === "due_soon" ? 1 : 2);
-  const next = [...open].sort((a, b) => urgency(a) - urgency(b)
+  const ranked = [...open].sort((a, b) => urgency(a) - urgency(b)
     || (a.dueDays ?? 9999) - (b.dueDays ?? 9999)
-    || out.indexOf(a) - out.indexOf(b))[0] || null;
-  return { items: out, gates, currentGate, open, next };
+    || out.indexOf(a) - out.indexOf(b));
+  const urgent = ranked[0] || null;
+  // The inspection decision when inspectionDecision() would show it.
+  const decide = (i) => i.id === "inspection" && i.dueDays <= INSPECTION_WARN_DAYS
+    && !(i.dueDays < -INSPECTION_LAPSED_DAYS && stage !== "under_contract");
+  const near = ranked.filter((i) => i.dueDays != null && i.dueDays <= NEXT_WITHIN_DAYS);
+  const next = near.find(decide) || near[0] || null;
+  return { items: out, gates, currentGate, open, next, urgent };
 }
 
 /** openItemsForGate(deal, gate, opts) → the gate's items not yet done (for the soft-gate confirm). */

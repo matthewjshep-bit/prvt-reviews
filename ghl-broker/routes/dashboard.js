@@ -28,7 +28,8 @@ import { latestRowFeedback, publicRowFeedback, ROW_FEEDBACK_EVENT, ROW_FEEDBACK_
 import { addDismissal, removeDismissal, applyDismissals, TODAY_DISMISS_CURSOR } from "../shared/today-dismiss.js";
 import { answerPartnerQuestion, forgetAnswer } from "../partner-answer.js";
 import express from "express";
-import { machineTrouble, normalizeKeyHealth, KEY_HEALTH_CURSOR, MACHINE_TROUBLE_CURSOR } from "../shared/machine-health.js";
+import { machineTrouble, normalizeKeyHealth, providerTroubles, emptyRunTroubles, PULSE_EVENT_TYPES, KEY_HEALTH_CURSOR, MACHINE_TROUBLE_CURSOR } from "../shared/machine-health.js";
+import { stoppedEarlyTrouble, retryHoldFrom } from "../shared/underwrite-retry.js";
 import { store } from "../store.js";
 import {
   countContactsByTag, searchConversations, listConversationMessages, searchContactsCreatedSince,
@@ -331,8 +332,15 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // two more settings recommendations, or a note that there's not enough yet.
       const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
       const calib = calibrationReport({ offers: book, settings });
-      out.recommendations = [...out.recommendations, ...calib.recommendations];
+      // The calibration moves the ARV and rehab before any pricing, the engine's included.
+      out.recommendations = [...out.recommendations, ...calib.recommendations.map((r) => ({ affects: "all", affectsNote: "Every new offer: it moves the ARV and rehab before the engine or the calculator prices it.", ...r }))];
       out.current = { ...out.current, underwriteCalibration: settings.underwriteCalibration || null };
+      // The engine's grade and walk-away on each house it priced (house_pricing), most in the shadow,
+      // beside what the houses we lost went for (audit 2026-12-10, L4).
+      // A year of records, not the whole table on every page view.
+      const priced = (await store.listHousePricing?.(locationId, { since: new Date(Date.now() - 365 * 86400000).toISOString(), limit: 5000 }).catch(() => [])) || [];
+      const engineByHouse = new Map(priced.filter((r) => r?.houseKey && Number(r.doc?.v2?.walkAway) > 0)
+        .map((r) => [r.houseKey, { grade: r.doc.v2.grade || null, walkAway: Math.round(Number(r.doc.v2.walkAway)) }]));
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
       res.json({ ok: true, ...out,
         // Why buyers passed in the last 30 days, every deal, by the reason
@@ -340,7 +348,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         passThemes: passThemes(deals, { days: 30 }),
         // Houses we lost and what they went for (shared/lost-by.js): the sale
         // or their number against ours, off the same lean rows. A report only.
-        lostBy: lostBy(book),
+        lostBy: lostBy(book, { engineByHouse }),
         calibration: { note: calib.note, sample: calib.sample },
         deals: all.map((pm) => ({ offerId: pm.offerId, address: pm.address, street: pm.street, hasPostMortem: Boolean(pm.analysis) || postMortems.includes(pm), generatedAt: pm.generatedAt || null, scorecard: pm.scorecard })),
         controls: controls.map((sc) => ({ offerId: sc.offerId, address: sc.address, street: sc.street, outcome: sc.outcome, scorecard: sc })),
@@ -880,7 +888,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       desk: { sections, rows: desk.rows, counts: desk.counts, kpis,
         ...(ghlOn ? { ghlCalls: { on: true, inGhlToday: [...ghlQueued.values()].filter((q) => Date.parse(q.at) >= dayStart).length } } : {}) },
     };
-    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, offers, cards: out.cards, events, saved, deskSettings, capped };
+    // `recentDrafts`: the Needs Matt runner reads a reply that sent flagged
+    // for a person off them (conversationAi.heldToNeedsMatt, 2026-12-10).
+    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, recentDrafts, offers, cards: out.cards, events, saved, deskSettings, capped };
   }
   router.pipelineFor = pipelineFor;
   // The tick's jobs (ghl-calls, ghl-pings, needs-matt, slack) each read Today
@@ -1046,6 +1056,34 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   // its limit, and the business-stopping failures #machine last told Matt.
   // Two small cursors and the settings row, so it stays light (the 11-09 crash
   // came from heavy reads): words and counts, never a contact.
+  //
+  // Then what's degraded but not stopped (2026-12-10 audit R3): a paid
+  // provider refusing underwrites, stopped-early underwrites no retry is
+  // coming for, a pulse that started many and drafted none. Three bounded
+  // reads (a day of app errors and pulse events, the newest offers, lean),
+  // kept five minutes per location so the pages' ten-minute polls don't
+  // repeat them; ?fresh=1 reads again. Amber, after the red lines.
+  const WARN_KEEP_MS = 5 * 60000;
+  const warnMemo = new Map();
+  async function machineWarnings({ locationId, saved, keyHealth, fresh = false, now = Date.now() }) {
+    const kept = warnMemo.get(locationId);
+    if (!fresh && kept && now - kept.at < WARN_KEEP_MS) return kept.warnings;
+    const since = new Date(now - 26 * 3600000).toISOString();
+    const [errors, events, offers] = await Promise.all([
+      Promise.resolve(store.listAppErrorsSince?.(locationId, since, { limit: 100 })).catch(() => []),
+      Promise.resolve(store.listContactEventsSince?.(locationId, since, { types: PULSE_EVENT_TYPES, limit: 2000 })).catch(() => []),
+      // Stopped-early drafts retry for 21 days (underwrite-retry.js); the newest 400 rows cover that and more.
+      Promise.resolve(store.listOffers(locationId, { limit: 400, lean: true })).catch(() => []),
+    ]);
+    const hold = retryHoldFrom(saved || {});
+    const warnings = [
+      ...providerTroubles(errors || [], { now }),
+      stoppedEarlyTrouble(offers || [], { keyHealth: keyHealth?.doc || {}, ...hold, now }),
+      ...emptyRunTroubles(events || [], { now }),
+    ].filter(Boolean);
+    warnMemo.set(locationId, { at: now, warnings });
+    return warnings;
+  }
   router.get("/machine", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
@@ -1056,7 +1094,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       ]);
       // The key lines only while the check is on: switched off, what it last read is no longer known.
       const keyCheckOn = normalizeKeyHealth(saved?.keyHealth).enabled;
-      res.json({ ok: true, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, now: Date.now() }) });
+      const now = Date.now();
+      const warnings = await machineWarnings({ locationId, saved, keyHealth, fresh: req.query.fresh === "1", now }).catch(() => []);
+      res.json({ ok: true, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, warnings, now }) });
     } catch (err) { fail(res, err); }
   });
 

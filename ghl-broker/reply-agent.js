@@ -48,7 +48,7 @@ import { BOOKING_INTENTS, looksLikeScheduling, pickSlots, evaluateBookingGuard, 
 import { paperWent, paperWorthy, floatSentAt, isRoughNumber } from "./shared/paper-follows.js";
 import { RSVP_SIGNALS } from "./shared/showing.js";
 import { getFreeSlots, searchConversations, listConversationMessages } from "./ghl.js";
-import { GUARD_FOR_INTENT, AGENT_PAPER_RULE, AGENT_GOAL_RULE, AGENT_HONESTY_RULE, CLARIFY_RULE, PROMISE_RULE, handsWriteUpBack, clearsWriteUp, DEAL_SIGNALS, DEAL_SIGNAL_LABEL, dealSignalFromText, asksWriteUpTerms, defersWriteUpTerms, claimsAllCash, houseWordsIn, asksUsToComeUp, asksForTheirNumber, asksOurNumber, soundsLikeSecondThoughts, soundsCrossedUp, doesntKnowUs, CONVERSATION_AI_DEFAULTS } from "./shared/conversation-ai.js";
+import { GUARD_FOR_INTENT, handsWriteUpBack, clearsWriteUp, DEAL_SIGNALS, DEAL_SIGNAL_LABEL, dealSignalFromText, asksWriteUpTerms, defersWriteUpTerms, claimsAllCash, houseWordsIn, asksUsToComeUp, asksForTheirNumber, asksOurNumber, soundsLikeSecondThoughts, soundsCrossedUp, doesntKnowUs, CONVERSATION_AI_DEFAULTS } from "./shared/conversation-ai.js";
 import { eventFromLedgerLine, normalizePropertyDetails, propertyDossier } from "./shared/contact-record.js";
 import { stepLabel, normalizeSteps, MACHINE_STARTED_KINDS, blockingDraft, blockingReason, answersInbound, supersededBy } from "./shared/follow-up.js";
 import { normalizeAgentPulse, listingAlreadyRaised, LISTING_REASONS } from "./shared/agent-pulse.js";
@@ -68,6 +68,7 @@ import { checkInPack, routeCheckIn, routesCheckIn, normalizeCheckInRoute, asksIf
   strictNoHouse, checkInFlags, namesBookHouse, namesAHouse, composeRoute, composes, checkInStamp, openingIndex, nothingToSay, normalizeCheckInComposer, spentHookKeys } from "./shared/check-in.js";
 import { normalizeDealTexts } from "./shared/blast-text.js";
 import { templateHash } from "./shared/outreach-scorecard.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
 import { OFF_MARKET_ASK_RX, offMarketCue, onMarketCue } from "./shared/off-market.js";
 import { PASS_RE, inferReason } from "./shared/deal-feedback.js";
 import { agentFocusRule, assetOf } from "./shared/asset-type.js";
@@ -148,8 +149,9 @@ import { followWithCard, defaultCardBaseUrl, mintCardToken } from "./contact-car
 import { quoteGateFlags, awaitingReprice, otherAgentsNumber, typedAboveBook } from "./shared/current-offer.js";
 import { sellerOwnNumber, workAfterPricing } from "./shared/number-stance.js";
 import { repriceStaleRow } from "./price-v2.js";
-import { numberTimeFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
+import { numberTimeFlags, workingOnItFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
 import { laneHoldFlags, closeOutFlags, LANE_HOLD_RX, CLOSE_OUT_RX } from "./shared/lane-holds.js";
+import { paperHoldFlags, PAPER_HOLD_RX } from "./shared/paper-topics.js";
 import { floatHold } from "./shared/float-hold.js";
 // Passes, goodbyes and what the bot says about us (the 2026-11-09 audit).
 import { notTheirNumber, NEXT_ONE_QUESTION, nextOneAskedToday } from "./shared/flip-read.js";
@@ -323,6 +325,28 @@ export async function machineRoomToday({ store, locationId, saved = {}, now = Da
 /* ---------- the draft ---------- */
 
 /**
+ * promptFor(draftReply's args) → { system, user }
+ *
+ * Exactly the two messages draftReply sends the model. Pure, so a test can
+ * read what reaches the model rather than what was handed to the drafter.
+ */
+export function promptFor({
+  message = "", transcript = "", offers = { text: "", amounts: [], count: 0 }, contact = {},
+  underwriting = [], instructions = "", signer = "", companyContact = {},
+  party = "agent", config = null, context = null, channel = "sms", outbound = null, inboundKind = "text", call = null, fix = null,
+} = {}) {
+  const cfg = config || normalizeConversationAi(null);
+  const ctx = context || {
+    text: offers?.count
+      ? `OUR OFFERS TO THIS AGENT (newest first — the only numbers you may quote):\n${offers.text}`
+      : "",
+  };
+  const system = buildSystemPrompt({ config: cfg, party, channel, lane: ctx.lane || "", buyBox: ctx.buyBox || "" });
+  const user = buildUserContext({ party, contact, signer, instructions, context: ctx, underwriting, transcript, message, outbound, inboundKind, call, companyContact, fix });
+  return { system, user };
+}
+
+/**
  * draftReply({ party, config, context, message, transcript, contact, underwriting, instructions, signer, aiApiKey, channel })
  *
  * One Claude call. Pure with respect to everything but the model. `offers`
@@ -331,19 +355,13 @@ export async function machineRoomToday({ store, locationId, saved = {}, now = Da
  */
 export async function draftReply({
   message, transcript = "", offers = { text: "", amounts: [], count: 0 }, contact = {},
-  underwriting = [], instructions = "", signer = "", aiApiKey, companyContact = {},
+  underwriting = [], instructions = "", instructionsStatic = null, signer = "", aiApiKey, companyContact = {},
   party = "agent", config = null, context = null, channel = "sms", outbound = null, booking = false, inboundKind = "text", call = null,
   batch = null, shadowModel = null, now = Date.now(), fix = null,
 }) {
   const client = new Anthropic({ apiKey: aiApiKey, timeout: 120_000 });
   const cfg = config || normalizeConversationAi(null);
-  const ctx = context || {
-    text: offers.count
-      ? `OUR OFFERS TO THIS AGENT (newest first — the only numbers you may quote):\n${offers.text}`
-      : "",
-  };
-  const system = buildSystemPrompt({ config: cfg, party, channel, lane: ctx.lane || "" });
-  const user = buildUserContext({ party, contact, signer, instructions, context: ctx, underwriting, transcript, message, outbound, inboundKind, call, companyContact, fix });
+  const { system, user } = promptFor({ message, transcript, offers, contact, underwriting, instructions, signer, companyContact, party, config: cfg, context, channel, outbound, inboundKind, call, fix });
   const intents = outbound ? [outbound.kind] : (INTENTS[party] || INTENTS.agent);
   const params = draftParams({ model: REPLY_MODEL, system, user, schema: schemaFor(party, { outbound, booking: Boolean(booking) }), effort: draftEffort(outbound) });
 
@@ -374,7 +392,13 @@ export async function draftReply({
   // A reply written again because a gate caught it is its own line on the
   // spend ledger, so what the redraft costs can be read apart.
   const usage = meterAi(outbound ? "draft_machine" : fix?.length ? "draft_regate" : "draft_reply", response, { model: REPLY_MODEL, batched });
-  return { ...parseDraft(response, intents, cfg, outbound), usage, ...(shadow ? { shadow } : {}) };
+  // Which prompt wrote it (BOT-9, 2026-12-10): the fingerprint of the system
+  // prompt and the user message's rule blocks (`instructionsStatic`: the
+  // rules without one contact's houses), with the channel and lane, so what
+  // happened after a prompt change can be told from what happened before
+  // (shared/reply-outcomes.js).
+  const promptVersion = promptVersionOf(`${system}\n\n${instructionsStatic ?? instructions ?? ""}`, { channel, lane: context?.lane || "" });
+  return { ...parseDraft(response, intents, cfg, outbound), usage, promptVersion, ...(shadow ? { shadow } : {}) };
 }
 
 // The shadow's draft as the row keeps it, judged by the same gates as the
@@ -1055,7 +1079,7 @@ export function voiceKindOf(kind = "", outbound = null) {
 }
 
 export function evaluateReplyGates({
-  draft, party = "agent", allowedAmounts = [], forbiddenAmounts = [], staleAmounts = [], hiddenAmounts = [], ranges = [], inboundMessage = "", channel = "sms", style = null,
+  draft, party = "agent", allowedAmounts = [], forbiddenAmounts = [], staleAmounts = [], hiddenAmounts = [], ranges = [], inboundMessage = "", theirLatest = "", channel = "sms", style = null,
   minConfidence = "high", holdOnNeedsHuman = true, selfName = "", contactName = "", signOff = "", botAnswer = "", ourAmount = 0,
   vacantOk = false, carrierCheck = false, houseWords = "", writeUpOk = true, theirValue = 0, ourValue = 0,
   quotes = null,
@@ -1263,6 +1287,10 @@ export function evaluateReplyGates({
   // canned replies (desk first, number first) are his words. These only add holds.
   const claimed = draft.deskFirst || draft.numberFirst ? "" : draft.reply;
   flags.push(...(party === "agent" ? numberTimeFlags(claimed, { numberUnpriced }) : []));
+  // "I'm working through them on my side" about a counter nobody is working on
+  // (the 2026-12-10 replay, round 2, st04; BOT-3): priced house or not. Words
+  // in the reply, so a rewrite may take them out (redraftOnGate).
+  flags.push(...(party === "agent" ? workingOnItFlags(claimed) : []));
   // A reply confirming the slot they picked is the owed call being booked, not another promise.
   flags.push(...(party === "agent" ? callPromiseFlags(claimed, { callOwedUnkept: callOwedUnkept && !String(draft.chosenSlot || "").trim() }) : []));
   flags.push(...(party === "agent" || party === "investor" ? inventedPeopleFlags(claimed) : []));
@@ -1281,6 +1309,18 @@ export function evaluateReplyGates({
   if (party === "agent") {
     flags.push(...laneHoldFlags({ reply: draft.reply, inbound: inboundMessage }));
     flags.push(...closeOutFlags({ reply: draft.reply, inbound: inboundMessage, address: draft.propertyAddress }));
+    // Proof of funds, a signature, disclosures, the PSA, an addendum or an
+    // agreement, in their text or ours (shared/paper-topics.js, the 2026-12-10
+    // audit): Matt's, whatever the model labelled it. Not the intent lock, so
+    // no guard opens it, and never redrafted. Only adds a hold.
+    // Their side is read from this text and everything they've said since our
+    // last one (`theirLatest`), whatever the draft says: a hold keyed on the
+    // model's words kept missing new ones (the replay, round 3, pa07).
+    // Our own "write it up for us to sign" / "represent us" is the write-up
+    // step: held when they haven't opened it (the 2026-12-10 replay, pr03),
+    // and left to the write-up gate above at a number of ours Matt approved.
+    flags.push(...paperHoldFlags({ reply: draft.reply, inbound: inboundMessage, theirLatest, intent: draft.intent,
+      writeUpReady: Boolean(writeUpOk) && Number(ourAmount) > 0 }));
   }
   flags.push(...formsFlags(draft.reply, { state: formsState }));
   // They asked whether this is a bot (shared/check-in.js, 2026-11-09): Matt
@@ -1367,6 +1407,10 @@ export async function redraftOnGate({ draft, gate, gateFor, config = null, redra
   // Land, a lot, a teardown, a multi-unit or a development site we turned
   // down (shared/lane-holds.js): Matt looks at it; a rewrite only hides it.
   if (tripped.some((f) => LANE_HOLD_RX.test(f))) return { draft, gate };
+  // Paper (shared/paper-topics.js): their proof-of-funds ask or the contract
+  // to sign is still there after any rewrite, and a rewrite of ours that drops
+  // the word only hides it from Matt.
+  if (tripped.some((f) => PAPER_HOLD_RX.test(f))) return { draft, gate };
   // A buyer's question the deal record can't answer, or a walk ask with no
   // window or access on the deal (shared/buyer-reply.js): no rewrite fixes
   // what isn't on file, so none is paid for.
@@ -2847,17 +2891,36 @@ export async function assembleConversation({
 
   const playbook = config.parties?.[party] || null;
   const base = playbook ? playbook.instructions : config.routing.genericInstructions;
-  // What we buy right now (shared/asset-type.js): single-family only since
-  // 2026-10-01, so a condo or a mobile home gets a plain no, not a promise —
-  // except a house we chose to price anyway, which is named.
-  // What we buy, said one fixed way (buyBoxRule, the 2026-11-09 audit: 50 threads got a made-up buy box).
+  // Matt's saved notes, and only those: they ride in the user turn under
+  // MATT'S SAVED NOTES. The fixed rules (the goal, the buy box, our paper,
+  // talking past each other, what you can't do, promises) are the system
+  // message's (conversation-prompt.js fixedRulesFor): appended here, behind a
+  // 3,498-character playbook, the user turn's 4,000-character cut dropped
+  // them all (the 2026-12-10 audit, BOT-1).
   // The owner lane drops the agent instructions (fixers, the buy box, the focus
   // rule): the owner playbook is the system prompt's, and Matt's own words for
   // owners, when he has written any, ride here. A builder keeps the investor
   // instructions plus Matt's words for builders.
-  const instructions = party === "agent" && context.lane === "owner" ? [lotFinder.ownerPlaybook, AGENT_PAPER_RULE, CLARIFY_RULE, AGENT_HONESTY_RULE, PROMISE_RULE].filter(Boolean).join("\n")
-    : party === "agent" ? [base, AGENT_GOAL_RULE, buyBoxRule(saved), AGENT_PAPER_RULE, CLARIFY_RULE, AGENT_HONESTY_RULE, PROMISE_RULE, agentFocusRule(saved?.focusKinds, { pricedAnyway: context.pricedOutsideFocus || [] })].filter(Boolean).join("\n")
-    : party === "investor" ? [base, CLARIFY_RULE, context.lane === "builder" ? lotFinder.builderPlaybook : ""].filter(Boolean).join("\n") : base;
+  const ownerLane = party === "agent" && context.lane === "owner";
+  const instructions = ownerLane ? lotFinder.ownerPlaybook || ""
+    : party === "agent" ? base || ""
+    : party === "investor" ? [base, context.lane === "builder" ? lotFinder.builderPlaybook : ""].filter(Boolean).join("\n") : base;
+  // What we buy, said one fixed way (buyBoxRule, the 2026-11-09 audit: 50
+  // threads got a made-up buy box): this location's counties, for the system
+  // message. What we buy right now (shared/asset-type.js): single-family only
+  // since 2026-10-01, so a condo or a mobile home gets a plain no, not a
+  // promise — except a house we chose to price anyway, which is named, so it
+  // is per contact and rides in the user turn after the notes.
+  if (party === "agent" && !ownerLane) {
+    context = { ...context, buyBox: buyBoxRule(saved), focusRule: agentFocusRule(saved?.focusKinds, { pricedAnyway: context.pricedOutsideFocus || [] }) };
+  }
+  // What the draft's prompt version is made from (draftReply, BOT-9): the
+  // system message carries the fixed rules, so the version needs Matt's notes
+  // here plus the focus rule without this contact's priced-anyway houses — a
+  // rule change is a new version, one contact's houses are not.
+  const instructionsStatic = party === "agent" && !ownerLane
+    ? [instructions, agentFocusRule(saved?.focusKinds, { pricedAnyway: [] })].filter(Boolean).join("\n")
+    : instructions;
   const signer = config.persona.name || saved?.company?.signer || saved?.company?.name || "";
   // Ours to hand out when asked — an agent who asks "what's your email?" got
   // "I'll text it over shortly" until 2026-09-12, because we never sent it.
@@ -2870,7 +2933,7 @@ export async function assembleConversation({
 
   return {
     config, party, partySource, matchedTags: resolved.matched, classified, stampTag, botOff, dnd, dealHold, humanActive, mattSentLink, hold, gatekeeper, lotOwner, laneBotOff, lane: context?.lane || "", laneBot: lotFinder.bot, optedOut,
-    playbook, contact, contactName: name, tags, custom, transcript, context, underwriting, instructions, signer, companyContact,
+    playbook, contact, contactName: name, tags, custom, transcript, context, underwriting, instructions, instructionsStatic, signer, companyContact,
   };
 }
 
@@ -4773,7 +4836,7 @@ export async function previewProactive({ client, locationId, saved, store, conta
   }
   const previewArgs = {
     message: "", transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
-    contact: { name: a.contactName || name, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, signer: a.signer, companyContact: a.companyContact,
+    contact: { name: a.contactName || name, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact,
     aiApiKey, party, config, context, channel: "sms", outbound: withOurTexts(kind, outbound, a.transcript), batch: null,
   };
   const draftWith = deps.draft || draftReply;
@@ -4923,7 +4986,7 @@ async function runProactive(job, ctx) {
   job.phase = "drafting";
   const draftArgs = {
     message: "", transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
-    contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, signer: a.signer, companyContact: a.companyContact,
+    contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact,
     aiApiKey, party, config, context, channel: "sms", outbound: writeOut,
     // Nobody is waiting on a sweep's text: half price through the Batch API,
     // falling back to a direct call (draft-batch.js). `subject.direct`: a
@@ -5113,7 +5176,8 @@ async function runProactive(job, ctx) {
     contextSummary: context.summary || {}, offersInContext: context.offers?.count ?? 0,
     autoSend: { decided: auto.send, reason: auto.reason }, humanActive: a.humanActive || null, actions: [],
     supersededIds: replaced.map((o) => o.id), warnings: warnings.slice(0, 6), noteOnAutoSend: config.notes?.onAutoSend !== false,
-    promptVersion: 3, updatedAt: ts,
+    // The prompt's fingerprint when the model wrote it; 3 for a fixed text.
+    promptVersion: draft.promptVersion || 3, updatedAt: ts,
   });
   job.draftId = record.id;
   // Handed to Matt once: the next check-in in that window is a skip.
@@ -5451,6 +5515,7 @@ async function runReply(job, ctx) {
       contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) },
       underwriting: a.underwriting,
       instructions: a.instructions,
+      instructionsStatic: a.instructionsStatic,
       signer: a.signer, companyContact: a.companyContact,
       aiApiKey,
       party, config, context: draftContext, channel: job.channel, booking: Boolean(bookingText),
@@ -5864,7 +5929,7 @@ async function runReply(job, ctx) {
       && !SILENT_INTENTS.has(draft.intent) && draft.intent !== "opt_out" && !asksForAddress(draft.reply)) {
     const ask = addressAsk(housesWithoutNumber);
     const said = String(draft.reply || "").trim();
-    draft = { ...draft, reply: said ? `${said} ${ask}` : ask, addressAsked: housesWithoutNumber.map((h) => h.address) };
+    draft = { ...draft, reply: said ? `${said} ${ask}` : ask, addressAsked: housesWithoutNumber.map((h) => h.address), ...(said ? {} : { promptVersion: null }) };
   }
 
   // Number first. An agent offering a showing, a tour or a time on a house we
@@ -5882,7 +5947,7 @@ async function runReply(job, ctx) {
   // conversation." A showing offer no longer waits for him: the reply says so and goes, on a house
   // we priced (is our number in the realm?) and one we haven't (the number comes first).
   const deskFirst = (street, { priced }) => {
-    draft = { ...draft, needsHuman: false, deskFirst: priced ? "priced" : "unpriced", reply: deskFirstReply({ street, priced }) };
+    draft = { ...draft, needsHuman: false, deskFirst: priced ? "priced" : "unpriced", reply: deskFirstReply({ street, priced }), promptVersion: null };
   };
   // An agent opening the door on a live house (2026-10-15, agents work for
   // us): booking it, calling, or passing is Matt's. The reply waits for him
@@ -5923,6 +5988,7 @@ async function runReply(job, ctx) {
           needsHuman: false,
           notOurKind: true,
           reply: NOT_OUR_KIND_REPLY,
+          promptVersion: null,
         };
         if (!ruledBefore) holdForShowing(street);
       } else if (underwriteMode(saved) !== "full") {
@@ -5966,12 +6032,12 @@ async function runReply(job, ctx) {
     const unsent = !known || ["draft", "new"].includes(offerStatus(known));
     const street = String(address || "").split(",")[0].trim() || "the house";
     if ((known && !unsent && OPEN_OFFER_STATUSES.has(offerStatus(known))) || ["acceptance", "realm_yes"].includes(draft.intent)) {
-      draft = { ...draft, needsHuman: true, reply: BANK_SALE_PASS, bankSale,
+      draft = { ...draft, needsHuman: true, reply: BANK_SALE_PASS, bankSale, promptVersion: null,
         humanReason: `they said ${street} is a ${bankSale} — we pass on those, but we sent a number on it, so walking away is yours` };
     } else if (unsent && address) {
       bankSalePass = true;
       draft = { ...draft, intent: "deal_available", reclassifiedFrom: draft.reclassifiedFrom || draft.intent,
-        propertyAddress: address, needsHuman: false, humanReason: "", reply: BANK_SALE_PASS, bankSale };
+        propertyAddress: address, needsHuman: false, humanReason: "", reply: BANK_SALE_PASS, bankSale, promptVersion: null };
       job.intent = draft.intent;
     }
   }
@@ -6204,6 +6270,7 @@ async function runReply(job, ctx) {
         propertyAddress: address,
         needsHuman: false,
         reply: photosPassReply({ variant: openerVariant(job.contactId, 3), callAsk: Boolean(callAsk) }),
+        promptVersion: null,
       };
       job.intent = draft.intent;
     }
@@ -6240,6 +6307,7 @@ async function runReply(job, ctx) {
   const gateFor = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
     draft: d, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [],
     hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: inboundText, channel: job.channel, style: config.style,
+    theirLatest: isCall ? "" : theirLatestWords(a.transcript, job.originalMessage || job.message),
     selfName: a.signer, contactName: a.contactName, signOff: config.persona?.signOff, botAnswer: config.persona?.ifAskedIfBot,
     // What went out and which calls happened (shared/reply-claims.js). Whether an offer went
     // with this reply is known only once its actions ran: step 5 checks that claim.
@@ -7048,7 +7116,10 @@ async function runReply(job, ctx) {
     // Their answer to our ask about a house we passed on; their wholesale question.
     ...(draft.askedAfterPass ? { askedAfterPass: draft.askedAfterPass } : {}),
     ...(draft.asksWholesale ? { asksWholesale: draft.asksWholesale } : {}),
-    promptVersion: 3,
+    // The prompt's fingerprint (draftReply); 3 when the code's fixed words
+    // replaced the model's (desk first, the bank-sale pass, the photos pass),
+    // or a test gave none.
+    promptVersion: draft.promptVersion || 3,
     updatedAt: ts,
   });
   job.draftId = record.id;
@@ -7920,7 +7991,7 @@ async function handleNotifyOnly(job, ctx) {
     propertyAddress: draft.propertyAddress || "", counterAmount: null, autoSendable: false,
     flags: [`a ${what} is yours to answer — no reply was drafted`], party, partySource, matchedTags,
     autoSend: { decided: false, reason: `a ${what} is yours to answer` }, actions: [],
-    warnings: warnings.slice(0, 6), promptVersion: 3, updatedAt: new Date().toISOString(),
+    warnings: warnings.slice(0, 6), promptVersion: draft.promptVersion || 3, updatedAt: new Date().toISOString(),
   });
   job.draftId = record.id;
   await note(client, job.contactId,
@@ -8010,11 +8081,11 @@ export async function previewConversation({
     : await drafter({
       message, transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
       contact: { name: a.contactName, tags: a.tags }, underwriting: a.underwriting,
-      instructions: a.instructions, signer: a.signer, companyContact: a.companyContact, aiApiKey, party, config, context, channel,
+      instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact, aiApiKey, party, config, context, channel,
     });
   if (SILENT_INTENTS.has(draft.intent)) return optOutView(draft.confidence, draft.summary || "the model read an opt-out");
   const gate = evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
-    draft, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [], hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: message, channel, style: config.style,
+    draft, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [], hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: message, theirLatest: theirLatestWords(a.transcript, message), channel, style: config.style,
     selfName: a.signer, contactName: a.contactName, signOff: config.persona?.signOff, botAnswer: config.persona?.ifAskedIfBot,
     ...claimGateInputs(context.claims, { address: draft.propertyAddress }), offerWentOut: true,
     ourAmount: ourNumberFor(context.offers?.numbers, draft.propertyAddress),

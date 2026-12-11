@@ -92,6 +92,16 @@ test("a reload keeps the tab and the search Matt was on", async () => {
   expect(tableParamsSearch(s, { tab: null, q: "" })).toBe("?location_id=L1&view=history");
 });
 
+// Audit 2026-12-10 (UX7, UX10-F3): a draft Matt had to price opened the
+// editor alone, so reading what the agent said took a trip to GHL.
+test("a draft on Needs Matt opens in the split beside the thread; other drafts open the editor", async () => {
+  const { opensInSplit } = await import("../offers-split.js");
+  expect(opensInSplit(offer({ status: "draft", needsMatt: { kind: "price" } }))).toBe(true);
+  expect(opensInSplit(offer({ status: "draft" }))).toBe(false);
+  expect(opensInSplit(offer({ status: "new" }))).toBe(true);
+  expect(opensInSplit(offer())).toBe(true);
+});
+
 // Review 2026-11-23: the table kept its tab in ?tab=, which the deal window
 // also uses for its own tabs, so one could open the other's.
 test("the deal window's tab and the table's tab don't read each other's", async () => {

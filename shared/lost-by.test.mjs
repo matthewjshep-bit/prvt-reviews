@@ -166,3 +166,53 @@ test("an offer raised by hand above the engine's walk-away is measured from the 
   assert.equal(r.within10, 0, "it went under our number, so it was not lost on price");
   assert.equal(r.atOrUnder, 1);
 });
+
+// Audit 2026-12-10 (L4, L6): the report was blind to the engine era and read a misread counter as a loss.
+
+test("a counter at or under our offer is not read as the number we lost by", () => {
+  // The model filed our own number (or under it) as their counter, then the house died.
+  const misread = lost("o1", { counter: { amount: 290000, at: "2026-09-05T18:00:00Z" },
+    statusHistory: [{ status: "sent", ts: "2026-09-02T18:00:00Z" }, { status: "countered", amount: 290000, ts: "2026-09-05T18:00:00Z" }, { status: "passed", ts: "2026-09-10T18:00:00Z" }] });
+  const r = lostBy([misread]);
+  assert.equal(r.n, 0, "not a house lost at or under our number");
+  assert.equal(r.atOrUnder, 0);
+  assert.equal(r.counterAtOrUnder, 1, "left out, and said so");
+  // Their earlier number still counts when a later "counter" sits at ours.
+  const note = "Their number ($345,000) is more than 10% over the most we'd pay ($300,000) — filed as a pass.";
+  const both = lost("o2", { counter: { amount: 300000, at: "2026-09-09T18:00:00Z" },
+    statusHistory: [{ status: "sent", ts: "2026-09-02T18:00:00Z" }, { status: "passed", ts: "2026-09-05T18:00:00Z", note }] });
+  const r2 = lostBy([both]);
+  assert.deepEqual([r2.rows[0].theirs, r2.rows[0].source, r2.counterAtOrUnder], [345000, "pass_note", 0]);
+  // A sale under ours is still a sale.
+  assert.equal(lostBy([lost("o3", sold(290000))]).atOrUnder, 1);
+});
+
+test("a house the engine priced in the shadow shows its grade and walk-away beside what it went for", () => {
+  const offer = lost("o1", { address: "12 Fir Ln, Kent, WA 98030", ...sold(330000) });
+  const engineByHouse = new Map([["12firln", { grade: "B", walkAway: 310000 }]]);
+  const r = lostBy([offer], { engineByHouse });
+  assert.equal(r.rows[0].ours, 300000, "ours is still what we offered: the shadow number never went");
+  assert.equal(r.rows[0].grade, "B");
+  assert.deepEqual(r.rows[0].engine, { grade: "B", walkAway: 310000, gapPct: 6.5 });
+  assert.deepEqual([r.engine.n, r.engine.within10, r.engine.medianGapPct], [1, 1, 6.5]);
+  assert.deepEqual(r.byGrade.map((g) => [g.grade, g.n]), [["B", 1]]);
+  // Without the house's record it reads as before.
+  assert.equal(lostBy([offer]).rows[0].engine, undefined);
+  assert.equal(lostBy([offer]).engine.n, 0);
+});
+
+test("a house the engine priced whose number never went out is counted on its own line, not as lost", () => {
+  const note = "Their number ($345,000) is more than 10% over the most we'd pay ($300,000) — filed as a pass.";
+  const neverSent = { id: "o1", address: "12 Fir Ln, Kent, WA 98030", cashAmount: 290000, status: "we_passed", createdAt: "2026-11-20T18:00:00Z",
+    statusAt: "2026-11-22T18:00:00Z", statusNote: note, statusHistory: [{ status: "we_passed", ts: "2026-11-22T18:00:00Z", note }],
+    snapshot: { engine: { grade: "A", arv: 600000, rehab: 90000, open: 290000, walkAway: 300000 } } };
+  const r = lostBy([neverSent]);
+  assert.equal(r.n, 0, "lost-by counts only houses whose number went out");
+  assert.deepEqual([r.engineUnsent.n, r.engineUnsent.medianGapPct, r.engineUnsent.within10], [1, 15, 0]);
+  // From the house's record when the row carries no read (a lean row).
+  const lean = { ...neverSent, snapshot: undefined };
+  assert.equal(lostBy([lean]).engineUnsent.n, 0);
+  assert.equal(lostBy([lean], { engineByHouse: new Map([["12firln", { grade: "A", walkAway: 300000 }]]) }).engineUnsent.n, 1);
+  // Still open, or with nothing of theirs: not on the line.
+  assert.equal(lostBy([{ ...neverSent, status: "new", statusNote: "", statusHistory: [] }]).engineUnsent.n, 0);
+});

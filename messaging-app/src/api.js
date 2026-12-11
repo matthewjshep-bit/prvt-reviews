@@ -372,6 +372,10 @@ export const listWorkflows = () =>
 // something they wrote (Deals' held buyer replies, needs-view.js HELD_BUYER_READ).
 export const getReplyDrafts = ({ contactId = null, party = null, answers = false } = {}) =>
   fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}${contactId ? `&contact_id=${encodeURIComponent(contactId)}` : ""}${party ? `&party=${encodeURIComponent(party)}` : ""}${answers ? "&answers=1" : ""}`).then(j);
+// The held drafts added up, no rows: { counts, held: { replies, machine,
+// groups: [{ kind, label, reason, n, stale, lane }] } } (2026-12-10 audit UX10-F2).
+export const getHeldDrafts = () =>
+  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}&counts=1`).then(j);
 export const getConversationHistory = (days = 30) =>
   fetch(`${API_BASE}/api/offers/automations/conversation/history?${locq()}&days=${encodeURIComponent(days)}`).then(j);
 // `reason` is { code, note } from DRAFT_FEEDBACK — optional, why it was changed or binned.
@@ -910,7 +914,8 @@ export const getLotFinderJob = () => fetch(`${API_BASE}/api/lot-finder/job?${loc
 export const getLotOwners = ({ pocketId = "", status = "", limit = 500 } = {}) =>
   fetch(`${API_BASE}/api/lot-finder/owners?${locq()}${pocketId ? `&pocketId=${encodeURIComponent(pocketId)}` : ""}${status ? `&status=${encodeURIComponent(status)}` : ""}&limit=${limit}`).then(j);
 // Homeowners who answered a lot text and have no lot offer from Matt yet (the Luxury page's strip).
-export const getAnsweredLotOwners = () => fetch(`${API_BASE}/api/lot-finder/answered?${locq()}`).then(j);
+// The broker keeps a few-minute copy; `fresh` (coming into Luxury) reads anew.
+export const getAnsweredLotOwners = ({ fresh = false } = {}) => fetch(`${API_BASE}/api/lot-finder/answered?${locq()}${fresh ? "&fresh=1" : ""}`).then(j);
 export const setLotOwnerStatus = (ownerKey, status) => post(`/api/lot-finder/owners/${encodeURIComponent(ownerKey)}/status`, { status });
 export const suggestLotPocket = (address, radiusMiles) => post(`/api/lot-finder/suggest`, { address, radiusMiles });
 // Starts the run and returns at once: a real run takes minutes and Render's

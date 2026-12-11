@@ -232,6 +232,23 @@ test("a grade-B draft shows the number the engine would send, or opens at and wh
   expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />)).not.toContain("Engine (B)");
 });
 
+// Audit 2026-12-10 (UX7, UX10-F3): the engine's number sat in a line of plain
+// text, and pricing a draft at it meant retyping it into the offer amount.
+test("the engine's number is a button that fills the offer amount, and nothing else", async () => {
+  const { engineNumber } = await import("../NewOffer.jsx");
+  const e = ENGINE_DRAFT.draft.engine;
+  expect(engineNumber(e)).toBe(238000);
+  // Grade B live opens lower, and that is the number it would send; in the shadow it sent nothing.
+  expect(engineNumber({ ...e, gradeB: { mode: "live", open: 214250, engineOpen: 238000 } })).toBe(214250);
+  expect(engineNumber({ ...e, gradeB: { mode: "shadow", open: 214250, engineOpen: 238000 } })).toBe(238000);
+  expect(engineNumber({ grade: "C", reasons: ["no comps"] })).toBe(0);
+  const NewOffer = await editor();
+  const html = renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />);
+  expect(html).toMatch(/<button[^>]*title="Put the engine[^"]*number in the offer amount[^"]*"[^>]*>Use \$238,000<\/button>/);
+  expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={{ ...ENGINE_DRAFT, draft: { ...ENGINE_DRAFT.draft, engine: { grade: "C" } } }} />))
+    .not.toContain("Use $");
+});
+
 // Before 11-09 any row with paper and no saved workspace opened on its calc.inputs. An income or
 // land row is still priced from its deal, but it keeps its address and figures off calc.inputs.
 test("an income row with no saved workspace still opens on its address", () => {

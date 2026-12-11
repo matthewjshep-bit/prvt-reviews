@@ -32,3 +32,28 @@ test("the line reads the one light endpoint, and both pages show it", async () =
     expect(src, file).toContain("<MachineTrouble />");
   }
 });
+
+// 2026-12-10 audit R3: Bricked refusing every call, underwrites no retry was
+// coming for, a pulse that drafted nothing: degraded, not stopped. Amber,
+// under the red lines, so a standing warning never pushes a stopper off.
+test("a degraded provider is an amber line under the red ones, not mixed in with them", () => {
+  const warn = (i) => ({ id: `w${i}`, level: "warn", text: `Bricked refused ${i + 2} underwrites since Tue (402: An active subscription is required.)` });
+  const lines = troubleLines({ ok: true, trouble: [warn(0), { id: "key:apify", text: "Zillow comps key (Apify) rejected since today (HTTP 401)." }, warn(1), warn(2), warn(3)] });
+  expect(lines.map((l) => l.id)).toEqual(["key:apify", "w0", "w1", "w2", "w3"]);
+  const html = renderToStaticMarkup(<TroubleLines lines={lines} />);
+  expect(html.indexOf("bg-red-50")).toBeLessThan(html.indexOf("bg-amber-50"));
+  expect(html.split("bg-red-50")[1].split("bg-amber-50")[0]).not.toContain("Bricked");
+  // Only warnings: amber alone, no red alert.
+  const quiet = renderToStaticMarkup(<TroubleLines lines={troubleLines({ trouble: [warn(0)] })} />);
+  expect(quiet).toContain("bg-amber-50");
+  expect(quiet).not.toContain('role="alert"');
+});
+
+// The broker sends up to MAX_WARNINGS; the page showed three of them, so the
+// fourth (a pulse that drafted nothing, say) was sent and never seen.
+test("the page shows as many amber lines as the broker sends", async () => {
+  const { MAX_WARNINGS } = await import("@shared/machine-health.js");
+  const warn = (i) => ({ id: `w${i}`, level: "warn", text: `warning ${i}` });
+  const lines = troubleLines({ trouble: Array.from({ length: MAX_WARNINGS + 2 }, (_, i) => warn(i)) });
+  expect(lines).toHaveLength(MAX_WARNINGS);
+});

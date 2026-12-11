@@ -24,6 +24,7 @@
 
 import { store as defaultStore } from "./store.js";
 import { recordError, scrubMessage } from "./app-errors.js";
+import { providerSaid } from "./shared/machine-health.js";
 import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
@@ -47,7 +48,7 @@ import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
   lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
-  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
+  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
 import { heldDraft } from "./shared/lane-breaker.js";
@@ -316,20 +317,24 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * two APIs and GHL, injectable for tests.
  */
 /**
- * ownersWhoAnswered({ store, locationId, now, days, limit }) → [{ contactId, name, street, at, replies }]
+ * answeredOwners({ store, locationId, now, days, limit }) → { owners: [{ contactId, name, street, at, replies, call, said }], more }
  *
  * The Luxury page's "Owners who answered": every homeowner the lot finder
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
  * for the window, then one offer read and one profile read per person shown,
- * and their pass events when an offer of theirs is passed.
+ * and their pass events when an offer of theirs is passed, a few people at a
+ * time (ANSWERED_READS_AT_ONCE; one by one took 3.9 s). `said` is the gist
+ * off the offers already read (ownerSaid), never their words. `more`: how
+ * many answered past the `limit` shown, not read further, so an upper bound
+ * (one of them may have a lot offer since).
  */
-export async function ownersWhoAnswered({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
+export async function answeredOwners({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
   const events = (await store.listContactEventsSince(locationId, since, { types: [LOT_OWNER_EVENTS.replied], limit: 5000 }).catch(() => [])) || [];
   const out = [];
-  for (const r of repliesByOwner(events)) {
-    if (out.length >= limit) break;
+  const people = repliesByOwner(events);
+  const readOne = async (r) => {
     const [offers, profile] = await Promise.all([
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
       store.getContactProfile?.(locationId, r.contactId).catch(() => null),
@@ -338,10 +343,46 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
     const passes = (offers || []).some((o) => ["passed", "we_passed"].includes(o?.status))
       ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
       : [];
-    if (hasLotOffer(offers, { events: passes })) continue;
-    out.push({ ...r, name: String(profile?.name || "").trim() });
+    if (hasLotOffer(offers, { events: passes })) return null;
+    return { ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call, at: r.at }) };
+  };
+  // Never more at once than the list still has room for, so nobody past the
+  // cap is read and `more` counts exactly the people not read.
+  let i = 0;
+  while (i < people.length && out.length < limit) {
+    const batch = people.slice(i, i + Math.min(ANSWERED_READS_AT_ONCE, limit - out.length));
+    for (const row of await Promise.all(batch.map(readOne))) if (row) out.push(row);
+    i += batch.length;
   }
-  return out;
+  return { owners: out, more: people.length - i };
+}
+
+const ANSWERED_READS_AT_ONCE = 6;
+const ANSWERED_TTL_MS = 3 * 60000;
+const answeredCache = new Map();   // locationId → { at, promise }
+
+/**
+ * cachedAnsweredOwners({ store, locationId, now, fresh }) → answeredOwners'
+ * result, kept a few minutes per location (review 2026-12-10). The shell
+ * reads it on every app load for the Luxury pill's count; this keeps that
+ * from redoing the read each time (heavy reads were the 12-01 outage).
+ * Loads at once share one read. `fresh` (Matt coming into Luxury, where the
+ * strip is) reads anew and refreshes the copy. A failed read isn't kept.
+ */
+export function cachedAnsweredOwners({ store = defaultStore, locationId, now = Date.now(), fresh = false } = {}) {
+  const hit = answeredCache.get(locationId);
+  if (hit && !fresh && now - hit.at < ANSWERED_TTL_MS) return hit.promise;
+  const entry = { at: now, promise: answeredOwners({ store, locationId, now }) };
+  answeredCache.set(locationId, entry);
+  entry.promise.catch(() => { if (answeredCache.get(locationId) === entry) answeredCache.delete(locationId); });
+  return entry.promise;
+}
+/** For tests. */
+export const _resetAnsweredCache = () => answeredCache.clear();
+
+/** ownersWhoAnswered(opts) → the rows of answeredOwners alone. */
+export async function ownersWhoAnswered(opts = {}) {
+  return (await answeredOwners(opts)).owners;
 }
 
 export async function runLotFinder({ client, locationId, saved = {}, store = defaultStore, sendsEnabled = false, deps = {}, now = Date.now(), dryRun = null, rescan = false }) {
@@ -433,6 +474,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   // The sold teardowns each scan reads, kept for the lot analyzer's suggested
   // comps (routes/lot-finder.js GET /teardowns). `scans` stays the scan time.
   const teardowns = { ...(cur.teardowns || {}) };
+  let scanFailed = false;
   for (const p of f.pockets) {
     const line = out.pockets.find((x) => x.id === p.id);
     if (!p.enabled || !p.lat || !p.lng || dryRun) continue;
@@ -446,7 +488,15 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       scans[p.id] = iso(now);
       teardowns[p.id] = { at: iso(now), rows: (scan.teardowns || []).slice(0, 60)
         .map((t) => ({ address: t.address, price: t.price, saleDate: t.saleDate, lotSqft: t.lotSqft || 0, sqft: t.sqft || 0, yearBuilt: t.yearBuilt || 0 })) };
-    } catch (e) { line.builders = `scan failed: ${String(e?.message || e).slice(0, 120)}`; }
+    } catch (e) {
+      // Apify's own reason beside our status (2026-12-10 audit CG-4): a usage
+      // limit and a rejected key both read "Apify 403" otherwise. Kept as an
+      // app error once a run, where the strip and #machine read them.
+      const said = providerSaid(e?.detail);
+      const why = `${String(e?.message || e).slice(0, 120)}${said ? ` — Apify said: ${said}` : ""}`;
+      line.builders = `scan failed: ${scrubMessage(why)}`;
+      if (!scanFailed) { scanFailed = true; await recordError(store, { locationId, area: "lot-finder", err: why, context: { stage: "builder-scan" } }); }
+    }
   }
 
   // 1b2. The builders who bought here, off the county's deeds (shared/

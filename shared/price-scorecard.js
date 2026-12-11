@@ -8,10 +8,16 @@
 //   - the seller's numbers and whether they agreed;
 //   - what the house sold for, when it sold after we priced it.
 // The bars are lopsided on purpose: over-pricing is the costly miss (66 walk-backs in 100 days).
+// Under-pricing is read beside them, not barred (audit 2026-12-10, L2): how often a number that went
+// out was agreed, and where the walk-away sits against their number.
+//
+// A figure is Matt's only where he moved it off the engine's read on the row (audit 2026-12-10, U1):
+// an engine draft published as it stood scored the engine against itself (ARV off yours 0%).
 //
 // Pure.
 
 import { houseKey } from "./current-offer.js";
+import { wasSent } from "./offer-stage.js";
 
 export const BARS = Object.freeze({ minHouses: 20, arvGap: 0.05, rehabBelowShare: 0.30, overMatt: 0.10 });
 const HAND_APPROVALS = new Set(["revise", "publish", "send", "pin", "today"]);
@@ -29,10 +35,29 @@ const median = (a) => {
 const round3 = (n) => (n == null ? null : Math.round(n * 1000) / 1000);
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : 0; };
 
+// The engine's read a row carries: a live send's `pricing`, else what the Price-it draft showed
+// (`draft.engine`, kept on the published row as `snapshot.engine`). `opens`: the numbers it would
+// have gone at: its own open, and grade B's lower one (`engineOpen` on a live send, `gradeB.open`
+// on a draft).
+function engineReadOf(o) {
+  for (const e of [o?.pricing, o?.draft?.engine, o?.snapshot?.engine]) {
+    if (e && num(e.arv)) {
+      return { arv: num(e.arv), rehab: e.rehab != null && Number(e.rehab) >= 0 ? Math.round(Number(e.rehab)) : null,
+        opens: [num(e.open), num(e.engineOpen), num(e.gradeB?.open)].filter(Boolean).map(Math.round) };
+    }
+  }
+  return null;
+}
+const same = (a, b) => a != null && b != null && Math.abs(Number(a) - Number(b)) < 1;
+
 /**
  * outcomeOf({ address, offers }) → what happened on the house, from its offer rows (full docs).
  *   mattNumber/mattArv/mattRehab   the last number a person stood behind, and its inputs
- *   machineSent                    a machine number that went out with no person behind it
+ *   mattOwn                        { arv, rehab, number }: which of those he moved off the engine's
+ *                                  read on the row (all true where the row has no engine read)
+ *   engineKept                     he stood behind the engine's read unchanged: all three are its
+ *   machineSent                    a machine number that went out (wasSent) with no person behind it
+ *   sent                           a number of ours on the house went out (wasSent)
  *   machineGrade                   the engine's grade on it when the engine sent it ("A", or "B"
  *                                  at the lower open, 2026-11-10), else null
  *   sellerLowest                   the lowest counter amount on record
@@ -48,7 +73,18 @@ export function outcomeOf({ address = "", offers = [] } = {}) {
   const hand = byTime.filter((o) => num(o.cashAmount) && (HAND_APPROVALS.has(o.approved?.by) || (o.revisions || []).some((r) => r?.by === "you") || !o.autoUnderwrite));
   const matt = hand.at(-1) || null;
   const inputs = matt?.calc?.inputs || matt?.inputs || {};
-  const machine = byTime.filter((o) => num(o.cashAmount) && o.autoUnderwrite && !hand.includes(o) && (o.status && o.status !== "draft" && o.status !== "new" || (o.sends || []).length)).at(-1) || null;
+  const mattArv = num(inputs.arv) || num(matt?.arv) || null;
+  const mattRehab = inputs.repairs != null && Number(inputs.repairs) >= 0 ? Math.round(Number(inputs.repairs)) : (matt?.repairs != null ? Math.round(Number(matt.repairs)) : null);
+  const mattNumber = matt ? Math.round(num(matt.cashAmount)) : null;
+  // The engine's read on his row, else the newest on the house. A figure equal to it is the engine's.
+  const read = matt ? engineReadOf(matt) || byTime.map(engineReadOf).filter(Boolean).at(-1) || null : null;
+  const mattOwn = matt ? {
+    arv: !(read && same(mattArv, read.arv)),
+    rehab: !(read && same(mattRehab, read.rehab)),
+    number: !(read && read.opens.some((x) => same(mattNumber, x))),
+  } : null;
+  // A machine number counts as sent only when it really went (2026-12-10: passed rows counted).
+  const machine = byTime.filter((o) => num(o.cashAmount) && o.autoUnderwrite && !hand.includes(o) && wasSent(o)).at(-1) || null;
   const counters = rows.flatMap((o) => (o.statusHistory || []).filter((h) => h?.status === "countered" && num(h.amount)).map((h) => num(h.amount)));
   const deal = rows.find((o) => o.deal)?.deal || null;
   const sold = rows.map((o) => o.priceWatch?.sold).filter((s) => num(s?.price)).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))[0] || null;
@@ -56,12 +92,15 @@ export function outcomeOf({ address = "", offers = [] } = {}) {
   return {
     offerIds: rows.map((o) => o.id),
     leadSource: rows.map((o) => o.autoUnderwrite?.leadSource || o.leadSource?.source).find(Boolean) || null,
-    mattNumber: matt ? Math.round(num(matt.cashAmount)) : null,
-    mattArv: num(inputs.arv) || num(matt?.arv) || null,
-    mattRehab: inputs.repairs != null && Number(inputs.repairs) >= 0 ? Math.round(Number(inputs.repairs)) : (matt?.repairs != null ? Math.round(Number(matt.repairs)) : null),
+    mattNumber,
+    mattArv,
+    mattRehab,
     mattAt: matt ? (matt.approved?.at || matt.updatedAt || null) : null,
+    mattOwn,
+    engineKept: Boolean(mattOwn && !mattOwn.arv && !mattOwn.rehab && !mattOwn.number),
     machineSent: machine ? Math.round(num(machine.cashAmount)) : null,
     machineGrade: machine?.pricing?.live ? machine.pricing.grade || null : null,
+    sent: rows.some(wasSent),
     sellerLowest: counters.length ? Math.min(...counters) : null,
     agreed: rows.some((o) => o.deal || (o.statusHistory || []).some((h) => h?.status === "accepted") || o.status === "accepted"),
     status: current?.status || null,
@@ -93,14 +132,22 @@ export function measure(doc = {}, { maoPct = 70, minFee = 15000 } = {}) {
   const v = doc.v2 || {};
   const o = doc.outcome || {};
   const r = doc.reads || {};
-  const mattAtOurs = num(o.mattArv) ? (maoPct / 100) * o.mattArv - (Number(o.mattRehab) || 0) - minFee : 0;
+  // His own figures only: one he left at the engine's read measures the engine against itself. An
+  // outcome kept before 2026-12-10 has no `mattOwn` and reads as his, as it did.
+  const own = o.mattOwn || {};
+  const ownArv = own.arv !== false;
+  const ownRehab = own.rehab !== false;
+  // He kept the engine's ARV and rehab and moved only the number: no formula to measure, so his
+  // number is read against the engine's open and walk-away instead (review of PR #42).
+  const numberOnly = own.number === true && own.arv === false && own.rehab === false && num(o.mattNumber) > 0;
+  const mattAtOurs = num(o.mattArv) && (ownArv || ownRehab) ? (maoPct / 100) * o.mattArv - (Number(o.mattRehab) || 0) - minFee : 0;
   // Their number: what the engine knew when it priced, else what they said since.
   const theirs = num(r.sellerNumber) || num(o.theirNumber);
   const theirRehab = num(o.theirRehab) || num(r.theirRepairs);
   return {
     grade: v.grade || "C", lead: o.leadSource || doc.leadSource || "unknown", triage: v.triage || "unknown", at: v.at || null,
-    arvGap: num(v.arv) && num(o.mattArv) ? Math.abs(v.arv / o.mattArv - 1) : null,
-    rehabBelow: num(v.rehab) && o.mattRehab != null && o.mattRehab > 0 ? v.rehab < o.mattRehab : null,
+    arvGap: ownArv && num(v.arv) && num(o.mattArv) ? Math.abs(v.arv / o.mattArv - 1) : null,
+    rehabBelow: ownRehab && num(v.rehab) && o.mattRehab != null && o.mattRehab > 0 ? v.rehab < o.mattRehab : null,
     walkVsMatt: num(v.walkAway) && mattAtOurs > 0 ? v.walkAway / mattAtOurs : null,
     overMatt: num(v.walkAway) && mattAtOurs > 0 ? v.walkAway > mattAtOurs * 1.1 : null,
     overSold: num(v.walkAway) && num(o.sold?.price) ? v.walkAway > o.sold.price : null,
@@ -112,13 +159,18 @@ export function measure(doc = {}, { maoPct = 70, minFee = 15000 } = {}) {
     arvVsTheir: num(v.arv) && num(o.theirArv) ? v.arv / o.theirArv : null,
     rehabVsTheir: num(v.rehab) && theirRehab ? v.rehab / theirRehab : null,
     agreed: Boolean(o.agreed),
+    sent: o.sent === true,
+    engineKept: o.engineKept === true,
+    numberOnly,
+    numVsOpen: numberOnly && num(v.open) ? o.mattNumber / v.open : null,
+    numVsWalk: numberOnly && num(v.walkAway) ? o.mattNumber / v.walkAway : null,
     // Grade B (2026-11-10): the lower open it went at, or would have in the shadow, against the
     // number Matt stood behind; and which grade an engine number that went out carried.
     bMode: v.gradeB?.mode || null,
     bOpen: num(v.gradeB?.open) || null,
     bSent: v.gradeB?.sent === true,
     bWould: v.gradeB?.mode === "shadow" && v.gradeB?.wouldSend === true,
-    bOpenVsMatt: num(v.gradeB?.open) && num(o.mattNumber) ? v.gradeB.open / o.mattNumber : null,
+    bOpenVsMatt: own.number !== false && num(v.gradeB?.open) && num(o.mattNumber) ? v.gradeB.open / o.mattNumber : null,
     sentGrade: o.machineGrade || null,
   };
 }
@@ -129,7 +181,19 @@ function summarize(ms_ = []) {
   for (const m of ms_) { const t = (triage[m.triage] ||= { n: 0, agreed: 0 }); t.n++; if (m.agreed) t.agreed++; }
   return {
     n: ms_.length,
-    withMatt: ms_.filter((m) => m.arvGap != null).length,
+    // Houses with a figure of his own to compare: his ARV, his rehab, or a walk-away off them.
+    withMatt: ms_.filter((m) => m.arvGap != null || m.rehabBelow != null || m.walkVsMatt != null).length,
+    // An engine draft he sent as it stood: agreement, kept apart from his own numbers.
+    engineKept: ms_.filter((m) => m.engineKept).length,
+    // At the engine's ARV and rehab with a number of his own: his number against its open and walk-away.
+    numberOnly: {
+      n: ms_.filter((m) => m.numberOnly).length,
+      vsOpen: round3(median(ms_.map((m) => m.numVsOpen).filter((x) => x != null))),
+      vsWalk: round3(median(ms_.map((m) => m.numVsWalk).filter((x) => x != null))),
+      overWalk: ms_.filter((m) => m.numVsWalk != null && m.numVsWalk > 1).length,
+    },
+    sent: ms_.filter((m) => m.sent).length,
+    agreedSent: ms_.filter((m) => m.sent && m.agreed).length,
     arvGap: round3(median(ms_.map((m) => m.arvGap).filter((x) => x != null))),
     rehabBelowShare: share("rehabBelow"),
     walkVsMatt: round3(median(ms_.map((m) => m.walkVsMatt).filter((x) => x != null))),
@@ -156,7 +220,24 @@ function summarize(ms_ = []) {
   };
 }
 
-/** graduated(summary, bars) → { ready, missing: [why] } — the bars before Matt switches a grade live. */
+/**
+ * underPricing(summary) → { sent, agreed, agreedPct, withTheir, walkVsTheir, line }
+ * The miss the bars don't see (audit 2026-12-10, L2): of the houses whose number went out, how many
+ * were agreed, and the walk-away against their number at the median. A read beside the bars, never one.
+ */
+export function underPricing(s = {}) {
+  const sent = s.sent || 0;
+  const agreed = s.agreedSent || 0;
+  const out = { sent, agreed, agreedPct: sent ? round3(agreed / sent) : null, withTheir: s.withTheir || 0, walkVsTheir: s.walkVsTheir ?? null };
+  const went = sent ? `${agreed} of ${sent} house${sent === 1 ? "" : "s"} whose number went out agreed` : "no number of ours went out yet";
+  const vs = out.walkVsTheir == null ? "" : `; the walk-away sits at ${Math.round(out.walkVsTheir * 100)}% of their number at the median (${out.withTheir} house${out.withTheir === 1 ? "" : "s"})`;
+  return { ...out, line: `${went}${vs}` };
+}
+
+/**
+ * graduated(summary, bars) → { ready, missing: [why], underPricing } — the bars before Matt switches
+ * a grade live, and the under-pricing read beside them (not a bar: it never holds a grade back).
+ */
 export function graduated(s = {}, bars = BARS) {
   const missing = [];
   if (!(s.withMatt >= bars.minHouses)) missing.push(`${s.withMatt || 0} of ${bars.minHouses} houses with your own price to compare`);
@@ -165,7 +246,7 @@ export function graduated(s = {}, bars = BARS) {
   if (s.overMatt > 0) missing.push(`${s.overMatt} over your number by more than ${bars.overMatt * 100}% at the same formula`);
   if (s.overSold > 0) missing.push(`${s.overSold} over what the house sold for`);
   if (s.overTheir > 0) missing.push(`${s.overTheir} walk-away${s.overTheir === 1 ? "" : "s"} above their stated number`);
-  return { ready: missing.length === 0, missing };
+  return { ready: missing.length === 0, missing, underPricing: underPricing(s) };
 }
 
 /**
@@ -226,12 +307,25 @@ export function scorecardLine(card = {}) {
   const a = card.byGrade?.A || {};
   const pct = (x) => (x == null ? "—" : `${Math.round(x * 1000) / 10}%`);
   const ready = card.ready?.A?.ready ? "grade A is ready for your switch" : `grade A not ready: ${(card.ready?.A?.missing || [])[0] || "—"}`;
-  return `Offer engine (shadow): ${t.n || 0} houses priced, ${t.withMatt || 0} with your own number. ` +
+  // A number he only texted never reaches the row, so the card can't count it as his.
+  const kept = t.engineKept ? `, ${t.engineKept} kept at the engine's own figures (not counted as yours)` : "";
+  return `Offer engine (shadow): ${t.n || 0} houses priced, ${t.withMatt || 0} with your own number${kept}${numberOnlyClause(t.numberOnly)}. ` +
     `ARV off yours ${pct(t.arvGap)} at the median, rehab under yours on ${pct(t.rehabBelowShare)}, ` +
     `walk-away ${t.walkVsMatt == null ? "—" : `${Math.round(t.walkVsMatt * 100)}%`} of yours at the same formula. ` +
     `Grade A: ${a.n || 0} houses. ${ready}.` +
     (t.overTheir ? ` ${t.overTheir} walk-away${t.overTheir === 1 ? "" : "s"} above the seller's stated number.` : "") +
-    gradeBClause(card.byGrade?.B?.gradeB);
+    gradeBClause(card.byGrade?.B?.gradeB) +
+    ` Under-pricing: ${underPricing(t).line}.`;
+}
+
+// ", 2 where you changed only the number (yours 112% of the engine's open and 108% of its walk-away
+// at the median; 2 over its walk-away)"
+function numberOnlyClause(x = null) {
+  if (!x?.n) return "";
+  const r = (v) => `${Math.round(v * 100)}%`;
+  const vs = [x.vsOpen != null ? `${r(x.vsOpen)} of the engine's open` : "", x.vsWalk != null ? `${r(x.vsWalk)} of its walk-away` : ""].filter(Boolean).join(" and ");
+  const parts = [vs ? `yours ${vs} at the median` : "", x.overWalk ? `${x.overWalk} over its walk-away` : ""].filter(Boolean).join("; ");
+  return `, ${x.n} where you changed only the number${parts ? ` (${parts})` : ""}`;
 }
 
 // " Grade B at the lower open: 6 priced, 4 would have gone out, 0 went; it opened at 91% of yours."
