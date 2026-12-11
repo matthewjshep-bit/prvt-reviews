@@ -917,6 +917,25 @@ reports (Flow, Line, Follow-up, Lessons) and the Companion window.
   when any of that page's rows are on the list; a click filters to them. It
   is a filter over rows that already exist, not a queue, and never the
   default tab (Today was retired 2026-10-20 for refilling).
+- **One count for "what needs me" (2026-12-10, audit UX10-F1).** The header
+  counts the chips itself from the Needs Matt list, so they read the same on
+  every page (Deals, Luxury, More), not only once Offers has opened. The
+  route now says where each item lands (`where: { offers, deals }`, the
+  pages' own rules in `shared/needs-where.js`), gives a `name`, and returns
+  `heldBuyers`: buyers' replies held on a live deal. **Offers · N** is the
+  items with an offer row plus the ones with no offer or deal anywhere (a
+  carrier-blocked answer, a draft with no offer); under **Needs you** one
+  line names those, "N more on Needs Matt with no offer here", and each name
+  opens the drawer. **Deals · N** counts agents' live deals waiting on you,
+  each deal once, as its filter does: one a Needs Matt item marks
+  (`needs[].dealIds`) or one a buyer's reply is held on (`heldBuyerDeals`).
+  A luxury lot is the Luxury lane's and isn't counted there, and a closed or
+  fallen-through deal is never marked. The route reads each listed agent's
+  own rows (one indexed read apiece, never the whole book) and the deals only
+  when a buyer's reply is held, and keeps the answer a minute a location (the
+  shell polls it every three minutes a tab). Display only. Check:
+  `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldBuyers`,
+  `heldBuyerDeals`.
 - The Offers table: an agent with one house is one row (no fold); a folded
   agent shows "a send failed"; documents, AI enrichment and Delete sit
   behind each row's ⋯; Edit opens the offer in a sheet over the table, and
@@ -8063,7 +8082,9 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
   and the line used to count the list). Its history tile is **Not sent yet ·
   30d**: it counts drafts, scheduled and sending replies, so it is not called
-  held. The Needs you chip counts agents on Needs Matt with a row on the page.
+  held. The Needs you chip counts agents on Needs Matt with a row on the page
+  (since 2026-12-10 the header counts it from the list itself; see "One count
+  for what needs me").
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
 `GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`;
 `GET /api/offers/automations/conversation` → `counts`.
@@ -8364,6 +8385,16 @@ slides in on either host; `?contact=<id>` deep-links to it. Facts wear a
 source chip: violet when the AI inferred them (a text, a call, the sweep),
 slate when a person stated them or a record produced them. Add a fact there
 and it projects into GHL the same way. "Pull from GHL" re-reads the contact.
+Since 2026-12-10 (audit UX10-F5) the top of the drawer is the work pane's
+reply box, so a lot owner, a Needs Matt item with no offer, or a buyer
+outside a deal can be answered without GHL: the bot's one open draft when it
+has one (Send, Dismiss, Hold, through the outbox), else a plain box that goes
+out as you (`POST /api/contacts/:id/reply`, the bot leaves the thread to you
+for three days). Same switch: with `CARD_SENDS_ENABLED` off it previews only.
+Only that preview says when they opted out ("They opted out (texted STOP)");
+with sends on the box sends with no warning, like every reply box (your own
+text still goes, Matt 2026-11-09). The drawer's box doesn't take a Hold's
+words; those go to the work pane's box. Still no list of past drafts.
 
 **The pane's strip** (2026-10-01). `GET /api/contacts/:id/timeline?offerId=&party=`
 (`ghl-broker/contact-timeline.js`) is the work pane's header: the house's

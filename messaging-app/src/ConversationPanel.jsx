@@ -24,31 +24,49 @@ import { BTN_PRIMARY } from "./ui.jsx";
 import { useLoad } from "./work-data.js";
 import { AnswerBox } from "./RowOps.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
+import { optOutVia } from "@shared/opt-out.js";
 
 export const REPLY_BOX_ID = "work-reply";
 export const threadKey = (contactId) => (contactId ? `thread:${contactId}` : null);
 export const loadThread = (contactId) => () => getContactThread(contactId, 100);
 const THREAD_POLL_MS = 30000;
 
+/**
+ * previewNote(r) → the words under the box after a dry run. Someone who
+ * opted out still gets your own text (Matt, 2026-11-09); the dry run says
+ * that they did (hand-reply.js), and so does this, in plain words
+ * (shared/opt-out.js optOutVia). Only the preview says it: with sends on,
+ * the box sends with no warning, as every reply box does.
+ */
+export function previewNote(r) {
+  const o = r?.optedOut;
+  const how = o ? optOutVia(o) : "";
+  const who = !o ? "" : o.via === "maybe" ? "They may have opted out (a reply of theirs waits for you)"
+    : `They opted out${how && how !== "opted out" ? ` (${how})` : ""}`;
+  return `Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.${who ? ` ${who}: your own text would still go to them.` : ""}`;
+}
+
 /** The reply box when the bot has nothing drafted. */
-export function HandReply({ contactId, offerId, name, sendsEnabled, onSent }) {
+export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, textareaId = REPLY_BOX_ID, takesCompose = true }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);   // { tone, text }
   // Hold under a counter (OfferPanel CounterAnswers) writes here
-  // (COMPOSE_EVENT); nothing sends until Send.
+  // (COMPOSE_EVENT); nothing sends until Send. Not the contact drawer's box
+  // (`takesCompose` false): a Hold is for the work pane's person.
   useEffect(() => {
-    const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setNote(null); document.getElementById(REPLY_BOX_ID)?.focus(); } };
+    if (!takesCompose) return undefined;
+    const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setNote(null); document.getElementById(textareaId)?.focus(); } };
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
-  }, []);
+  }, [textareaId, takesCompose]);
   const chars = text.length;
   async function send() {
     if (!text.trim() || busy) return;
     setBusy(true); setNote(null);
     try {
       const r = await sendHandReply(contactId, { text, offerId });
-      if (r.dryRun) { setNote({ tone: "amber", text: "Previewed only — set CARD_SENDS_ENABLED=true on the broker to send." }); return; }
+      if (r.dryRun) { setNote({ tone: "amber", text: previewNote(r) }); return; }
       setText("");
       setNote({ tone: "green", text: r.standAside ? "Sent. The bot's draft stood aside, and it leaves this thread to you for three days." : "Sent. The bot leaves this thread to you for three days." });
       onSent?.();
@@ -61,7 +79,7 @@ export function HandReply({ contactId, offerId, name, sendsEnabled, onSent }) {
       <div className="mb-1 text-xs text-slate-500">
         The bot has nothing drafted. What you type goes out as you{sendsEnabled ? "" : " (sends are off — this previews only)"}.
       </div>
-      <textarea id={REPLY_BOX_ID} value={text} rows={Math.min(6, Math.max(2, Math.ceil(chars / 90)))}
+      <textarea id={textareaId} value={text} rows={Math.min(6, Math.max(2, Math.ceil(chars / 90)))}
         onChange={(e) => { setText(e.target.value); setNote(null); }}
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); } }}
         placeholder={`Text ${name || "them"}…`} aria-label={`Text ${name || "them"}`} maxLength={1600}

@@ -5,52 +5,62 @@
 // the Offers and Deals pills that filters to those rows.
 //
 // The list is GET /api/dashboard/needs-matt, one cursor read per load:
-// [{ contactId, kind: "yes"|"paper"|"price", offerId, why, passAt }]. It is
-// per agent; when it names an offer, the reason goes on that row (or the
-// current row on its house), else on each of the agent's current rows.
+// [{ contactId, kind: "yes"|"paper"|"price", offerId, why, passAt, where, name }].
+// It is per agent; when it names an offer, the reason goes on that row (or
+// the current row on its house), else on each of the agent's current rows.
+//
+// Since 2026-12-10 (audit UX10-F1) the broker also says where each item
+// lands (`where`: a row on Offers, a live deal), and how many buyers' replies
+// are held on a live deal, so the shell counts the header from this one list
+// whichever page is open. The matching itself is shared/needs-where.js.
 //
 // Pure, so the matching and the counts are tested without the page.
 
-import { houseKey } from "@shared/current-offer.js";
-
-const LIVE = (o) => o?.deal && !["closed", "fell_through"].includes(o.deal.stage);
-
-/** attachNeeds(rows, needs) → rows, a matched row carrying `needsMatt`. */
-export function attachNeeds(rows = [], needs = []) {
-  const byContact = new Map();
-  for (const n of needs || []) if (n?.contactId && n.kind) byContact.set(n.contactId, n);
-  if (!byContact.size) return rows;
-  const byId = new Map(rows.map((o) => [o.id, o]));
-  // The row a need names, moved on to its house's current row when a newer
-  // offer replaced it.
-  const named = (n) => {
-    const o = n.offerId ? byId.get(n.offerId) : null;
-    if (!o) return null;
-    return o.supersededBy?.id && byId.has(o.supersededBy.id) ? o.supersededBy.id : o.id;
-  };
-  const target = new Map([...byContact.values()].map((n) => [n.contactId, named(n)]));
-  return rows.map((o) => {
-    const n = o.contactId ? byContact.get(o.contactId) : null;
-    if (!n || o.supersededBy || o.status === "draft" && n.kind !== "price") return o;
-    const t = target.get(o.contactId);
-    if (t && t !== o.id) return o;
-    return { ...o, needsMatt: n };
-  });
-}
+export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.js";
 
 /**
- * needsCounts(rows) → { offers, deals } — how many agents on the list have a
- * row on each page: a current offer that isn't a deal, a live deal.
+ * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals }) → { offers, deals, rows, nowhere, byDeal }
+ *
+ * The header's two chips, from the list alone:
+ *   offers    items with a row on Offers, plus the ones with no row anywhere
+ *             (they're listed under Offers' Needs you filter)
+ *   deals     live deals waiting on you: one an item marks (`dealIds`) or one
+ *             a buyer's reply is held on (`heldBuyerDeals`), each deal once,
+ *             as the Deals filter counts them (2026-12-10 review)
+ *   rows      of `offers`, how many have a row
+ *   nowhere   the items with no offer and no live deal
+ *   byDeal    `deals` counts deals; false from a broker that doesn't send the
+ *             deal ids, where it's items on a deal plus held buyers
+ * A broker that doesn't say `where` yet: the counts the pages reported.
  */
-export function needsCounts(rows = []) {
-  const offers = new Set();
-  const deals = new Set();
-  for (const o of rows) {
-    if (!o?.needsMatt) continue;
-    if (LIVE(o)) deals.add(o.contactId);
-    else if (!o.deal) offers.add(o.contactId);
+export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null } = {}) {
+  const list = (needs || []).filter((n) => n?.contactId && n.kind);
+  const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
+  if (list.some((n) => !n.where)) {
+    return { offers: reported?.offers || 0, deals: (reported?.deals || 0) + held, rows: reported?.offers || 0, nowhere: [], byDeal: false };
   }
-  return { offers: offers.size, deals: deals.size };
+  const nowhere = list.filter((n) => !n.where.offers && !n.where.deals);
+  const rows = list.filter((n) => n.where.offers).length;
+  const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where.deals || Array.isArray(n.dealIds));
+  const deals = byDeal
+    ? new Set([...list.flatMap((n) => n.dealIds || []), ...heldBuyerDeals]).size
+    : list.filter((n) => n.where.deals).length + held;
+  return { offers: rows + nowhere.length, deals, rows, nowhere, byDeal };
+}
+
+/** The Offers chip's hover line: what its number is made of. */
+export function offersChipTitle({ offers = 0, rows = 0, nowhere = [] } = {}) {
+  if (!nowhere.length) return `${offers} on GHL's Needs Matt stage with a row on Offers: show just them`;
+  return `${offers} on GHL's Needs Matt stage: ${rows} with a row on Offers, ${nowhere.length} with no offer or deal in the app. Show them`;
+}
+
+/** The Deals chip's hover line. */
+export function dealsChipTitle({ deals = 0, byDeal = false } = {}, heldBuyers = 0) {
+  const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
+  if (byDeal) return `${deals} live deal${deals === 1 ? "" : "s"} waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them`;
+  const onStage = deals - held;
+  if (!held) return `${deals} on GHL's Needs Matt stage with a live deal: show just them`;
+  return `${onStage} on GHL's Needs Matt stage with a live deal, ${held} buyer${held === 1 ? "'s reply" : "s' replies"} held on one: show just them`;
 }
 
 const KIND_LABEL = { yes: "Approve", paper: "Paper", price: "Price it" };
@@ -78,41 +88,9 @@ export function needTitle(n, now = Date.now()) {
 
 /* ---------- a buyer's reply held for you (2026-12-05) ---------- */
 
-// The 2026-12-05 audit (UX-2): a buyer's price pushback on the only live
-// house deal was held for a person and showed nowhere. Needs Matt leaves
-// buyers out on purpose (shared/needs-matt.js), and Deals only read it. One
-// read of the open drafts (GET /api/offers/automations/conversation) puts it
-// on the deal. Display only: the gates and the hold are unchanged.
-
-const sameHouse = (a, b) => Boolean(a && b) && houseKey(a) === houseKey(b);
-
 // The read (api.js getReplyDrafts): the buyers' open drafts on their own. The
 // outbox's location-wide list stops at the newest 50 a status, and agents'
 // drafts fill that in about a day and a half (2026-12-05 review), so a held
-// buyer reply fell out of it while still held.
+// buyer reply fell out of it while still held. heldBuyerDrafts puts each on
+// its deal (shared/needs-where.js).
 export const HELD_BUYER_READ = Object.freeze({ party: "investor", answers: true });
-
-// A draft the machine started (a blast it couldn't schedule, a retry, a deal
-// text) carries an `outbound` object. It waits for you too, but nobody wrote
-// to us: it is not a buyer's reply.
-const machineStarted = (d) => Boolean(d?.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
-
-/**
- * heldBuyerDrafts(deals, drafts) → Map offerId → [draft]
- *
- * A buyer's reply the bot is holding (`party` investor, `status` draft, not
- * one the machine started), on each live deal that buyer is on. A draft names
- * no offer: when its house is one of their live deals it goes on that one,
- * else on all of them.
- */
-export function heldBuyerDrafts(deals = [], drafts = []) {
-  const out = new Map();
-  const live = (deals || []).filter(LIVE);
-  for (const d of drafts || []) {
-    if (d?.party !== "investor" || d.status !== "draft" || !d.contactId || machineStarted(d)) continue;
-    const theirs = live.filter((o) => (o.deal.investors || []).some((i) => i?.contactId === d.contactId));
-    const here = theirs.filter((o) => sameHouse(o.address, d.propertyAddress));
-    for (const o of here.length ? here : theirs) out.set(o.id, [...(out.get(o.id) || []), d]);
-  }
-  return out;
-}

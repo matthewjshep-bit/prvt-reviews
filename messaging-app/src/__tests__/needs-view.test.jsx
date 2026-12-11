@@ -6,8 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ } from "../needs-view.js";
+import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ, shellNeedCounts, offersChipTitle, dealsChipTitle } from "../needs-view.js";
 import { NeedsPill, HeldBuyerPill } from "../ui.jsx";
+import { NeedsElsewhere } from "../OffersHistory.jsx";
+import { ContactDrawerContext } from "../ContactLink.jsx";
 
 const NOW = Date.parse("2026-11-23T18:00:00Z"); // a Monday, 10am Pacific
 const rows = [
@@ -97,6 +99,65 @@ test("a blast that waits for you is not a buyer's held reply", () => {
   expect(heldBuyerDrafts(deals, [blast, retry]).size).toBe(0);
   const reply = { id: "x9", party: "investor", status: "draft", contactId: "b1", inbound: "Would you take 380?", intent: "price_pushback" };
   expect((heldBuyerDrafts(deals, [blast, retry, reply]).get("d1") || []).map((d) => d.id)).toEqual(["x9"]);
+});
+
+// 2026-12-10 audit (UX10-F1): the header's chips were counted inside the
+// Offers and Deals pages, so opened on Deals, Luxury or a More page the
+// Offers chip read nothing; a buyer's held reply never reached the Deals
+// chip; and 4 of 24 items had no row anywhere in the app. The broker now
+// says where each item lands. Names invented.
+const placed = [
+  { contactId: "a-row", kind: "yes", why: "They agreed on 12 Elm St", where: { offers: true, deals: false }, name: "Dana Rowe" },
+  { contactId: "a-row2", kind: "price", why: "Price it on 9 Pine Rd", where: { offers: true, deals: false }, name: "Kim Hale" },
+  { contactId: "a-deal", kind: "paper", why: "Paperwork to sign", where: { offers: false, deals: true }, name: "Lee Marsh" },
+  { contactId: "a-none", kind: "paper", why: "Your answer didn't reach them", where: { offers: false, deals: false }, name: "Pat Quill" },
+  { contactId: "a-none2", kind: "price", why: "A draft waits on your number", where: { offers: false, deals: false }, name: "" },
+];
+
+test("the header counts every Needs Matt item from the list itself, whichever page is open", () => {
+  // Nothing reported by a page (Offers never mounted): the chips still count.
+  const c = shellNeedCounts(placed, { reported: { offers: 0, deals: 0 }, heldBuyers: 2 });
+  expect(c.offers).toBe(4);          // 2 with a row + 2 with no row anywhere
+  expect(c.rows).toBe(2);
+  expect(c.deals).toBe(3);           // 1 on a live deal + 2 buyers' held replies
+  expect(c.nowhere.map((n) => n.contactId)).toEqual(["a-none", "a-none2"]);
+  expect(offersChipTitle(c)).toBe("4 on GHL's Needs Matt stage: 2 with a row on Offers, 2 with no offer or deal in the app. Show them");
+  expect(dealsChipTitle(c, 2)).toBe("1 on GHL's Needs Matt stage with a live deal, 2 buyers' replies held on one: show just them");
+  expect(shellNeedCounts([], { heldBuyers: 1 }).deals).toBe(1);
+});
+
+test("a broker that doesn't say where yet: the chips keep the counts the pages reported", () => {
+  const old = placed.map(({ where, ...n }) => n);
+  expect(shellNeedCounts(old, { reported: { offers: 3, deals: 1 } })).toEqual({ offers: 3, deals: 1, rows: 3, nowhere: [], byDeal: false });
+});
+
+// 2026-12-10 review of PR #40: the Deals chip added agents to buyers while
+// its filter counts deals, so a deal with a Needs Matt item and a held buyer
+// reply read 2 on the chip and 1 in the filter. Names invented.
+test("a deal with a Needs Matt item and a buyer's held reply counts once on the Deals chip, as its filter counts it", () => {
+  const withDeals = placed.map((n) => ({ ...n, dealIds: n.contactId === "a-deal" ? ["deal-1"] : [] }));
+  const c = shellNeedCounts(withDeals, { heldBuyers: 2, heldBuyerDeals: ["deal-1", "deal-2"] });
+  expect(c.deals).toBe(2);           // deal-1 (both) + deal-2 (a held reply)
+  expect(c.byDeal).toBe(true);
+  expect(dealsChipTitle(c, 2)).toBe("2 live deals waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them");
+  // One buyer held on no house in particular sits on each of their deals: each deal counts.
+  expect(shellNeedCounts([], { heldBuyers: 1, heldBuyerDeals: ["deal-3", "deal-4"] }).deals).toBe(2);
+});
+
+test("under Needs you, the items with no offer and no deal are named, and each name opens their record", () => {
+  const opened = [];
+  const ctx = { open: (id, o) => opened.push([id, o]), close: () => {} };
+  const html = renderToStaticMarkup(
+    <ContactDrawerContext.Provider value={ctx}>
+      <NeedsElsewhere items={shellNeedCounts(placed).nowhere} />
+    </ContactDrawerContext.Provider>,
+  );
+  expect(html).toContain("2 more on Needs Matt with no offer here:");
+  expect(html).toContain("Pat Quill");
+  expect(html).toContain("no name on file");
+  // The name is the drawer's button, its why on hover.
+  expect(html).toContain(`<button type="button" title="Your answer didn&#x27;t reach them"`);
+  expect(renderToStaticMarkup(<NeedsElsewhere items={[]} />)).toBe("");
 });
 
 // 2026-12-05 review of UX-2: the outbox's list stops at the newest 50 drafts

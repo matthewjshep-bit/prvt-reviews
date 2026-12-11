@@ -33,7 +33,7 @@ export const draftReason = (fb) => (fb?.category && isWordFeedback(fb.category) 
  *   fb             useRowFeedback(…) of this row, or null
  *   holdNote       you stopped the bot on them: said above the box
  */
-export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "" }) {
+export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "", takesCompose = true }) {
   const [text, setText] = useState(d.reply || "");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -49,11 +49,14 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
 
   // Hold under a counter (OfferPanel CounterAnswers) writes here
   // (COMPOSE_EVENT): the words replace the draft's, and wait for Send like any edit.
+  // The contact drawer's box doesn't take them (`takesCompose` false): a Hold
+  // is for the work pane's person, not whoever the drawer shows.
   useEffect(() => {
+    if (!takesCompose) return undefined;
     const onCompose = (e) => { const t = takeCompose(e); if (t) { setText(t); setError(""); if (textareaId) document.getElementById(textareaId)?.focus(); } };
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
-  }, [textareaId]);
+  }, [textareaId, takesCompose]);
 
   const edited = text.trim() !== String(d.reply || "").trim();
   const chars = text.length;

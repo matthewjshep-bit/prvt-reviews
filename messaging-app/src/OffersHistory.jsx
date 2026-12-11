@@ -55,7 +55,7 @@ import { onOfferChanged } from "./offer-sync.js";
 import NextFollowUp, { groupNext, nextSortKey } from "./NextFollowUp.jsx";
 import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, draftedAt, inDraftStage, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
-import { attachNeeds, needsCounts } from "./needs-view.js";
+import { attachNeeds, needsCounts, shellNeedCounts, needLabel, needTitle } from "./needs-view.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
 import { useLightPoll } from "./light-poll.js";
 import {
@@ -158,6 +158,28 @@ function byHouse(list) {
   }
   const rank = (o) => (o.status === "draft" ? 2 : o.supersededBy ? 1 : 0);
   return [...houses.values()].flatMap((rows) => rows.map((o, i) => [o, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([o]) => o));
+}
+
+/**
+ * <NeedsElsewhere items /> — under the Needs you filter, the Needs Matt items
+ * with no offer row and no live deal (2026-12-10 audit, UX10-F1: an answer
+ * the carrier blocked, a draft with no offer). Each name opens their record,
+ * where the reply box is.
+ */
+export function NeedsElsewhere({ items = [] }) {
+  if (!items.length) return null;
+  return (
+    <div className="mb-3 text-sm text-slate-600">
+      <span className="font-semibold text-rose-800">{items.length} more on Needs Matt with no offer here:</span>{" "}
+      {items.map((n, i) => (
+        <React.Fragment key={n.contactId}>
+          {i > 0 && <span className="text-slate-400"> · </span>}
+          <ContactLink contactId={n.contactId} name={n.name || "no name on file"} title={needTitle(n)} className="text-slate-800" />
+          <span className="text-xs text-slate-500"> {needLabel(n).toLowerCase()}</span>
+        </React.Fragment>
+      ))}
+    </div>
+  );
 }
 
 // `only`: a predicate that narrows the book to one lane (the Luxury page
@@ -553,7 +575,9 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
       {tabOf(view) === "draft" && <FilterChips value={view} onChange={setFilter} options={draftChips} label="Filter drafts" />}
     </>
   );
-  const hasNeeds = book.some((o) => o.needsMatt);
+  // On Needs Matt with no row anywhere: listed under the Needs you filter.
+  const needsElsewhere = shellNeedCounts(needs).nowhere;
+  const hasNeeds = book.some((o) => o.needsMatt) || needsElsewhere.length > 0;
   const others = OTHER.filter((f) => (!f.onlyWhenUsed || usesAi) && (!f.onlyWhenNeeds || hasNeeds || filter === "needs"));
   const activeFilter = viewFor(view);
   const inOther = others.some((f) => f.key === view);
@@ -915,6 +939,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
 
       {error && <div className="mb-3"><ErrorBar>{error}</ErrorBar></div>}
       {cardNote && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{cardNote}</div>}
+      {view === "needs" && <NeedsElsewhere items={needsElsewhere} />}
 
       {picked.size > 0 && (
         <div className="sticky top-14 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white p-3 shadow-sm">

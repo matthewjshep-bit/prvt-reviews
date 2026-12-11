@@ -26,6 +26,47 @@ import { BTN, BTN_PRIMARY, CurrentPill, Pill, StatusPill, StagePill } from "./ui
 import { PartyPill } from "./ConversationOutbox.jsx";
 import { StandingPill } from "./CompanionDeals.jsx";
 import { ROLE_LABEL } from "@shared/contact-deals.js";
+import { HandReply } from "./ConversationPanel.jsx";
+import { DraftComposer } from "./Composer.jsx";
+import { draftsKey, loadDrafts } from "./OfferPane.jsx";
+import { forget, useLoad } from "./work-data.js";
+import { rowTargets } from "./work-queue.js";
+
+export const DRAWER_REPLY_ID = "drawer-reply";
+
+/**
+ * <DrawerReplyBody contactId name data error onDone /> — the reply box at the
+ * top of the record (2026-12-10 audit, UX10-F5): the drawer is the only
+ * place in the app for a lot owner, a Needs Matt item with no offer, or a
+ * buyer outside a deal, and it could read but not answer. The same box as the
+ * work pane: the bot's one open draft when it has one (DraftComposer, through
+ * the outbox's send), else a plain box that goes out as you (HandReply,
+ * POST /api/contacts/:id/reply). Same sends switch, same dry-run preview.
+ * It doesn't take a Hold's words (COMPOSE_EVENT): those are for the work
+ * pane's person, and the drawer may show someone else (2026-12-10 review).
+ *   data  GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
+ */
+export function DrawerReplyBody({ contactId, name = "", data = null, error = "", onDone }) {
+  if (!data) {
+    return <div className="px-3 py-2.5 text-xs text-slate-500">{error ? `Couldn't read their open draft — ${error}` : "Loading the reply box…"}</div>;
+  }
+  const targets = rowTargets({ contactId }, data.drafts || []);
+  const sendsEnabled = Boolean(data.sendsEnabled);
+  const serverOffsetMs = data.now ? Date.now() - Date.parse(data.now) : 0;
+  return targets.draft
+    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />
+    : <HandReply key={contactId} contactId={contactId} offerId={null} name={name} sendsEnabled={sendsEnabled} onSent={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />;
+}
+
+function DrawerReply({ contactId, name, onSent }) {
+  const dl = useLoad(draftsKey(contactId), loadDrafts(contactId), { maxAgeMs: 30000 });
+  const done = () => { forget(draftsKey(contactId)); dl.reload(); onSent?.(); };
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white" aria-label="Text them">
+      <DrawerReplyBody contactId={contactId} name={name} data={dl.data} error={dl.error} onDone={done} />
+    </section>
+  );
+}
 
 const INPUT = "rounded-lg border border-slate-300 px-2 py-1 text-sm focus:border-blue-500 focus:outline-none";
 const money = (v) => (Number(v) > 0 ? fmtMoney(Number(v)) : String(v));
@@ -181,6 +222,7 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
           {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
           {!rec && !error && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading their record…</div>}
           {rec && (<>
+            <DrawerReply contactId={contactId} name={String(p?.name || "").split(" ")[0]} onSent={() => load(false)} />
             {party === "investor" && <FactsSection title="What they buy" keys={buyKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />}
             <FactsSection title={party === "investor" ? "About them" : "About them and where they work"} keys={aboutKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />
 
@@ -236,9 +278,9 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
               {groups.length > 8 && !showAll && <button type="button" className={`${BTN} mt-2`} onClick={() => setShowAll(true)}>Show all {groups.length} days</button>}
             </Section>
 
-            {/* No drafts here (Matt, 2026-10-18: "I never use them"). The list
-                showed every draft ever made — sent, replaced, dismissed — and
-                the one still waiting is on Today and the Conversation AI tab. */}
+            {/* No list of drafts here (Matt, 2026-10-18: "I never use them"):
+                it showed every draft ever made — sent, replaced, dismissed.
+                The one still open is the reply box at the top. */}
 
             {rec.invites.length > 0 && (
               <Section title="Dataroom links">

@@ -53,6 +53,7 @@ import { getLocationId, getNeedsMatt, getOffer, getSettings } from "./api.js";
 import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered } from "./app-nav.js";
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
+import { dealsChipTitle, offersChipTitle, shellNeedCounts } from "./needs-view.js";
 
 // A page that moved (links.js movedTo): the GHL menu links still say
 // /autopilot, /reports, /agents, /dispo and /dashboard. A forced mode is its
@@ -198,12 +199,18 @@ export default function OfferApp() {
 
   // Who is on GHL's Needs Matt stage (needs-view.js): one cursor read on load
   // and a light re-read now and then while the tab shows. The pages put the
-  // reason on each row and say how many of theirs are on it.
+  // reason on each row. The header's chips are counted here from the list
+  // itself (it says where each item lands, 2026-12-10), so they read the same
+  // on every page; `needCounts` is what a mounted page reported, used only
+  // while the broker doesn't say where yet.
   const shell = !LEGACY_NAV && !IS_COMPANION;
   const [needs, setNeeds] = useState([]);
+  const [held, setHeld] = useState({ heldBuyers: 0, heldBuyerDeals: null });
+  const heldBuyers = held.heldBuyers;
   const [needCounts, setNeedCounts] = useState({ offers: 0, deals: 0 });
   const [needsFocus, setNeedsFocus] = useState(null); // "offers" | "deals": filter that page to them once
-  const loadNeeds = () => getNeedsMatt().then(setNeeds).catch(() => { /* the rows just carry no reason */ });
+  const loadNeeds = () => getNeedsMatt().then((r) => { setNeeds(r.needs); setHeld({ heldBuyers: r.heldBuyers, heldBuyerDeals: r.heldBuyerDeals }); }).catch(() => { /* the rows just carry no reason */ });
+  const chips = shellNeedCounts(needs, { reported: needCounts, ...held });
   useEffect(() => { if (shell) loadNeeds(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useLightPoll(loadNeeds, { enabled: shell });
   const reportNeeds = React.useCallback((counts) => setNeedCounts((cur) => ({ ...cur, ...counts })), []);
@@ -318,8 +325,8 @@ export default function OfferApp() {
                     aria-current={pill === p.key ? "page" : undefined} className={`${PILL} ${pillTone(pill === p.key)}`}>
                     {p.label}
                   </button>
-                  {p.key === "offers" && <NeedsChip count={needCounts.offers} page="Offers" onClick={() => focusNeeds("offers")} />}
-                  {p.key === "deals" && <NeedsChip count={needCounts.deals} page="Deals" onClick={() => focusNeeds("deals")} />}
+                  {p.key === "offers" && <NeedsChip count={chips.offers} page="Offers" title={offersChipTitle(chips)} onClick={() => focusNeeds("offers")} />}
+                  {p.key === "deals" && <NeedsChip count={chips.deals} page="Deals" title={dealsChipTitle(chips, heldBuyers)} onClick={() => focusNeeds("deals")} />}
                   {p.key === "luxury" && <OwnersChip count={answered.total} plus={answered.plus} onClick={() => go({ lane: "luxury", view: showsOwnersAnswered(route) ? view : p.view })} />}
                 </span>
               ))}

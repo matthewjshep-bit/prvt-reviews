@@ -691,10 +691,16 @@ export const getDashboardAutopilot = () =>
   fetch(`${API_BASE}/api/dashboard/autopilot?${locq()}`).then(j);
 export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${locq()}`).then(j);
 // Who is on GHL's "Needs Matt" stage, from the runner's last read: one cursor
-// read, no GHL call — [{ contactId, kind, offerId, why, passAt }]. The Offers
-// and Deals pages put the reason on the row (needs-view.js).
+// read, each listed agent's own rows and, while a buyer's reply is held, the
+// deals; kept a minute on the broker; no GHL call. The Offers and Deals pages
+// put the reason on the row (needs-view.js).
+// → { needs, heldBuyers, heldBuyerDeals }: each item says where it lands
+// (`where`), the live deals it marks (`dealIds`) and a `name`; heldBuyers is
+// how many buyers have a reply held on an agent's live deal, heldBuyerDeals
+// those deals' ids (null from a broker that doesn't send them).
 export const getNeedsMatt = () =>
-  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => r.needs || []);
+  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => ({ needs: r.needs || [], heldBuyers: Number(r.heldBuyers) || 0,
+    heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null }));
 // Close an "Owed a number" row by hand. `reason` is { code, note } from
 // PROMISE_DISMISS_REASONS; the nightly coach reads it.
 export const dismissPromise = (contactId, address = "", reason = null) => post(`/api/dashboard/promises/dismiss`, { contactId, address, reason });

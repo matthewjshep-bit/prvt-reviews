@@ -1479,9 +1479,13 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   if (!deals) return <SkeletonRows cols={8} rows={5} />;
 
   const { book, active, closed, fell, potentialFees, shown: inLane } = dealsBook(deals, { only, showTerminal, sfrOnly });
-  const shown = attachNeeds(inLane, needs).filter((o) => !needsOnly || o.needsMatt);
-  const selected = selectedId ? deals.find((o) => o.id === selectedId) : null;
   const heldBuyers = heldBuyerDrafts(deals, openDrafts?.drafts || []);
+  // The header's Deals chip counts buyers' held replies too (2026-12-10), so
+  // its filter keeps those deals.
+  const marked = attachNeeds(inLane, needs);
+  const waitingOnYou = marked.filter((o) => o.needsMatt || heldBuyers.has(o.id));
+  const shown = needsOnly ? waitingOnYou : marked;
+  const selected = selectedId ? deals.find((o) => o.id === selectedId) : null;
   const serverOffsetMs = openDrafts?.now ? Date.now() - Date.parse(openDrafts.now) : 0;
 
   const kpis = [
@@ -1582,10 +1586,10 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
               </tbody>
             </table>
           </TableCard>
-          {(needsOnly || needDeals > 0) && (
+          {(needsOnly || waitingOnYou.length > 0) && (
             <button type="button" onClick={() => setNeedsOnly((v) => !v)} aria-pressed={needsOnly}
               className="mr-4 mt-2 text-xs font-medium text-rose-700 underline decoration-rose-300 underline-offset-2 hover:text-rose-900">
-              {needsOnly ? "Show every deal" : `Only the ones on GHL's Needs Matt stage (${needDeals})`}
+              {needsOnly ? "Show every deal" : `Only the ones waiting on you: Needs Matt or a buyer's held reply (${waitingOnYou.length})`}
             </button>
           )}
           {(closed.length > 0 || fell.length > 0) && (
