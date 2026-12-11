@@ -2,7 +2,7 @@
 // (ghl-broker/lane-breaker.js, rules in shared/lane-breaker.js).
 //
 //   GET  /api/lane-breaker          { enabled, trips: [{ kind, label, at, rule, why, held, counts }], last, history }
-//   POST /api/lane-breaker/clear    { kind, backOnClock } → { cleared, kind, released, rescheduled }
+//   POST /api/lane-breaker/clear    { kind, backOnClock, includeStale } → { cleared, kind, released, rescheduled }
 //
 // Clearing lets that kind of text go by itself again and judges it afresh
 // from now. The drafts it held lose the breaker's flag. With `backOnClock:
@@ -39,9 +39,11 @@ export default function createLaneBreakerRouter({ resolveLocation, store = defau
       const kind = String(req.body?.kind || "").trim();
       if (!LANE_KINDS.includes(kind)) return res.status(400).json({ error: "which lane? kind must be one the breaker watches" });
       const backOnClock = req.body?.backOnClock === true;
+      // With backOnClock: every held text, however long it has waited.
+      const includeStale = backOnClock && req.body?.includeStale === true;
       const saved = backOnClock ? (await getSettings(locationId)) || {} : null;
       const now = typeof deps.now === "function" ? deps.now() : Date.now();
-      const r = await clearLane({ store, locationId, kind, now, backOnClock, saved });
+      const r = await clearLane({ store, locationId, kind, now, backOnClock, includeStale, saved });
       console.log(`lane breaker ${locationId}: ${kind} cleared by hand (${r.released} held draft(s) unflagged, ${r.rescheduled} back on their clock, none sent now)`);
       res.json({ ok: true, ...r });
     } catch (err) { fail(res, err); }

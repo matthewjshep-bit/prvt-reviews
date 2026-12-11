@@ -10361,6 +10361,12 @@ test("an agent who says no to 'should I take you off my list' is taken off, with
   const d = await store.getReplyDraft(job.draftId);
   assert.equal(d.reply, "");
   assert.ok(tags.some(([m, t]) => m === "POST" && t.includes("dnc")));
+  // Recorded as theirs (2026-12-11): still an opt-out everywhere, but the
+  // lane breaker doesn't read it as a carrier STOP.
+  const ev = await store.listContactEvents("LOC", "c1", { types: ["unsubscribed"], limit: 5 });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].data.via, "last_word_no");
+  assert.ok(await optedOutFor({ store, locationId: "LOC", contactId: "c1" }), "the machine starts nothing more for them");
 });
 
 test("an agent who says no to any other text of ours isn't taken off for it", async () => {

@@ -280,7 +280,7 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
 }
 
 /**
- * clearLane({ store, locationId, kind, now, backOnClock, saved, random }) → { cleared, kind, released, rescheduled }
+ * clearLane({ store, locationId, kind, now, backOnClock, includeStale, saved, random }) → { cleared, kind, released, rescheduled }
  *
  * Matt's click: the kind may send by itself again, and it is judged afresh
  * from now (the sends that tripped it no longer count). The drafts it held
@@ -288,12 +288,13 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
  * again"), each one held in the last four days goes back to "scheduled",
  * spread across the machine's day the way the dial's undo spreads them
  * (spreadAcrossDay, its hours, weekends and days off): the send loop still
- * runs every check of its own when each comes due. Older ones, and every one
- * without `backOnClock` (the strip's "keep them as drafts"), stay drafts. A
+ * runs every check of its own when each comes due. With `includeStale` too
+ * (2026-12-11), the older ones go back on their clock as well. Otherwise older
+ * ones, and every one without `backOnClock` (the strip's "keep them as drafts"), stay drafts. A
  * lane that redrafts its own unsent texts (the lot finder's first text)
  * picks a draft up on its next run. Nothing is sent from here.
  */
-export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, saved = null, random = Math.random }) {
+export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, includeStale = false, saved = null, random = Math.random }) {
   let was = null;
   await patchDoc(store, locationId, (d) => {
     const trips = { ...(d.trips || {}) };
@@ -312,7 +313,11 @@ export async function clearLane({ store = defaultStore, locationId, kind, now = 
   const drafts = await store.listReplyDrafts(locationId, { status: "draft", limit: 5000 }).catch(() => []);
   for (const d of drafts) {
     if (d?.laneHold?.kind !== kind) continue;
-    const clock = a && goesBackOnClock(d, now);
+    // `includeStale` (Matt, 2026-12-11: "follow up with every single one that
+    // has been held"): every held text goes back on its clock, not only the
+    // ones held under four days. The send loop still runs every check of its
+    // own when each comes due.
+    const clock = a && (includeStale || goesBackOnClock(d, now));
     const next = clock
       ? backOnClockDraft(d, spreadAcrossDay({ now, quietHours: machineHours(a), hours: a.nudgeSpreadHours ?? 8, random, weekends: a.weekends || "all", offDays: a.offDays || [] }), now)
       : releasedDraft(d, now);
