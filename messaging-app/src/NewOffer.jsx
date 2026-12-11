@@ -772,6 +772,17 @@ export function engineLine(e) {
   return [b, ...bits].filter(Boolean).join(" · ");
 }
 
+/**
+ * engineNumber(e) → the number the engine would put on the letter, or 0:
+ * grade B's lower open when B is live, else the engine's open. The note's
+ * "Use $…" button puts it in the offer amount and nothing else (2026-12-10).
+ */
+export function engineNumber(e) {
+  const b = e?.gradeB;
+  if (b && b.mode !== "shadow" && Number(b.open) > 0) return Math.round(Number(b.open));
+  return Number(e?.open) > 0 ? Math.round(Number(e.open)) : 0;
+}
+
 // Grade B's lower open (2026-11-10), first on the line: "Engine (B): would send $280,250" in the
 // shadow; live and held, the number it opens at and why it waited.
 const dollars = (n) => `$${Math.round(Number(n) || 0).toLocaleString("en-US")}`;
@@ -1710,6 +1721,14 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       {engine && !fromOffer && (
         <p role="note" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
           {engineLine(engine)}
+          {engineNumber(engine) > 0 && (
+            <>
+              {" · "}
+              <button type="button" className="font-semibold text-blue-700 underline hover:text-blue-800"
+                onClick={() => setInputs((s) => ({ ...s, priceOverride: engineNumber(engine).toLocaleString("en-US") }))}
+                title="Put the engine's number in the offer amount. It saves like anything you type; nothing is sent.">Use {dollars(engineNumber(engine))}</button>
+            </>
+          )}
         </p>
       )}
 

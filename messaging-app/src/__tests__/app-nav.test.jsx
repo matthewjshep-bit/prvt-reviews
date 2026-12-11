@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, urlFor } from "../app-nav.js";
+import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered, urlFor } from "../app-nav.js";
 import { NeedsChip } from "../ui.jsx";
 
 test("the header has three pages, and every other page is one More menu away", () => {
@@ -84,6 +84,16 @@ test("the companion window keeps its own address", () => {
   expect(historyUrl(routeOf(loc.pathname, loc.search), loc)).toBe(null);
   expect(historyUrl({ lane: "agents", view: "history" }, loc, { lane: "luxury", view: "history" })).toBe(null);
   expect(historyUrl({ lane: "agents", view: "flow" }, { pathname: "/", search: "?location_id=L1" })).toBe("/?location_id=L1&view=flow");
+});
+
+// Audit 2026-12-10 (UX9, UX10-F4): Luxury opens on Buyers, and Owners who
+// answered showed only on its Offers and Lots tabs.
+test("Owners who answered shows on Luxury's landing tab, Offers and Lots, and nowhere outside Luxury", () => {
+  expect(showsOwnersAnswered(routeOf("/luxury", ""))).toBe(true);
+  for (const v of ["buyers", "history", "lots"]) expect(showsOwnersAnswered({ lane: "luxury", view: v }), v).toBe(true);
+  expect(showsOwnersAnswered({ lane: "luxury", view: "deals" })).toBe(false);
+  expect(showsOwnersAnswered({ lane: "luxury", view: "new" })).toBe(false);
+  expect(showsOwnersAnswered({ lane: "agents", view: "history" })).toBe(false);
 });
 
 // Review 2026-11-23: switching lanes wiped the Offers tab and search off the

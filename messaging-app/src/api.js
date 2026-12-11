@@ -908,7 +908,8 @@ export const getLotFinderJob = () => fetch(`${API_BASE}/api/lot-finder/job?${loc
 export const getLotOwners = ({ pocketId = "", status = "", limit = 500 } = {}) =>
   fetch(`${API_BASE}/api/lot-finder/owners?${locq()}${pocketId ? `&pocketId=${encodeURIComponent(pocketId)}` : ""}${status ? `&status=${encodeURIComponent(status)}` : ""}&limit=${limit}`).then(j);
 // Homeowners who answered a lot text and have no lot offer from Matt yet (the Luxury page's strip).
-export const getAnsweredLotOwners = () => fetch(`${API_BASE}/api/lot-finder/answered?${locq()}`).then(j);
+// The broker keeps a few-minute copy; `fresh` (coming into Luxury) reads anew.
+export const getAnsweredLotOwners = ({ fresh = false } = {}) => fetch(`${API_BASE}/api/lot-finder/answered?${locq()}${fresh ? "&fresh=1" : ""}`).then(j);
 export const setLotOwnerStatus = (ownerKey, status) => post(`/api/lot-finder/owners/${encodeURIComponent(ownerKey)}/status`, { status });
 export const suggestLotPocket = (address, radiusMiles) => post(`/api/lot-finder/suggest`, { address, radiusMiles });
 // Starts the run and returns at once: a real run takes minutes and Render's
