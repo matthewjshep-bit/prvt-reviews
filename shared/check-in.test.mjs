@@ -274,7 +274,7 @@ const packOf = (lines, context = {}, subject = {}) => checkInPack(thread(lines),
 
 test("the composer ships off, and its settings survive a save", () => {
   const c = normalizeConversationAi({}).checkIns;
-  assert.deepEqual({ composer: c.composer, composerShare: c.composerShare, skipEmpty: c.skipEmpty, skipDays: c.skipDays, personal: c.personal },
+  assert.deepEqual({ composer: c.composer, composerShare: c.composerShare, skipEmpty: c.skipEmpty, skipDays: c.skipDays, personal: c.personal, buyerFallback: c.buyerFallback },
     { ...CHECK_IN_COMPOSER_DEFAULTS });
   assert.equal(c.composer, "off");
   const typed = normalizeConversationAi({ checkIns: { composer: "loud", composerShare: 250, skipDays: 1, personal: "false" } }).checkIns;
@@ -388,6 +388,30 @@ test("with the composer on and nothing real to say, a general check-in waits two
   assert.equal(composeRoute({ pack: { hooks: [] }, kind: "agent_pulse", reason: "general", settings: { composer: "on", skipEmpty: false }, contactId: "a1" }).mode, "fallback");
   assert.ok(nothingToSay({ reply: "", needsHuman: true, humanReason: "nothing real to say" }));
   assert.ok(!nothingToSay({ reply: "Hey", humanReason: "nothing real to say" }));
+});
+
+test("a buyer with nothing new still gets the standard check-in once Matt says so, and agents still wait", () => {
+  const empty = { pack: { hooks: [] }, contactId: "a1", now: NOW };
+  // Off by default: the buyer pulse waits like everyone else.
+  assert.equal(CHECK_IN_COMPOSER_DEFAULTS.buyerFallback, false);
+  assert.equal(normalizeCheckInComposer({}).buyerFallback, false);
+  assert.equal(composeRoute({ ...empty, kind: "buyer_pulse", settings: { composer: "on" } }).mode, "skip");
+  // On: the buyer gets the classic check-in, with nothing invented to name.
+  const on = { composer: "on", buyerFallback: true };
+  const b = composeRoute({ ...empty, kind: "buyer_pulse", settings: on });
+  assert.equal(b.mode, "fallback");
+  assert.equal(b.hook, null);
+  assert.equal(b.arm, "model");
+  // An agent's general check-in still waits two weeks.
+  assert.equal(composeRoute({ ...empty, kind: "agent_pulse", reason: "general", settings: on }).mode, "skip");
+  assert.equal(composeRoute({ ...empty, kind: "checkin_due", sourceKind: "source", settings: on }).mode, "skip");
+  // A buyer with something real to name is still the model's.
+  const hook = { kind: "quote", line: "Only want Halden under 600", from: "their words" };
+  assert.equal(composeRoute({ ...empty, pack: { hooks: [hook] }, kind: "buyer_pulse", settings: on }).mode, "model");
+  // The switch survives a save, and a typed "true" reads as on.
+  assert.equal(normalizeCheckInComposer({ buyerFallback: "true" }).buyerFallback, true);
+  assert.equal(normalizeConversationAi({}).checkIns.buyerFallback, false);
+  assert.equal(normalizeConversationAi(normalizeConversationAi({ checkIns: { buyerFallback: true } })).checkIns.buyerFallback, true);
 });
 
 test("the weekly deal-source check-in skips a week with nothing new", () => {

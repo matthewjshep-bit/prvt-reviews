@@ -74,6 +74,19 @@ test("the check-in composer shows off by default, with its share, wait and perso
   expect(on).toContain('value="50"');
 });
 
+// 2026-12-11: the buyer pulse claimed 30 buyers a day and drafted none, all
+// waiting on "nothing real to say". The switch ships unticked.
+test("the buyers' standard check-in switch starts unticked and keeps a tick through a save", () => {
+  const box = (html) => /<input type="checkbox"([^>]*)\/>Buyers with nothing new still get the standard check-in/.exec(html);
+  const config = normalizeConversationAi({});
+  const off = box(renderToStaticMarkup(<CheckInComposerFields config={config} patch={() => {}} />));
+  expect(off).toBeTruthy();
+  expect(off[1]).not.toContain("checked");
+  const saved = normalizeConversationAi({ ...config, checkIns: { ...config.checkIns, buyerFallback: true } });
+  expect(saved.checkIns.buyerFallback).toBe(true);
+  expect(box(renderToStaticMarkup(<CheckInComposerFields config={saved} patch={() => {}} />))[1]).toContain("checked");
+});
+
 // The boot pass (2026-11-09) had no switch on the page: turning it on meant
 // a GET and a PUT of the whole blob by hand. Off by default; the switch keeps
 // the rest of the nightly audit as it was.
