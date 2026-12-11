@@ -342,7 +342,10 @@ things changed:
   offer tabs. When the engine marked it `over_theirs` (its walk-away far
   over the seller's number, so its ARV is likely high), the draft opens on
   the lower of the engine's ARV and our own comps ARV. The price stays
-  yours to set. Your first save writes
+  yours to set. **Use $238,000** at the end of the line (2026-12-10) puts
+  the engine's number in the offer amount: grade B's lower open when B is
+  live, else the engine's open. It fills the field only; it saves like
+  anything you type and sends nothing. Your first save writes
   `engineApplied` on the form copy, so reopening keeps what you typed.
   Without `draft.engine` nothing changes.
 
@@ -402,7 +405,11 @@ big and old enough (`pocketFor` in `shared/lot-finder.js`; `luxuryLaneFor` in
   `luxury lot — …` reason (`lotHold`) and the lane stamped on the draft, so no
   flip math ever runs on it, not even a fill run;
 - the nightly held sweep leaves it as yours (`triageHeldUnderwrite` → `yours`):
-  never passed, never a read asked of the agent;
+  never passed, never a read asked of the agent. Only the house being over
+  for us closes it (they unsubscribed, the bot is off, a closed GHL
+  opportunity, they or we passed, they said it's sold). Silence never does:
+  until 2026-12-10 (audit LX-5) the 14-day "held and nothing since" check ran
+  first and passed a warm owner's lot draft;
 - any save of an offer on such a house (the editor, a re-quote) stamps
   `asset.lane = "luxury"` whoever made it, so the Luxury page's Offers and
   Deals list every one and the lot analyzer opens it. The editor reads the
@@ -630,7 +637,27 @@ they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
 the Luxury page lists them under **Owners who answered** until Matt has made
 them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
 he made himself; 2026-12-05). The bot filing their own number as "countered",
-or their "no" as "passed", leaves them on the list. "Worth way more than
+or their "no" as "passed", leaves them on the list. Since 2026-12-10 the
+strip sits atop Luxury → **Buyers** (where the lane opens) as well as Offers
+and Lots, and the **Luxury pill** carries its count (amber, beside the pill).
+The broker keeps the list a few minutes per location (`cachedAnsweredOwners`,
+3 min): opening the app takes that copy for the pill, coming into Luxury
+reads it fresh (`?fresh=1`), and it reads six owners at a time. Each owner says what
+they said when the record already holds it (`ownerSaid`, off the offers the
+list reads anyway): **said no** (the bot's pass), **named $2.4M** (the bot's
+counter), or **called**; nothing when it doesn't know, so read the thread.
+A "no" filed before their newest answer doesn't count: an owner who said no
+weeks ago and wrote back since shows no gist. A number they named still
+stands, so a counter filed before their newest answer reads **named $2.4M
+earlier** ("called; named $2.4M earlier" when that newest answer was a call).
+Their words are never stored for it. The gist only appears when the
+conversation has filed something on a luxury-lot offer for them, or they
+called: most owners who answer have no offer on file, so most chips show no
+gist for now (2026-12-10: 47 of 48 showed none, the one that did a call).
+Reading the thread is still the normal case. The list still stops at the newest 50 from 60 days; past that the
+count reads **50+** and the strip says "up to N more answered earlier"
+(`GET /api/lot-finder/answered` → `{ owners, more }`; `more` isn't checked
+for a lot offer, hence "up to"). "Worth way more than
 that" is a reply, not a dead lead. **The bot never names or promises a
 number to an owner** (2026-11-24): owners count as priced by hand for the
 reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft
@@ -1379,7 +1406,7 @@ code from before the listing-description fix; scratchpad `scripts/analyze-backte
 - The float then leads with that number as a realm check, firm even on a high-stakes house.
 
 **The bot meanwhile:**
-- The offer book says "MATT IS PRICING THIS ONE HIMSELF" — no figure, no range, no time.
+- The offer book says "NO NUMBER YET (priced by hand)" — no figure, no range, no time, and never that you're working on it (2026-12-10; it said "MATT IS PRICING THIS ONE HIMSELF … you are looking at it yourself" until then).
 - A showing offer on an unpriced house is held for you (`showingOffered`) instead of "let me run the numbers first". The draft is still made.
 - The nightly held sweep never asks the agent for numbers on a draft-only draft. It's "yours", and retires only when the house is over (they passed, or 14 days of silence).
 
@@ -2131,7 +2158,8 @@ Zillow scrapes dominate) and the webhook action would time out otherwise.
 - The **Auto-underwrites** strip at the top of History — live runs only, with
   the phase and elapsed time; it disappears when nothing is running.
 - The **AI review** filter chip (violet, last in the row, hidden entirely until
-  the location has run one). It holds every auto-underwritten offer nobody has
+  the location has run one; since 2026-12-10 it is **Draft → Machine-made**,
+  the window's machine drafts, with older ones under Draft → Older). It held every auto-underwritten offer nobody has
   acted on: held drafts *and* offers that were built but not sent. The chip
   drains by itself — fix a draft and it becomes an offer, send an offer and it
   moves to `sent` — so there is no "reviewed" flag to remember to set. Rows
@@ -2540,6 +2568,62 @@ drafts", and the card says "nothing new to promote in the last 3.5
 days only". Display only: the caps are where they were, and the verdicts are
 still worked out on the rows read.
 
+**What happened next (2026-12-10, off until you switch it on).** The verdicts
+above are yours, and since auto-send took over you send almost no drafts from
+the app (0 of 171 sends Dec 7–10), so they no longer say whether a reply that
+sent itself worked (audit 2026-12-10, L1). More settings → *What happened
+next* turns on a nightly read (5am Pacific, `conversationAi.outcomes.enabled`,
+`ghl-broker/reply-outcomes.js`, the arithmetic in `shared/reply-outcomes.js`)
+that judges each sent draft of the last four weeks by its next 72 hours:
+**useful** (an answer with something in it: a house, a number, a call, the
+answer), **said no** (a rejection, or words that are a plain no, "no
+thanks", "not interested", whatever intent the model read), **chased** (an
+agent asking where things stand: a status_check, or "any update?"; what a
+stall like "taking a look, I'll get back to you" tends to get back),
+**STOP**, **you** (you texted them yourself, in the app or in GHL, before
+they answered), or nothing. A later useful answer in the 72 hours outweighs
+a no or a chase. "Is this a bot?" and "who is this?" are answers with
+nothing in them, not useful. A buyer asking whether a deal is still there is
+interest, not a chase. A text GHL shows with a user on it, with a sent
+draft's words and within a minute of it, is the bot's own send (12 of 394
+were, 2026-12-10): the hand-reply sweep no longer writes it down as yours
+or sets drafts aside for it, and this read drops any hand text within a
+minute of a sent draft. Each answer counts for the last text we
+sent them, the text scoreboard's rule: any text of ours, so an answer to a
+follow-up, an offer, a check-in or a blast that went after a bot reply is
+not the reply's. An answer the bot drafted late is dated by when their text
+came. The graduation table gets six columns, *scored* (how many texts the
+rates stand on), *useful*, *said no*, *chased*, *STOP* and *you*, greyed under 20 texts, with a
+line saying which days they cover (lot owners fold into agents there, as the
+drafts columns fold them). Every other kind the bot sent (a lot owner's
+texts, the check-ins, the nightly audit's own texts, an unknown party) gets
+a row in *Other texts the bot sent* below. It reads the lean outbox ledger, not the
+1,000-draft history read, so at 310 drafts a day it still covers its four
+weeks. Report only: it sends nothing, costs nothing, and no intent graduates
+or comes off the allowlist by it.
+
+- **History.** Each night writes a row per day onto the job cursor
+  (`replyOutcomes`, `doc.history`, 90 days kept): per intent the scored texts
+  and their useful, STOP, you, replied, said no and chased counts (in that
+  order: `[n, useful, stop, override, replied, no, chased]`), once the day's
+  texts have had 72 hours; numbers out, drafts the machine sent, drafts you
+  sent and texts you typed, once the day is over; and the held replies
+  waiting as the 5am read found them. History shows the last four weeks as
+  one line ("useful answer 12% → 19% · said no … · they chased … · STOP … ·
+  held waiting …"); a week kept before a count existed shows "—" for it.
+- **Which prompt wrote it.** Every model-written draft now carries
+  `promptVersion` = `p` + a fingerprint of its system prompt and the rule
+  blocks in its user message (the goal, buy box, honesty and promise rules,
+  the owner and builder playbooks, your saved playbook and instructions;
+  not one contact's priced-anyway houses), then its channel and lane, e.g.
+  `p1x2y3/sms/owner`. Edit the persona, rules or examples, or change any of
+  those rules in code, and new drafts carry a new version; History's *By
+  prompt* line groups the versions by party, lane and channel, newest first.
+  Per-kind text the code writes into a machine text's request (a check-in's
+  hook, a nudge's step) is not in the fingerprint. A fixed text that
+  replaced the model's (desk first, the bank-sale pass, the photos pass, a
+  bare address ask) and every draft from before 12-10 still say 3.
+
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored
 value rather than carrying its own copy, so a stale Settings form can't
@@ -2552,6 +2636,136 @@ call transcripts and the profile extraction), read once at the daily cap on
 the tab (default 60, plus 12 per contact), counted from the store so a
 restart can't reset it. No Apify. Two drafts in flight per location at a
 time. Settled drafts older than the retention (180 days) are pruned daily.
+
+### What reaches the model, no scripted stalls, and paper waits for you (2026-12-10, needs Matt's approval)
+
+The 2026-12-10 audit (BOT-1, BOT-3, BOT-5) found three things in what the
+bot is told and what it may send.
+
+**The fixed rules reach the model.** The goal, the buy box, our paper,
+talking past each other, what you can't do and promises (`AGENT_GOAL_RULE`,
+`buyBoxRule(saved)`, `AGENT_PAPER_RULE`, `CLARIFY_RULE`,
+`AGENT_HONESTY_RULE`, `PROMISE_RULE`) used to ride in the user turn behind
+the saved playbook, and that block is cut at 4,000 characters. With the live
+playbook at 3,498 characters, 6,577 characters of rules never reached the
+model. They are now in the system message (`fixedRulesFor` in
+`conversation-prompt.js`, after COMMITMENTS):
+
+| Who | In the system message |
+|---|---|
+| A listing agent | goal, buy box (this location's counties), paper, clarify, honesty, promises |
+| An owner on a lot | paper, clarify, honesty, promises |
+| A buyer (and a builder) | clarify |
+
+The user turn carries only your saved notes, under "MATT'S SAVED NOTES
+(follow them; where one disagrees with a rule in the system message, the
+system message wins)", still cut at 4,000. The agent's WHAT WE BUY RIGHT NOW
+line (`agentFocusRule`, per contact because it names houses we priced
+anyway) follows the notes and is never cut with them. `promptFor` in
+`reply-agent.js` builds exactly what `draftReply` sends, so a test can read it.
+
+Land: with the focus line reaching the model, "land — say we're only buying
+single-family" would have turned lots away, and `lane-holds.js` holds every
+such reply. Land came off that list, and the buy box now says "We also look at
+lots, land and teardowns. Never turn one away: ask the lot size and what the
+seller wants, and set needsHuman." (D1 from the 2026-12-05 eval.)
+
+**No scripted stalls.** The code told the bot to say it was working on a
+number nobody was working on. It now says there is no number yet and asks
+what the seller would take:
+
+| Where | Was | Now |
+|---|---|---|
+| `heldInPlainWords` (take_ask, promise_due) | "you're running the numbers yourself" | "you don't have a number on it yet" |
+| offer book, draft only | "MATT IS PRICING THIS ONE HIMSELF … you are looking at it yourself" | "NO NUMBER YET (priced by hand): … never say you're working on it, looking at it, running numbers or getting back to them" |
+| `MATT_PRICES_LINE` | "Say you'll take a look at it" | "Don't say what you'll do with it" |
+| promise_due | "say you're still on it" | "say you don't have it yet" |
+| IN PROGRESS RIGHT NOW | "you may say you're working on it" | "don't say you're working on it" |
+
+**Paper waits for you.** `shared/paper-topics.js`, read by
+`evaluateReplyGates` on every agent reply: when their newest text or our
+reply is about proof of funds, a signature (sign, signed, DocuSign, dotloop),
+disclosures (Form 17), the PSA (purchase and sale, a contract, Form 21), an
+addendum or an agreement, the reply is held, whatever the intent. Our own ask
+for them to write it up "for us to sign" is not paper. "Under contract" is the
+house's status, not paper. The hold is not the intent lock, so no guard opens
+it; it is never redrafted; the audit never releases it. It only adds holds.
+It also holds the yes to a buyer agency agreement that BUYER_AGENT_RULE
+(2026-11-04) lets go.
+
+Documents sent to us to review are paper too (the replay, round 2, pa02: "I
+just emailed you the documents the listing agent sent over … any questions as
+you review!" read as nothing, and "Thanks, I'll go through them" would have
+gone out). Their text or ours holds when it puts documents, docs, paperwork,
+an inspection report, title (prelim, report, commitment) or HOA docs beside
+their being sent, emailed, attached, forwarded or shared; says "as you
+review" or "for your review"; or sends a counter to review. Our reply also
+holds when it says we'll review, go through or look over the documents they
+sent ("I'll review and come back with any questions"). An agent's "we'll
+review offers Monday" is the seller's side and is not read.
+
+**Their text decides, whatever the reply says (the replay, round 3, pa07).**
+"Those docs expire today !" got "On it now …", "Looking at them now so they
+don't lapse" and "I'm on them today": no sign, review or docs in our words,
+so nothing held them. A hold keyed on the model's wording keeps missing the
+next wording. Their side is now read wider and on its own: the reply waits
+for you when their newest text, or anything they've said since our last text
+(`theirLatestWords`), mentions documents, docs, paperwork, an inspection
+report, title (prelim, report, commitment, work, docs) or HOA docs, sent or
+not; signing or a signature; a contract, the PSA, purchase and sale, an
+addendum, an NWMLS form by number or an agreement, buyer agency included;
+proof of funds, a lender letter or contact, a pre-approval; or the earnest
+money's wire, delivery or deadline, escrow instructions or opening escrow.
+Not read as paper: the house under contract or pending, someone else's
+signed offer, a tenant's lease, the seller's listing agreement (signed or
+not), "the title company I work with", a buyer's rep, and "Earnest?
+Inspection?", which the bot answers itself with the write-up terms. Our reply
+is still read as a second net. Measured before shipping over the last 1,000
+production drafts: 13 held (1.3%; 13 of the 255 that answer a text), the
+same count as before, all but two plainly paper.
+
+**After the blind replay (2026-12-10).** Three changes, each with a test:
+
+- **Representing us is the write-up step.** With the rules reaching the model,
+  "we'd love to have you represent us, so you'd earn the buyer side too" went
+  to agents who hadn't asked (9 of 129 takes against 1 on main: a buy-box
+  answer, a backup offer, an asking price, a house and lot they brought, and 3
+  to an agent whose seller's price assumed no buyer-side commission).
+  `AGENT_REPRESENT_RULE` now says: asking them to represent us, write it up on
+  NWMLS forms for us to sign or earn the buyer side is step 5 only, once they
+  agreed to our number on a house the book doesn't mark NOT APPROVED, or they
+  ask how we'd go ahead (who writes it, who our agent is, whether we have a
+  buyer's agent). Never before; never when the thread says the seller won't
+  pay a buyer-side commission or the agent can't represent us. Asked whether
+  the seller pays a buyer's agent commission, it says we have no agent on this
+  one, so there's none. `REPRESENT_US_LINE` and "when it fits — your reply to
+  their first answer, a check-in, a house they bring us" (2026-10-15) are gone.
+  The buy box says an answer about what we buy never pitches it. When an agent
+  offers to represent us, `BUYER_AGENT_RULE` still says yes.
+- **Our write-up ask is read on our side too.** The paper gate took "for us to
+  sign" out of our reply before reading it, so "would you write it up on NWMLS
+  forms for us to sign? Happy to have you represent us" went out after "They
+  are open to back up offers". `paperHoldFlags` now holds a reply that asks
+  them to write it up for us to sign, names NWMLS or OREF forms, or puts
+  "represent us" beside a write-up or a signing, unless the write-up step is
+  open (`writeUpStepOpen`): the hot push; a number of ours on the house that
+  you approved (`writeUpOk` and `ourAmount`); or their text is warm on our
+  number, presenting it or writing it up (`dealSignalFromText`, plus "get it
+  written up"), hands the write-up back to us (`handsWriteUpBack`), asks who
+  our agent is or how we'd go ahead, or offers to represent us. Where the two
+  meet, the existing write-up flow wins: the "we're not agents" answer to a
+  hand-back and the yes to an offer to represent us are not held, and the
+  write-up gate still holds an ask at a number you haven't approved. Our own
+  signature ("sign it on my end", "get it signed") and proof of funds were
+  already read and still are, step open or not.
+- **Someone else's signed offer is not ours.** "We have a signed around offer
+  in hand" and our "Congrats on the signed offer" were held as paper. Those
+  words ("a signed offer in hand", "signed-around offer", a congratulations on
+  a signed offer) are taken out before reading; "can you sign", "your
+  signature" beside them still hold.
+- **An open counter gets no time.** `PROMISE_RULE` adds: an open counter of
+  theirs, a number or terms we haven't answered, is a number we don't have;
+  never "today" or any time on it.
 
 ### Opt-outs: any channel stops every machine send (2026-11)
 
@@ -3238,7 +3452,7 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   The three stages of an offer (`shared/offer-stage.js` `offerStage`, derived
   on read; the stored statuses are unchanged) in `messaging-app/src/offer-tabs.js`:
   **Draft** (held drafts and priced offers whose number hasn't gone out;
-  oldest first, every agent unfolded) · **Sent** (the written offer went, or
+  newest first since 2026-12-10, every agent unfolded) · **Sent** (the written offer went, or
   our number went by text — `floatSentAt`, stamped on the offer when a
   `realm_check` draft actually sends; older floats get it from
   `POST /api/offers/backfill/float-sent {apply:true}`, or `floatedAt` attached
@@ -3246,10 +3460,21 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   Countered · Accepted (a live or closed deal) · Passed (they passed, we
   passed, gone, no reply after the follow-ups, or a deal that fell through —
   Matt: no reply counts as passed). A row a newer one on the house replaced
-  is in no stage. All offers, Off-market, No follow-up and AI review sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot. Until
-  you click a column (2026-12-05, `defaultSortFor`), Draft reads oldest paper
-  first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
+  is in no stage. All offers, Off-market, No follow-up and Needs you sit
+  under "Other". The page opens on Hot, or Draft when nothing is hot.
+  **Draft holds the last 14 days** (2026-12-10: 60 of 88 drafts were over
+  30 days old and sat on top): a draft priced, re-priced or floated in that
+  window (`draftedAt`: a send, revision, re-quote, float, Matt's approval, or
+  a held draft published, which keeps its old createdAt), and any on Needs
+  Matt whatever its age. A Draft row's age reads from that same moment
+  ("Priced 1d ago" over an older float). Under it,
+  two chips: **Older than 14 days** (the rest, nothing dropped) and
+  **Machine-made** (the auto-underwrite's drafts in the window; it was
+  Other → AI review, and `?filter=ai` still opens it, now showing only the
+  window: older machine drafts sit unmarked under Older). The Draft KPI tile
+  still counts every draft. Until
+  you click a column (2026-12-05, `defaultSortFor`), Draft and its chips read
+  the newest draft first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
   long, "hot 6w"), and Needs you the house the bot passes soonest first
   (`passAt`), then the longest on the list (`landedAt`). Display only. The
   board's lanes sit under the same three headers. The agent's GHL card
@@ -3827,6 +4052,21 @@ on a clock / need you, with Run now), the queue group "From last night", and
 `GET /api/dashboard/audit` (`last`, `run`, `tries`, `failed`); `POST
 /api/dashboard/audit/run { dryRun }` runs it by hand. Cursor `conversationAudit`.
 
+**New or carried (2026-12-10).** Each finding carries `firstSeenAt`
+(`markCarried`, `shared/conversation-audit.js`): a finding about the same
+contact or offer and the same anchor as one an earlier run reported keeps
+that one's date, so a text that turned from unanswered into a held draft
+overnight still reads as carried. The dates live on the cursor as `seen`
+({ contact:anchor → firstSeenAt }), written only when a run finishes: a
+failed run, a run with GHL unread, or the 150 cut on `last.findings` doesn't
+reset them. `counts.carried` is how many of the "need you" were on an
+earlier run. The card says "N need you (M from earlier runs)", lists the new
+ones first, and dates the rest "on the list since Dec 4" (the time, when it
+was a run earlier the same day). The N is every finding that's yours, not
+Today's rows (those drop anything over 3 days or already answered). Report
+only: nothing the audit does changes (audit L4: 66 of 124 findings were a
+week old or more and read as new).
+
 **Only what still needs you (2026-09-30).** Matt: "if they say 'no' nothing
 else we need to do… I just want the high leverage important stuff."
 - A plain no to our check-in — "No / Sorry", "Nope", "Not right now",
@@ -4197,6 +4437,7 @@ Each one only adds a hold:
 |---|---|---|
 | A number or a time on an unpriced house (agents) | the house has no number on its row, nothing of ours went out on it (no send, no float that left, no live engine number), and it's priced by hand (draft, skeleton or engine mode, or a draft-only, skeleton or engine-held draft); and the reply promises our number (`detectPromise` "number"), the written offer by a time, or puts a time word within 8 words of a promise verb and our number or offer | rewritten once, told the rule; still there, held |
 | A second call (agents) | a call we promised in the last 14 days (`promise_made` or `promise_owed` with what "call", or a text of ours that promised a call beside a number) with no connected call, no dismissal and no booking for a time still ahead since, and the reply promises another ("let me give you a quick call", "I'll be calling you shortly"). A reply confirming the slot they picked is the call being booked and passes | held for you, never rewritten: "we already promised them a call that didn't happen" |
+| Someone working on it that nobody is (agents) | priced house or not: "I'm working through them on my side", "still working on it", "running numbers on both today", "we're going over the counter now", "I'm pricing it myself", anything "on my side / our end" beside working, running, checking or confirming (the 2026-12-10 audit BOT-3; the replay round 2, st04, about a seller's counter nobody had answered). "Running it by" someone is the check above's, and "I have his counter" passes | rewritten once, told to say we have it and ask what moves it; still there, held |
 | Someone who doesn't exist (agents and investors) | first person only: my or our partner, a team with my, our or the in front of it, an underwriting team, our underwriter, "our underwriting came back", "confirm internally". Their partner, the seller's partner, and a thank-you to them and their team pass | rewritten once; still there, held |
 | A call that didn't happen (agents and investors) | "we connected", "I spoke with", "spoke to the owner", "like we talked", "per our call" with no connected call in 14 days; "I called", "sorry I missed you" with no call either way in 14 days. "As we discussed" and "per our conversation" pass: a text thread is a discussion too. Their talk ("when you spoke to the seller") passes | rewritten once; still there, held |
 | An email that never went (everyone) | the emailed words (`CLAIMS_EMAIL_RX`: "just emailed it", "check your inbox") when no email went in this run. It used to run only when the reply had automatic actions, and most plans have none | held; checked after the actions run (step 5), whether or not any ran |
@@ -4207,7 +4448,9 @@ reply) are exempt. The text after a call counts that call. The facts come
 from the offers and timeline the prompt already loads (`claimFacts`, on
 `context.claims`); a caller with none flags nothing new.
 
-**The words.** The book's MATT IS PRICING line: "you are looking at it
+**The words.** (Since 2026-12-10 the line reads "NO NUMBER YET (priced by
+hand)" and never says anyone is working on it; see "What reaches the model"
+below.) The book's MATT IS PRICING line: "you are looking at it
 yourself. Never give a figure, a range, a time or a day for it, and never
 say you'll get back to them. If the seller's number is unknown, ask it once;
 otherwise ask about their timing." The held and still-being-underwritten
@@ -5174,7 +5417,13 @@ signed and backed out of, one was signed with no buyer. `preContractChecks`
 - **ARV under today's listings**: the buyer-view listings cap
   (`snapshot.checks.cap` / `arv.capped`).
 - **At or under our number and the buyer ceiling**: the agreed (or contract)
-  price vs `cashAmount` and `buyerCeiling().withFee`.
+  price vs `cashAmount` and `buyerCeiling().withFee`. A hand-priced offer has
+  no calc: its ARV and rehab are what was typed on the draft ("600,000"), read
+  as money since 2026-12-10 (audit DD-3: they read as zero, and two signed
+  contracts had no ceiling). The draft is read only when there is no calc, and
+  never on land or a lot. The Deals readout then says "off the ARV you typed,
+  not an underwrite". The rehab-floor and listings checks still need a size
+  and a listings check the hand-priced draft doesn't have.
 - **An extension, not their deadline**: ticked by hand only.
 - **Pre-sold to 3 buyers** (listed houses; none for off-market).
 
@@ -5233,7 +5482,12 @@ workflows wrote, and they drifted; these are derived on every read
   `ghl-broker/agent-pulse.js`, which reads the agent check-in's own load and
   verdicts, `evaluateAgent`; cached five minutes, `?fresh=1`). The roster also
   counts agents we made an offer to who have no contact profile; the check-in's
-  own audience is unchanged.
+  own audience is unchanged. Since 2026-12-10 (audit LX-7) it leaves out every
+  contact on the lot finder's owner list (`listLotOwnerContactIds`): the reply agent
+  files an owner's texts as an agent's (the owner playbook), and 22 of 105
+  Tier 1 rows were owners who had sent us their own lot. They stay on the
+  Luxury page ("Owners who answered"), and so the GHL Tier 1 list's "belongs"
+  has none either. The check-in's own plan is not changed by this.
 - **Buyers — Dispositions.** The tabs are **Tier 1 · on a deal**, **Tier 2 ·
   talking**, **Not talking yet**, Everyone, Opted out. It opens on Tier 1 when
   somebody is on a deal, else Tier 2. The old `?who=talking|replied|no_reply|never`
@@ -5812,7 +6066,8 @@ thread, lessons and timeline are read ahead (`work-data.js`).
 **The same pane on Offers (2026-10-01).** Matt: getting context on an offer
 took two or three pages — the offer window had no conversation, and its agent
 name went out to GHL. Now a click on an offer row (not a draft — drafts still
-open the editor) opens **the split** (`OffersHistory.jsx`, `OfferRail.jsx`,
+open the editor, except a draft on Needs Matt, which opens the split so the
+thread sits beside the number; `opensInSplit`, 2026-12-10) opens **the split** (`OffersHistory.jsx`, `OfferRail.jsx`,
 `OfferPane.jsx`, `offers-split.js`):
 
 - The table shrinks to a **rail** of the rows it was showing, in its order:
@@ -6928,6 +7183,21 @@ on that number at risk, agents' answers included.
   run also rewrites an unsent owner first text in the current words and
   schedules it by itself.
   The cleared trip is kept on the cursor (`history`, last 20).
+- **Held machine texts on the strip (2026-12-10 audit UX10-F2, ARC-04).** The
+  same strip reads `GET /automations/conversation?counts=1` (counts, no rows;
+  `store.heldDraftGroups` on both backends). Ten or more drafts the machine
+  started (an `outbound` kind), held for one reason, are one "Held" line:
+  "12 lot owner first texts held: reads like a machine: a greeting with no
+  name. 5 are over 4 days old." A stopped lane's line adds how many of its
+  held texts are over 4 days old and stay drafts when it's let go; its own
+  hold is not repeated as a Held line. At most three. Nothing to click:
+  nothing is sent, closed or deleted. Autopilot → Advanced's line now splits
+  held replies (to something they wrote) from held texts the machine started
+  and names the biggest reason, and says what happens to each kind: the
+  nightly check closes held replies with nothing to answer and may send a
+  holding reply (loose), the rest wait for you; held machine texts wait for
+  your Send unless their own run rewrites or reschedules them (the lot
+  finder lifts a "reads like a machine" hold once the words read clean).
 - **Not built, Matt's call:** whether to slow the lot lane's day-1 follow-up,
   or spread a big Monday (469 owner first texts) over two days.
 - **Index:** `reply_drafts_lane_sends_idx` on `(location_id,
@@ -7639,6 +7909,67 @@ or a call of his since, his own pass after it, or reopening the house. After
 two weeks it's history (`THEIR_YES_DAYS`). On a live offer the hot flag and
 Before you sign already carry a yes.
 
+**Held replies to agents (2026-12-10 audit, BOTOUT-2, MO-1, BOT-5).** 89
+held replies had an agent's text waiting, a median of 8 days, and 8 reached
+Needs Matt: a buyer-rep agreement, a referral fee, a list-back. The machine
+owned them and could never send them. Conversation AI → **Held replies to
+Needs Matt** (`conversationAi.heldToNeedsMatt.enabled`, **off** by default)
+puts them there as paper:
+
+| When | The card says |
+|---|---|
+| a reply to an agent's text held for a person (the model's `needsHuman`, or a gate flag "a person's call", "your answer", "yours to") 4 working hours after their text, under 14 days old | Their text on <street> is held for you: <the hold's reason> |
+| with **Also replies the bot sent flagged** on too (`conversationAi.heldToNeedsMatt.sentFlagged`, **off** by default): a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
+
+- The sent half has its own switch because nobody has counted it: the
+  conversation history route leaves `needsHuman` off, and with
+  `autoSend.holdOnNeedsHuman` off flagged replies do send, so it could add up
+  to about 56 agents at once and bury the held ones. Count it first:
+  `POST /api/dashboard/needs-matt/run` (a dry run unless `dryRun: false`) returns
+  `sentFlagged: { on, rows, adds }` with every switch off (`adds`: agents it
+  would put on Needs Matt that aren't there already). The 15-minute tick
+  reads nothing for it while held replies are off.
+- The reason is the model's `humanReason` or the gate's flag, anything in
+  quotes cut. Never their words, never the draft. It is the model's own
+  line, so it can still paraphrase their ask or name them.
+- It leaves on a text, email (his Gmail's `email_sent`), booked call or a
+  call where somebody talked, after their text; on the reply sent or
+  dismissed; or on a newer text of theirs, a draft of theirs in the held or
+  recent drafts made after the held one, whatever became of it (a redraft of
+  the same text doesn't count). That newer draft, answered or held, is what's
+  current; one held for a person lands on its own. A reply of ours counts only
+  that way: a scheduled reply to their earlier text can go after the held
+  one by design and answers nothing. A flagged reply he sent himself never
+  lands.
+- Unanswered, it drops off Needs Matt once their text is 14 days old (a sent
+  one after 7, sooner if the last 1000 drafts reach back less far). The
+  reply stays on the Desk.
+- Never: replies held only for wording ("reads like a machine", an empty
+  draft, low confidence; about 41 of 76), counters, calls they asked for
+  (Manual Actions), small talk, buyers, texts after a call. A held reply ranks
+  under every other kind, so it never pushes a price card off the pass clock.
+- Reads: the held drafts, the read's recent drafts (about the last 1000)
+  and its timeline, plus one read of his sent emails over 14 days. It sends
+  and holds nothing.
+- Rules: `shared/needs-matt.js` `heldReplyReason`, `flaggedSentRows`.
+
+**A done row clears (2026-12-10 audit, MO-4).** This one has **no switch**:
+it runs from the deploy, with held replies to Needs Matt off. A row from a
+held reply (a yes, a counter's price card, a lane hold, a held reply) clears
+on the next read once our number went out on that house after their text: a
+send or a float, matched by the row's offer or the draft's street, never
+another house of theirs. A send counts when a channel worked: a letter whose
+text and email both failed clears nothing. "Worked" is GHL taking it (the
+send's `results.ok`), the same test that marks an offer out, not GHL's later
+delivered status: delivery-watch.js checks reply texts, not offer letters.
+That is on purpose for a yes waiting on the write-up ("send the terms"): the
+letter is the answer, and the card would otherwise sit there after it went.
+Two of the 24 live rows on 2026-12-10 cleared this way on the deploy (a
+counter whose offer went after it, and a yes whose letter went after it,
+GHL status `sent`); both GHL threads showed the matter done. An ask for proof of funds or the paper stays: a send
+doesn't answer it. Our pass never clears a yes. A `number_owed` row on a house
+the held sweep passed still stays on purpose (the agent hasn't heard).
+
 A text GHL turns away without taking it (429 or 503) goes again after 10,
 30 and 60 minutes before it comes back to a person
 (`conversation-scheduler.js` SEND_RETRY_MINUTES). Any other failure may have
@@ -7689,6 +8020,13 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
 - **Offered** counts once per offer per window (an offer sent after its float
   and again "as promised" is one). **Assigned / closed** counts once per deal;
   **Buyer** once per deal and buyer.
+- **Assigned / closed reads the deal (2026-12-10).** It counts the first
+  `assigned` or `closed` in each deal's `stageHistory`, in the week it
+  happened. The timeline's `deal_stage` rows came in copies (the live write,
+  and the contact's ledger read back with no offer on it) and a deal assigned
+  one week and closed the next counted twice: 29 over twelve weeks against 6
+  real closes (audit FUN-08). A row counts only for an offer whose deal has
+  no dated history; one with no offer on it never does.
 - **Under contract**'s arrow is contracts over the prices agreed in the window
   (`priceAgreed`), not over counters; its sub-line says "of N prices agreed".
 - **Machine, you, them.** Each tile splits `machine`, `you` and `them`
@@ -7836,6 +8174,34 @@ were a #machine line nobody was tagged on and Reports → Line. Now:
   `machineTrouble`, which the Slack runner writes each tick) and the
   settings row (is the key check on). Hidden when all is well; stoppers
   older than an hour are dropped, so with Slack off only the key lines show.
+- **The amber line** under it (2026-12-10 audit R3): what's degraded but not
+  stopped. On 12-10 the strip was empty while Bricked had refused every call
+  for two weeks, seven stopped underwrites waited on a retry that couldn't
+  come, and the buyer pulse started 30 and drafted none. Now, at most four
+  amber lines, always after the red ones, from the same route (read again
+  every five minutes per location; `?fresh=1` reads now):
+  - a paid provider (Bricked, Apify, RentCast, RealEstateAPI) that refused
+    two or more underwrites, the last in the past day. Each run keeps its
+    refusal as an app error under `underwrite-provider` (provider, status
+    and the provider's words, the job id; never the house), and the offer
+    keeps `autoUnderwrite.providerFailed` ("Bricked 402"). Not a stopper
+    area: #machine tells it once as a new error, no daily @Matt. The line
+    says when it started: today, yesterday, a weekday within the week, else
+    the date ("since Nov 27, 13 days ago"). A provider back to refusing
+    after three quiet days (the row's `reopenedAt`) reads "refused
+    underwrites again since …", with no count: the row's count still holds
+    the old outage;
+  - stopped-early underwrites with no number that no retry will reach, and
+    why (the Today timers off, or the key check off so a refused key never
+    reads good again). Price or pass them by hand;
+  - a pulse (buyer or agent check-in) whose latest day in the last 26 hours
+    started 10 or more and drafted none.
+  Display only: nothing retries, sends or closes from these lines.
+- **The lot finder's builder scan** keeps Apify's own reason beside its
+  status ("Apify 403 — Apify said: …"), so a usage limit reads apart from a
+  rejected key, and the first failure of a run is an app error under
+  `lot-finder` (an Apify 401/402/403 there is a stopper, as before for that
+  area: the red line, and #machine's @Matt once a day while it lasts).
 - **The outreach listing check** asks Apify whether the token works before
   the day's pull, so a rejected token stops the day before any RentCast
   request is spent.
@@ -8003,7 +8369,9 @@ and it projects into GHL the same way. "Pull from GHL" re-reads the contact.
 (`ghl-broker/contact-timeline.js`) is the work pane's header: the house's
 moments (`shared/deal-moments.js` — priced, the letter going out, nudges
 that actually went, their texts, counters, re-quotes, agreed, hot, the deal,
-calls, stop / pause / pace; runs of the same moment collapse to "×N"), the
+calls, stop / pause / pace; runs of the same moment collapse to "×N"; a
+sent text the delivery watch marked failed or undelivered is "bot reply
+didn't arrive (the carrier blocked it)", never "bot replied", 2026-12-10), the
 next move (`nextFollowUp`), and the Bot menu's state (`botHold`, `paceOf`,
 the profile's stop-bot tag as last seen in GHL, an unsubscribe). One
 person's reads, no GHL call. A moment carries no message words, phone,
@@ -8061,6 +8429,14 @@ text.
 
 **Code.** The rules live in `shared/slack-notify.js`: routing, thread keys,
 and the words. `ghl-broker/slack-notify.js` reads, claims and posts.
+
+**Texts nobody answered (2026-12-10).** The evening digest (`buildDigest`,
+also `GET /api/dashboard/digest`) counts a text you answered by hand as
+answered: a contact whose newest text's draft the hand-reply path stood
+aside (`answeredBy: "you"`) is skipped. A text that came in after that is
+still unanswered: the stand-aside's `dismissedAt` is when the sweep ran, not
+when you texted. A plain dismissal still lists. Before this 3 of 8 "unanswered" had a hand text
+within an hour, both seller yeses among them (audit L5).
 
 **Event sweep.** It runs on its own 60-second loop (`broker.js`) and reads
 `contact_events` from the last 6 hours.
@@ -8667,8 +9043,10 @@ wholesale or assign were told "we close ourselves, no assignments" or "we do the
 `buyBoxRule(saved)` (shared/conversation-ai.js, after AGENT_GOAL_RULE in every agent reply): "WHAT
 WE BUY: single-family houses that need work, under about a million, in <the outreach counties and
 markets, Deschutes said as around Bend>. The work has to be real, more than a refresh. We pass on
-mobile homes, short sales, bank-owned, wholesaler deals and condos; rural lots of 2+ acres are
-usually out." Small multi-family is added when `focusKinds` ticks it. No setting of its own: it
+mobile homes, short sales, bank-owned, wholesaler deals and condos; rural houses on 2+ acres are
+usually out. We also look at lots, land and teardowns. Never turn one away: ask the lot size and
+what the seller wants, and set needsHuman." (2026-12-10: it said "rural lots of 2+ acres" and "Never
+say we take anything else", and it rides in the system message.) Small multi-family is added when `focusKinds` ticks it. No setting of its own: it
 follows `outreachAutopilot.counties` and `markets`, and `focusKinds`.
 
 ### An offer to represent us gets a yes (2026-11-04)
@@ -8702,12 +9080,11 @@ represent us, and the agents we let represent us became off-market sources.
 No switch: one rule, a wider detector, and a hold (these only tighten).
 
 - **The rule.** `AGENT_REPRESENT_RULE` (in `AGENT_GOAL_RULE`,
-  `shared/conversation-ai.js`) tells the bot that when it fits — its reply to
-  their first answer, a check-in, a house they bring us — it may say
-  `REPRESENT_US_LINE`: "we'd love to have you represent us on the purchase, so
-  you'd earn the buyer side too". Once in a thread at most, never as a
-  condition, never beside a number of ours (the write-up gate reads "represent
-  us" beside a price as a write-up ask).
+  `shared/conversation-ai.js`). Until 2026-12-10 it told the bot that when it
+  fits — its reply to their first answer, a check-in, a house they bring us —
+  it may say "we'd love to have you represent us on the purchase, so you'd
+  earn the buyer side too". Since 2026-12-10 asking them to represent us is
+  the write-up step only (see "After the blind replay").
 - **Their offer to be our agent is partner terms.** `buyer_agent` in
   `shared/partner-terms.js` now also reads "I'd love to be your agent", "happy
   to be your agent", "work as your buyer's agent", "a buyer's agreement", "a
@@ -10868,7 +11245,11 @@ The Deals modal has three tabs: **Overview**, **Buyers**, and **Terms & paperwor
 - Its ops are **Done** (`tick_task`) and **Open the deal**.
 - The kind is deliberately not named `deal_*`. `rowTargets` routes any `deal*` kind to the investor pane, and this row belongs in the listing agent's thread.
 
-The Deals table's **Next** column shows the same item, with its due chip and `done/total`.
+The Deals table's **Next** column shows the same item, with its due chip and `done/total`, with two changes since 2026-12-10 (`resolveChecklist`: Today reads `urgent`, Next reads `next`):
+- an open inspection decision (3 days out or less, or lapsed while under contract) comes first, ahead of an older overdue line;
+- an item with no date, or more than 7 days out (`NEXT_WITHIN_DAYS`), never shows. Next reads "—" until something is within a week.
+
+**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" in Next on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once. Next then reads *Open escrow: send the PSA to title*, overdue from day 2, until it's ticked: trimming the list is Matt's call.
 
 #### The inspection decision gets its own row (2026-11-09)
 
@@ -10909,6 +11290,7 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 
 - **The outcome.** Moving a deal to Assigned or Closed in the Deals modal asks who bought it, what they paid in all, our fee (blank: the difference) and the date. `PATCH /:id/deal { outcome: { buyerContactId, buyerName, price, fee, closedAt } }` stores it on the offer as `deal.outcome` (no schema change). `outcome: null` takes it off. A price under 10,000 is refused as a typo. Nothing is guessed: a stage change with no outcome returns `askOutcome: true`, and a row's Mark closed says to record it. The stage event carries `price` and `fee`.
 - **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `DealsView.jsx`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **edit** on a sale recorded with no price, and to **Record who bought it**, which an Assigned or Closed deal with nothing recorded now shows. Nothing saves until a person presses Save.
+- **A missing sale price shows (2026-12-10 audit, CG-3).** An Assigned or Closed deal whose outcome has no price, or no outcome at all, carries an amber **No sale price yet** in the Deals list (under the money) and beside the outcome line in the deal, where its link reads **Add what the buyer paid** (it opens the same form). At the audit 7 deals were closed, 3 had an outcome and none had a price. Nothing is written for you: the price stays empty until you save it.
 - **Pass codes.** `PATCH /:id/deal/feedback { contactId, code, to }` moves a buyer's reason to another code and keeps their words (`correctedFrom` says what it was). `{ contactId, code, remove: true }` takes it off. The buyer's own `reason` follows. The Buyers tab has **Fix a reason**.
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
@@ -11359,7 +11741,7 @@ Matt: focus the app on single-family residences. Multi-family stays a kind an of
 - **Today:**
   - The held draft shows as "Not single-family: <address>" with **Pass on it** (drop) and **Underwrite anyway**. That button starts the auto-underwrite again (`POST /automations/underwrite/retry` with `anyKind: true` and `replaceOfferId` set to the held draft). It skips only the kind hold. Every other gate and dedupe still applies, and the result replaces the held draft. The run prices the row's house: like a run from the offer form, it skips the listing-link and thread-referee checks that can move an ordinary run to whatever house the thread moved on to (`addressSource: "anyway"`).
   - The nightly triage calls it a person's call (`shared/held-underwrites.js`) and retires it after 14 quiet days like any hold. Nobody is asked for numbers on it.
-- **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home, multi-family or land gets a kind no and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
+- **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home or multi-family gets a kind no (land came off that list 2026-12-10: the buy box asks the lot size instead, and `lane-holds.js` holds a no) and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
 - **Outreach:** the autopilot's default types are `Single Family` only (`DEFAULT_PROPERTY_TYPES`). The live setting was already that. The Agent Outreach page already defaulted to it.
 - **Seeing it:**
   - A **Single family** chip on Offers (removed 2026-10-07: single family is the kind of house, not a stage of an offer; non-SFR rows keep their pill).
@@ -11479,10 +11861,15 @@ Notes for whoever maintains this:
   `AUTO_UNDERWRITE_ENABLED`. A dry run still does all the work (and spends the
   Apify/Anthropic money); it just saves a draft instead of publishing an offer.
   Three further rails, because this is the one feature that spends money with
-  nobody watching: the endpoint **requires** the location to be in
-  `GHL_LOCATION_KEYS`, a per-location daily cap (Settings, default 25) counted
+  nobody watching: the endpoint **requires** a credential — the
+  `AUTO_UNDERWRITE_SECRET` in the webhook, or a `GHL_LOCATION_KEYS` entry for
+  the location (corrected 2026-12-10, audit CG-1: this said only the location
+  key) — a per-location daily cap (Settings, default 25) counted
   from the database rather than memory so a crash loop can't reset it, and a
-  24-hour dedupe on contact + address. An auto-underwrite never sends.
+  24-hour dedupe on contact + address. The underwrite itself sends nothing; the
+  offer it makes goes to the agent when Playbooks → "send the offer after a
+  clean underwrite" is on (and, for the offer engine, grade A is live), the
+  way any clean underwrite does (corrected 2026-12-10, audit SIA-2).
   Addresses past the cap wait in `job_cursors` row `uwQueue` and the tick
   starts them when there's room — **one house per agent per tick**: two from
   the same agent in one pass collide with each other's in-flight run and the

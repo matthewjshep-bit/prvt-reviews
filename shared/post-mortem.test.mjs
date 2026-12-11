@@ -424,3 +424,54 @@ test("in engine mode the digest does not say the deals that fell through asked m
   assert.equal(apart.metrics.find((x) => x.key === "allInPctOfArv").separates, true);
   assert.match(apart.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold; the deals that fell through asked 7\d(\.\d)?% all-in\. /, apart.digest);
 });
+
+// Audit 2026-12-10 DD-3: a hand-priced offer keeps its ARV on the draft as
+// the text you typed ("600,000"), with no calc. The ceiling read it as
+// nothing, so two contracts were signed with it blind.
+test("a hand-typed ARV with commas still gives the buyer ceiling", () => {
+  const typed = { address: "12 Test Ln, Kent, WA", draft: { inputs: { arv: "600,000", repairs: "$130,000" } } };
+  const c = buyerCeiling({ offer: typed, settings: { maoPctOfArv: 75, wholesaleFee: 20000 } });
+  assert.equal(c.computable, true, c.reason);
+  assert.equal(c.arv, 600000);
+  assert.equal(c.repairs, 130000);
+  assert.equal(c.noFee, 320000);                  // 0.75 × 600k − 130k
+  assert.match(c.note, /typed by hand/);
+  // The underwrite still wins over the draft when both are there.
+  const both = buyerCeiling({ offer: { ...typed, calc: { inputs: { arv: 500000, repairs: 50000 } } }, settings: { maoPctOfArv: 75 } });
+  assert.equal(both.arv, 500000);
+  assert.equal(both.note, "");
+  // A "450k"-style entry is read as money, never as 450 dollars.
+  assert.equal(buyerCeiling({ offer: { draft: { inputs: { arv: "450k" } } }, settings: {} }).arv, 450000);
+  // The scorecard reads the same ARV, so the deal counts in the ARV lessons.
+  assert.equal(dealScorecard({ offer: typed, settings: {} }).arv, 600000);
+});
+
+// Review of PR #37: the hand-priced draft's own fee ("20,000" in the fee box)
+// was ignored for the location's fee, so the pre-contract panel warned
+// "over the buyer ceiling" on drafts that priced a smaller fee.
+test("a hand-priced draft's typed fee sets the buyer ceiling, not the location's fee", () => {
+  const typed = { address: "12 Test Ln, Kent, WA", draft: { feeOverride: "20,000", inputs: { arv: "600,000", repairs: "130,000" } } };
+  const c = buyerCeiling({ offer: typed, settings: { maoPctOfArv: 75, wholesaleFee: 35000 } });
+  assert.equal(c.fee, 20000);
+  assert.equal(c.withFee, 300000);                // 320k − the typed 20k
+  // A typed zero fee is a fee of zero, not "use the setting".
+  assert.equal(buyerCeiling({ offer: { draft: { ...typed.draft, feeOverride: "0" } }, settings: { wholesaleFee: 35000 } }).fee, 0);
+  // A blank fee box falls back to the setting.
+  assert.equal(buyerCeiling({ offer: { draft: { ...typed.draft, feeOverride: "" } }, settings: { wholesaleFee: 35000 } }).fee, 35000);
+  // The deal's own fee and a fee passed in both still win over the draft's.
+  assert.equal(buyerCeiling({ offer: { ...typed, deal: { assignmentFee: 25000 } }, settings: {} }).fee, 25000);
+  assert.equal(buyerCeiling({ offer: typed, settings: {}, fee: 10000 }).fee, 10000);
+  // An underwritten offer keeps its snapshot's fee; a leftover draft fee box doesn't count.
+  const priced = { ...typed, calc: { inputs: { arv: 600000, repairs: 130000 }, settings: { maoPctOfArv: 75, wholesaleFee: 30000 } } };
+  assert.equal(buyerCeiling({ offer: priced, settings: {} }).fee, 30000);
+});
+
+test("land or a luxury lot typed by hand gets no flipper ceiling from its draft", () => {
+  const land = { asset: { type: "land" }, draft: { inputs: { arv: "20,000,000", repairs: "11,000,000" } } };
+  assert.equal(buyerCeiling({ offer: land, settings: {} }).computable, false);
+  const lot = { asset: { type: "sfr", lane: "luxury" }, draft: { inputs: { arv: "2,400,000" } } };
+  assert.equal(buyerCeiling({ offer: lot, settings: {} }).computable, false);
+  const lotModel = { draft: { model: "lot", inputs: { arv: "2,400,000" } } };
+  assert.equal(buyerCeiling({ offer: lotModel, settings: {} }).computable, false);
+  assert.equal(dealScorecard({ offer: land, settings: {} }).arv, 0);
+});

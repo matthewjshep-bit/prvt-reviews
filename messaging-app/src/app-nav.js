@@ -131,6 +131,12 @@ export function activePill({ lane, view }) {
   return null;
 }
 
+// Owners who answered (OwnersAnswered.jsx) sits atop Luxury's Buyers, Offers
+// and Lots. Buyers since 2026-12-10: the lane opens there, and the owners
+// were a tab away from where Matt lands.
+const OWNERS_VIEWS = new Set(["buyers", "history", "lots"]);
+export const showsOwnersAnswered = ({ lane, view } = {}) => lane === "luxury" && OWNERS_VIEWS.has(view);
+
 /** The More menu's label while one of its pages shows. */
 export const moreLabel = (view) => MORE.find((m) => m.view === view)?.label || "";
 

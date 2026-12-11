@@ -5,11 +5,18 @@
 // Matt's one click: the lane is judged afresh from then, and texts it held in
 // the last four days go back on their clock across the machine's day (older
 // ones stay drafts for a hand Send). The click itself sends nothing.
-// Shows nothing while no lane is stopped.
+//
+// Held machine texts (2026-12-10 audit UX10-F2, ARC-04): ten or more texts
+// the machine started, held for one reason, are one line here too (48 lot
+// owner first texts sat held for "a greeting with no name" and nothing on
+// the page said so), and a stopped lane's line says how many of its held
+// texts are too old to go back on the clock. Counts only; nothing to click.
+// Shows nothing while no lane is stopped and nothing is held in bulk.
 
 import { useEffect, useState } from "react";
-import { getLaneBreaker, clearLaneBreaker } from "./api.js";
+import { getLaneBreaker, clearLaneBreaker, getHeldDrafts } from "./api.js";
 import { BTN, ago } from "./ui.jsx";
+import { heldLines, heldLine, heldStaleNote } from "@shared/lane-breaker.js";
 
 /** tripLine(trip) → the strip's words for one stopped lane. Counts only. */
 export function tripLine(t = {}) {
@@ -32,8 +39,25 @@ export function clearedLine(r = {}) {
   return parts.length ? `${parts.join("; ")}.` : "Cleared.";
 }
 
+/** laneStaleNote(held, kind) → for a stopped lane: how many of its held texts stay drafts when it goes again. */
+export function laneStaleNote(held, kind) {
+  const g = (held?.groups || []).find((x) => x.lane && x.kind === kind);
+  return g ? heldStaleNote(g) : "";
+}
+
+/** HeldLines({ groups }) → one amber row per reason many machine texts wait on, at most three. */
+export function HeldLines({ groups = [] }) {
+  return groups.slice(0, 3).map((g) => (
+    <div key={`${g.kind}:${g.reason}`} className="flex flex-wrap items-center gap-2">
+      <span className="font-semibold">Held</span>
+      <span className="min-w-0 flex-1">{heldLine(g)}</span>
+    </div>
+  ));
+}
+
 export default function LaneBreakerStrip() {
   const [trips, setTrips] = useState([]);
+  const [held, setHeld] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(true);
@@ -42,10 +66,12 @@ export default function LaneBreakerStrip() {
   useEffect(() => {
     let live = true;
     getLaneBreaker().then((r) => { if (!live) return; setTrips(Array.isArray(r?.trips) ? r.trips : []); setEnabled(r?.enabled !== false); }).catch(() => {});
+    getHeldDrafts().then((r) => { if (live) setHeld(r?.held || null); }).catch(() => {});
     return () => { live = false; };
   }, []);
 
-  if (!trips.length && !done) return null;
+  const bulk = heldLines(held, { tripped: trips.map((t) => t.kind) });
+  if (!trips.length && !bulk.length && !done) return null;
 
   const clear = async (kind) => {
     setBusy(kind);
@@ -66,13 +92,14 @@ export default function LaneBreakerStrip() {
       {trips.map((t) => (
         <div key={t.kind} className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Lane breaker</span>
-          <span className="min-w-0 flex-1">{tripLine(t)} {t.at ? <span className="text-amber-700">({ago(t.at)})</span> : null}</span>
+          <span className="min-w-0 flex-1">{tripLine(t)} {laneStaleNote(held, t.kind)} {t.at ? <span className="text-amber-700">({ago(t.at)})</span> : null}</span>
           <button type="button" className={BTN} disabled={busy === t.kind} onClick={() => clear(t.kind)}
             title="The lane may send by itself again. Texts it held in the last four days go back on their clock; older ones wait for your Send in the offer pane or the Companion window. Nothing is sent by this click.">
             {busy === t.kind ? "Clearing…" : "Let it send again"}
           </button>
         </div>
       ))}
+      <HeldLines groups={bulk} />
       {!enabled && trips.length > 0 && <div className="text-xs text-amber-700">The lane breaker is switched off, so nothing new is being held; these lanes stay stopped until you let them go.</div>}
       {done && <div className="text-xs text-amber-800">{done}</div>}
       {error && <div className="text-xs text-red-700">{error}</div>}

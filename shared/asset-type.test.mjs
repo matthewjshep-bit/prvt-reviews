@@ -99,7 +99,9 @@ test("the agent bot is told we buy single-family houses only, and what to say ab
   const { agentFocusRule } = await import("./asset-type.js");
   const r = agentFocusRule();
   assert.match(r, /single-family houses only/);
-  assert.match(r, /condos, townhouses, mobile or manufactured homes, multi-family, land/);
+  assert.match(r, /condos, townhouses, mobile or manufactured homes, multi-family — /);
+  // Land is never turned away (2026-12-10): lane-holds.js holds a reply that does.
+  assert.doesNotMatch(r, /multi-family, land/);
   assert.match(agentFocusRule(["sfr", "multi_family"]), /single-family houses and multi-family \(2-4 units\) only/);
 });
 

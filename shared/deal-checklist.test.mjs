@@ -36,6 +36,24 @@ test("the most overdue thing in the current gate is what to chase next", () => {
   assert.equal(signed.next.id, "open_escrow");
 });
 
+test("a deal whose inspection ends in two days shows that decision under Next, not an older overdue line", () => {
+  const r = resolveChecklist(DEAL, { now: at("2026-10-11") });
+  assert.equal(r.next.id, "inspection");
+  assert.equal(dueWords(r.next), "due in 2d");
+  // Today still chases the most overdue thing; the inspection has its own row there.
+  assert.equal(r.urgent.id, "psa_signed");
+});
+
+test("Next leaves out a thing with no date or more than a week away, instead of showing it as the thing to chase", () => {
+  const c = ["psa_signed", "open_escrow", "earnest_money", "prelim_title"].reduce((acc, id) => applyChecklistEdit(acc, { id, done: true }), null);
+  // Left open: the inspection, 13 days out, and the walkthrough, with no window set.
+  const r = resolveChecklist({ ...DEAL, checklist: c }, { now: at("2026-09-30") });
+  assert.equal(r.next, null);
+  assert.equal(r.open.length, 2, "both are still open on the checklist");
+  // Inside a week, the inspection is next again.
+  assert.equal(resolveChecklist({ ...DEAL, checklist: c }, { now: at("2026-10-06") }).next.id, "inspection");
+});
+
 test("a Purchase & sale on the deal ticks its item, and so does the upload hook", () => {
   const r = resolveChecklist(DEAL, { docs: [{ kind: "Purchase & sale" }], now: at("2026-09-30") });
   assert.equal(item(r, "psa_signed").done, true);

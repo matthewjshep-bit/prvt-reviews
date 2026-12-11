@@ -75,9 +75,10 @@ test("Needs you reads the house the bot passes soonest first, then the one longe
   expect(sort).toEqual({ key: "needs", dir: "asc" });
   const sorted = [...rows].sort(compareBy(sort.key, sort.dir, (o) => needsOrder(o)));
   expect(sorted.map((o) => o.id)).toEqual(["passes-soon", "passes-later", "no-pass-old", "no-pass-new"]);
-  // The other views keep their own order; Hot reads heat, newest first.
+  // The other views keep their own order; Hot reads heat, newest first, and
+  // Draft the newest draft first (2026-12-10, offer-tabs.test.jsx).
   expect(defaultSortFor("hot")).toEqual({ key: "heat", dir: "desc" });
-  expect(defaultSortFor("draft")).toEqual({ key: "waiting", dir: "asc" });
+  expect(defaultSortFor("draft")).toEqual({ key: "drafted", dir: "desc" });
   expect(defaultSortFor("sent")).toBe(null);
   expect(heatedAt(row("cold", { status: "sent", sends: sentOk() }))).toBe(null);
 });

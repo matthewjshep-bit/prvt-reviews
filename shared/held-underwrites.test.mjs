@@ -476,9 +476,11 @@ test("a house waiting on Matt's number asks what the seller would take once, nev
   assert.match(after.reason, /your number/);
 });
 
-test("the ask for the seller's number says Matt is pricing it himself, not that our numbers are stuck", async () => {
+// 2026-12-10 audit (BOT-3): "you're running the numbers yourself" told agents
+// a number was being worked while the price card waited. It says what's true.
+test("the ask for the seller's number on a house Matt prices says there's no number yet, not that anyone is running it", async () => {
   const { heldInPlainWords } = await import("./held-underwrites.js");
-  assert.match(heldInPlainWords(DRAFT_ONLY), /you're running the numbers yourself/i);
+  assert.equal(heldInPlainWords(DRAFT_ONLY), "you don't have a number on it yet");
 });
 
 // 2026-10-22 audit: a third of the sweep's closes since 10/11 ended on our
@@ -551,9 +553,9 @@ test("a skeleton in a town off our map waits for Matt instead of being passed", 
 });
 
 // The bot is Matt (fix/bot-is-always-matt), so the ask says "you", never "Matt".
-test("a skeleton's ask says you're running the numbers yourself", async () => {
+test("a skeleton's ask says you don't have a number on it yet", async () => {
   const { heldInPlainWords } = await import("./held-underwrites.js");
-  assert.match(heldInPlainWords(SKELETON), /you're running the numbers yourself/);
+  assert.equal(heldInPlainWords(SKELETON), "you don't have a number on it yet");
 });
 
 // Matt, 2026-11-23: a luxury lot is a lot for a builder, priced by the lot on
@@ -568,4 +570,21 @@ test("a luxury lot is left as yours: never passed by the sweep, never a read ask
   assert.equal(t.action, "yours");
   assert.match(t.reason, /^luxury lot/);
   assert.match(heldOnTheMachine(offer, { now }).what, /waits for you on the Luxury page/);
+});
+
+// Audit 2026-12-10 LX-5: a warm owner's lot draft was passed as "held 14 days
+// and nothing since", and a pass note drafted to him, while we owed him a number.
+test("a luxury lot draft is never passed for 14 days of silence or an unanswered ask", async () => {
+  const { triageHeldUnderwrite } = await import("./held-underwrites.js");
+  const address = "9 Lakeview Ln, Clyde Hill, WA 98004";
+  const offer = { id: "lx2", address, contactId: "a1", status: "draft", createdAt: "2026-11-25T03:47:00Z",
+    autoUnderwrite: { finishedAt: "2026-11-25T03:47:00Z", held: ["luxury lot — inside the Clyde Hill pocket (34,000 sqft lot, built 1962): a lot for a builder, priced by the lot on the Luxury page, never flip math"] } };
+  const now = Date.parse("2026-12-10T03:00:00Z");   // 15 days on, nothing either way
+  const quiet = triageHeldUnderwrite({ offer, now });
+  assert.equal(quiet.action, "yours", quiet.reason);
+  const askedEv = { type: "audit_action", contactId: "a1", offerId: "lx2", address, at: "2026-12-01T03:00:00Z", data: { kind: "held_ask", action: "ask_take" } };
+  const asked = triageHeldUnderwrite({ offer, now, events: [askedEv] });
+  assert.equal(asked.action, "yours", asked.reason);
+  // The house being over for us still closes it: they unsubscribed.
+  assert.equal(triageHeldUnderwrite({ offer, now, contact: { dnd: true } }).action, "retire");
 });

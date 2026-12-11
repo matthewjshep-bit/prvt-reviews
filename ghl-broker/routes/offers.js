@@ -58,6 +58,7 @@
 //   POST   /api/offers/deals/sync-investor-tags   backfill the on-deal GHL tag for all deal investors
 
 import { driveOpenPromises } from "../promise-driver.js";
+import { heldSummary, LANE_BACK_ON_CLOCK_MS } from "../shared/lane-breaker.js";
 import { agreeInvestorPrice } from "../investor-price.js";
 import { settlePromise, notePromiseInHandText } from "../promise-sweep.js";
 // An outcome that means we no longer owe them a number on that house.
@@ -135,6 +136,7 @@ import { importThreadReads, startThreadReads, getThreadReadJob, CURSOR_NAME as T
 import { questionTopics } from "../shared/thread-read.js";
 import { normalizePricingV2 } from "../shared/price-engine.js";
 import { graduationReport, readSpan } from "../shared/graduation.js";
+import { storedReplyOutcomes } from "../reply-outcomes.js";
 import { AUTONOMY_MODES, AUTONOMY_LABEL, AUTONOMY_GLOSS, AUTONOMY_DOES, applyAutonomy, detectAutonomy, autonomyTurnsDown, dialHeldReleasable } from "../shared/autonomy.js";
 import { nextSendTime, spreadAcrossDay, machineHours } from "../conversation-scheduler.js";
 import { machineWorkday } from "../shared/follow-up-engine.js";
@@ -3856,7 +3858,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // What has to happen before closing (shared/deal-checklist.js), written
       // down now so a later change to the template never rewrites this deal.
       // Earnest money due after the inspection is chased from the inspection.
-      checklist: checklistForTerms(null, { earnestDue: dates.earnestDue }),
+      // Under contract means both sides signed, so "Purchase & sale signed"
+      // starts ticked: left open it read overdue the next day on every deal
+      // (2026-12-10 audit, UX10-F6). Untick it on the deal if it isn't.
+      checklist: tickById(checklistForTerms(null, { earnestDue: dates.earnestDue }), "psa_signed", now),
     };
     // Under contract IS the accepted state — keep the two from disagreeing.
     recordStatus(offer, "accepted", "", ts);
@@ -7360,6 +7365,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   async function conversationOutbox(req, res) {
     try {
       const { locationId } = resolveLocation(req);
+      // The held drafts added up (2026-12-10 audit UX10-F2): a person's
+      // replies, and the machine's own texts by kind and why they wait, with
+      // how many were held past the lane's four days (ARC-04). Location-wide
+      // only; null when the store can't say. Counts and short reasons.
+      const heldRead = () => Promise.resolve(store.heldDraftGroups?.(locationId, { staleBefore: new Date(Date.now() - LANE_BACK_ON_CLOCK_MS).toISOString() }))
+        .then((rows) => (Array.isArray(rows) ? heldSummary(rows) : null)).catch(() => null);
+      const count = (status, contactId = null) => Promise.resolve(store.countReplyDrafts?.(locationId, { status, ...(contactId ? { contactId } : {}) })).catch(() => null);
+      const countsOf = (held, scheduled) => (Number.isFinite(held) && Number.isFinite(scheduled) ? { draft: held, scheduled } : null);
+      // ?counts=1: the counts alone, for the strip on Offers and Deals: no rows.
+      if (/^(1|true|yes)$/i.test(String(req.query.counts || ""))) {
+        const [held, scheduled, groups] = await Promise.all([count("draft"), count("scheduled"), heldRead()]);
+        return res.json({ ok: true, now: new Date().toISOString(), counts: countsOf(held, scheduled), held: groups });
+      }
       const saved = (await store.getOfferSettings(locationId)) || {};
       // ?contact_id=: one person's open drafts (the Offers work pane). The
       // location's list stops at 50 a status, so theirs could be missing.
@@ -7381,15 +7399,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // How many there really are: the list stops at 50 a status, and
       // Autopilot's held-replies line counted the list (audit 2026-12-05).
       // A count, never more rows; null when the count can't be read.
-      const count = (status) => Promise.resolve(store.countReplyDrafts?.(locationId, { status, ...(contactId ? { contactId } : {}) })).catch(() => null);
-      const [held, scheduled] = await Promise.all([count("draft"), count("scheduled")]);
+      const [held, scheduled, groups] = await Promise.all([count("draft", contactId), count("scheduled", contactId), contactId || party ? null : heldRead()]);
       res.json({
         ok: true,
         now: new Date().toISOString(),
         enabled: conversationConfig(saved).enabled,
         sendsEnabled: CARD_SENDS_ENABLED,
         drafts,
-        counts: Number.isFinite(held) && Number.isFinite(scheduled) ? { draft: held, scheduled } : null,
+        counts: countsOf(held, scheduled),
+        held: groups,
         jobs: listReplyJobs(locationId).map(publicReplyJob),
       });
     } catch (err) { fail(res, err); }
@@ -7478,9 +7496,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const now = Date.now();
       const since = new Date(now - days * 86400000).toISOString();
       const limit = 1000;
-      const [rows, saved] = await Promise.all([
+      const [rows, saved, kept] = await Promise.all([
         store.listReplyDrafts(locationId, { since, limit }),
         store.getOfferSettings(locationId).catch(() => null),
+        storedReplyOutcomes({ store, locationId }).catch(() => null),
       ]);
       // The read is the newest `limit` of the window: say what it covers, so
       // a capped "30 days" reads as the few days it is (2026-12-05).
@@ -7489,8 +7508,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const stats = draftStats(rows);
       // The verdict per intent — ready to tick, or how far off — against the
       // live allowlist, so "on" and "ready" can't both show for one intent.
-      const graduation = graduationReport({ stats, config: conversationConfig(saved || {}) });
-      res.json({ ok: true, days, span, drafts: lean, stats, graduation });
+      const config = conversationConfig(saved || {});
+      const graduation = graduationReport({ stats, config });
+      // What came of each text the bot sent, per intent (audit 2026-12-10):
+      // the nightly read's kept card (ghl-broker/reply-outcomes.js), over its
+      // own window, which `outcomes.note` names. One cursor read, never the
+      // drafts again.
+      const outcomes = { on: Boolean(config.outcomes?.enabled), ...(kept || {}) };
+      res.json({ ok: true, days, span, drafts: lean, stats, graduation, outcomes });
     } catch (err) { fail(res, err); }
   });
 

@@ -252,12 +252,184 @@ export function stopperText(kind, r = {}, { now = Date.now() } = {}) {
  * The strip's lines: the keys first (only while the check is on,
  * `keyCheckOn`), then the stoppers the Slack runner last
  * saw — dropped once that read is over an hour old (Slack off, or stopped),
- * so a stale line never sits there.
+ * so a stale line never sits there. Then the `warnings` (degraded, not
+ * stopped: providerTroubles, emptyRunTroubles, stoppedEarlyTrouble), marked
+ * `level: "warn"` and always after the rest, so a standing warning never
+ * pushes a rejected key or a stopper off the strip.
  */
-export function machineTrouble({ keyHealth = null, stoppers = null, keyCheckOn = true, now = Date.now() } = {}) {
+export function machineTrouble({ keyHealth = null, stoppers = null, keyCheckOn = true, warnings = [], now = Date.now() } = {}) {
   const keys = keyTroubles(keyHealth?.doc || keyHealth || {}, { now, enabled: keyCheckOn }).map(({ id, text, since }) => ({ id, text, since }));
   const s = stoppers?.doc || stoppers || {};
   const fresh = ms(s.at) != null && now - ms(s.at) <= 60 * 60000;
   const more = fresh ? (s.stoppers || []).filter((x) => x?.id && x.text).map(({ id, text, since }) => ({ id, text: String(text).slice(0, 200), since: since || null })) : [];
-  return [...keys, ...more].slice(0, 6);
+  const warn = (warnings || []).filter((x) => x?.id && x.text).slice(0, MAX_WARNINGS)
+    .map(({ id, text, since }) => ({ id, text: String(text).slice(0, 240), since: since || null, level: "warn" }));
+  return [...[...keys, ...more].slice(0, 6), ...warn];
+}
+
+/* ---------- degraded, not stopped (2026-12-10 audit R3, R2, UX10-F2) ---------- */
+//
+// On 12-10 the strip was empty while Bricked had refused every call since
+// about 11-27 (402: subscription), seven underwrites an Apify 403 stopped sat
+// unpriced with no retry coming, and the buyer pulse started 30 and drafted
+// none. None of those is a stopper: the underwrite goes on without Bricked, a
+// pulse that drafts nothing still "finishes". So they are warnings: amber,
+// listed after the keys and stoppers, on the strip only (never an @Matt in
+// #machine: they can last for days). Counts and provider words, no contact.
+
+// The app_errors area a provider's refusal inside an underwrite is kept
+// under (auto-underwrite.js recordProviderFailures). Not a STOPPER_AREA.
+export const PROVIDER_FAILURE_AREA = "underwrite-provider";
+// A provider counts as failing on the strip once it refused this many runs.
+export const PROVIDER_FAILURE_MIN = 2;
+// A pulse that started at least this many and drafted none is a warning.
+export const EMPTY_RUN_MIN = 10;
+// Warnings shown at most, after the keys and stoppers.
+export const MAX_WARNINGS = 4;
+
+const PROVIDER_WORDS = [
+  { re: /bricked/i, provider: "bricked", label: "Bricked", went: "they went on without its second ARV read" },
+  { re: /apify|zillow/i, provider: "apify", label: "Apify (Zillow)", went: "comps, listing photos or facts didn't load" },
+  { re: /rentcast/i, provider: "rentcast", label: "RentCast", went: "its comps didn't load" },
+  { re: /realestateapi/i, provider: "realestateapi", label: "RealEstateAPI", went: "its comps didn't load" },
+];
+
+/**
+ * providerFailureOf(text) → { provider, label, status, words, message } | null
+ *
+ * A paid provider refusing us (a 401/402/403 or auth or payment words) in an
+ * underwrite's warning or error. A timeout or a street-map wobble is not one,
+ * and nor is a provider we can't name. `message` is the provider, its status
+ * and the provider's own words after it: never the house or the agent's text.
+ */
+export function providerFailureOf(text = "") {
+  const t = String(text || "");
+  if (!AUTH_FAILURE.test(t)) return null;
+  const p = PROVIDER_WORDS.find((x) => x.re.test(t));
+  if (!p) return null;
+  const m = t.match(/\b(40[123])\b/);
+  const status = m ? Number(m[1]) : null;
+  const words = status ? t.slice(m.index + 3).replace(/^[\s:)\]-]+/, "").replace(/\s+/g, " ").trim().slice(0, 100) : "";
+  const message = `${p.label} ${status || "refused"}${words ? `: ${words}` : ""}`;
+  return { provider: p.provider, label: p.label, status, words, message };
+}
+
+/**
+ * providerSaid(detail) → the provider's own reason, short: Apify's
+ * `{ error: { type, message } }` as "type: message", else its text. Kept
+ * beside our "(Apify 403)" so a usage limit reads apart from a bad key
+ * (2026-12-10 audit CG-4). A token in it is knocked out.
+ */
+export function providerSaid(detail = "") {
+  const raw = String(detail || "").trim();
+  if (!raw) return "";
+  let s = raw;
+  try {
+    const j = JSON.parse(raw);
+    const e = j?.error && typeof j.error === "object" ? j.error : j;
+    const parts = [e?.type, e?.message].filter((x) => typeof x === "string" && x.trim());
+    if (parts.length) s = parts.join(": ");
+  } catch { /* not JSON: the text as it came */ }
+  return s.replace(/apify_api_\w+/gi, "<token>").replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+/** providerFailed(warnings) → "Bricked 402" — the first provider refusal in a run's warnings, short, or "". */
+export function providerFailed(warnings = []) {
+  for (const w of warnings || []) {
+    const f = providerFailureOf(w);
+    if (f) return `${f.label} ${f.status || "refused"}`.slice(0, 40);
+  }
+  return "";
+}
+
+const PT_MONTH_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" });
+// Pacific days between two times: "today" is 0.
+const ptDaysAgo = (t, now) => Math.round((Date.parse(`${ptDay(now)}T00:00:00Z`) - Date.parse(`${ptDay(t)}T00:00:00Z`)) / 86400000);
+
+// "today", "yesterday", a weekday within the week, else the date and how long
+// ago ("Nov 27, 13 days ago"): past a week a bare weekday reads as this week
+// (2026-12-10 review: Bricked's 11-27 start would have read "since Fri").
+const dayWord = (t, now) => {
+  if (t == null) return "";
+  const n = ptDaysAgo(t, now);
+  if (n <= 0) return "today";
+  if (n === 1) return "yesterday";
+  if (n <= 6) return PT_WEEKDAY.format(new Date(t));
+  return `${PT_MONTH_DAY.format(new Date(t))}, ${n} days ago`;
+};
+
+/**
+ * providerTroubles(appErrors, { now }) → [{ id, text, since, level: "warn" }]
+ *
+ * A provider that refused PROVIDER_FAILURE_MIN or more underwrites and did
+ * again in the last day (the app_errors rows auto-underwrite keeps).
+ *
+ * The row is read by the label recordProviderFailures stored it under
+ * ("Apify (Zillow) 403: …", "Bricked refused"), never through
+ * providerFailureOf again: "Apify (Zillow) 403" has a ")" between the word
+ * and the status, so a second read missed every Apify refusal, and a refusal
+ * in words alone is stored as "refused", its auth words gone.
+ *
+ * A row back after a quiet spell (reopenedAt, store.js) is told from then,
+ * with no number: its count still holds the old outage.
+ */
+export function providerTroubles(errors = [], { now = Date.now() } = {}) {
+  const out = [];
+  for (const e of errors || []) {
+    if (e?.area !== PROVIDER_FAILURE_AREA) continue;
+    const last = ms(e.lastAt);
+    if (last == null || now - last > 86400000 || (Number(e.count) || 0) < PROVIDER_FAILURE_MIN) continue;
+    const msg = String(e.message || "");
+    const p = PROVIDER_WORDS.find((x) => msg.startsWith(`${x.label} `));
+    if (!p) continue;
+    const detail = msg.slice(p.label.length + 1).trim();
+    const said = detail && detail !== "refused" ? ` (${detail})` : "";
+    const first = ms(e.firstAt);
+    const back = ms(e.reopenedAt);
+    const again = back != null && (first == null || back > first);
+    const what = again ? "underwrites again" : `${e.count} underwrites`;
+    out.push({ id: `provider:${e.fingerprint || p.provider}`, level: "warn", since: again ? e.reopenedAt : e.firstAt || null,
+      text: `${p.label} refused ${what} since ${dayWord(again ? back : first, now)}${said}: ${p.went}.` });
+  }
+  return out;
+}
+
+// The scheduled pulses that claim a contact first and void the claim when
+// nothing was drafted: started = claims, drafted = claims not voided.
+export const PULSE_RUNS = [
+  { id: "buyerPulse", label: "The buyer pulse", claim: "pulse_sent", voided: "pulse_voided" },
+  { id: "agentPulse", label: "The agent check-in pulse", claim: "agent_pulse_sent", voided: "agent_pulse_voided" },
+];
+export const PULSE_EVENT_TYPES = PULSE_RUNS.flatMap((r) => [r.claim, r.voided]);
+
+/**
+ * emptyRunTroubles(events, { now }) → [{ id, text, since, level: "warn" }]
+ *
+ * A pulse whose latest day (in the last 26 hours) started EMPTY_RUN_MIN or
+ * more and drafted none: every claim was voided. Fewer drafts than starts is
+ * normal (the bot stands down, a reply waits); none at all from that many is
+ * a pulse that ran and did nothing.
+ */
+export function emptyRunTroubles(events = [], { now = Date.now() } = {}) {
+  const out = [];
+  for (const run of PULSE_RUNS) {
+    const voided = new Set((events || []).filter((e) => e?.type === run.voided).map((e) => e.data?.claimKey).filter(Boolean));
+    const byDay = new Map();
+    for (const e of events || []) {
+      const t = ms(e?.at);
+      if (e?.type !== run.claim || t == null || now - t > 26 * 3600000) continue;
+      const day = ptDay(t);
+      const d = byDay.get(day) || { started: 0, drafted: 0, at: t };
+      d.started++;
+      if (!voided.has(e.dedupeKey)) d.drafted++;
+      d.at = Math.min(d.at, t);
+      byDay.set(day, d);
+    }
+    const latest = [...byDay.keys()].sort().pop();
+    const d = latest && byDay.get(latest);
+    if (!d || d.started < EMPTY_RUN_MIN || d.drafted > 0) continue;
+    out.push({ id: `empty:${run.id}`, level: "warn", since: iso(d.at),
+      text: `${run.label} started ${d.started} ${dayWord(d.at, now)} and drafted none: every one stood down or failed.` });
+  }
+  return out;
 }

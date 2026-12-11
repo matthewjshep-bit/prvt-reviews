@@ -19,6 +19,7 @@ import { rehabBand, gutSignal, gutRehab, GUT_PER_SQFT } from "./rehab-catalog.js
 import { assetOf, assetPhrase, isLuxuryLot } from "./asset-type.js";
 import { isOffMarket, onMarketCue } from "./off-market.js";
 import { buyerCeiling, amountsIn } from "./post-mortem.js";
+import { parseMoney } from "./money.js";
 import { parseThread } from "./deal-feedback.js";
 import { underwriteModel } from "./underwrite-model.js";
 import { priceAgreed, pushesToPaper, offerHeat, effectiveStatus, DEAD_STATUSES } from "./offer-status.js";
@@ -162,12 +163,15 @@ function sqftOf(offer) {
   return round(s.subjectSqft) || round(s.subjectInfo?.sqft || s.subjectInfo?.livingArea) || round(s.comps?.result?.info?.sqft) || 0;
 }
 
+// A hand-priced draft holds what you typed ("600,000"): read it as money.
+const dollars = (v) => Math.round(parseMoney(v) ?? 0);
+
 function arvOf(offer) {
-  return round(offer?.arv ?? offer?.calc?.inputs?.arv ?? offer?.draftInputs?.arv ?? offer?.draft?.inputs?.arv);
+  return dollars(offer?.arv ?? offer?.calc?.inputs?.arv ?? offer?.draftInputs?.arv ?? offer?.draft?.inputs?.arv);
 }
 
 function repairsOf(offer) {
-  const named = round(offer?.repairs ?? offer?.calc?.inputs?.repairs ?? offer?.draftInputs?.repairs ?? offer?.draft?.inputs?.repairs);
+  const named = dollars(offer?.repairs ?? offer?.calc?.inputs?.repairs ?? offer?.draftInputs?.repairs ?? offer?.draft?.inputs?.repairs);
   if (named) return named;
   return round((offer?.scope || []).reduce((t, s) => t + (Number(s?.cost) || 0), 0));
 }

@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DealModal, BuyerFeedback, outcomeDraft, outcomeLine, datesNote } from "../DealsView.jsx";
+import { DealModal, BuyerFeedback, outcomeDraft, outcomeLine, datesNote, noSalePrice } from "../DealsView.jsx";
 import PsaModal from "../PsaModal.jsx";
 
 // 2026-11-09: a deal keeps its deadlines and records who bought it.
@@ -78,4 +78,25 @@ test("the outcome form starts from the assignment's total when no buyer agreed a
   const html = renderToStaticMarkup(<DealModal offer={{ ...offer(deal({ stage: "closed", investors: noAgreed.investors })), ...signed }} settings={{}}
     onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
   expect(html).toContain("Record who bought it");
+});
+
+// Audit 2026-12-10 CG-3: 7 closed deals, 3 with an outcome, 0 with a price.
+// A sale saved with no price looked finished on the deal ("Sold to Oak Tran ·
+// closed Nov 5"), so nothing asked for the number.
+test("a closed deal with no sale price says the price is missing and asks for it", () => {
+  const noPrice = deal({ stage: "closed", outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: null, fee: null, closedAt: "2026-11-05" } });
+  const html = render(offer(noPrice));
+  expect(html).toContain("No sale price yet");
+  expect(html).toContain("Add what the buyer paid");
+  // A recorded price asks for nothing.
+  const priced = deal({ stage: "closed", outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: 312000, fee: 12000, closedAt: "2026-11-05" } });
+  expect(render(offer(priced))).not.toContain("No sale price yet");
+  // Nor does a deal still under contract.
+  expect(render(offer(deal({ stage: "under_contract" })))).not.toContain("No sale price yet");
+  // Closed with nothing recorded at all says it too.
+  expect(render(offer(deal({ stage: "closed" })))).toContain("No sale price yet");
+  // The Deals list rows use the same test, so the missing ones show without opening each deal.
+  expect(noSalePrice(noPrice)).toBe(true);
+  expect(noSalePrice(priced)).toBe(false);
+  expect(noSalePrice(deal({ stage: "under_contract" }))).toBe(false);
 });
