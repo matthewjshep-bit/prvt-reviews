@@ -1024,3 +1024,13 @@ test("the promise rule says an open counter gets no time either", async () => {
   const { PROMISE_RULE: rule } = await import("./conversation-ai.js");
   assert.match(rule, /An open counter of theirs, a number or terms we haven't answered, is a number we don't have: never say you'll confirm, answer or come back on it today, or by any time; say you have it, and set needsHuman\./);
 });
+
+// 2026-12-10 (audit L1): the nightly "what happened next" read is new
+// automation, so it ships off, and a Save must not drop it once it is on.
+test("the nightly read of what happened after each reply ships off and survives a save once switched on", () => {
+  assert.deepEqual(normalizeConversationAi(null).outcomes, { enabled: false });
+  const on = normalizeConversationAi({ outcomes: { enabled: true } });
+  assert.deepEqual(on.outcomes, { enabled: true });
+  assert.deepEqual(normalizeConversationAi(on).outcomes, { enabled: true });
+  assert.deepEqual(normalizeConversationAi({ outcomes: { enabled: "yes" } }).outcomes, { enabled: false }, "only a real true turns it on");
+});

@@ -68,6 +68,7 @@ import { checkInPack, routeCheckIn, routesCheckIn, normalizeCheckInRoute, asksIf
   strictNoHouse, checkInFlags, namesBookHouse, namesAHouse, composeRoute, composes, checkInStamp, openingIndex, nothingToSay, normalizeCheckInComposer, spentHookKeys } from "./shared/check-in.js";
 import { normalizeDealTexts } from "./shared/blast-text.js";
 import { templateHash } from "./shared/outreach-scorecard.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
 import { OFF_MARKET_ASK_RX, offMarketCue, onMarketCue } from "./shared/off-market.js";
 import { PASS_RE, inferReason } from "./shared/deal-feedback.js";
 import { agentFocusRule, assetOf } from "./shared/asset-type.js";
@@ -354,7 +355,7 @@ export function promptFor({
  */
 export async function draftReply({
   message, transcript = "", offers = { text: "", amounts: [], count: 0 }, contact = {},
-  underwriting = [], instructions = "", signer = "", aiApiKey, companyContact = {},
+  underwriting = [], instructions = "", instructionsStatic = null, signer = "", aiApiKey, companyContact = {},
   party = "agent", config = null, context = null, channel = "sms", outbound = null, booking = false, inboundKind = "text", call = null,
   batch = null, shadowModel = null, now = Date.now(), fix = null,
 }) {
@@ -391,7 +392,13 @@ export async function draftReply({
   // A reply written again because a gate caught it is its own line on the
   // spend ledger, so what the redraft costs can be read apart.
   const usage = meterAi(outbound ? "draft_machine" : fix?.length ? "draft_regate" : "draft_reply", response, { model: REPLY_MODEL, batched });
-  return { ...parseDraft(response, intents, cfg, outbound), usage, ...(shadow ? { shadow } : {}) };
+  // Which prompt wrote it (BOT-9, 2026-12-10): the fingerprint of the system
+  // prompt and the user message's rule blocks (`instructionsStatic`: the
+  // rules without one contact's houses), with the channel and lane, so what
+  // happened after a prompt change can be told from what happened before
+  // (shared/reply-outcomes.js).
+  const promptVersion = promptVersionOf(`${system}\n\n${instructionsStatic ?? instructions ?? ""}`, { channel, lane: context?.lane || "" });
+  return { ...parseDraft(response, intents, cfg, outbound), usage, promptVersion, ...(shadow ? { shadow } : {}) };
 }
 
 // The shadow's draft as the row keeps it, judged by the same gates as the
@@ -2907,6 +2914,13 @@ export async function assembleConversation({
   if (party === "agent" && !ownerLane) {
     context = { ...context, buyBox: buyBoxRule(saved), focusRule: agentFocusRule(saved?.focusKinds, { pricedAnyway: context.pricedOutsideFocus || [] }) };
   }
+  // What the draft's prompt version is made from (draftReply, BOT-9): the
+  // system message carries the fixed rules, so the version needs Matt's notes
+  // here plus the focus rule without this contact's priced-anyway houses — a
+  // rule change is a new version, one contact's houses are not.
+  const instructionsStatic = party === "agent" && !ownerLane
+    ? [instructions, agentFocusRule(saved?.focusKinds, { pricedAnyway: [] })].filter(Boolean).join("\n")
+    : instructions;
   const signer = config.persona.name || saved?.company?.signer || saved?.company?.name || "";
   // Ours to hand out when asked — an agent who asks "what's your email?" got
   // "I'll text it over shortly" until 2026-09-12, because we never sent it.
@@ -2919,7 +2933,7 @@ export async function assembleConversation({
 
   return {
     config, party, partySource, matchedTags: resolved.matched, classified, stampTag, botOff, dnd, dealHold, humanActive, mattSentLink, hold, gatekeeper, lotOwner, laneBotOff, lane: context?.lane || "", laneBot: lotFinder.bot, optedOut,
-    playbook, contact, contactName: name, tags, custom, transcript, context, underwriting, instructions, signer, companyContact,
+    playbook, contact, contactName: name, tags, custom, transcript, context, underwriting, instructions, instructionsStatic, signer, companyContact,
   };
 }
 
@@ -4822,7 +4836,7 @@ export async function previewProactive({ client, locationId, saved, store, conta
   }
   const previewArgs = {
     message: "", transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
-    contact: { name: a.contactName || name, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, signer: a.signer, companyContact: a.companyContact,
+    contact: { name: a.contactName || name, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact,
     aiApiKey, party, config, context, channel: "sms", outbound: withOurTexts(kind, outbound, a.transcript), batch: null,
   };
   const draftWith = deps.draft || draftReply;
@@ -4972,7 +4986,7 @@ async function runProactive(job, ctx) {
   job.phase = "drafting";
   const draftArgs = {
     message: "", transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
-    contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, signer: a.signer, companyContact: a.companyContact,
+    contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) }, underwriting: [], instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact,
     aiApiKey, party, config, context, channel: "sms", outbound: writeOut,
     // Nobody is waiting on a sweep's text: half price through the Batch API,
     // falling back to a direct call (draft-batch.js). `subject.direct`: a
@@ -5162,7 +5176,8 @@ async function runProactive(job, ctx) {
     contextSummary: context.summary || {}, offersInContext: context.offers?.count ?? 0,
     autoSend: { decided: auto.send, reason: auto.reason }, humanActive: a.humanActive || null, actions: [],
     supersededIds: replaced.map((o) => o.id), warnings: warnings.slice(0, 6), noteOnAutoSend: config.notes?.onAutoSend !== false,
-    promptVersion: 3, updatedAt: ts,
+    // The prompt's fingerprint when the model wrote it; 3 for a fixed text.
+    promptVersion: draft.promptVersion || 3, updatedAt: ts,
   });
   job.draftId = record.id;
   // Handed to Matt once: the next check-in in that window is a skip.
@@ -5500,6 +5515,7 @@ async function runReply(job, ctx) {
       contact: { name: a.contactName, tags: a.tags, ...(goesBy ? { goesBy } : {}) },
       underwriting: a.underwriting,
       instructions: a.instructions,
+      instructionsStatic: a.instructionsStatic,
       signer: a.signer, companyContact: a.companyContact,
       aiApiKey,
       party, config, context: draftContext, channel: job.channel, booking: Boolean(bookingText),
@@ -5913,7 +5929,7 @@ async function runReply(job, ctx) {
       && !SILENT_INTENTS.has(draft.intent) && draft.intent !== "opt_out" && !asksForAddress(draft.reply)) {
     const ask = addressAsk(housesWithoutNumber);
     const said = String(draft.reply || "").trim();
-    draft = { ...draft, reply: said ? `${said} ${ask}` : ask, addressAsked: housesWithoutNumber.map((h) => h.address) };
+    draft = { ...draft, reply: said ? `${said} ${ask}` : ask, addressAsked: housesWithoutNumber.map((h) => h.address), ...(said ? {} : { promptVersion: null }) };
   }
 
   // Number first. An agent offering a showing, a tour or a time on a house we
@@ -5931,7 +5947,7 @@ async function runReply(job, ctx) {
   // conversation." A showing offer no longer waits for him: the reply says so and goes, on a house
   // we priced (is our number in the realm?) and one we haven't (the number comes first).
   const deskFirst = (street, { priced }) => {
-    draft = { ...draft, needsHuman: false, deskFirst: priced ? "priced" : "unpriced", reply: deskFirstReply({ street, priced }) };
+    draft = { ...draft, needsHuman: false, deskFirst: priced ? "priced" : "unpriced", reply: deskFirstReply({ street, priced }), promptVersion: null };
   };
   // An agent opening the door on a live house (2026-10-15, agents work for
   // us): booking it, calling, or passing is Matt's. The reply waits for him
@@ -5972,6 +5988,7 @@ async function runReply(job, ctx) {
           needsHuman: false,
           notOurKind: true,
           reply: NOT_OUR_KIND_REPLY,
+          promptVersion: null,
         };
         if (!ruledBefore) holdForShowing(street);
       } else if (underwriteMode(saved) !== "full") {
@@ -6015,12 +6032,12 @@ async function runReply(job, ctx) {
     const unsent = !known || ["draft", "new"].includes(offerStatus(known));
     const street = String(address || "").split(",")[0].trim() || "the house";
     if ((known && !unsent && OPEN_OFFER_STATUSES.has(offerStatus(known))) || ["acceptance", "realm_yes"].includes(draft.intent)) {
-      draft = { ...draft, needsHuman: true, reply: BANK_SALE_PASS, bankSale,
+      draft = { ...draft, needsHuman: true, reply: BANK_SALE_PASS, bankSale, promptVersion: null,
         humanReason: `they said ${street} is a ${bankSale} — we pass on those, but we sent a number on it, so walking away is yours` };
     } else if (unsent && address) {
       bankSalePass = true;
       draft = { ...draft, intent: "deal_available", reclassifiedFrom: draft.reclassifiedFrom || draft.intent,
-        propertyAddress: address, needsHuman: false, humanReason: "", reply: BANK_SALE_PASS, bankSale };
+        propertyAddress: address, needsHuman: false, humanReason: "", reply: BANK_SALE_PASS, bankSale, promptVersion: null };
       job.intent = draft.intent;
     }
   }
@@ -6253,6 +6270,7 @@ async function runReply(job, ctx) {
         propertyAddress: address,
         needsHuman: false,
         reply: photosPassReply({ variant: openerVariant(job.contactId, 3), callAsk: Boolean(callAsk) }),
+        promptVersion: null,
       };
       job.intent = draft.intent;
     }
@@ -7098,7 +7116,10 @@ async function runReply(job, ctx) {
     // Their answer to our ask about a house we passed on; their wholesale question.
     ...(draft.askedAfterPass ? { askedAfterPass: draft.askedAfterPass } : {}),
     ...(draft.asksWholesale ? { asksWholesale: draft.asksWholesale } : {}),
-    promptVersion: 3,
+    // The prompt's fingerprint (draftReply); 3 when the code's fixed words
+    // replaced the model's (desk first, the bank-sale pass, the photos pass),
+    // or a test gave none.
+    promptVersion: draft.promptVersion || 3,
     updatedAt: ts,
   });
   job.draftId = record.id;
@@ -7970,7 +7991,7 @@ async function handleNotifyOnly(job, ctx) {
     propertyAddress: draft.propertyAddress || "", counterAmount: null, autoSendable: false,
     flags: [`a ${what} is yours to answer — no reply was drafted`], party, partySource, matchedTags,
     autoSend: { decided: false, reason: `a ${what} is yours to answer` }, actions: [],
-    warnings: warnings.slice(0, 6), promptVersion: 3, updatedAt: new Date().toISOString(),
+    warnings: warnings.slice(0, 6), promptVersion: draft.promptVersion || 3, updatedAt: new Date().toISOString(),
   });
   job.draftId = record.id;
   await note(client, job.contactId,
@@ -8060,7 +8081,7 @@ export async function previewConversation({
     : await drafter({
       message, transcript: a.transcript, offers: context.offers || { text: "", amounts: [], count: 0 },
       contact: { name: a.contactName, tags: a.tags }, underwriting: a.underwriting,
-      instructions: a.instructions, signer: a.signer, companyContact: a.companyContact, aiApiKey, party, config, context, channel,
+      instructions: a.instructions, instructionsStatic: a.instructionsStatic, signer: a.signer, companyContact: a.companyContact, aiApiKey, party, config, context, channel,
     });
   if (SILENT_INTENTS.has(draft.intent)) return optOutView(draft.confidence, draft.summary || "the model read an opt-out");
   const gate = evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,

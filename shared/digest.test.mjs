@@ -53,3 +53,30 @@ test("a day like 2026-09-14 reads as its loose ends", () => {
   assert.deepEqual(section(d, "floated").map((i) => i.detail), ["realm check · 601k"]);
   assert.equal(d.counts.accepted, 1);
 });
+
+test("a text Matt answered by hand isn't in the digest's unanswered list", () => {
+  // Matt texted from GHL; the hand-reply path stood the bot's draft aside
+  // (dismissed, answeredBy "you"). That text was answered.
+  const drafts = [
+    { id: "y1", contactId: "c-yes", contactName: "Test Seller", intent: "acceptance", status: "dismissed", answeredBy: "you",
+      createdAt: ago(5), dismissedAt: ago(4), inbound: "We accept", propertyAddress: "1 Test St, Seattle, WA" },
+    // a plain dismissal is still a loose end
+    { id: "p1", contactId: "c-plain", contactName: "Other Agent", intent: "question", status: "dismissed", createdAt: ago(2), inbound: "Still there?" },
+  ];
+  const d = buildDigest({ drafts, now: NOW });
+  assert.deepEqual(section(d, "unanswered").map((i) => i.contactId), ["c-plain"]);
+  assert.deepEqual(section(d, "accepted").map((i) => i.contactId), ["c-yes"], "the yes still shows as a yes");
+});
+
+test("a text that came in after Matt's hand text, before the sweep stood the old draft aside, is still unanswered", () => {
+  // They texted (d1), Matt answered by hand in GHL, they wrote again 5
+  // minutes later (d2, held). The hand-reply sweep then stood d1 aside, so
+  // its dismissedAt is the sweep's time, after d2. Nobody answered d2.
+  const drafts = [
+    { id: "d1", contactId: "c1", contactName: "Test Agent", intent: "question", status: "dismissed", answeredBy: "you",
+      createdAt: ago(3), dismissedAt: ago(2.5), updatedAt: ago(2.5), inbound: "Any update?" },
+    { id: "d2", contactId: "c1", contactName: "Test Agent", intent: "question", status: "draft", createdAt: ago(2.9), inbound: "One more thing" },
+  ];
+  const d = buildDigest({ drafts, now: NOW });
+  assert.deepEqual(section(d, "unanswered").map((i) => i.contactId), ["c1"]);
+});

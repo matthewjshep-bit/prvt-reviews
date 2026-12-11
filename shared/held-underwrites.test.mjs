@@ -571,3 +571,20 @@ test("a luxury lot is left as yours: never passed by the sweep, never a read ask
   assert.match(t.reason, /^luxury lot/);
   assert.match(heldOnTheMachine(offer, { now }).what, /waits for you on the Luxury page/);
 });
+
+// Audit 2026-12-10 LX-5: a warm owner's lot draft was passed as "held 14 days
+// and nothing since", and a pass note drafted to him, while we owed him a number.
+test("a luxury lot draft is never passed for 14 days of silence or an unanswered ask", async () => {
+  const { triageHeldUnderwrite } = await import("./held-underwrites.js");
+  const address = "9 Lakeview Ln, Clyde Hill, WA 98004";
+  const offer = { id: "lx2", address, contactId: "a1", status: "draft", createdAt: "2026-11-25T03:47:00Z",
+    autoUnderwrite: { finishedAt: "2026-11-25T03:47:00Z", held: ["luxury lot — inside the Clyde Hill pocket (34,000 sqft lot, built 1962): a lot for a builder, priced by the lot on the Luxury page, never flip math"] } };
+  const now = Date.parse("2026-12-10T03:00:00Z");   // 15 days on, nothing either way
+  const quiet = triageHeldUnderwrite({ offer, now });
+  assert.equal(quiet.action, "yours", quiet.reason);
+  const askedEv = { type: "audit_action", contactId: "a1", offerId: "lx2", address, at: "2026-12-01T03:00:00Z", data: { kind: "held_ask", action: "ask_take" } };
+  const asked = triageHeldUnderwrite({ offer, now, events: [askedEv] });
+  assert.equal(asked.action, "yours", asked.reason);
+  // The house being over for us still closes it: they unsubscribed.
+  assert.equal(triageHeldUnderwrite({ offer, now, contact: { dnd: true } }).action, "retire");
+});

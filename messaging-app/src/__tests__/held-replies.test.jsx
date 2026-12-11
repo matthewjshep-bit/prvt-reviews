@@ -19,3 +19,24 @@ test("the history tile that counts self-sending replies is not called held repli
   expect(tile.label).toBe("Not sent yet · 30d");
   expect(tiles.some((k) => /held/i.test(k.label))).toBe(false);
 });
+
+// 2026-12-10 audit UX10-F2: 930 held drafts, most of them texts the machine
+// started, read as "held replies — the nightly check sends, closes or hands
+// each one to GHL". Then the fix said every one "waits for you", which was
+// not true either: the nightly check closes quiet held replies and, loose,
+// may send a holding reply; the lot finder schedules a held first text once
+// its words read clean. Each kind is told what happens to it.
+test("the held line tells a person's held replies from the machine's held texts, and says what happens to each", async () => {
+  const { heldWords } = await import("../ConversationAi.jsx");
+  const n = heldReplies({ counts: { draft: 930, scheduled: 415 }, held: { replies: 12, machine: 918, groups: [{ label: "lot owner first texts", reason: "reads like a machine: a greeting with no name", n: 48 }] } });
+  expect(n).toMatchObject({ held: 930, replies: 12, machine: 918 });
+  expect(heldWords(n)).toBe("12 held replies to something they wrote: the nightly check closes ones with nothing to answer and may send a holding reply; the rest wait for you"
+    + " · 918 held texts the machine started (48 lot owner first texts: reads like a machine: a greeting with no name): they wait for your Send unless their own run rewrites or reschedules them"
+    + " · 415 set to send themselves.");
+  // Only machine texts: no word about the nightly check.
+  expect(heldWords({ held: 3, replies: 0, machine: 3 })).toBe("3 held texts the machine started: they wait for your Send unless their own run rewrites or reschedules them.");
+  // An older broker with only the total: no split, and no promise that each one waits.
+  const old = heldWords(heldReplies({ counts: { draft: 5, scheduled: 0 } }));
+  expect(old).toBe("5 held drafts: the nightly check closes held replies with nothing to answer and may send a holding reply, and a machine text's own run may reschedule it; the rest wait for you.");
+  expect(old).not.toMatch(/each waits/);
+});

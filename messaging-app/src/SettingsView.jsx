@@ -1123,7 +1123,8 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           it reads the address, pulls comps within half a mile, has the AI grade each comp's
           renovation condition from its sold photos, derives the ARV from the renovated ones only,
           scans the subject's listing photos into a scope of work, and creates an offer at the <strong>maximum-offer rule</strong> (the % of ARV below, minus repairs, minus the fee).
-          Nothing is ever sent to the agent — the offer lands in History for you to review.
+          The offer lands on Offers. It goes to the agent by itself only when More → Autopilot settings → Playbooks says to
+          send the offer after a clean underwrite (and, with "Price it ourselves", when grade A is live below); otherwise it waits for you.
           A run that can't find three renovated comps nearby, or enough photos to scan, stops and
           saves a draft instead. Each run costs roughly $1–3 in Apify and Anthropic usage.
         </p>
@@ -1177,6 +1178,18 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
             draft becomes an offer and goes out the way a clean underwrite does (More → Autopilot settings → Playbooks: send the offer after a clean underwrite). It's priced at the
             share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
           </p>
+          {(() => {
+            const mode = ["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full";
+            const why = mode === "engine" ? "with \"Price it ourselves\" the offer engine prices every house and Bricked never sends"
+              : mode === "full" ? "with \"Underwrite it\" our own comps and photo scan price the offer and Bricked never sends"
+                : form.pricingV2?.liveA ? "with grade A live, the offer engine's number replaces Bricked's send" : "";
+            return why ? (
+              <p className="mb-2 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">
+                Not used now: {why}, so
+                this switch, the rehab-by-size box and the two send numbers under it do nothing.{mode === "full" ? "" : " The lookups a day still count."}
+              </p>
+            ) : null;
+          })()}
           <label className="mb-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={Boolean(form.brickedRepairsBySize)} disabled={!form.brickedSendsConfident}
               onChange={(e) => set("brickedRepairsBySize")(e.target.checked)} />

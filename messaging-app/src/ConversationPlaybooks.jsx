@@ -908,6 +908,24 @@ export function DeliveryWatchCard({ config, patch }) {
   );
 }
 
+// Held replies to Needs Matt (shared/needs-matt.js heldReplyReason,
+// flaggedSentRows; the 2026-12-10 audit). Off by default; sends nothing.
+export function HeldToNeedsMattCard({ config, patch }) {
+  const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false };
+  return (
+    <Section title="Held replies to Needs Matt"
+      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
+      <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on Needs Matt</Toggle>
+      {h.enabled === true && (
+        <div className="mt-2 pl-6">
+          <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent flagged for you on Needs Matt</Toggle>
+          <p className="mt-1 text-xs text-slate-500">A reply that went out while the model asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 // The lane breaker (ghl-broker/lane-breaker.js, 2026-11-23). On by default:
 // it only ever stops sends. A stopped lane shows on the Offers page.
 export function LaneBreakerCard({ config, patch }) {
@@ -929,6 +947,18 @@ export function BootPassCard({ config, patch }) {
     <Section title="After a restart"
       intro="About five minutes after the broker starts, a text from the last hour that a restart left with no reply goes back through the normal reply, with every gate, cap and the dial in force. At most 30 a day. Off, a reply lost to a restart waits for the daytime pass or the 7pm audit.">
       <Toggle checked={a.bootPass === true} onChange={(v) => patch({ nightlyAudit: { ...a, bootPass: v } })}>After a restart, answer texts from the last hour that got no reply</Toggle>
+    </Section>
+  );
+}
+
+// What happened next (conversationAi.outcomes, ghl-broker/reply-outcomes.js,
+// 2026-12-10). Reads only; the numbers show in History below.
+export function ReplyOutcomesCard({ config, patch }) {
+  const o = config.outcomes || { enabled: false };
+  return (
+    <Section title="What happened next"
+      intro="Once a night at 5am it reads what came of each text the bot sent in the last four weeks, each given 72 hours: a useful answer (a house, a number, a call, the answer to the question), a no, an agent chasing us for an update, a STOP, you texting them yourself first, or nothing. History shows it per intent beside the as-written counts, with a line for the last four weeks. It keeps 90 days. It reads the outbox and the timeline only: it sends nothing, costs nothing, and changes no switch or allowlist.">
+      <Toggle checked={o.enabled === true} onChange={(v) => patch({ outcomes: { ...o, enabled: v } })}>Read what came of each text the bot sent</Toggle>
     </Section>
   );
 }

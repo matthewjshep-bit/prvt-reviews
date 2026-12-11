@@ -122,7 +122,7 @@ test("firstTouch 'ghl' keeps the old way: trigger tag on, no bot draft", async (
 });
 
 test("workflow ids and counties come in pasted however", () => {
-  const url = "https://app.gohighlevel.com/v2/location/PvdeT4y6MyupP0pKMMjz/automation/workflow/640e73d6-6ef5-4ed6-8cce-59514c9eb1fe";
+  const url = "https://app.gohighlevel.com/v2/location/AbCdEfGhIjKlMnOpQrSt/automation/workflow/640e73d6-6ef5-4ed6-8cce-59514c9eb1fe";
   const s = normalizeOutreachAutopilot({ firstTouch: "workflow", workflowId: url, followUpWorkflowId: " f979bd4a-2712 ", followUpDays: "400",
     counties: "King, WA\nPierce County, wa;Snohomish, WA\nNowhere" });
   assert.equal(s.firstTouch, "workflow");

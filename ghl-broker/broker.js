@@ -6,9 +6,9 @@
 import express from "express";
 import path from "node:path";
 import fs from "node:fs";
-import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { makeClient } from "./ghl.js";
+import { makeResolveLocation } from "./location-access.js";
 import createPostMortemRouter from "./routes/post-mortem.js";
 import { maybeStartNightlySweep } from "./enrich-sweep.js";
 import createOffersRouter from "./routes/offers.js";
@@ -38,6 +38,7 @@ import { releaseMisreadHolds } from "./misread-holds.js";
 import { maybeRunPriceWatch } from "./price-watch.js";
 import { maybeRunPriceScorecard } from "./price-scorecard.js";
 import { maybeRunOutreachScorecard } from "./outreach-scorecard.js";
+import { maybeRunReplyOutcomes } from "./reply-outcomes.js";
 import { maybeRunThreadReads } from "./thread-reads.js";
 import { maybeRunTierCheck, syncChangedCards } from "./tier-check.js";
 import { sweepPassNotes } from "./pass-note.js";
@@ -116,12 +117,6 @@ function getTokenFor(locationId) {
   return "";
 }
 
-function timingSafeEq(a, b) {
-  const ab = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
-}
-
 const app = express();
 // 30mb: the AI rehab scan accepts user-uploaded listing photos as data URLs.
 app.use(express.json({ limit: "30mb" }));
@@ -148,33 +143,8 @@ app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "1d" }));
 // means a new column is missing; the error is in #machine under db:migrate).
 app.get("/", rootHandler({ commit: COMMIT, backend: dbEnabled ? "pg" : "file", schema: schemaState }));
 
-// Resolve + validate the location for an incoming request.
-function resolveLocation(req) {
-  const loc = req.query.location_id || req.body?.location_id || "";
-  if (!loc) {
-    const e = new Error("missing location_id");
-    e.http = 400;
-    throw e;
-  }
-  const token = getTokenFor(loc);
-  if (!token) {
-    // Unknown location — a token only exists for onboarded tenants, so this
-    // also rejects spoofed IDs.
-    const e = new Error("location not permitted");
-    e.http = 403;
-    throw e;
-  }
-  const requiredKey = GHL_LOCATION_KEYS[loc];
-  if (requiredKey) {
-    const got = req.query.location_key || req.body?.location_key || "";
-    if (!timingSafeEq(got, requiredKey)) {
-      const e = new Error("bad or missing location key");
-      e.http = 403;
-      throw e;
-    }
-  }
-  return { locationId: loc, client: makeClient(token) };
-}
+// Resolve + validate the location for an incoming request (location-access.js).
+const resolveLocation = makeResolveLocation({ getTokenFor, keys: GHL_LOCATION_KEYS, makeClient });
 
 const CONVERSATION_SENDS_LIVE = process.env.CARD_SENDS_ENABLED === "true";
 const offersRouter = createOffersRouter({ resolveLocation, uploadDir: UPLOAD_DIR, publicBaseUrl: PUBLIC_BASE_URL, dataroomBaseUrl: DATAROOM_BASE_URL });
@@ -393,6 +363,13 @@ const TICK_JOBS = [
   { area: "outreach-scorecard", run: async ({ locationId, saved }) => {
     const r = await maybeRunOutreachScorecard({ store, locationId, saved });
     if (r) console.log(`text scoreboard for ${locationId}: ${JSON.stringify(r)}`);
+  } },
+  // Once a night (5am Pacific), with conversationAi.outcomes on: what came
+  // of each text the bot sent (a useful answer, a STOP, you stepping in),
+  // per intent, kept with a 90-day history for Conversation AI. Reads only.
+  { area: "reply-outcomes", run: async ({ locationId, saved }) => {
+    const r = await maybeRunReplyOutcomes({ store, locationId, saved });
+    if (r) console.log(`reply outcomes for ${locationId}: ${JSON.stringify(r)}`);
   } },
   // Once a day: every agent's tier tag agrees with their Acquisitions card.
   { area: "tier-check", run: async ({ client, locationId, saved }) => {

@@ -585,8 +585,8 @@ export function buildPipeline({
       // the thing to chase first, once it's overdue or due within two days.
       // When that thing is the inspection, the row above already is it.
       const cl = resolveChecklist(o.deal, { now });
-      if (cl.next && (cl.next.state === "overdue" || cl.next.state === "due_soon") && !(insp && cl.next.id === "inspection")) {
-        const n = cl.next;
+      if (cl.urgent && (cl.urgent.state === "overdue" || cl.urgent.state === "due_soon") && !(insp && cl.urgent.id === "inspection")) {
+        const n = cl.urgent;
         const owner = n.owner === "us" ? "Us" : partyName(resolveParties(o, {})[n.owner]) || OWNER_LABEL[n.owner];
         const openHere = cl.open.filter((i) => i.gate === cl.currentGate).length;
         card.actionIds.push(push({ ...base, kind: "closing_task_due", severity: n.state === "overdue" ? "now" : "soon",
