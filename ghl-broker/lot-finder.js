@@ -24,6 +24,7 @@
 
 import { store as defaultStore } from "./store.js";
 import { recordError, scrubMessage } from "./app-errors.js";
+import { providerSaid } from "./shared/machine-health.js";
 import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
@@ -433,6 +434,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   // The sold teardowns each scan reads, kept for the lot analyzer's suggested
   // comps (routes/lot-finder.js GET /teardowns). `scans` stays the scan time.
   const teardowns = { ...(cur.teardowns || {}) };
+  let scanFailed = false;
   for (const p of f.pockets) {
     const line = out.pockets.find((x) => x.id === p.id);
     if (!p.enabled || !p.lat || !p.lng || dryRun) continue;
@@ -446,7 +448,15 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       scans[p.id] = iso(now);
       teardowns[p.id] = { at: iso(now), rows: (scan.teardowns || []).slice(0, 60)
         .map((t) => ({ address: t.address, price: t.price, saleDate: t.saleDate, lotSqft: t.lotSqft || 0, sqft: t.sqft || 0, yearBuilt: t.yearBuilt || 0 })) };
-    } catch (e) { line.builders = `scan failed: ${String(e?.message || e).slice(0, 120)}`; }
+    } catch (e) {
+      // Apify's own reason beside our status (2026-12-10 audit CG-4): a usage
+      // limit and a rejected key both read "Apify 403" otherwise. Kept as an
+      // app error once a run, where the strip and #machine read them.
+      const said = providerSaid(e?.detail);
+      const why = `${String(e?.message || e).slice(0, 120)}${said ? ` — Apify said: ${said}` : ""}`;
+      line.builders = `scan failed: ${scrubMessage(why)}`;
+      if (!scanFailed) { scanFailed = true; await recordError(store, { locationId, area: "lot-finder", err: why, context: { stage: "builder-scan" } }); }
+    }
   }
 
   // 1b2. The builders who bought here, off the county's deeds (shared/

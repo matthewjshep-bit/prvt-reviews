@@ -30,6 +30,11 @@
 //   - Our answer to an agent's text that never arrived (the delivery check,
 //     delivery-watch.js, while conversationAi.deliveryWatch is on) lands as
 //     paper until a call, an email, a hand text or a new text from them.
+//   - A reply to an agent's text held for a person, or one that sent with
+//     needsHuman set, while conversationAi.heldToNeedsMatt is on (off by
+//     default, 2026-12-10): paper with the hold's reason, from the read's
+//     own drafts and timeline (shared/needs-matt.js heldReplyReason,
+//     flaggedSentRows).
 //
 // Never sends a text itself: the pass note goes through pass-note.js. Ids and
 // kinds in the cursor and logs, no names.
@@ -42,7 +47,7 @@ import { acquisitionsPipeline, pipelinesFor } from "./ghl-mirror.js";
 import { syncAgentCard } from "./tier-check.js";
 import { fieldId } from "./ghl-pings.js";
 import { normalizeGhlStages, stageKeys } from "./shared/ghl-stages.js";
-import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
+import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, HELD_REPLY_MAX_DAYS, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
 import { waitsOnRetry, stoppedEarlyOn, retryHoldFrom } from "./shared/underwrite-retry.js";
 import { engineNumberFor } from "./price-v2.js";
 import { effectiveStatus } from "./shared/offer-status.js";
@@ -115,7 +120,7 @@ export const MAX_ENGINE_READS = 80;
  *   deps.syncAgentCard  tier-check.js syncAgentCard (tests stub it)
  */
 export async function runNeedsMatt({ store = defaultStore, locationId, client, saved = {}, deps = {}, now = Date.now(), dryRun = false, ghl = null } = {}) {
-  const out = { dryRun, stage: false, needs: 0, byKind: {}, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
+  const out = { dryRun, stage: false, needs: 0, byKind: {}, sentFlagged: null, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
   const done = () => { out.finishedAt = iso(Date.now()); return out; };
   if (typeof deps.pipelineFor !== "function") throw new Error("runNeedsMatt needs deps.pipelineFor");
   const cfg = normalizeGhlStages(saved?.ghlStages);
@@ -123,12 +128,31 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   out.stage = Boolean(acq && stageKeys(acq).needsMatt);
 
   const read = await deps.pipelineFor({ locationId, client, now });
+  const ai = normalizeConversationAi(saved?.conversationAi);
   // An answer of ours that never arrived (delivery-watch.js), while the
   // delivery check is on: a paper row until something reaches them.
-  const undelivered = normalizeConversationAi(saved?.conversationAi).deliveryWatch?.enabled
+  const undelivered = ai.deliveryWatch?.enabled
     ? await undeliveredRows({ store, locationId, now })
     : [];
-  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered];
+  // Held replies (2026-12-10 audit, BOTOUT-2, BOT-5), while
+  // heldToNeedsMatt is on: a held one is read off its draft
+  // (needsMattByContact's `heldReplies`), and a newer text of theirs in the
+  // read's recent drafts settles it. A reply that sent flagged for a person is
+  // a paper row from the recent drafts, on its own switch (`sentFlagged`, PR
+  // #39 review: nobody has counted those yet). A dry run counts them with any
+  // switch: `sentFlagged` { on, rows, adds } (adds: agents it would put on
+  // Needs Matt with nothing else there). His sent emails are one light read
+  // of their own: Today's timeline carries none, and an email of his after
+  // their text settles a held reply like a text does.
+  const heldOn = ai.heldToNeedsMatt?.enabled === true;
+  const flaggedOn = heldOn && ai.heldToNeedsMatt?.sentFlagged === true;
+  const emails = heldOn || dryRun
+    ? (await Promise.resolve().then(() => store.listContactEventsSince?.(locationId, iso(now - HELD_REPLY_MAX_DAYS * 86400000), { types: ["email_sent"], limit: 2000 })).catch(() => null)) || []
+    : [];
+  const events = [...(read.events || []), ...emails];
+  const recentDrafts = read.recentDrafts || [];
+  const flagged = heldOn || dryRun ? flaggedSentRows([...recentDrafts, ...(read.drafts || [])], { events, now }) : null;
+  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...(flaggedOn ? flagged : [])];
   // Each offer is read once per run, whichever check asks first.
   const offersRead = new Map();
   const offerOf = (id) => {
@@ -164,7 +188,11 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   }
   // The offers ride along: a held reply that quotes our terms, or asks for
   // the paper where our number is out, is read against them (hand-off.js).
-  const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer });
+  const offDays = ai.autoSend?.offDays || [];
+  const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer,
+    heldReplies: heldOn ? { offDays, drafts: recentDrafts } : null, events });
+  out.sentFlagged = flagged ? { on: flaggedOn, rows: flagged.length,
+    adds: flagged.filter((f) => !needs.has(f.contactId) || needs.get(f.contactId).key === `${NEEDS_MATT_EVENT}:${f.id}`).length } : null;
   const cur = await store.getJobCursor?.(locationId, NEEDS_MATT_CURSOR).catch(() => null);
   const prev = needsMattFromCursor(cur?.doc);
   // A held-draft read that hit its cap (routes/dashboard.js, 2026-11-09): a
@@ -199,7 +227,6 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   out.entered = entered.map((id) => ({ contactId: id, kind: needs.get(id).kind }));
   out.left = left.map((id) => ({ contactId: id }));
   // Working days only, and not his days off (2026-11-10).
-  const offDays = normalizeConversationAi(saved?.conversationAi).autoSend?.offDays || [];
   out.passDue = [...needs].filter(([id, v]) => !unknown.has(id) && needsMattPassDue(v, now, { offDays })).map(([id, v]) => ({ contactId: id, offerId: v.offerId }));
   if (dryRun) return done();
 
