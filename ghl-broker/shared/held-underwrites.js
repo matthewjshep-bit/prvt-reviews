@@ -68,10 +68,14 @@ export const ERROR_HOLD = /^stopped early/i;
  * The ask used to say "the comps came back thin" whatever the hold was. Clyde
  * Hill (2026-09-24) held on no square footage and no photos with four comps at
  * match 98, and the agent was told our comps were thin. Say what's missing.
+ *
+ * A house Matt prices himself has no number yet, and that is all it says:
+ * "you're running the numbers yourself" told agents a number was being worked
+ * while the price card waited (the 2026-12-10 audit, BOT-3).
  */
 export function heldInPlainWords(reason = "") {
   const s = String(reason || "");
-  if (DRAFT_ONLY_RX.test(s) || s === DRAFT_ONLY_HOLD.split(" — ")[0] || s === DRAFT_ONLY_HOLD) return "you're running the numbers yourself";
+  if (DRAFT_ONLY_RX.test(s) || s === DRAFT_ONLY_HOLD.split(" — ")[0] || s === DRAFT_ONLY_HOLD) return "you don't have a number on it yet";
   if (/square footage is unknown/i.test(s)) return "we couldn't pull the square footage on it";
   if (WORK_HOLD.test(s)) return /photo/i.test(s) ? "there aren't enough listing photos to see what it needs" : "the work looks heavy and you want to pin it down";
   if (VALUE_HOLD.test(s)) return "the comps came back thin";

@@ -476,9 +476,11 @@ test("a house waiting on Matt's number asks what the seller would take once, nev
   assert.match(after.reason, /your number/);
 });
 
-test("the ask for the seller's number says Matt is pricing it himself, not that our numbers are stuck", async () => {
+// 2026-12-10 audit (BOT-3): "you're running the numbers yourself" told agents
+// a number was being worked while the price card waited. It says what's true.
+test("the ask for the seller's number on a house Matt prices says there's no number yet, not that anyone is running it", async () => {
   const { heldInPlainWords } = await import("./held-underwrites.js");
-  assert.match(heldInPlainWords(DRAFT_ONLY), /you're running the numbers yourself/i);
+  assert.equal(heldInPlainWords(DRAFT_ONLY), "you don't have a number on it yet");
 });
 
 // 2026-10-22 audit: a third of the sweep's closes since 10/11 ended on our
@@ -551,9 +553,9 @@ test("a skeleton in a town off our map waits for Matt instead of being passed", 
 });
 
 // The bot is Matt (fix/bot-is-always-matt), so the ask says "you", never "Matt".
-test("a skeleton's ask says you're running the numbers yourself", async () => {
+test("a skeleton's ask says you don't have a number on it yet", async () => {
   const { heldInPlainWords } = await import("./held-underwrites.js");
-  assert.match(heldInPlainWords(SKELETON), /you're running the numbers yourself/);
+  assert.equal(heldInPlainWords(SKELETON), "you don't have a number on it yet");
 });
 
 // Matt, 2026-11-23: a luxury lot is a lot for a builder, priced by the lot on

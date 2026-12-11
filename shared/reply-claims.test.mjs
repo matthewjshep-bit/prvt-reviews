@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   numberTimeFlags, callPromiseFlags, inventsSomeone, inventedPeopleFlags, claimsContact, contactClaimFlags,
   claimsSentOffer, sentOfferFlags, claimFacts, claimGateInputs, CALL_OWED_FLAG, CLAIM_WINDOW_DAYS,
+  claimsWorkingOnIt, workingOnItFlags, WORKING_ON_IT_FLAG,
 } from "./reply-claims.js";
 
 const DAY = 86400000;
@@ -45,6 +46,47 @@ test("thanks for what they sent, or asking what the seller will do, is not a tim
   ]) assert.deepEqual(numberTimeFlags(reply, { numberUnpriced: true }), [], reply);
   assert.equal(numberTimeFlags("Sending our offer over today.", { numberUnpriced: true }).length, 1, "ours still is");
   assert.equal(numberTimeFlags("Thanks for the photos. I'll send an offer over this afternoon.", { numberUnpriced: true }).length, 1, "so is ours after a thank-you");
+});
+
+/* ---------- someone working on it that nobody is ---------- */
+
+// The replay, round 2 (2026-12-10, st04): a seller's counter sat unanswered and
+// the reply said "I have the seller's counter and terms and I'm working through
+// them on my side". Nobody was. The prompt says never to say you're working on
+// it (the 2026-12-10 audit, BOT-3); this holds the text when it does anyway,
+// priced house or not.
+test("saying we're working through their counter on our side, when nobody is, is a claim we can't make", () => {
+  for (const reply of [
+    "Yes, still interested. Sorry for the slow reply. I have the seller's counter and terms and I'm working through them on my side. Call me whenever, or text here.",
+    "Still working on it.",
+    "Thanks, running numbers on both today.",
+    "I'm still working through the numbers.",
+    "We're going over the counter now.",
+    "Got it, I'm confirming the number on our side.",
+    "I'm pricing Elm myself right now.",
+    "Working through the terms on my end and will circle back.",
+    "We're crunching the numbers on it.",
+  ]) {
+    assert.ok(claimsWorkingOnIt(reply), reply);
+    assert.deepEqual(workingOnItFlags(reply), [WORKING_ON_IT_FLAG], reply);
+  }
+  assert.ok(WORKING_ON_IT_FLAG.length <= 200, "short enough to ride back to the model as the one correction");
+});
+
+test("saying we have it, asking what moves it, or what they're working on is not a claim that we're working on it", () => {
+  for (const reply of [
+    "Still very interested, sorry for the quiet stretch. I have his counter in front of me, the net and the terms both. Call me whenever, or text here.",
+    "Yes, very much. I have his counter. On terms, we need the 10 to 14 day inspection to buy it as-is. What's driving the shorter window for him?",
+    "What would the seller take, and how soon do they need to move?",
+    "What else are you working on these days?",
+    "Is the seller working on clearing it out?",
+    "I renovate a few houses a year and I'm looking for my next one.",
+    "Looking forward to working with you.",
+    "Nothing new on our end yet.",
+    "Send the addresses and I'll take a look.",
+    "715 done and about 40k of work. Running it by underwriting today.",
+    "",
+  ]) assert.deepEqual(workingOnItFlags(reply), [], reply);
 });
 
 /* ---------- a second call promise ---------- */

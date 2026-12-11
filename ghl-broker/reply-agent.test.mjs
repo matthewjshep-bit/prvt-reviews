@@ -281,9 +281,10 @@ test("a clean run saves the draft, tags the contact, and leaves the draft in a n
   // what the model was given
   assert.equal(seen.contact.name, "Dana Reyes");
   assert.equal(seen.signer, "Matt");
-  // The saved playbook, then the fixed letter-of-intent rule every agent draft carries.
-  assert.ok(seen.instructions.startsWith("Sign as Matt."));
-  assert.match(seen.instructions, /LETTER OF INTENT[\s\S]*NWMLS forms/);
+  // The saved playbook as Matt's notes; the fixed letter-of-intent rule every
+  // agent draft carries is in the system message (2026-12-10).
+  assert.equal(seen.instructions, "Sign as Matt.");
+  assert.match(promptFor(seen).system, /LETTER OF INTENT[\s\S]*NWMLS forms/);
   assert.equal(seen.offers.count, 3);
   assert.match(seen.offers.text, /12 Elm St/);
   // what was saved
@@ -8511,12 +8512,14 @@ test("the write-up gate reads the house's number from the book", () => {
 
 /* ---------- 2026-10-15: agents work for us ---------- */
 
-test("the agent rules say we'd love them to represent us on the purchase, never beside a number", async () => {
-  const { AGENT_GOAL_RULE, REPRESENT_US_LINE } = await import("./shared/conversation-ai.js");
-  assert.match(AGENT_GOAL_RULE, /AGENTS WORK FOR US/);
-  assert.ok(AGENT_GOAL_RULE.includes(REPRESENT_US_LINE));
-  assert.match(AGENT_GOAL_RULE, /never in the same text as a number of ours/);
-  assert.equal(asksWriteUp(`Thanks! If anything rough comes up, ${REPRESENT_US_LINE}.`), false, "the line itself never trips the write-up gate");
+// 2026-12-10 replay: "when it fits" had the bot pitch the buyer side to agents
+// who hadn't asked. Representing us is the write-up step (AGENT_REPRESENT_RULE).
+test("the agent rules keep asking them to represent us for the write-up step, and a passing wish is not a write-up ask", async () => {
+  const { AGENT_GOAL_RULE } = await import("./shared/conversation-ai.js");
+  assert.match(AGENT_GOAL_RULE, /REPRESENTING US IS THE WRITE-UP STEP/);
+  assert.doesNotMatch(AGENT_GOAL_RULE, /AGENTS WORK FOR US: when it fits/);
+  assert.equal(asksWriteUp("Thanks! If anything rough comes up, we'd love to have you represent us on the purchase, so you'd earn the buyer side too."), false,
+    "the write-up gate still reads only a write-up ask");
 });
 
 /* ---------- a house the agent brings us gets the screen too (qualifyFirst.brought) ---------- */
@@ -9719,11 +9722,13 @@ test("an agent who asks what we buy hears single-family that needs real work und
   });
   await settle();
   assert.equal(job.status, "done", job.error);
-  assert.match(seen.instructions, /WHAT WE BUY: single-family houses that need work, under about a million, in King and Thurston counties in Washington and around Bend \(Deschutes County\) in Oregon\. The work has to be real, more than a refresh\./);
-  assert.match(seen.instructions, /We pass on mobile homes, short sales, bank-owned, wholesaler deals and condos/);
-  assert.match(seen.instructions, /rural lots of 2\+ acres are usually out/);
-  assert.match(seen.instructions, /Never say we take anything else/);
-  assert.ok(seen.instructions.indexOf("WHAT WE BUY:") > seen.instructions.indexOf("THE GOAL, IN ORDER"), "it follows the goal rule");
+  // In the system message, where it reaches the model whole (2026-12-10).
+  const { system } = promptFor(seen);
+  assert.match(system, /WHAT WE BUY: single-family houses that need work, under about a million, in King and Thurston counties in Washington and around Bend \(Deschutes County\) in Oregon\. The work has to be real, more than a refresh\./);
+  assert.match(system, /We pass on mobile homes, short sales, bank-owned, wholesaler deals and condos/);
+  assert.match(system, /rural houses on 2\+ acres are usually out/);
+  assert.match(system, /Never say we take any other kind of house/);
+  assert.ok(system.indexOf("WHAT WE BUY:") > system.indexOf("THE GOAL, IN ORDER"), "it follows the goal rule");
 });
 
 // Matt's desk-first rule (2026-11-04) said "is the number we sent in the
@@ -10428,6 +10433,246 @@ test("an agent who says we have the wrong person for that one and points us else
   }
   const { job, store } = await wrongPersonRun("Not the wrong person, I just need a day to look");
   assert.notEqual((await store.getReplyDraft(job.draftId)).optOutMaybe, true, "'not the wrong person' is not held as a maybe");
+});
+
+/* ---------- the fixed rules reach the model (the 2026-12-10 audit, BOT-1) ---------- */
+
+// The fixed agent rules (goal, buy box, paper, clarify, honesty, promises)
+// rode in the user turn behind the saved playbook, and the user turn cuts that
+// block at 4,000 characters. The live playbook is 3,498, so 6,577 of the
+// 10,577 characters never reached the model: "any price range" and "I'll get
+// you proof of funds … today" went out with no rule against them in front of
+// the model. These read what draftReply actually sends (promptFor).
+import { promptFor } from "./reply-agent.js";
+import { PROMISE_RULE as PROMISE_RULE_FIXED, AGENT_GOAL_RULE as GOAL_RULE_FIXED, AGENT_PAPER_RULE as PAPER_RULE_FIXED,
+  CLARIFY_RULE as CLARIFY_RULE_FIXED, AGENT_HONESTY_RULE as HONESTY_RULE_FIXED, buyBoxRule as buyBoxRuleOf } from "./shared/conversation-ai.js";
+import { agentFocusRule as focusRuleOf } from "./shared/asset-type.js";
+
+const LONG_PLAYBOOK = ("PRICING: when they ask what we can do, give the number from the book as a rough figure and ask whether it works for the seller. " +
+  "Keep it short and plain, one question at a time, and never argue the math. ").repeat(30).slice(0, 3990).trim();
+const longPlaybookSaved = (over = {}) => ({
+  ...STARTER_SAVED,
+  outreachAutopilot: { counties: ["King, WA", "Deschutes, OR"] },
+  conversationAi: { ...STARTER_SAVED.conversationAi, parties: { ...STARTER_RAW.parties, agent: { ...STARTER_RAW.parties.agent, instructions: LONG_PLAYBOOK } } },
+  ...over,
+});
+async function promptOfAReply({ saved, tags = ["agent"], message = "Any update on a number for 12 Elm?", store = fakeStore() } = {}) {
+  _resetJobs();
+  const { client } = ghlStubFor(tags);
+  let seen;
+  const { job } = await startReply({
+    client, locationId: "LOC", saved, store, contactId: "c1", message,
+    deps: { draft: async (args) => { seen = args; return DRAFT; } },
+  });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  return { seen, ...promptFor(seen) };
+}
+
+test("the promise rule reaches the model when the saved playbook is long", async () => {
+  const { system, user } = await promptOfAReply({ saved: longPlaybookSaved() });
+  const reaches = (rule) => system.includes(rule) || user.includes(rule);
+  assert.ok(reaches(PROMISE_RULE_FIXED), "PROMISES reaches the model whole");
+  assert.ok(reaches(GOAL_RULE_FIXED), "THE GOAL, IN ORDER reaches the model whole");
+  assert.ok(reaches(buyBoxRuleOf(longPlaybookSaved())), "WHAT WE BUY reaches the model whole");
+  assert.ok(reaches(PAPER_RULE_FIXED), "OUR PAPER reaches the model whole");
+  assert.ok(reaches(CLARIFY_RULE_FIXED), "TALKING PAST EACH OTHER reaches the model whole");
+  assert.ok(reaches(HONESTY_RULE_FIXED), "WHAT YOU CAN'T DO reaches the model whole");
+  assert.ok(reaches(focusRuleOf(undefined)), "WHAT WE BUY RIGHT NOW reaches the model whole");
+  assert.ok(user.includes(LONG_PLAYBOOK), "and Matt's saved notes still reach it whole");
+});
+
+test("the fixed agent rules are in the system message, and Matt's saved notes ride in the user turn under a heading that says the system message wins", async () => {
+  const { system, user, seen } = await promptOfAReply({ saved: longPlaybookSaved() });
+  for (const rule of [GOAL_RULE_FIXED, PAPER_RULE_FIXED, CLARIFY_RULE_FIXED, HONESTY_RULE_FIXED, PROMISE_RULE_FIXED]) {
+    assert.ok(system.includes(rule), rule.slice(0, 40));
+    assert.equal(user.includes(rule), false, `${rule.slice(0, 40)} is said once, in the system message`);
+  }
+  assert.match(system, /WHAT WE BUY: single-family houses that need work, under about a million, in King County in Washington and around Bend \(Deschutes County\) in Oregon\./);
+  assert.ok(system.indexOf("PROMISES:") > system.indexOf("COMMITMENTS:"), "after the commitments");
+  assert.match(user, /MATT'S SAVED NOTES \(follow them; where one disagrees with a rule in the system message, the system message wins\):\nPRICING:/);
+  assert.doesNotMatch(user, /OPERATOR'S STANDING INSTRUCTIONS/);
+  assert.equal(seen.instructions, LONG_PLAYBOOK, "the drafter is handed Matt's notes, nothing appended to them");
+  // The same system message for every agent at this location, so it caches.
+  const other = await promptOfAReply({ saved: longPlaybookSaved(), message: "What's your buy box?" });
+  assert.equal(other.system, system);
+});
+
+test("an owner on a lot gets the paper, clarify, honesty and promise rules in the system message, and never the agent goal or the buy box", async () => {
+  const saved = longPlaybookSaved({ lotFinder: { bot: "draft", ownerPlaybook: "Matt's owner words." } });
+  const { system, user } = await promptOfAReply({ saved, tags: ["lot-owner"], message: "What would you pay for the lot?" });
+  for (const rule of [PAPER_RULE_FIXED, CLARIFY_RULE_FIXED, HONESTY_RULE_FIXED, PROMISE_RULE_FIXED]) assert.ok(system.includes(rule), rule.slice(0, 40));
+  assert.equal(system.includes(GOAL_RULE_FIXED), false);
+  assert.doesNotMatch(system + user, /WHAT WE BUY/);
+  assert.match(user, /MATT'S SAVED NOTES[^\n]*\nMatt's owner words\./);
+});
+
+test("a buyer gets the clarify rule in the system message, and the investor playbook as Matt's notes", async () => {
+  const { system, user, seen } = await promptOfAReply({ saved: longPlaybookSaved(), tags: ["investor"], message: "what's the price on 54th?" });
+  assert.ok(system.includes(CLARIFY_RULE_FIXED));
+  assert.equal(user.includes(CLARIFY_RULE_FIXED), false);
+  assert.equal(system.includes(PROMISE_RULE_FIXED), false, "the agent rules stay with agents");
+  assert.equal(seen.instructions, STARTER_RAW.parties.investor.instructions);
+});
+
+// D1 (the 2026-12-05 eval): with the focus rule reaching the model, "land —
+// don't promise numbers on it: say kindly that we're only buying single-family
+// houses" would have the bot turn lots away, and lane-holds.js holds every
+// such reply for Matt (land is his to look at; asset-type.js sends land to
+// the builders). So land comes off that list and the model is told what the
+// gate already enforces.
+test("an agent with land or a lot is never turned away: the bot asks the lot size and what the seller wants", async () => {
+  const { system, user } = await promptOfAReply({ saved: longPlaybookSaved(), message: "I have a vacant lot in Kent, interested?" });
+  const focus = focusRuleOf(undefined);
+  assert.ok(user.includes(focus));
+  assert.doesNotMatch(focus, /multi-family, land/);
+  assert.match(system, /We also look at lots, land and teardowns\. Never turn one away: ask the lot size and what the seller wants, and set needsHuman\./);
+  assert.doesNotMatch(system, /Never say we take anything else/);
+  assert.match(system, /rural houses on 2\+ acres are usually out/);
+});
+
+/* ---------- no scripted stalls (the 2026-12-10 audit, BOT-3) ---------- */
+
+// "Working through the numbers on it myself", "still working through comps…
+// as soon as it's ready": the code told the bot to say it was working on a
+// number nobody was working on. 240 of 406 stall texts were followed by no
+// number and no pass in 7 days. The honest state is that there is no number
+// yet; the useful question is what the seller would take.
+import { MATT_PRICES_LINE as MATT_PRICES_LINE_NOW } from "./conversation-context.js";
+
+test("a house with no number yet never tells the bot to say it's looking at it or running the numbers", async () => {
+  assert.doesNotMatch(MATT_PRICES_LINE_NOW, /Say you'll take a look/);
+  assert.match(MATT_PRICES_LINE_NOW, /Don't say what you'll do with it\. Ask what the seller would take and how soon they need to move\./);
+  const { buildUserContext: userOf } = await import("./conversation-prompt.js");
+  const u = userOf({ party: "agent", contact: { name: "Sam" }, signer: "Matt", message: "any update?", underwriting: ["12 Elm St"] });
+  assert.doesNotMatch(u, /you may say you're working on it/);
+  assert.match(u, /never a figure or a time for it, and don't say you're working on it\./);
+});
+
+/* ---------- paper waits for Matt (the 2026-12-10 audit, BOT-5) ---------- */
+
+// "I'll get you proof of funds, lender contact, and answers on the rest of
+// these today" went out labelled a question; "Got the disclosures, thanks.
+// I'll pull up the offer and get it signed today" as other; "pulling it up
+// now to review before signing" as a status check. proof_of_funds is a
+// person's call, but only when the model files it that way. Paper is read
+// from the words, whatever the label.
+test("an agent's proof-of-funds ask labelled a question waits for Matt", () => {
+  const g = gate({ intent: "question", reply: "I'll get you proof of funds and the lender contact today." },
+    { inboundMessage: "Can you send proof of funds and your lender's contact?" });
+  assert.equal(g.ok, false);
+  assert.match(g.flags.join(";"), /proof of funds/);
+  assert.equal(g.locked, null, "not the intent lock a guard may open");
+});
+
+test("a reply that says it will sign today waits for Matt, even as a status check", () => {
+  for (const [intent, reply, inbound] of [
+    ["status_check", "Pulling it up now to review before signing. Will get back to you shortly.", "Sent you the counter to sign"],
+    ["question", "Got the disclosures, thanks. I'll pull up the offer and get it signed today.", "Here are the disclosures"],
+    ["status_check", "Sounds good, send over the addendum.", "I'll draft an addendum for the inspection days"],
+    ["question", "Yes, we can do that on the PSA.", "Can you do 7 days on the PSA?"],
+    ["question", "What's the seller hoping to get on it?", "Seller wants us to sign a buyer agency agreement first"],
+  ]) {
+    const g = gate({ intent, reply }, { inboundMessage: inbound });
+    assert.equal(g.ok, false, reply);
+    assert.ok(g.flags.some((f) => /^paper is yours/.test(f)), `${reply}: ${g.flags.join(";")}`);
+  }
+});
+
+test("our ask for them to write it up on NWMLS forms for us to sign is not held as paper", () => {
+  const g = gate({ intent: "question", reply: "Would you be open to representing us and writing it up on NWMLS forms at 410 for us to sign?" },
+    { inboundMessage: "410 might work for them" });
+  assert.equal(g.flags.some((f) => /^paper is yours/.test(f)), false, g.flags.join(";"));
+  const plain = gate({ intent: "status_check", reply: "Any word from the seller on 12 Elm?" }, { inboundMessage: "It's under contract with someone else, sorry" });
+  assert.equal(plain.flags.some((f) => /^paper is yours/.test(f)), false, "under contract is the house's status, not paper");
+});
+
+test("a reply held for paper is never written again into one that sends", async () => {
+  const { redraftOnGate } = await import("./reply-agent.js");
+  const draft = { ...DRAFT, intent: "question", reply: "I'll get you proof of funds today." };
+  const gateFor = (d) => evaluateReplyGates({ draft: d, allowedAmounts: [410000], inboundMessage: "Do you have proof of funds?" });
+  let asked = false;
+  const r = await redraftOnGate({ draft, gate: gateFor(draft), gateFor, redraft: async () => { asked = true; return { reply: "Sure thing." }; } });
+  assert.equal(asked, false, "no second call");
+  assert.equal(r.gate.ok, false);
+  assert.equal(r.draft.reply, draft.reply);
+});
+
+/* ---------- the write-up ask waits for the write-up step (the 2026-12-10 replay) ---------- */
+
+// pr03: "They are open to back up offers", no number of ours on the house, and
+// the draft asked them to write a backup on NWMLS forms "for us to sign" and
+// represent us. Nothing held it: no number, so the write-up gate had nothing
+// to check, and the paper gate took "for us to sign" out of our reply.
+test("a reply that asks them to write a backup up for us to sign, when they only said the seller takes backups, waits for Matt", () => {
+  const reply = "Good to hear. We're not agents and don't have one on this, so if we go backup, would you write it up on NWMLS forms for us to sign? Happy to have you represent us.";
+  const g = gate({ intent: "deal_available", confidence: "high", needsHuman: false, reply }, { inboundMessage: "They are open to back up offers", allowedAmounts: [] });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /^paper is yours to answer: .*the draft asks them to write it up for us to sign/.test(f)), g.flags.join(" · "));
+});
+
+test("the write-up ask at an approved number of ours, or once they're warm on it, is not held as paper", () => {
+  const reply = "Great, could you write it up on NWMLS forms at 410 for us to sign?";
+  const approved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: true });
+  assert.equal(approved.flags.some((f) => /^paper is yours/.test(f)), false, approved.flags.join(" · "));
+  const unapproved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: false });
+  assert.ok(unapproved.flags.some((f) => /haven't approved/.test(f)), "the write-up gate still holds an unapproved number");
+  const hot = gate({ intent: "hot_push", reply }, { inboundMessage: "", ourAmount: 410000, writeUpOk: true });
+  assert.equal(hot.flags.some((f) => /^paper is yours/.test(f)), false, hot.flags.join(" · "));
+});
+
+/* ---------- nobody is working on it (the 2026-12-10 replay, round 2) ---------- */
+
+// st04: the seller's counter sat unanswered, and "I have the seller's counter
+// and terms and I'm working through them on my side" would have gone out.
+// Nobody was working on it. Held the way "running numbers" is, on a priced
+// house too, and written once more without the claim when it can be.
+test("a reply that says it's working through a counter nobody is working on doesn't go out", () => {
+  const reply = "Yes, still interested. Sorry for the slow reply. I have the seller's counter and terms and I'm working through them on my side. Call me whenever, or text here.";
+  const g = gate({ intent: "status_check", reply }, { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /nobody is working on it/.test(f)), g.flags.join(" · "));
+  assert.equal(g.locked, null, "not the intent lock a guard may open");
+  const plain = gate({ intent: "status_check", reply: "Still very interested. I have his counter in front of me, the net and the terms both. Call me whenever, or text here." },
+    { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(plain.flags.some((f) => /nobody is working on it/.test(f)), false, plain.flags.join(" · "));
+});
+
+test("a reply caught saying it's working on it is written once more, and the clean rewrite is the one that goes", async () => {
+  const { redraftOnGate } = await import("./reply-agent.js");
+  const draft = { ...DRAFT, intent: "status_check", reply: "Still interested, I have the counter and I'm working through it on my side." };
+  const gateFor = (d) => evaluateReplyGates({ draft: d, allowedAmounts: [410000], inboundMessage: "Let me know if you are still interested" });
+  let fixes = null;
+  const r = await redraftOnGate({ draft, gate: gateFor(draft), gateFor,
+    redraft: async (fix) => { fixes = fix; return { reply: "Still interested, and I have his counter. What's driving the shorter inspection window for him?" }; } });
+  assert.ok(fixes?.some((f) => /nobody is working on it/.test(f)), String(fixes));
+  assert.equal(r.gate.ok, true, (r.gate.flags || []).join(" · "));
+  assert.match(r.draft.reply, /What's driving/);
+});
+
+/* ---------- their paper holds the reply, whatever it says (the 2026-12-10 replay, round 3) ---------- */
+
+// pa07: "Those docs expire today !" and three fresh drafts ("On it now …",
+// "Looking at them now so they don't lapse", "I'm on them today") went past
+// every gate: none said sign, review or docs. The hold now keys on their text.
+test("documents due today hold the reply, however the bot words it", () => {
+  for (const reply of ["On it now, I'll get them back to you before they expire.", "Looking at them now so they don't lapse.", "I'm on them today."]) {
+    const g = gate({ intent: "status_check", reply }, { inboundMessage: "Those docs expire today!" });
+    assert.equal(g.ok, false, reply);
+    assert.ok(g.flags.some((f) => /^paper is yours to answer: their text is about documents/.test(f)), `${reply}: ${g.flags.join(" · ")}`);
+    assert.equal(g.locked, null, "not the intent lock a guard may open");
+  }
+  const status = gate({ intent: "status_check", reply: "Got it. Have anything else that needs work?" }, { inboundMessage: "It's already under contract" });
+  assert.equal(status.flags.some((f) => /^paper is yours/.test(f)), false, "under contract is the house's status, not paper");
+});
+
+test("a 'thanks' after their docs text still waits for Matt: the texts since our last one are read", async () => {
+  const { d } = await replyTo("Thanks", {
+    intent: "status_check", reply: "On it now, you'll have them back before they expire.",
+    lines: [["outbound", OPENER], ["inbound", "Those docs expire today!"], ["inbound", "Thanks"]],
+  });
+  assert.equal(d.autoSendable, false);
+  assert.ok((d.flags || []).some((f) => /^paper is yours to answer: their text is about documents/.test(f)), JSON.stringify(d.flags));
 });
 
 /* ---------- which prompt wrote it (audit 2026-12-10, BOT-9) ---------- */
