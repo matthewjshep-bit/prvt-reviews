@@ -2503,6 +2503,62 @@ drafts", and the card says "nothing new to promote in the last 3.5
 days only". Display only: the caps are where they were, and the verdicts are
 still worked out on the rows read.
 
+**What happened next (2026-12-10, off until you switch it on).** The verdicts
+above are yours, and since auto-send took over you send almost no drafts from
+the app (0 of 171 sends Dec 7–10), so they no longer say whether a reply that
+sent itself worked (audit 2026-12-10, L1). More settings → *What happened
+next* turns on a nightly read (5am Pacific, `conversationAi.outcomes.enabled`,
+`ghl-broker/reply-outcomes.js`, the arithmetic in `shared/reply-outcomes.js`)
+that judges each sent draft of the last four weeks by its next 72 hours:
+**useful** (an answer with something in it: a house, a number, a call, the
+answer), **said no** (a rejection, or words that are a plain no, "no
+thanks", "not interested", whatever intent the model read), **chased** (an
+agent asking where things stand: a status_check, or "any update?"; what a
+stall like "taking a look, I'll get back to you" tends to get back),
+**STOP**, **you** (you texted them yourself, in the app or in GHL, before
+they answered), or nothing. A later useful answer in the 72 hours outweighs
+a no or a chase. "Is this a bot?" and "who is this?" are answers with
+nothing in them, not useful. A buyer asking whether a deal is still there is
+interest, not a chase. A text GHL shows with a user on it, with a sent
+draft's words and within a minute of it, is the bot's own send (12 of 394
+were, 2026-12-10): the hand-reply sweep no longer writes it down as yours
+or sets drafts aside for it, and this read drops any hand text within a
+minute of a sent draft. Each answer counts for the last text we
+sent them, the text scoreboard's rule: any text of ours, so an answer to a
+follow-up, an offer, a check-in or a blast that went after a bot reply is
+not the reply's. An answer the bot drafted late is dated by when their text
+came. The graduation table gets six columns, *scored* (how many texts the
+rates stand on), *useful*, *said no*, *chased*, *STOP* and *you*, greyed under 20 texts, with a
+line saying which days they cover (lot owners fold into agents there, as the
+drafts columns fold them). Every other kind the bot sent (a lot owner's
+texts, the check-ins, the nightly audit's own texts, an unknown party) gets
+a row in *Other texts the bot sent* below. It reads the lean outbox ledger, not the
+1,000-draft history read, so at 310 drafts a day it still covers its four
+weeks. Report only: it sends nothing, costs nothing, and no intent graduates
+or comes off the allowlist by it.
+
+- **History.** Each night writes a row per day onto the job cursor
+  (`replyOutcomes`, `doc.history`, 90 days kept): per intent the scored texts
+  and their useful, STOP, you, replied, said no and chased counts (in that
+  order: `[n, useful, stop, override, replied, no, chased]`), once the day's
+  texts have had 72 hours; numbers out, drafts the machine sent, drafts you
+  sent and texts you typed, once the day is over; and the held replies
+  waiting as the 5am read found them. History shows the last four weeks as
+  one line ("useful answer 12% → 19% · said no … · they chased … · STOP … ·
+  held waiting …"); a week kept before a count existed shows "—" for it.
+- **Which prompt wrote it.** Every model-written draft now carries
+  `promptVersion` = `p` + a fingerprint of its system prompt and the rule
+  blocks in its user message (the goal, buy box, honesty and promise rules,
+  the owner and builder playbooks, your saved playbook and instructions;
+  not one contact's priced-anyway houses), then its channel and lane, e.g.
+  `p1x2y3/sms/owner`. Edit the persona, rules or examples, or change any of
+  those rules in code, and new drafts carry a new version; History's *By
+  prompt* line groups the versions by party, lane and channel, newest first.
+  Per-kind text the code writes into a machine text's request (a check-in's
+  hook, a nudge's step) is not in the fingerprint. A fixed text that
+  replaced the model's (desk first, the bank-sale pass, the photos pass, a
+  bare address ask) and every draft from before 12-10 still say 3.
+
 **Where the config lives.** `settings.conversationAi`, written only by
 `PUT /api/offers/automations/conversation/config` — the Settings page re-attaches the stored
 value rather than carrying its own copy, so a stale Settings form can't

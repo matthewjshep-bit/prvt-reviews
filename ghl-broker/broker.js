@@ -38,6 +38,7 @@ import { releaseMisreadHolds } from "./misread-holds.js";
 import { maybeRunPriceWatch } from "./price-watch.js";
 import { maybeRunPriceScorecard } from "./price-scorecard.js";
 import { maybeRunOutreachScorecard } from "./outreach-scorecard.js";
+import { maybeRunReplyOutcomes } from "./reply-outcomes.js";
 import { maybeRunThreadReads } from "./thread-reads.js";
 import { maybeRunTierCheck, syncChangedCards } from "./tier-check.js";
 import { sweepPassNotes } from "./pass-note.js";
@@ -362,6 +363,13 @@ const TICK_JOBS = [
   { area: "outreach-scorecard", run: async ({ locationId, saved }) => {
     const r = await maybeRunOutreachScorecard({ store, locationId, saved });
     if (r) console.log(`text scoreboard for ${locationId}: ${JSON.stringify(r)}`);
+  } },
+  // Once a night (5am Pacific), with conversationAi.outcomes on: what came
+  // of each text the bot sent (a useful answer, a STOP, you stepping in),
+  // per intent, kept with a 90-day history for Conversation AI. Reads only.
+  { area: "reply-outcomes", run: async ({ locationId, saved }) => {
+    const r = await maybeRunReplyOutcomes({ store, locationId, saved });
+    if (r) console.log(`reply outcomes for ${locationId}: ${JSON.stringify(r)}`);
   } },
   // Once a day: every agent's tier tag agrees with their Acquisitions card.
   { area: "tier-check", run: async ({ client, locationId, saved }) => {

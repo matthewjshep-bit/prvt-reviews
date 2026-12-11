@@ -10429,3 +10429,97 @@ test("an agent who says we have the wrong person for that one and points us else
   const { job, store } = await wrongPersonRun("Not the wrong person, I just need a day to look");
   assert.notEqual((await store.getReplyDraft(job.draftId)).optOutMaybe, true, "'not the wrong person' is not held as a maybe");
 });
+
+/* ---------- which prompt wrote it (audit 2026-12-10, BOT-9) ---------- */
+
+import { draftReply } from "./reply-agent.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
+
+// Every draft was stamped promptVersion 3 whatever prompt wrote it, so what
+// happened after a prompt change could not be told from what happened before.
+test("a draft says which prompt wrote it, so a prompt change can be measured — every draft said 3", async () => {
+  const response = { stop_reason: "end_turn", model: "claude-sonnet-5", usage: { input_tokens: 10, output_tokens: 10 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "question", confidence: "high", reply: "Still here, yes.", summary: "asks if we are still interested", propertyAddress: "", counterAmount: 0, needsHuman: false, humanReason: "" }) }] };
+  const run = async (config) => {
+    let params;
+    const d = await draftReply({ message: "still interested?", aiApiKey: "k", config, batch: { enqueue: async (p) => { params = p; return response; } } });
+    return { d, system: params.system[0].text };
+  };
+  const plain = normalizeConversationAi(null);
+  const a = await run(plain);
+  assert.equal(a.d.promptVersion, promptVersionOf(a.system, { channel: "sms" }));
+  assert.equal(a.d.promptVersion, promptVersionOf(buildSystemPrompt({ config: plain, party: "agent", channel: "sms" }), { channel: "sms" }));
+  assert.match(a.d.promptVersion, /^p[0-9a-z]+\/sms$/);
+  const again = await run(plain);
+  assert.equal(again.d.promptVersion, a.d.promptVersion, "the same prompt, the same version");
+  const edited = await run(normalizeConversationAi({ persona: { voice: "Short and plain." } }));
+  assert.notEqual(edited.d.promptVersion, a.d.promptVersion, "a changed prompt is a new version");
+
+  // And it is what the saved draft carries.
+  _resetJobs();
+  const { client } = ghlStub();
+  const store = fakeStore();
+  store.listOffers = async () => OFFERS;
+  const { job } = await startReply({ client, locationId: "LOC", saved: SAVED, store, contactId: "c1", message: "still interested in 12 Elm?", channel: "sms",
+    deps: { draft: async () => ({ ...DRAFT, promptVersion: a.d.promptVersion }) } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.equal((await store.getReplyDraft(job.draftId)).promptVersion, a.d.promptVersion);
+});
+
+// Review, 2026-12-10: only the system prompt was fingerprinted, and most of
+// the rules (the goal, the buy box, honesty, promises, the owner and builder
+// playbooks, Matt's own instructions) ride in the user message, so a change
+// to one of them kept the old version.
+test("a change to a rule in the user message is a new prompt version, and a contact's own lines are not", async () => {
+  const response = { stop_reason: "end_turn", model: "claude-sonnet-5", usage: { input_tokens: 10, output_tokens: 10 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "question", confidence: "high", reply: "Still here, yes.", summary: "asks if we are still interested", propertyAddress: "", counterAmount: 0, needsHuman: false, humanReason: "" }) }] };
+  const run = async (args) => (await draftReply({ message: "still interested?", aiApiKey: "k", config: normalizeConversationAi(null), batch: { enqueue: async () => response }, ...args })).promptVersion;
+  const ruleA = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family houses only." });
+  const ruleB = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family and multi-family houses only." });
+  assert.notEqual(ruleA, ruleB, "a changed rule block is a new version");
+  const perContact = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family houses only. EXCEPT: we chose to price 12 Elm St anyway.",
+    instructionsStatic: "WHAT WE BUY RIGHT NOW: single-family houses only." });
+  assert.equal(perContact, ruleA, "the houses we priced anyway for one contact are not a new prompt");
+  assert.match(await run({ instructions: "x", channel: "email" }), /^p[0-9a-z]+\/email$/, "an email's prompt says it is the email's");
+  assert.match(await run({ instructions: "x", context: { text: "", lane: "owner" } }), /^p[0-9a-z]+\/sms\/owner$/, "the owner lane says so");
+});
+
+// A context's rules, without the one contact's houses, are what a draft's
+// prompt version is made from.
+test("the reply job hands the drafter the rules without the contact's own houses", async () => {
+  _resetJobs();
+  const { client } = ghlStub();
+  const store = fakeStore();
+  store.listOffers = async () => OFFERS;
+  let args = null;
+  const { job } = await startReply({ client, locationId: "LOC", saved: SAVED, store, contactId: "c1", message: "still interested in 12 Elm?", channel: "sms",
+    deps: { draft: async (a) => { args = a; return { ...DRAFT }; } } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.equal(typeof args.instructionsStatic, "string");
+  assert.match(args.instructionsStatic, /WHAT WE BUY RIGHT NOW/);
+  assert.doesNotMatch(args.instructionsStatic, /we chose to price/);
+});
+
+// The desk-first reply is the code's fixed words in place of the model's, so
+// the model's prompt version on it would credit the prompt with them.
+test("a fixed reply the code wrote in place of the model's does not carry the model's prompt version", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const store = fakeStore();
+  const { job } = await startReply({
+    client, locationId: "LOC", saved: { ...STARTER_SAVED, autoUnderwriteMode: "draft" }, store, contactId: "c1", sendsEnabled: true,
+    message: "Feel free to make an appointment to see it.",
+    deps: {
+      draft: async () => ({ ...DRAFT, intent: "scheduling", confidence: "high", needsHuman: true, propertyAddress: "450 Overlake Dr E, Medina, WA 98039",
+        reply: "Thanks, what work does it need?", promptVersion: "pabc123/sms" }),
+      startUnderwrite: async () => ({ job: { id: "uw-11" } }),
+    },
+  });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  const d = await store.getReplyDraft(job.draftId);
+  assert.equal(d.deskFirst, "unpriced");
+  assert.equal(d.promptVersion, 3, "a fixed text no prompt wrote");
+});

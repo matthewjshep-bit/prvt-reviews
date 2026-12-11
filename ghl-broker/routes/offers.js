@@ -136,6 +136,7 @@ import { importThreadReads, startThreadReads, getThreadReadJob, CURSOR_NAME as T
 import { questionTopics } from "../shared/thread-read.js";
 import { normalizePricingV2 } from "../shared/price-engine.js";
 import { graduationReport, readSpan } from "../shared/graduation.js";
+import { storedReplyOutcomes } from "../reply-outcomes.js";
 import { AUTONOMY_MODES, AUTONOMY_LABEL, AUTONOMY_GLOSS, AUTONOMY_DOES, applyAutonomy, detectAutonomy, autonomyTurnsDown, dialHeldReleasable } from "../shared/autonomy.js";
 import { nextSendTime, spreadAcrossDay, machineHours } from "../conversation-scheduler.js";
 import { machineWorkday } from "../shared/follow-up-engine.js";
@@ -7495,9 +7496,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const now = Date.now();
       const since = new Date(now - days * 86400000).toISOString();
       const limit = 1000;
-      const [rows, saved] = await Promise.all([
+      const [rows, saved, kept] = await Promise.all([
         store.listReplyDrafts(locationId, { since, limit }),
         store.getOfferSettings(locationId).catch(() => null),
+        storedReplyOutcomes({ store, locationId }).catch(() => null),
       ]);
       // The read is the newest `limit` of the window: say what it covers, so
       // a capped "30 days" reads as the few days it is (2026-12-05).
@@ -7506,8 +7508,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const stats = draftStats(rows);
       // The verdict per intent — ready to tick, or how far off — against the
       // live allowlist, so "on" and "ready" can't both show for one intent.
-      const graduation = graduationReport({ stats, config: conversationConfig(saved || {}) });
-      res.json({ ok: true, days, span, drafts: lean, stats, graduation });
+      const config = conversationConfig(saved || {});
+      const graduation = graduationReport({ stats, config });
+      // What came of each text the bot sent, per intent (audit 2026-12-10):
+      // the nightly read's kept card (ghl-broker/reply-outcomes.js), over its
+      // own window, which `outcomes.note` names. One cursor read, never the
+      // drafts again.
+      const outcomes = { on: Boolean(config.outcomes?.enabled), ...(kept || {}) };
+      res.json({ ok: true, days, span, drafts: lean, stats, graduation, outcomes });
     } catch (err) { fail(res, err); }
   });
 

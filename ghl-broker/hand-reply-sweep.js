@@ -9,7 +9,9 @@
 // Every tick this reads the conversations that moved since the last look and
 // finds the outbound texts a PERSON sent. GHL marks those with a userId; the
 // app's own sends (the bot, the composer, offer documents) arrive as source
-// "app" with no userId, and workflows as source "workflow". For each:
+// "app" with no userId, and workflows as source "workflow" (a few of the
+// bot's own sends do carry a userId; one with a sent draft's words and time
+// is left out, withoutBotSends). For each:
 //   - a `hand_reply` event {via: "ghl"} on the timeline — the same event the
 //     composer writes, which the audit, the Desk and the drivers' brake
 //     (thread-health.js person_has_it) already read;
@@ -26,6 +28,7 @@ import { searchConversations, listConversationMessages, removeContactTags as def
 import { recordEvent } from "./contact-record.js";
 import { RA_TAGS } from "./reply-agent.js";
 import { HAND_REPLY_EVENT } from "./shared/thread-health.js";
+import { BOT_ECHO_MS } from "./shared/reply-outcomes.js";
 
 export const HAND_REPLY_CURSOR = "handReplies";
 // First run, and the cleanup's look back: how far a fresh cursor reaches.
@@ -119,6 +122,32 @@ const groupBy = (texts) => {
   return m;
 };
 
+// A text's words, the same whether GHL kept it as SMS or as an email's HTML.
+const wordsOf = (t) => String(t || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * withoutBotSends({ store, locationId, texts }) → { texts, botSends }
+ *
+ * GHL puts a user on a few of the bot's own sends (12 of 394 by 2026-12-10),
+ * stamped a second before the draft's sentAt. A text with a sent draft's
+ * words, within BOT_ECHO_MS of when that draft went, is the bot's: it is not
+ * written down as yours and sets no draft aside. Only the count is kept.
+ */
+export async function withoutBotSends({ store = defaultStore, locationId, texts = [] }) {
+  const keep = [];
+  let botSends = 0;
+  for (const [contactId, list] of groupBy(texts)) {
+    const sent = await store.listReplyDrafts(locationId, { contactId, status: "sent", limit: 30 }).catch(() => []);
+    for (const t of list) {
+      const at = Date.parse(t.at), words = wordsOf(t.body);
+      const bot = Boolean(words) && (sent || []).some((d) => Math.abs(Date.parse(d.sentAt || "") - at) <= BOT_ECHO_MS && wordsOf(d.sentText || d.reply) === words);
+      if (bot) botSends++; else keep.push(t);
+    }
+  }
+  return { texts: keep.sort((a, b) => a.at.localeCompare(b.at)), botSends };
+}
+
 /**
  * maybeSweepHandReplies({ client, locationId, saved, store, deps, now, sinceMs, log })
  *   → { found, recorded, stoodAside } | null
@@ -140,6 +169,9 @@ export async function maybeSweepHandReplies({ client, locationId, saved = {}, st
     const report = { complete: true };
     try { texts = await (deps.findHandTexts || findHandTexts)({ client, locationId, sinceMs: from, now, maxPages, report }); }
     catch (e) { log(`hand-reply sweep ${locationId}: ${e?.message}`); return null; }
+    const echo = await withoutBotSends({ store, locationId, texts });
+    texts = echo.texts;
+    const botSends = echo.botSends ? { botSends: echo.botSends } : {};
     // A dry run says what it would set aside and writes nothing.
     if (dryRun) {
       const contacts = [];
@@ -148,7 +180,7 @@ export async function maybeSweepHandReplies({ client, locationId, saved = {}, st
         const lastAt = list.at(-1).at;
         contacts.push({ contactId, texts: list.length, lastAt, wouldStandAside: open.filter((d) => String(d.createdAt || "") < lastAt).map((d) => d.id) });
       }
-      return { dryRun: true, found: texts.length, contacts };
+      return { dryRun: true, found: texts.length, contacts, ...botSends };
     }
     let recorded = 0, stoodAside = 0;
     for (const t of texts) {
@@ -159,7 +191,7 @@ export async function maybeSweepHandReplies({ client, locationId, saved = {}, st
     // Moved on only when the read was whole; the event keys de-dupe a re-read.
     if (sinceMs == null && report.complete) await store.setJobCursor?.(locationId, HAND_REPLY_CURSOR, { at: iso(now), doc: { found: texts.length, recorded, stoodAside } }).catch(() => {});
     if (recorded) log(`hand-reply sweep ${locationId}: ${recorded} typed in GHL, ${stoodAside} draft(s) stood aside`);
-    return { found: texts.length, recorded, stoodAside };
+    return { found: texts.length, recorded, stoodAside, ...botSends };
   } finally {
     running.delete(locationId);
   }

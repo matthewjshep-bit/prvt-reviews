@@ -1168,6 +1168,12 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // Needs Matt dry run's `sentFlagged` does). Both off until Matt switches
   // them on; they never send or hold anything.
   heldToNeedsMatt: { enabled: false, sentFlagged: false },
+  // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
+  // 2026-12-10): once a night, each sent draft judged by what came of it in
+  // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
+  // with a 90-day history. Reads only; sends and spends nothing. Off until
+  // Matt switches it on.
+  outcomes: { enabled: false },
   // The lane breaker (shared/lane-breaker.js, ghl-broker/lane-breaker.js,
   // 2026-11-23): a kind of machine text whose sends get carrier-blocked or
   // STOPped goes back to drafts until Matt clears it. ON by default: it only
@@ -1745,6 +1751,7 @@ export function normalizeConversationAi(doc, seed = {}) {
       enabled: bool(d.heldToNeedsMatt?.enabled, D.heldToNeedsMatt.enabled),
       sentFlagged: bool(d.heldToNeedsMatt?.sentFlagged, D.heldToNeedsMatt.sentFlagged),
     },
+    outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),
   };
   // Version 1 → 2, once. A deploy never edits a saved setting — except this
