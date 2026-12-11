@@ -880,7 +880,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       desk: { sections, rows: desk.rows, counts: desk.counts, kpis,
         ...(ghlOn ? { ghlCalls: { on: true, inGhlToday: [...ghlQueued.values()].filter((q) => Date.parse(q.at) >= dayStart).length } } : {}) },
     };
-    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, offers, cards: out.cards, events, saved, deskSettings, capped };
+    // `recentDrafts`: the Needs Matt runner reads a reply that sent flagged
+    // for a person off them (conversationAi.heldToNeedsMatt, 2026-12-10).
+    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, recentDrafts, offers, cards: out.cards, events, saved, deskSettings, capped };
   }
   router.pipelineFor = pipelineFor;
   // The tick's jobs (ghl-calls, ghl-pings, needs-matt, slack) each read Today
