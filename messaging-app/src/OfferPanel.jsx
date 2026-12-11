@@ -17,6 +17,7 @@ import { annotateCurrent, foldHouses } from "@shared/current-offer.js";
 import { BTN, BTN_DANGER, ChecksLine, CurrentPill, HotPill, Menu, PaperHeldBanner, StagePill, StatusPill } from "./ui.jsx";
 import { AiProvenance, RehabScope } from "./OfferDetailModal.jsx";
 import { forget, useLoad } from "./work-data.js";
+import LuxuryLotToggle from "./LuxuryLotToggle.jsx";
 import { concerns, onOfferChanged } from "./offer-sync.js";
 import { allInPct, allInTone, composeInReplyBox } from "./work-queue.js";
 
@@ -385,6 +386,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <CurrentPill offer={me} />
           {offer.deal && <StagePill stage={offer.deal.stage} small />}
+          <LuxuryLotToggle offer={offer} />
           {offer.address && (
             <a href={zillowUrl(offer.address)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-xs text-slate-500 hover:text-slate-800">
               Zillow <ExternalLink size={11} />

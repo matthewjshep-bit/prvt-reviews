@@ -371,7 +371,16 @@ avoided selling costs.
   Single family (the Deals modal has the same checkbox). It sets
   `asset.lane = "luxury"` on the offer and prices by the `lot` model
   (`shared/lot-underwrite.js`). Still a single-family house to every feed, so
-  the lane is on the asset, not a type of its own.
+  the lane is on the asset, not a type of its own. Since 2026-12-08 (Matt: "a
+  way to tag or indicate an offer as luxury … dont see this the companion or
+  app") a **+ Luxury lot** pill beside the offer's address does the same in one
+  click, in the companion's Offer tab (and Today's pane) and in the Offers
+  page's offer window (`LuxuryLotToggle.jsx`, `PATCH /api/offers/:id/asset`).
+  On, it reads **Luxury lot ✓** and the offer moves to Luxury → Offers; click
+  it again to take it out. Shown only on a house or an offer with no kind yet.
+  Nothing sends and the number isn't touched. Taking it out does not stick on a
+  contact tagged `lot-owner`/`lot-pocket-*`: the next editor save stamps the
+  lane back (below).
 - **The math:** lot value = the median sold price of the teardowns you enter
   (same pocket, lot in the band, built before the cutoff). Offer = lot value ×
   (1 − selling costs). A builder's agent fee, when there is one, comes out of
