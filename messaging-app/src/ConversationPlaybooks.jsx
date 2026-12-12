@@ -1225,7 +1225,14 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.sendOffer?.onClearUnderwrite} onChange={(v) => setPb({ sendOffer: { ...(pb.sendOffer || {}), onClearUnderwrite: v } })}>
                 <span className="font-semibold">Send the offer after a clean underwrite</span>
               </Toggle>
-              <p className={HINT}>When an auto-underwrite clears every gate on an agent who has already talked to us, the documents go out by text on their own, inside the auto-send hours — no realm check first. An agent who has never replied still gets the float. Off keeps every offer behind your Send button.</p>
+              <p className={HINT}>Send during working hours to agents who have replied. The number-first rule still applies unless the direct letter option below is on.</p>
+              {party === "agent" && pb.sendOffer?.onClearUnderwrite && <>
+                <Toggle checked={Boolean(pb.sendOffer.directGradeAFrom)}
+                  onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeAFrom: v ? new Date().toISOString() : null } })}>
+                  <span className="font-semibold">Send new hot or workable Grade A offers immediately</span>
+                </Toggle>
+                <p className={HINT}>Email the nonbinding PDF and page, and text the letter image. Use 70% of ARV less repairs and a $30,000 target fee, capped at the seller’s price and 90% of list. Other grades start with a conversation.</p>
+              </>}
             </div>
             {party === "agent" && (
               <div>

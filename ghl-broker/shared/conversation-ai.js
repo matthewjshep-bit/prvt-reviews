@@ -1386,6 +1386,8 @@ function normalizePlaybook(p, party, seed = {}) {
       const docs = list(so.docs, { max: 6, each: 20, lower: true }).filter((d) => OFFER_DOC_KEYS.includes(d));
       const af = so.afterFloat && typeof so.afterFloat === "object" ? so.afterFloat : {};
       return {
+        ...(party === "agent" && typeof so.directGradeAFrom === "string" && Number.isFinite(Date.parse(so.directGradeAFrom))
+          ? { directGradeAFrom: new Date(so.directGradeAFrom).toISOString() } : {}),
         onClearUnderwrite: bool(so.onClearUnderwrite, false), channels: channels.length ? channels : ["sms"], docs: docs.length ? docs : ["image", "pdf"],
         // The written offer after a float (shared/paper-follows.js). An
         // investor playbook never carries it switched on.
