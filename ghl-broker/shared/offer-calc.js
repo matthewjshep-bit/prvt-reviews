@@ -48,7 +48,7 @@ import { normalizePricingV2 } from "./pricing-v2-settings.js";
 export const UNDERWRITE_MODES = [
   { key: "backstack", label: "Back-stack from ARV", hint: "ARV − selling costs − flip profit − repairs − holding − your fee" },
   { key: "lowball", label: "90% ARV − 2× rehab", hint: "aggressive spread + fee" },
-  { key: "mao", label: "70% ARV − rehab", hint: "classic 70% rule, minus your fee/spread" },
+  { key: "mao", label: "MAO · ARV less rehab", hint: "Your percentage of ARV less repairs and assignment fee" },
   { key: "blended", label: "Blended", hint: "the average of the three models above" },
 ];
 

@@ -5,6 +5,7 @@
 //    RehabPane UI renders.
 
 import { unitsFromDetail, streetKey } from "./comps-zillow.js";
+import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { ALL_REHAB_ITEMS, BATH_TIERS, BED_TIERS, lineCost, rehabBand } from "./shared/rehab-catalog.js";
 import { addressQueryVariants, parseUsAddress, zillowLookupForms } from "./shared/us-address.js";
@@ -782,7 +783,9 @@ const SYSTEM_PROMPT =
   "stay inside one; the bands are a sanity check, not a target.";
 
 // Run the scan. settings must carry aiApiKey; subject: {beds, baths, sqft, yearBuilt}.
-export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, client = new Anthropic({ apiKey: aiApiKey }) }) {
+const scopes = new Map();
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+export async function scanRehabFromPhotos({ photos, listing, subject, locationId, address, aiApiKey, client = new Anthropic({ apiKey: aiApiKey }) }) {
 
   // Quote the catalog at THIS house's prices, not the 1,500 sqft baseline —
   // otherwise the model reasons about totals the app will never compute.
@@ -812,8 +815,10 @@ export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, 
   // either way they go over as bytes — see loadImageBlocks. A scan with no
   // pictures at all would be a scope of work invented from the remarks, so
   // that is an error rather than a cheaper call.
-  const images = await loadImageBlocks(photos.slice(0, MAX_PHOTOS));
-  if (photos.length && !images.length) {
+  const blocks = await loadImageBlocks([...new Set(photos)].slice(0, MAX_PHOTOS));
+  const unique = new Map(blocks.filter(b => b.source.data).map(b => [digest(b.source.data), b]));
+  const images = [...unique.values()];
+  if (!images.length) {
     throw Object.assign(
       new Error(`none of the ${photos.length} listing photos could be downloaded — the scope of work can't be scanned`),
       { http: 502 }
@@ -860,61 +865,80 @@ export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, 
     },
   ];
 
-  // Sonnet 5, not Opus: the scope is the biggest cost in an underwrite (up to 40
-  // photos a run), and Matt chose the cheaper model on 2026-09-15.
-  //
-  // 16k tokens was not enough for a 40-photo house: the thinking spent the
-  // budget before the scope was written, and three runs on 2026-09-29 ended
-  // "AI scan output truncated" while every house with 33 photos or fewer
-  // passed. The SDK refuses a budget this size without streaming, hence
-  // stream().finalMessage() — the scan still reads as one response.
-  const runScan = (schema) =>
-    client.messages.stream({
-      model: VISION_MODEL,
-      max_tokens: SCAN_MAX_TOKENS,
-      thinking: { type: "adaptive" },
-      system: SYSTEM_PROMPT,
-      output_config: { format: { type: "json_schema", schema } },
-      messages: [{ role: "user", content }],
-    }).finalMessage();
+  // Cache successful reads only. The key includes the exact photo bytes,
+  // facts, remarks and catalog sent to the model. Never retain image data.
+  const key = locationId && address ? digest(JSON.stringify([locationId, address, VISION_MODEL,
+    content.at(-1).text, [...unique.keys()]])) : null;
+  const cached = key && scopes.get(key);
+  if (cached && Date.now() < cached.until) return { ...structuredClone(await cached.result), reused: true };
+  const run = async () => {
+    // Sonnet 5, not Opus: the scope is the biggest cost in an underwrite (up to 40
+    // photos a run), and Matt chose the cheaper model on 2026-09-15.
+    //
+    // 16k tokens was not enough for a 40-photo house: the thinking spent the
+    // budget before the scope was written, and three runs on 2026-09-29 ended
+    // "AI scan output truncated" while every house with 33 photos or fewer
+    // passed. The SDK refuses a budget this size without streaming, hence
+    // stream().finalMessage() — the scan still reads as one response.
+    const runScan = (schema) =>
+      client.messages.stream({
+        model: VISION_MODEL,
+        max_tokens: SCAN_MAX_TOKENS,
+        thinking: { type: "adaptive" },
+        system: SYSTEM_PROMPT,
+        output_config: { format: { type: "json_schema", schema } },
+        messages: [{ role: "user", content }],
+      }).finalMessage();
 
-  let response;
-  try {
-    response = await runScan(makeScanSchema({ bathCount, bedCount }));
-  } catch (e) {
-    if (!isGrammarTooLarge(e)) throw e;
-    // Count-keyed schema blew the API's grammar-size limit — the array form is
-    // a fraction of the size, and the prompt still states the room counts.
-    response = await runScan(makeScanSchema());
-  }
-  // The biggest single call in an underwrite (up to 40 photos) — metered
-  // since 2026-09-30, when it turned out to be missing from every report.
-  meterAi("photo_scan", response, { model: VISION_MODEL });
+    let response;
+    try {
+      response = await runScan(makeScanSchema({ bathCount, bedCount }));
+    } catch (e) {
+      if (!isGrammarTooLarge(e)) throw e;
+      // Count-keyed schema blew the API's grammar-size limit — the array form is
+      // a fraction of the size, and the prompt still states the room counts.
+      response = await runScan(makeScanSchema());
+    }
+    // The biggest single call in an underwrite (up to 40 photos) — metered
+    // since 2026-09-30, when it turned out to be missing from every report.
+    meterAi("photo_scan", response, { model: VISION_MODEL });
 
-  if (response.stop_reason === "max_tokens") {
-    throw Object.assign(new Error("AI scan output truncated — try again"), { http: 502 });
+    if (response.stop_reason === "max_tokens") {
+      throw Object.assign(new Error("AI scan output truncated — try again"), { http: 502 });
+    }
+    if (response.stop_reason === "refusal") {
+      throw Object.assign(new Error("AI scan was declined"), { http: 502 });
+    }
+    const text = response.content.find((b) => b.type === "text")?.text;
+    if (!text) throw new Error("No scope returned by photo scan");
+    const parsed = JSON.parse(text);
+    // Count-enforced rooms/areas come back as keyed objects (see makeScanSchema)
+    // — normalize to the arrays the app and PDF expect.
+    const roomList = (v) =>
+      Array.isArray(v)
+        ? v
+        : v && typeof v === "object"
+        ? Object.keys(v)
+            .sort((a, b) => (parseInt(a.split("_").pop(), 10) || 0) - (parseInt(b.split("_").pop(), 10) || 0))
+            .map((k) => v[k])
+        : [];
+    parsed.bathrooms = roomList(parsed.bathrooms);
+    parsed.bedrooms = roomList(parsed.bedrooms);
+    parsed.areas = Array.isArray(parsed.areas)
+      ? parsed.areas
+      : SCAN_AREAS.filter((a) => parsed.areas?.[a]).map((a) => ({ area: a, ...parsed.areas[a] }));
+    if (!Array.isArray(parsed.items)) throw new Error("Invalid rehab scope");
+    return { ...parsed, photosAnalyzed: images.length };
+  };
+  const result = run();
+  if (!key) return result;
+  if (scopes.size >= 128) scopes.delete(scopes.keys().next().value);
+  scopes.set(key, { result, until: Date.now() + 86400000 });
+  try { return structuredClone(await result); }
+  catch (e) {
+    if (scopes.get(key)?.result === result) scopes.delete(key);
+    throw e;
   }
-  if (response.stop_reason === "refusal") {
-    throw Object.assign(new Error("AI scan was declined"), { http: 502 });
-  }
-  const text = response.content.find((b) => b.type === "text")?.text || "{}";
-  const parsed = JSON.parse(text);
-  // Count-enforced rooms/areas come back as keyed objects (see makeScanSchema)
-  // — normalize to the arrays the app and PDF expect.
-  const roomList = (v) =>
-    Array.isArray(v)
-      ? v
-      : v && typeof v === "object"
-      ? Object.keys(v)
-          .sort((a, b) => (parseInt(a.split("_").pop(), 10) || 0) - (parseInt(b.split("_").pop(), 10) || 0))
-          .map((k) => v[k])
-      : [];
-  parsed.bathrooms = roomList(parsed.bathrooms);
-  parsed.bedrooms = roomList(parsed.bedrooms);
-  parsed.areas = Array.isArray(parsed.areas)
-    ? parsed.areas
-    : SCAN_AREAS.filter((a) => parsed.areas?.[a]).map((a) => ({ area: a, ...parsed.areas[a] }));
-  return parsed;
 }
 
 /* ---------- comp condition grading (for ARV accuracy) ---------- */

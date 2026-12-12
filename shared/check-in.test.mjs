@@ -522,3 +522,21 @@ test("a one thing only the shadow or the control arm saw is still there for the 
   assert.equal(r.hooks.personal.sent, 1);
   assert.equal(r.arms.shadow.sent, 1);
 });
+
+test("a short thanks keeps a recent unused agent market detail, never a prior refusal or house", () => {
+  const detail = "The Halden market has a lot of fixers this month";
+  const read = (text,opts={})=>packOf([[15,"THEM",text],[14,"US","Appreciate the update"],[14,"THEM","Thanks!"]],opts);
+  const hook = read(detail).hooks[0];
+  assert.equal(hook?.kind,"their_words");
+  assert.ok(!read(detail,{spent:[hook.key]}).hooks.length);
+  assert.ok(!read(detail,{party:"investor"}).hooks.length);
+  for (const text of ["No fixers on the market right now","The market at 123 Main St has gone quiet","Please stop texting about fixers"])
+    assert.ok(!read(text).hooks.length);
+});
+
+test("agent outcomes exclude buyers, partial weeks, and duplicate address events", () => {
+  const e = (type,days,data={}) => ({type,contactId:"agent",at:new Date(NOW-days*86400000).toISOString(),data});
+  const house = {...e("house_mentioned",8,{heard:"text"}),address:"12 Main"};
+  const report = checkInReport([e("agent_pulse_texted",10),e("pulse_texted",9),house,house,e("offer_sent",6),e("agent_pulse_texted",1)],{now:NOW});
+  assert.deepEqual(report.agentResults.other,{sent:1,replies:0,properties:1,offers:1,stops:0});
+});

@@ -4017,7 +4017,8 @@ test("'I'll run it by them and get back to you' is thanked on its own and a chec
   assert.equal(sends.length, 1, "the written offer goes to them");
   assert.deepEqual(sends[0].channels, ["sms", "email"]);
   assert.ok(!(d.flags || []).some((f) => /offer didn't go/.test(f)));
-  assert.match(d.reply, /Sent our letter of intent over by text and email/);
+  assert.match(d.reply, /I sent the letter of intent/);
+  assert.doesNotMatch(d.reply, /by text and email/);
 });
 
 test("our own offer text in the thread is the app, not a person taking over", async () => {
@@ -10828,4 +10829,16 @@ test("an owner on a lot is never read against the agent's thread checks: the lux
   assert.equal(threadGateFor({ ...args, isCall: true }), null);
   assert.equal(threadGateFor({ ...args, party: "investor" }), null);
   assert.equal(threadGateFor(args).inbound, "I have a house there");
+});
+
+test("a Grade B repair gap is a first pass by SMS, never a confident commitment", async () => {
+  const {outboundDescriptor} = await import("./reply-agent.js");
+  const {outboundOpening} = await import("./conversation-prompt.js");
+  const offer = {address:"1 Main St",cashAmount:310000,autoUnderwrite:{passed:true}, pricing:{live:true,grade:"B",misses:["rehab"]}};
+  const out = outboundDescriptor({kind:"realm_check",offer,saved:{},dossier:{have:{}}});
+  assert.equal(out.confident,false);
+  assert.equal(out.uncertainRepairs,true);
+  assert.match(outboundOpening(out), /preliminary number|first pass/i);
+  const known = outboundDescriptor({kind:"realm_check",offer,saved:{},dossier:{have:{workNeeded:{value:"roof"}}}});
+  assert.equal(known.uncertainRepairs,undefined);
 });

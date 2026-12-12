@@ -7,6 +7,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Bot, Check, ChevronDown, ChevronUp, ExternalLink, FileSignature, FileText, Layers, Link2, Loader2, Maximize2, Plus, RotateCcw, Save, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { flipMargin } from "@shared/flip-margin.js";
 import { calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
 import { buyerCeiling } from "@shared/post-mortem.js";
 import { checksFor, combineChecks, checksLines } from "@shared/underwrite-checks.js";
@@ -1357,7 +1358,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     const c = buyerCeiling({ offer: { arv: calc.inputs.arv, repairs: calc.inputs.repairs }, settings: effSettings, fee: effSettings.wholesaleFee });
     if (!c.computable) return null;
     const ask = Math.round(calc.offers.cash.amount) + Math.round(Number(effSettings.wholesaleFee) || 0);
-    return { ...c, ask, over: ask - c.noFee };
+    const margin = flipMargin({ arv: calc.inputs.arv, rehab: calc.inputs.repairs, offer: calc.offers.cash.amount, fee: Number(effSettings.wholesaleFee) }, effSettings);
+    return { ...c, ask, over: ask - c.noFee, margin };
   }, [calc, effSettings]);
 
   const contactName = mode === "existing" ? contact?.name || "" : newContact.name;
@@ -2021,6 +2023,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
               <>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cash offer</div>
                 <div className="truncate text-lg font-black leading-tight tracking-tight">{fmtMoney(calc.offers.cash.amount)}</div>
+                {ceiling?.margin && <div className={`text-xs ${ceiling.margin.downside <= 0 ? "font-semibold text-amber-800" : "text-slate-600"}`}>
+                  Est. flip profit {fmtMoney(ceiling.margin.base)} · {fmtMoney(ceiling.margin.downside)} if resale falls 5% and repairs rise 15%
+                </div>}
                 {ceiling && (
                   <div className={`truncate text-[11px] ${ceiling.over > 0 ? "font-semibold text-amber-700" : "text-slate-500"}`}
                     title={`${ceiling.pct}% × ARV − repairs = ${fmtMoney(ceiling.noFee)}; this offer + the ${fmtMoney(effSettings.wholesaleFee)} fee = ${fmtMoney(ceiling.ask)}${ceiling.note ? `. ${ceiling.note}` : ""}`}>

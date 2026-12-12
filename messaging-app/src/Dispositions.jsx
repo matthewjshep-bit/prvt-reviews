@@ -671,9 +671,14 @@ export default function Dispositions({ lane = "" }) {
       .sort((a, b) => b[1] - a[1]);
   }, [region, data]);
 
-  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.contactId));
+  // Keep search, ranking and map deep links on the full book. Select only
+  // rendered contacts with the header checkbox.
+  const [displayLimit, setDisplayLimit] = useState(50);
+  useEffect(() => setDisplayLimit(50), [whoNow, scope, text, region, city, pocket, type, tier, sort]);
+  const visibleRows = rows.slice(0, Math.max(displayLimit, expanded ? rows.findIndex(i => i.contactId === expanded) + 1 : 0));
+  const allSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.contactId));
   const toggleAll = () =>
-    setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.contactId)));
+    setSelected(allSelected ? new Set() : new Set(visibleRows.map((r) => r.contactId)));
   const toggle = (id) =>
     setSelected((s) => {
       const next = new Set(s);
@@ -1049,7 +1054,7 @@ export default function Dispositions({ lane = "" }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((inv) => {
+              {visibleRows.map((inv) => {
                 const b = inv.buybox || {};
                 const open = expanded === inv.contactId;
                 const m = inv.markets || {};
@@ -1178,7 +1183,11 @@ export default function Dispositions({ lane = "" }) {
         </TableCard>
       )}
       {rows.length > 0 && (
-        <p className="text-xs text-slate-400">{rows.length.toLocaleString()} shown</p>
+        luxury && view === "map" ? <span>{rows.length.toLocaleString()} results</span> :
+        <div className="flex items-center justify-center gap-3 py-3 text-xs text-slate-600">
+          {visibleRows.length} of {rows.length.toLocaleString()} shown
+          {visibleRows.length < rows.length && <button type="button" className={BTN} onClick={()=>setDisplayLimit(visibleRows.length+50)}>Show more</button>}
+        </div>
       )}
       {luxury && <BuildersFoundTable builders={builders} />}
     </div>

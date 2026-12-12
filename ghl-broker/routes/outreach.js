@@ -1849,7 +1849,7 @@ export default function createOutreachRouter({ resolveLocation, firstTouch = nul
       const days = Math.max(1, Math.min(90, Math.round(Number(req.query?.days)) || 30));
       const now = Date.now();
       const events = await store.listContactEventsSince(locationId, new Date(now - (days + 7) * 86400000).toISOString(),
-        { types: [...CHECK_IN_REPORT_TYPES], limit: 20000 }).catch(() => []);
+        { types: [...CHECK_IN_REPORT_TYPES], limit: 20000 });
       const saved = await getSettings(locationId);
       res.json({ ok: true, ...checkInReport(events || [], { days, now }), composer: normalizeCheckInComposer(saved?.conversationAi?.checkIns),
         truncated: (events || []).length >= 20000 });

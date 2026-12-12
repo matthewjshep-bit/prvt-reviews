@@ -1,3 +1,4 @@
+import { flipMargin } from "./shared/flip-margin.js";
 // pass-note.js — the runner for shared/pass-note.js.
 //
 // Matt, 2026-10-19: mark a house an agent sent "We passed: <reason>" and the
@@ -57,6 +58,8 @@ export async function startPassNote({ client, locationId, saved = {}, store = de
     if (w > 0) walkAways.set(o.offerId, w);
     if (valueHold(v2, pricing.requireVerifiedValue) || !pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
     const said = v2?.grade === "A" ? Math.round(Number(v2.open) || 0) : v2?.grade === "B" ? gradeBOpen(v2, pricing) : 0;
+    if (pricing.maoPct === 75 && pricing.targetFee === 15000 &&
+        !(flipMargin({ arv: v2?.arv, rehab: v2?.rehab, offer: said, fee: pricing.targetFee }, saved)?.downside > 0)) continue;
     if (said > 0) numbers.set(o.offerId, said);
   }
   // Whose house each was: one our own text asked about is never thanked

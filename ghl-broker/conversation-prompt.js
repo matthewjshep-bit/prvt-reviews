@@ -977,6 +977,12 @@ function openingFor(outbound) {
         ? `End with exactly one question that also asks whether it's in the ballpark, e.g. "If that's in the ballpark, ${o.question.text}" — one question mark in the whole text. `
         : "";
       const room = o.math ? "Keep the whole text under 340 characters. " : o.range || o.question ? "Keep the whole text under 280 characters. " : "";
+      if (o.uncertainRepairs && !o.range && !o.question && !theirs) {
+        return START + " Give a preliminary number for " + o.address + " at " + o.amountK +
+          ". Say it depends on the work inside. Ask only if that is in the ballpark for the seller. " +
+          "Do not ask them to estimate repairs, quote a firm offer, promise paper or mention the fee. " +
+          "Use one concise text with no dollar signs. " + CONTINUE + " Set intent to realm_check.";
+      }
       // A confident underwrite leads with our number, plainly — it's where our
       // analysis lands and the written offer follows a yes.
       if (o.confident && !theirs) {

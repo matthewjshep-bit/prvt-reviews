@@ -23,6 +23,7 @@
 .sf-stats{flex-wrap:wrap;gap:8px 18px;font-size:12px;color:#486067;margin:0 0 14px}
 .sf-stats b{color:#173b40;margin-right:4px}
 .sf-stats button{font-weight:650;color:#006957}
+.sf-stats button[aria-pressed=true]{background:#123e40;color:#fff;border-radius:6px;padding:3px 8px}
 .sf-workspace summary{cursor:pointer}
 .sf-note{font-size:13px;border-left:3px solid #378477;padding:8px 12px;background:#e5f1ee;margin:8px 0 12px}
 .sf-deadlines{display:flex;gap:8px;overflow-x:auto;margin-bottom:14px;padding:3px}

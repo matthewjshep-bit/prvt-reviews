@@ -596,7 +596,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   );
   // Hot and Draft open with every agent unfolded; `expanded` then holds the
   // ones you folded, not the ones you opened.
-  const autoOpen = ["focus","negotiating","nofollow","duplicates"].includes(view) || view === "hot" || tabOf(view) === "draft";
+  const autoOpen = ["focus","automatic","negotiating","nofollow","duplicates"].includes(view) || view === "hot" || tabOf(view) === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
   // Draft, Hot and Needs you read in their own order until you click a
   // column (defaultSortFor): newest draft, newest heat, soonest pass.
@@ -796,7 +796,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
             onSelect={(s) => changeStatus(o, s)} onDealNav={onDeal} />
           <AttachWarning offer={o} />
           <SentBadge offer={o} />
-          {!draft && !o.deal && !old && effectiveStatus(o) === "new" && (
+          {!draft && !o.deal && !old && !o.autoSendPending && effectiveStatus(o) === "new" && (
             <span className={`ml-1.5 whitespace-nowrap text-[11px] ${floatedAt(o) ? "text-amber-700" : "text-slate-400"}`}
               title={floatedAt(o) ? "Our number went out by text — the written offer hasn't" : "Priced, never floated or sent"}>
               {notSentAge(o, Date.now(), { drafted: tabOf(view) === "draft" })}
@@ -816,7 +816,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           {!draft && o.contactId && (
             <button type="button" onClick={() => setSending(o)} className={`${BTN} mr-1`}
               title="Text or email the offer documents">
-              <Send size={13} aria-hidden="true" /> Send
+              <Send size={13} aria-hidden="true" /> {o.autoSendPending ? "Review send" : "Send"}
             </button>
           )}
           <button type="button" onClick={() => openEdit(o)} className={`${BTN} mr-1`}
@@ -944,8 +944,10 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
         <div className="sf-stats">
           {kpis.filter(k=>k.label!=="Draft").map(k=><span key={k.label} title={k.hint}><b>{k.value}</b>{k.label}</span>)}
           <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
+          <button type="button" aria-pressed={view==="automatic"} onClick={()=>setFilter("automatic")}>Automated follow-up · {searched.filter(viewFor("automatic").test).length}</button>
           <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
         </div>
+        {view==="automatic" && <p className="sf-note">The app handles these next steps. Open a property to review the thread before sending anything manually.</p>}
         {view==="focus" && <p className="mb-3 text-xs text-slate-600">Flagged decisions first, then negotiations and follow-ups needing you. Automated drafts stay in Active drafts.</p>}
         {["filed","duplicates","olddraft"].includes(view) && <div className="sf-note">
           Older drafts stay searchable. Filing does not cancel a scheduled action or change a CRM status.{" "}
