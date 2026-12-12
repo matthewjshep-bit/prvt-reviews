@@ -230,4 +230,9 @@ test("desk preview separates drafts and earliest scheduled messages without send
   const drafts=await read("&show=draft");
   assert.deepEqual(drafts.rows.map(x=>x.text),["review"]);
   assert.equal(drafts.rows[0].reason,"check terms");
+  for(let i=0;i<22;i++)await store.createReplyDraft({locationId:loc,contactId:"out"+i,status:"draft",reply:"intro",outbound:{kind:"outreach_open"}});
+  const replies=await read("&show=replies");
+  assert.deepEqual(replies.rows.map(x=>x.text),["review"]);
+  assert.equal(replies.held.replies,1);
+  assert.equal(replies.held.machine,22);
 });

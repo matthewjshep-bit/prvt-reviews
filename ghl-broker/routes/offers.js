@@ -7403,12 +7403,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // Compact, read-only inbox. Order at the store before limiting, so a
       // long-standing appointment is not displaced by newer creations.
       if (req.query.preview === "1") {
-        const detail = ["scheduled", "draft"].includes(req.query.show) ? req.query.show : "";
+        const detail = ["scheduled", "draft", "replies"].includes(req.query.show) ? req.query.show : "";
+        const draftsWanted = detail==="draft" || detail==="replies";
         const [saved, held, scheduled, queue, waiting, groups] = await Promise.all([
           store.getOfferSettings(locationId), count("draft"), count("scheduled"),
           store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:detail==="scheduled"?20:1}),
-          detail==="draft" ? store.listReplyDrafts(locationId,{status:"draft",limit:20}) : [],
-          detail==="draft" ? heldRead() : null,
+          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",limit:20}) : [],
+          draftsWanted ? heldRead() : null,
         ]);
         const rows = detail==="scheduled" ? queue : waiting;
         res.set("Cache-Control","no-store");
@@ -7418,7 +7419,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
             property:d.propertyAddress, text:String(d.reply||"").slice(0,500),
-            reason:detail==="draft" ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : ""
+            reason:draftsWanted ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : ""
           }))});
       }
       // ?counts=1: the counts alone, for the strip on Offers and Deals: no rows.

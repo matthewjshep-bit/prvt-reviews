@@ -36,3 +36,9 @@ it("keeps both queue controls on the working pages",()=>{
     expect(html).not.toContain("Reports");
   }
 });
+it("counts only replies in the filtered draft list",()=>{
+  const html=render({show:"replies",data:{...data,show:"replies",held:{replies:4,machine:114}}});
+  expect(html).toContain("Replies only 4");
+  expect(html).toContain("Latest 1 of 4");
+  expect(html).toContain("All drafts 118");
+});
