@@ -3328,7 +3328,9 @@ test("a contact with an offer in our book is an agent even with no agent tag", a
   const { job } = await startReply({
     client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1",
     message: "Hey Matt, just wanted to see if this one might come together. Thanks!",
-    deps: { draft: async () => ({ ...DRAFT, intent: "status_check", confidence: "high", propertyAddress: "12 Elm St", reply: "Still on it." }) },
+    // Exercise the offer-book fallback without depending on a live classifier.
+    deps: { classify: async () => ({ party: "unknown", confidence: "low" }),
+      draft: async () => ({ ...DRAFT, intent: "status_check", confidence: "high", propertyAddress: "12 Elm St", reply: "Still on it." }) },
   });
   for (let i = 0; i < 40 && job.status === "running"; i++) await settle();
   assert.equal(job.status, "done", `${job.error || ""} ${JSON.stringify({ phase: job.phase, party: job.party, partySource: job.partySource })}`);
