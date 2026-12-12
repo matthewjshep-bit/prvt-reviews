@@ -3713,7 +3713,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   // approves an amount above it (Matt, 2026-11-09).
   // A grade-B send says so: `engineOpen` is the engine's own open, `open` the lower one it went at.
   const plan = gradeB ? { ...gradeBPlan({ engine, saved }), open, wouldSend: true, sent: true, held: "", offerId: offer.id } : null;
-  offer.pricing = { live: true, grade: v.grade, open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
+  offer.pricing = { live: true, grade: v.grade, listPrice, open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
     rehabWhy: v.rehabWhy, triage: v.triage, spread: v.spread, version: v.version, at: v.at, moves: 0,
     sellerNumber: Math.round(Number(engine.reads?.sellerNumber) || 0),
     // Under 70% of theirs, sent because it reached the send floor (Matt, 2026-12-07).

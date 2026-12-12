@@ -95,3 +95,90 @@ test("the Postgres twins narrow in SQL, among the newest rows, and never a deal"
   assert.match(n.text, /from investors[\s\S]*union all[\s\S]*from contact_profiles[\s\S]*order by pri/);
   assert.deepEqual(n.params, ["L", ["a", "b"]]);
 });
+
+test("an obsolete pending offer cannot send another property to the same agent", async () => {
+  const contactId = "two-homes";
+  const old = await mk({ contactId, address: "19 Elm St, Kent, WA", createdAt: iso(NOW - 2*DAY),
+    autoSendPending: { by: "audit", at: iso(NOW-DAY) } });
+  // The queued house closes between the timer scan and the GHL lookup.
+  const scan = store.listPendingOfferSends;
+  store.listPendingOfferSends = async (...args) => {
+    const rows = await scan.apply(store,args);
+    await store.updateOffer(old.id, {...old,status:"passed"});
+    return rows;
+  };
+  await mk({ contactId, address: "25 Pine St, Kent, WA", imageUrl: "https://example.org/b.jpg" });
+  await store.createReplyDraft({ locationId: LOC, contactId, status: "sent", inbound: "Thanks", channel: "sms" });
+  const testClient = { call: async (p) => p.startsWith("/contacts/") ? {contact:{id:contactId,phone:"+12065550100"}} : {} };
+  try { await router.retryPendingOfferSends({ client:testClient, locationId:LOC, now:NOW }); }
+  finally { store.listPendingOfferSends = scan; }
+  assert.match((await store.getOffer(old.id)).autoSendGaveUp?.reason || "", /current open offer/);
+});
+
+test("rejected email routes the page to MMS and records only the accepted channel", async () => {
+  const contactId = "fallback";
+  const offer = await mk({contactId, imageUrl:"https://example.org/a.jpg", pdfUrl:"https://example.org/a.pdf"});
+  const attempts = [];
+  const testClient = {call: async (p, opts) => {
+    if (p.startsWith("/contacts/")) return {contact:{id:contactId,phone:"+12065550101",email:"test@example.org"}};
+    if (p === "/conversations/messages") {
+      attempts.push(opts.body);
+      if(opts.body.type === "Email") throw Error("invalid email");
+      return {messageId:"accepted"};
+    }
+    return {};
+  }};
+  const deps = router.conversationDepsFor({locationId:LOC,client:testClient,saved:{}});
+  const request = {contactId,offerId:offer.id,transcript:"Thanks",unattended:true,channels:["sms","email"],docs:["image","pdf"]};
+  const r = await deps.sendOfferDocs(request);
+  assert.equal(r.ok,true,r.reason);
+  assert.deepEqual(r.channels,["sms"]);
+  assert.ok(attempts[0].attachments.includes(offer.pdfUrl));
+  assert.deepEqual(attempts[1].attachments,[offer.imageUrl]);
+  assert.match(attempts[1].message,/\/o\//);
+  assert.doesNotMatch(attempts[1].message,/in your email/);
+  const events = await store.listContactEvents(LOC,contactId,{limit:10});
+  assert.deepEqual(events.find(e=>e.type==="offer_sent").data.channels,["sms"]);
+  await deps.sendOfferDocs(request);
+  assert.equal(attempts.filter(a=>a.type==="SMS").length,1);
+});
+
+test("new qualified Grade A letters use only the PDF, image and matching page", async () => {
+  const { directLetter } = await import("./direct-letter.js");
+  const contactId = "agent-direct";
+  const so = {onClearUnderwrite:true,directGradeAFrom:iso(NOW-DAY)};
+  const saved = {conversationAi:{enabled:true,parties:{agent:{sendOffer:so}}}};
+  await store.saveOfferSettings(LOC,saved);
+  const pricing = {live:true,grade:"A",triage:"workable",moves:0,arv:500000,rehab:70000,investorPrice:280000,
+    open:250000,walkAway:265000,listPrice:310000,sellerNumber:300000};
+  const o = await mk({contactId,pricing,autoUnderwrite:{startedAt:iso(NOW),basis:"engine",passed:true,grade:"A"},
+    calc:{offers:{cash:{amount:250000}}},imageUrl:"https://example.org/a.jpg",pdfUrl:"https://example.org/a.pdf",
+    psaPdfUrl:"https://example.org/never.pdf"});
+  assert.ok(directLetter(o,so));
+  assert.ok(!directLetter(o,{...so,directGradeAFrom:iso(NOW+1)}));
+  for(const patch of [{grade:"B"},{triage:"long_shot"},{listPrice:270000},{sellerNumber:240000},{arv:450000},{moves:1}])
+    assert.ok(!directLetter({...o,pricing:{...pricing,...patch}},so));
+  for(const patch of [{cashAmount:240000},{asset:{lane:"luxury"}},{pdfUrl:null},{sends:[{}]}])
+    assert.ok(!directLetter({...o,...patch},so));
+  const messages = [];
+  let dnd = true;
+  const agent = {call:async (p,opts) => {
+    if(p.startsWith("/contacts/")) return {contact:{id:contactId,dnd,phone:"+12065550102",email:"agent@example.org"}};
+    if(p==="/conversations/messages") messages.push(opts.body);
+    return {};
+  }};
+  const deps = router.conversationDepsFor({locationId:LOC,client:agent,saved});
+  const req = {contactId,offerId:o.id,transcript:"Thanks",by:"grade_a",unattended:true};
+  await store.createReplyDraft({locationId:LOC,contactId,status:"sent",inbound:"Thanks",party:"agent",channel:"sms"});
+  assert.equal((await deps.sendOfferDocs(req)).ok,false);
+  assert.equal(messages.length,0);
+  dnd=false;
+  const r=await deps.sendOfferDocs(req);
+  assert.ok(r.ok,r.reason);
+  assert.deepEqual(messages.map(m=>m.type),["Email","SMS"]);
+  assert.deepEqual(messages[0].attachments,[o.pdfUrl,o.imageUrl]);
+  assert.match(messages[0].html,/\/o\//);
+  assert.deepEqual(messages[1].attachments,[o.imageUrl]);
+  await deps.sendOfferDocs(req);
+  assert.equal(messages.length,2);
+});

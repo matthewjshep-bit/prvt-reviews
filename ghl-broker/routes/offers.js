@@ -200,6 +200,7 @@ import { fitSnapshot } from "../offer-snapshot.js";
 import { syncDealNumbers } from "../dataroom.js";
 import { buildDataroomForOffer, isDealRoom } from "./dataroom.js";
 import { normalizeAgentPulse } from "../shared/agent-pulse.js";
+import { directLetter } from "../direct-letter.js";
 import { ensureOfferPage, refreshOfferPages } from "../offer-page.js";
 import { startSweep, getSweepJob, cancelSweepJob, publicSweepJob } from "../enrich-sweep.js";
 import { OFF_MARKET_TAG } from "../shared/off-market.js";
@@ -5523,7 +5524,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A confident underwrite leads with the NUMBER in conversation — "based
       // on our analysis we can likely do around 450ish" — and the paper waits
       // for their answer (a yes sends it). Not confident: the old order.
-      const leadWithNumber = leadsWithNumber({ offer, job, config: cfg, stance });
+      const direct = Boolean(job && directLetter(offer, so));
+      const leadWithNumber = !direct && leadsWithNumber({ offer, job, config: cfg, stance });
 
       // The offer itself, unattended — only for a CLEAN underwrite (status
       // "new", not a gate-held draft), only to an agent who has already
@@ -5540,7 +5542,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const stoppedHere = so.onClearUnderwrite && cfg.enabled && CARD_SENDS_ENABLED
         ? await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id }) : null;
       if (stoppedHere?.held) console.log(`clean-underwrite send waiting for ${offer.id}: ${holdLine(stoppedHere)}`);
-      else if (so.onClearUnderwrite && !leadWithNumber && !agentNumbers && cfg.enabled && CARD_SENDS_ENABLED && effectiveStatus(offer) === "new" && !offer.deal) {
+      else if (so.onClearUnderwrite && (direct || (!so.directGradeAFrom && !leadWithNumber)) && !agentNumbers && cfg.enabled && CARD_SENDS_ENABLED && effectiveStatus(offer) === "new" && !offer.deal) {
         const why = await (async () => {
           const drafts = await store.listReplyDrafts(locationId, { contactId: offer.contactId, limit: 40 }).catch(() => []);
           if (!drafts.some((d) => d.inbound)) return "they have never replied to us";
@@ -5554,17 +5556,27 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           return null;
         })();
         if (!why) {
-          const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, addressHint: offer.address, unattended: true });
+          const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: "grade_a" } : {}) });
           if (r.ok && !r.dryRun && !r.unchanged) {
             console.log(`offer ${offer.id} sent itself after a clean underwrite (${r.channels.join("+")})`);
             await createContactNote(client, offer.contactId, { body: `Sent our offer on ${offer.address} (${fmtMoney(offer.cashAmount)}) automatically after a clean underwrite — ${r.channels.join(" + ")}.` }).catch(() => {});
             return;
           }
           console.log(`clean-underwrite send skipped for ${offer.id}: ${r.reason || (r.dryRun ? "sends off" : "already sent")}`);
-          if (r.dryRun) await markSendPending(offer.id, "sends were off");
+          if (r.dryRun) await markSendPending(offer.id, "sends were off", direct ? { by: "grade_a" } : {});
+          if (r.unread || r.threadUnread || r.waitingAgent) {
+            await markSendPending(offer.id, r.reason, direct ? { by: "grade_a" } : {});
+            return;
+          }
+          if (r.stopped || r.unchanged) return;
+          if (direct) {
+            if (!r.ok) await markPaperHeld(await store.getOffer(offer.id), { reason: r.reason || "direct letter held" });
+            return;
+          }
         } else {
           console.log(`clean-underwrite send skipped for ${offer.id}: ${why}`);
-          await markSendPending(offer.id, why);
+          await markSendPending(offer.id, why, direct ? { by: "grade_a" } : {});
+          if (direct) return;
         }
       }
 
@@ -5718,6 +5730,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     let sent = 0;
     for (const offer of pending) {
       const heldFor = offer.autoSendPending.reason;
+      const direct = offer.autoSendPending.by === "grade_a";
       const clear = async (patch = {}) => {
         const full = await store.getOffer(offer.id);
         if (!full) return;
@@ -5736,11 +5749,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (floatHold({ drafts, address: offer.address, now })) continue;
       // Stopped (shared/bot-hold.js): it stays pending, and its week runs.
       if ((await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id, now })).held) continue;
-      const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, addressHint: offer.address, unattended: true });
+      const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: "grade_a" } : {}) });
       if (r.ok && r.dryRun) continue;
       // Its opt-out check couldn't be read (GHL or the store had a bad moment):
       // it stays pending, and its week runs.
-      if (!r.ok && r.unread) continue;
+      if (!r.ok && (r.unread || r.threadUnread || r.waitingAgent)) continue;
       if (r.ok) {
         await clear();
         if (!r.unchanged) {
@@ -6509,10 +6522,23 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const lean = picked || open[0];
       const offer = await store.getOffer(lean.id);
       if (!offer) return { ok: false, reason: "offer vanished" };
+      const direct = by === "grade_a";
+      if (direct) {
+        if (offer.contactId !== contactId || offer.locationId !== locationId || !unattended || !offerId || !conversationConfig(fresh).enabled || !directLetter(offer, so))
+          return { ok: false, held: true, reason: "direct letter no longer qualifies" };
+        const book = await store.listOffers(locationId, { contactId, limit: 500 });
+        if (paperAlreadyOut(book, { address: offer.address, offerId }))
+          return { ok: false, held: true, reason: "prior offer already exists for this house" };
+        const history = await store.listReplyDrafts(locationId, { contactId, limit: 40 });
+        if (history.find(d => d.inbound)?.party !== "agent" || history.some(d => ["draft","scheduled","sending"].includes(d.status) && d.inbound))
+          return { ok: false, held: true, waitingAgent: true, reason: "waiting for a resolved agent conversation" };
+        channels = ["email", "sms"];
+        docs = ["image", "pdf"];
+      }
       let thread = transcript;
       if (thread == null) {
         try { thread = (await buildTranscript(client, locationId, contactId, { maxCallTranscripts: 0 })).text || ""; }
-        catch (e) { return { ok: false, held: true, address: offer.address, reason: `couldn't read the thread to check the number (${String(e.message || e).slice(0, 80)}) — held` }; }
+        catch (e) { return { ok: false, held: true, threadUnread: true, address: offer.address, reason: `couldn't read the thread to check the number (${String(e.message || e).slice(0, 80)}) — held` }; }
       }
       const check = paperCheck({ offer, transcript: thread });
       if (!check.ok) {
@@ -6561,12 +6587,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const dk = Array.isArray(docs) && docs.length ? docs : so.docs;
       let r;
       try {
-        r = await sendOfferDocs({ locationId, client, offer, channels: ch, docKeys: dk, live: CARD_SENDS_ENABLED, emailTo, emailCc, template: forRecord ? "for_record" : "" });
+        r = await sendOfferDocs({ locationId, client, offer, channels: ch, docKeys: dk, direct, live: CARD_SENDS_ENABLED, emailTo, emailCc, template: forRecord ? "for_record" : "" });
       } catch (e) {
         if (e.http === 502) return { ok: false, reason: `send failed — ${e.detail}` };
         return { ok: false, reason: e.message };
       }
       if (r.dryRun) return { ok: true, dryRun: true, address: offer.address, channels: ch };
+      const delivered = ch.filter((channel) => r.results?.[channel]?.ok);
       // An email they asked for that didn't go is a failure, whatever the text did.
       if (ch.includes("email") && r.results?.email && !r.results.email.ok && (emailTo || ch.length === 1)) {
         return { ok: false, reason: `the email didn't go — ${String(r.results.email.error || "unknown").slice(0, 200)}`, address: offer.address };
@@ -6574,12 +6601,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       await recordEvent({
         store, locationId, contactId, party: "agent", type: "offer_sent", at: new Date().toISOString(),
         address: offer.address, offerId: offer.id, source: "conversation", ref: draftId,
-        data: { channels: ch, docs: dk, by: by || (draftId ? "conversation" : "underwrite"), amount: offer.cashAmount || null, ...(forRecord ? { forRecord: true } : {}), ...(emailTo ? { emailTo } : {}) },
+        data: { channels: delivered, docs: r.sends.at(-1).docs.filter(k => delivered.includes("email") || k === "image"), by: by || (draftId ? "conversation" : "underwrite"), amount: offer.cashAmount || null, ...(forRecord ? { forRecord: true } : {}), ...(emailTo ? { emailTo } : {}) },
       }).catch(() => {});
       // The machine's sends move the card only behind tierOne.followMachineSends (ships
       // off), or when GHL follows the offers (ghlStages "on").
       if (normalizeTierOne(saved?.tierOne).followMachineSends || normalizeGhlStages(saved?.ghlStages).mode === "on") await moveCardToOfferOut({ client, locationId, offer, saved });
-      return { ok: true, address: offer.address, channels: ch, results: r.results, emailTo: r.results?.email?.to || "" };
+      return { ok: true, address: offer.address, channels: delivered, results: r.results, emailTo: r.results?.email?.to || "" };
     },
     setOfferStatus: async ({ contactId, addressHint, status, note = "", amount = 0 }) => {
       // "we_passed" is deliberately absent: walking away from a property is
@@ -8076,7 +8103,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
    * channel failed.
    */
   const validEmail = (v) => { const m = String(v || "").trim().match(/^[^\s@<>",;]+@[^\s@<>",;]+\.[a-z]{2,}$/i); return m ? m[0] : ""; };
-  async function sendOfferDocs({ locationId, client, offer, message = "", emailSubject = "", channels = ["sms"], docKeys = ["image"], live = false, emailTo = "", emailCc = [], template = "" }) {
+  async function sendOfferDocs({ locationId, client, offer, message = "", emailSubject = "", channels = ["sms"], docKeys = ["image"], direct = false, live = false, emailTo = "", emailCc = [], template = "" }) {
       // Requested documents, filtered to what this offer actually has.
       const DOC_DEFS = [
         ["pdf", "Offer letter (PDF)", offer.pdfUrl],
@@ -8097,6 +8124,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       try {
         contact = await getContact(client, offer.contactId);
       } catch (e) { contactErr = e.message; }
+      if (direct && (contact?.id !== offer.contactId || await optedOutFor({ store, locationId, contactId: offer.contactId, contact, strict: true,
+        optOutTags: optOutTagsOf(conversationConfig(await store.getOfferSettings(locationId) || {})) })))
+        throw new Error("agent identity or contact permissions could not be confirmed");
       const phone = contact?.phone || "";
       // An address the agent gave us in the thread beats the one on file.
       const email = validEmail(emailTo) || contact?.email || "";
@@ -8137,6 +8167,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       let pageLink = "";
       if (!message) {
         const room = await ensureOfferPage({ store, locationId, offer, settings, create: live });
+        if (direct && live && (!room?.shareToken || room.snapshot?.offer?.amount !== offer.cashAmount
+          || room.snapshot?.property?.address !== offer.address))
+          throw new Error("offer page missing or does not match the letter");
         pageLink = room?.shareToken ? `${publicBaseUrl}/o/${room.shareToken}` : "";
       }
 
@@ -8217,18 +8250,23 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         };
       }
 
+      if (direct) {
+        // Atomic per location, agent and house, even across overlapping scheduler runs.
+        // An ambiguous provider result must be reconciled before another attempt.
+        const key = houseKey(offer.address);
+        const latest = await store.getOffer(offer.id);
+        const cfg = conversationConfig(await store.getOfferSettings(locationId) || {});
+        if (!key || !cfg.enabled || !directLetter(latest, cfg.parties.agent.sendOffer)
+          || latest.contactId !== offer.contactId || latest.address !== offer.address || latest.cashAmount !== offer.cashAmount
+          || latest.pdfUrl !== offer.pdfUrl || latest.imageUrl !== offer.imageUrl)
+          throw new Error("offer changed before sending");
+        const claim = await recordEvent({ store, locationId, contactId: offer.contactId, party: "agent",
+          type: "direct_letter_claimed", offerId: offer.id, address: offer.address,
+          source: "underwrite", dedupeKey: "direct_letter:" + key });
+        if (!claim.inserted) throw new Error("could not reserve this house for a first letter");
+      }
       // Live send — each channel independently; one failing never blocks the other.
       const results = {};
-      if (channels.includes("sms")) {
-        const err = channelErr(phone, "phone number");
-        if (err) results.sms = { ok: false, error: err };
-        else {
-          try {
-            await sendSms(client, { contactId: offer.contactId, message: smsText, attachments: smsAttachments });
-            results.sms = { ok: true };
-          } catch (e) { results.sms = { ok: false, error: e.message }; }
-        }
-      }
       if (channels.includes("email")) {
         const err = channelErr(email, "email address");
         if (err) results.email = { ok: false, error: err };
@@ -8246,6 +8284,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
               ? `GoHighLevel has ${email} marked as an invalid address (it bounced before, or failed their verification), so it won't send to it. Fix or replace the email on the contact in GHL, then send again with Email only.`
               : e.message };
           }
+        }
+      }
+
+      if (channels.includes("sms")) {
+        const err = channelErr(phone, "phone number");
+        if (err) results.sms = { ok: false, error: err };
+        else {
+          try {
+            // An address on file does not mean GHL accepted the email.
+            const liveText = pageLink && emailGoing && !results.email?.ok ? `${text}\n\n${pageLink}` : smsText;
+            await sendSms(client, { contactId: offer.contactId, message: liveText, attachments: smsAttachments });
+            results.sms = { ok: true };
+          } catch (e) { results.sms = { ok: false, error: e.message }; }
         }
       }
 
