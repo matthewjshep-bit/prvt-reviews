@@ -128,6 +128,7 @@ export function waitingSince(o) {
 //   Needs  the house the bot passes soonest first, then the longest waiting
 const NEWEST_DRAFT = { key: "drafted", dir: "desc" };
 const VIEW_SORTS = {
+  automatic: { key:"next", dir:"asc" },
   focus: { key:"priority", dir:"asc" },
   draft: NEWEST_DRAFT, ai: NEWEST_DRAFT, olddraft: NEWEST_DRAFT,
   hot: { key: "heat", dir: "desc" },

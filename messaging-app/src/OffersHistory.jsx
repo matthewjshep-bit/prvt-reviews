@@ -54,7 +54,7 @@ import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
 import { Queues } from "./Desk.jsx";
 import { fileDrafts, routeDecisions } from "./desk-model.js";
-import NextFollowUp, { needsFollowUp, groupNext, nextSortKey } from "./NextFollowUp.jsx";
+import NextFollowUp, { needsFollowUp, groupNext, nextSortKey, whenText } from "./NextFollowUp.jsx";
 import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, draftedAt, inDraftStage, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
 import { attachNeeds, needsCounts, shellNeedCounts, needLabel, needTitle } from "./needs-view.js";
@@ -229,6 +229,8 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   // unfolded agents stay as they were. Same sheet as the split's Edit offer.
   const [sheet, setSheet] = useState(null); // { offer } | null
   // A phone gets cards, not the wide table (offers-mobile).
+  const [tableMode,setTableMode]=useState(false);
+  const [pageSize,setPageSize]=useState(50);
   const isPhone = useMediaQuery("(max-width: 767px)");
   const [sort, toggleSort] = useSort({ key: "date", dir: "desc" }); // newest first, as the API returns them
   const [queueIds, setQueueIds] = useState(null); // the rows the popout's arrows walk, frozen at open
@@ -535,6 +537,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
     if (!settings) getSettings().then(setSettings).catch(() => {});
   }
 
+  useEffect(()=>setPageSize(50),[q,filter,sort]);
   if (error && !offers) return <ErrorBar>{error}</ErrorBar>;
   if (!offers) return <SkeletonRows cols={7} rows={8} />;
   if (!offers.length) {
@@ -569,6 +572,9 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
 
   const visibleIds = new Set(searched.map(o=>o.id));
   const conversations = requests.filter(group=>group.some(o=>visibleIds.has(o.id)));
+  const plans=searched.filter(viewFor("automatic").test);
+  const nextPlan=plans.map(nextSortKey).filter(at=>Number.isFinite(Date.parse(at))).sort()[0];
+  const pendingLetters=plans.filter(o=>o.autoSendPending?.by==="grade_a" && o.nextFollowUp.kind==="queued" && !o.nextFollowUp.at).length;
   const usesAi = book.some(isAiGenerated);
   const view = filter ?? (desk ? (needle ? "all" : "focus") : defaultTab(book));
   const chips = TABS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
@@ -680,7 +686,10 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   // of "Awaiting reply", and a rail that re-derived itself would renumber
   // under you and skip the row you were about to reach. (The full offer
   // window, Details, no longer walks a queue of its own.)
-  const rowsInOrder = groups.flatMap((g) => g.offers);
+  const compact = desk && !tableMode && !picked.size;
+  const rowsInOrder = compact ? shown : groups.flatMap((g) => g.offers);
+  const listing = rowsInOrder.filter(o=>!o.supersededBy || view==="all");
+  const limit = Math.max(pageSize,closedId ? listing.findIndex(o=>o.id===closedId)+1 : 0);
   liveRail.current = rowsInOrder.map((o) => o.id);
   const closeDetail = () => { setSelected(null); setQueueIds(null); };
   const openSplit = (o) => { setRailIds(rowsInOrder.map((x) => x.id)); setOpenId(o.id); setClosedId(null); writeOfferParam(o.id); };
@@ -914,7 +923,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           {stageChips}
           {otherMenu}
         {desk && <span className="text-xs text-slate-600" aria-live="polite">{activeFilter.label} · {shown.length} offers</span>}
-          <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[16rem] flex-1 sm:max-w-sm"
+          <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[14rem] flex-1 sm:max-w-sm"
             placeholder="Search by contact, address, amount, or date…" label="Search offers" />
         </div>
         {error && <div className="mb-3"><ErrorBar>{error}</ErrorBar></div>}
@@ -946,12 +955,12 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
       {desk ? <>
         <Queues contactCount={conversations.length} views={viewFor} rows={searched} view={view} choose={setFilter}/>
         <div className="sf-stats">
-          {kpis.filter(k=>k.label!=="Draft").map(k=><span key={k.label} title={k.hint}><b>{k.value}</b>{k.label}</span>)}
+
           <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
-          <button type="button" aria-pressed={view==="automatic"} onClick={()=>setFilter("automatic")}>Automated follow-up · {searched.filter(viewFor("automatic").test).length}</button>
+          <button type="button" aria-pressed={view==="automatic"} onClick={()=>setFilter("automatic")}>Automated follow-up · {plans.length}{nextPlan && " · Next "+whenText(nextPlan)}{pendingLetters>0 && " · "+pendingLetters+" awaiting letter checks"}</button>
           <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
         </div>
-        {view==="automatic" && <p className="sf-note">The app handles these next steps. Open a property to review the thread before sending anything manually.</p>}
+        {view==="automatic" && <p className="sf-note">Planned property follow-ups still need final checks. Only messages with a send time appear in Scheduled.</p>}
         {view==="focus" && <>
           {conversations.length>0 && <section aria-label="Agent requests" className="mb-4 rounded-xl border border-slate-200 bg-white p-3 text-sm">
             <h2 className="font-semibold">Agent requests · {conversations.length}</h2>
@@ -975,14 +984,16 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           </button>
         </div>}
       </> : <KpiRow items={kpis} />}
-      <details className="mb-3"><summary className="text-xs font-semibold text-slate-600">GoHighLevel pipeline &amp; sync</summary>
-      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter}
-        onNeeds={() => { setQ(""); setFilter("needs"); }} /></details>
+
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {stageChips}
         {otherMenu}
-        <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[16rem] flex-1 sm:max-w-sm"
+        {desk && !isPhone && <div className="sf-tabs" role="group" aria-label="Offer layout">
+          <button type="button" aria-pressed={compact} disabled={!!picked.size} onClick={()=>setTableMode(false)}>List</button>
+          <button type="button" aria-pressed={!compact} onClick={()=>setTableMode(true)}>Full table</button>
+        </div>}
+        <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[14rem] flex-1 sm:max-w-sm"
           placeholder="Search by contact, address, amount, or date…" label="Search offers" />
       </div>
 
@@ -1022,34 +1033,43 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           {view !== "all" && needle ? ` in ${activeFilter.label.toLowerCase()}` : ""}.
         </EmptyState>
       ) : (
-      isPhone ? (
-        // On a phone the table is a list of cards: street, agent, our number,
-        // where it stands and what's next (offers-mobile, nav-11). A tap
-        // opens the same split the table does.
-        <ul className="space-y-2" aria-label="Offers">
-          {rowsInOrder.filter((o) => !o.supersededBy || view === "all").map((o) => (
-            <li key={o.id}>
-              <button type="button" data-offer-row={o.id} aria-busy={opening === o.id || undefined}
-                onClick={() => (opensInSplit(o) ? openSplit(o) : openEdit(o))}
-                className={`block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left hover:bg-slate-50 ${opening === o.id ? "opacity-60" : ""}`}>
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 truncate font-semibold text-slate-900">{String(o.address || "Untitled").split(",")[0]}</span>
-                  <span className="shrink-0 font-semibold tabular-nums">{o.cashAmount != null ? fmtMoney(o.cashAmount) : "—"}</span>
+      isPhone || compact ? (
+        <div className="sf-list">
+          {!isPhone && <div className="sf-offer sf-caption">
+            {[["property","Property / agent"],["cash","Cash offer"],["status","Status"],["next","Next step"]].map(([key,label])=>
+              <button type="button" key={key} onClick={()=>toggleSort(key,SORTS[key].natural)}>{label}{sortBy.key===key?(sortBy.dir==="asc"?" ↑":" ↓"):""}</button>)}
+            <span/>
+          </div>}
+          <ul aria-label="Offers">
+          {listing.slice(0,limit).map(o=>{
+            const [street,...city]=String(o.address || "Untitled").split(",");
+            const need=view==="focus" && o.contactDecision ? null : o.needsMatt;
+            const draft=o.status==="draft";
+            return <li key={o.id}>
+              <button type="button" data-offer-row={o.id} aria-busy={opening===o.id||undefined}
+                onClick={()=>opensInSplit(o)?openSplit(o):openEdit(o)} className="sf-offer sf-item">
+                <span><strong>{street}</strong> <span className="sf-locality">{city.join(",").trim()}</span>
+                  <small>{o.contactName || "No contact"} · {(o.createdAt || "").slice(0,10)}</small>
+                  {o.filedWith && <small>Duplicate · another offer on file</small>}
+                  {o.supersededBy && <small>Replaced by a newer offer</small>}
                 </span>
-                <span className="block truncate text-xs text-slate-500">{o.contactName || "No contact"}</span>
-                <span className="mt-1.5 flex flex-wrap items-center gap-1">
-                  {o.deal ? <StagePill stage={o.deal.stage} small /> : <StatusPill offer={o} small />}
-                  <AiPill offer={o} />
-                  {!(view==="focus" && o.contactDecision) && <NeedsPill need={o.needsMatt} />}
-                  {lastSendFailed(o) && <span className="text-[11px] font-semibold text-amber-700">⚠ send failed</span>}
+                <span><strong>{draft && !Number(o.cashAmount)?"Unpriced":o.cashAmount!=null?fmtMoney(o.cashAmount):"—"}</strong>
+                  {draft && o.autoUnderwrite?.machineRepairs>0 && <small>Rehab {fmtMoney(o.autoUnderwrite.machineRepairs)}</small>}
                 </span>
-                {o.filedWith && <span className="block text-xs text-slate-500">Duplicate · another offer on file</span>}
-                {!(view==="focus" && o.contactDecision) && o.needsMatt?.why && <span className="mt-1 block text-xs text-rose-800">{o.needsMatt.why}</span>}
-                <span className="mt-1 block text-xs"><NextFollowUp next={o.nextFollowUp} enriched={o.nextFollowUp !== undefined} /></span>
+                <span className="flex flex-wrap items-center gap-1">
+                  {o.deal?<StagePill stage={o.deal.stage} small/>:<StatusPill offer={o} small/>}
+                  <AiPill offer={o}/><NeedsPill need={need}/>
+                  {lastSendFailed(o) && <span className="text-xs font-semibold text-rose-700">Send failed</span>}
+                </span>
+                <span className="text-xs"><NextFollowUp next={o.nextFollowUp} enriched={o.nextFollowUp!==undefined}/></span>
+                <span className="sf-chevron" aria-hidden="true">›</span>
+                {need?.why && <span className="sf-reason">{need.why}</span>}
               </button>
             </li>
-          ))}
-        </ul>
+          })}
+          </ul>
+          {listing.length>limit && <button type="button" className="sf-more" onClick={()=>setPageSize(limit+50)}>Show more · {limit} of {listing.length}</button>}
+        </div>
       ) : (
       <TableCard>
         {/* min-w scrolls the card rather than crushing columns on narrow
@@ -1156,6 +1176,10 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
       </TableCard>
       )
       )}
+      <details className="mb-3"><summary className="text-xs font-semibold text-slate-600">Stats &amp; CRM sync</summary>
+      {desk && <KpiRow items={kpis} />}
+      <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter}
+        onNeeds={() => { setQ(""); setFilter("needs"); }} /></details>
       {modals}
     </>
   );

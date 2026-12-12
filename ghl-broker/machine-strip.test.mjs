@@ -209,3 +209,25 @@ test("turning off Bricked clears its cached outage but retains unrelated problem
   assert.ok(r.trouble.some(t=>t.text.startsWith("Apify ")));
   assert.ok(!r.trouble.some(t=>t.text.startsWith("Bricked ")));
 });
+
+test("desk preview separates drafts and earliest scheduled messages without sending or exposing thread data",async()=>{
+  const loc=fresh();
+  const add=(status,sendAt,reply)=>store.createReplyDraft({locationId:loc,contactId:"a",reply,status,sendAt,inbound:"PRIVATE_THREAD",humanReason:"check terms"});
+  const first="2027-01-01T15:00:00.000Z";
+  await add("scheduled",first,"first");
+  for(let i=0;i<22;i++)await add("scheduled","2027-02-01T15:00:00.000Z","later");
+  await add("draft",first,"review");
+  await add("sent",first,"done");
+  const read=q=>get("/api/offers/automations/conversation?preview=1"+q);
+  const summary=await read("");
+  assert.deepEqual(summary.counts,{draft:1,scheduled:23});
+  assert.equal(summary.next,first);
+  assert.deepEqual(summary.rows,[]);
+  const queue=await read("&show=scheduled");
+  assert.equal(queue.rows[0].text,"first");
+  assert.equal(queue.rows.length,20);
+  assert.ok(!JSON.stringify(queue).includes("PRIVATE_THREAD"));
+  const drafts=await read("&show=draft");
+  assert.deepEqual(drafts.rows.map(x=>x.text),["review"]);
+  assert.equal(drafts.rows[0].reason,"check terms");
+});
