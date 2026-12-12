@@ -23,13 +23,15 @@ export function Preview({data,show,change,refresh,error,busy}) {
   const paused=data && (!data.enabled || !data.sendsEnabled);
   const active=show==="scheduled";
   const ready=show && data?.show===show;
-  const count=data?.counts?.[show];
+  const replies=show==="replies";
+  const selected=replies?"draft":show;
+  const count=replies?data?.held?.replies:data?.counts?.[show];
   return <div className="sf-messages" ref={wrapper}>
     <div className="sf-tabs" role="group" aria-label="Message queue across all lanes">
-      {["scheduled","draft"].map(key=><button type="button" key={key} aria-expanded={show===key}
-        onClick={()=>change(show===key?"":key)}>
+      {["scheduled","draft"].map(key=><button type="button" key={key} aria-expanded={selected===key}
+        onClick={()=>change(selected===key?"":key)}>
         {key==="scheduled"?<Clock size={15}/>:<FileText size={15}/>}
-        {key==="scheduled"?"Scheduled":"Message drafts"} <b>{error?"—":data?.counts?.[key]??"…"}</b>
+        {key==="scheduled"?"Scheduled":"Message drafts"} <b>{error?"—":data?.counts?.[key]?.toLocaleString("en-US")??"…"}</b>
         {key==="scheduled" && !error && (paused ? <span>Paused</span> : data?.next && <span>{when(data.next,data.now)}</span>)}
       </button>)}
     </div>
@@ -41,8 +43,15 @@ export function Preview({data,show,change,refresh,error,busy}) {
       </div>
       {error ? <p role="alert">Queue unavailable. Refresh to try again.</p> : !ready ? <p role="status">Loading messages…</p> : <>
         <p>{active ? paused ? "Sending is paused. These times may change." : "Send times depend on final checks. See Offers → Automated follow-up for planned property touches." : "These messages have no send time. Offer drafts are separate."}</p>
-        {!active && data.held && <p>{data.held.replies} replies · {data.held.machine} automated drafts</p>}
-        {!data.rows.length && <p>{count===0 ? active?"No messages scheduled.":"No open message drafts." : "No preview available. Check the queue again."}</p>}
+        {!active && <div className="sf-tabs mt-2" role="group" aria-label="Filter message drafts">
+          <button type="button" aria-pressed={!replies} onClick={()=>change("draft")}>All drafts {data.counts?.draft?.toLocaleString("en-US")}</button>
+          <button type="button" aria-pressed={replies} onClick={()=>change("replies")}>Replies only {data.held?.replies}</button>
+        </div>}
+        {!active && !replies && !!data.held?.groups?.length && <details className="mt-2 text-sm">
+          <summary className="cursor-pointer">Why {data.held.machine} automated drafts are held</summary>
+          {data.held.groups.map((g,i)=><p key={i}><strong>{g.n} {g.label}</strong> · {g.reason}{g.stale>0 && ` · ${g.stale} over 4 days old`}</p>)}
+        </details>}
+        {!data.rows.length && <p>{count===0 ? active?"No messages scheduled.":replies?"No draft replies.":"No open message drafts." : "No preview available. Check the queue again."}</p>}
         {data.rows.length>0 && <p>{active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
         <ul>{data.rows.map(row=><li key={row.id}>
           <div className="flex flex-wrap items-center justify-between gap-1">
