@@ -118,3 +118,26 @@ test("an in-memory run that died on a rejected key is retried once the key is go
   await run(fakeStore({ offers: [], keyHealth: keysDead }), { ...dead.deps, listUnderwriteJobs: () => [job] });
   assert.equal(dead.calls.length, 0, "the key still rejected: not yet");
 });
+
+// The key is read once a morning. Until 2026-12-12 a run refused at noon was
+// retried minutes later on that morning's good read, refused again, and the
+// one retry the house gets was gone.
+test("a good key read from before the failure doesn't use up the one retry", async () => {
+  const refusedAfter = stopped({ createdAt: ago(0.5), autoUnderwrite: { held: [APIFY_401], finishedAt: ago(0.5) } });
+  const s = spy();
+  const early = fakeStore({ offers: [refusedAfter] });   // keysGood was read an hour ago
+  await run(early, s.deps);
+  assert.equal(s.calls.length, 0);
+  assert.equal(early.book.get("d1").autoUnderwrite.retriedAt, undefined, "its retry is still there");
+  await run(fakeStore({ offers: [refusedAfter], keyHealth: { keys: { apify: { ok: true, checkedAt: ago(0.1) } } } }), s.deps);
+  assert.equal(s.calls.length, 1, "a good read since the failure sends it round again");
+});
+
+test("a good key with its month used up doesn't use up the one retry", async () => {
+  const s = spy();
+  const spent = (pct) => ({ keys: { apify: { ok: true, checkedAt: ago(1), usage: { pct } } } });
+  await run(fakeStore({ offers: [stopped()], keyHealth: spent(100) }), s.deps);
+  assert.equal(s.calls.length, 0);
+  await run(fakeStore({ offers: [stopped()], keyHealth: spent(62) }), s.deps);
+  assert.equal(s.calls.length, 1);
+});

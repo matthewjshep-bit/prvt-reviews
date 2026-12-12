@@ -1378,6 +1378,32 @@ code from before the listing-description fix; scratchpad `scripts/analyze-backte
 - 7 of 51 would send by themselves with grade A live; none more than 10% over Matt's number at the
   same formula.
 
+#### Conflicts, reuse and failed lookups (2026-12-12)
+
+- **Two facts that can't both be true hold the house for Matt**
+  (`shared/evidence-conflicts.js`): the agent corrected the house number, the
+  photos or facts are another house's, the rehab is a full gut but the photos
+  look finished, or the number is far under the list price. The reason is on
+  the draft. A conflict only adds a hold. It never changes a price or clears one.
+- **A house the map doesn't know** is priced from Zillow's point when Zillow
+  has the same house number and street, and is always held to confirm the town.
+- **The same agent naming the same house again within 7 days**
+  (`REUSE_PRICED_MS`) gets the number we have, with no new lookup. A new price
+  in their text, or a run a person started, still runs.
+- **A failed lookup's one retry** waits for a key check made after the
+  failure, with some of the month's usage left. Before, a check from before
+  the failure could use the retry up. It needs `keyHealth` on to run by itself.
+- **Engine drafts keep the list price** (`inputs.askingPrice`), so a number
+  published from one can be checked against it.
+- **Where our numbers and Matt's part ways:**
+  `node scripts/price-gap-report.mjs --from <saved offers, a file or folder>`
+  splits each gap into worth (ARV), work (rehab) and policy (what we choose to
+  pay). It is offline and prints no addresses or names. An ARV he left as it
+  was is not counted as agreement.
+- Tests: `engine-mode.test.mjs`, `underwrite-retry.test.mjs`, and
+  `qualified-offer-end-to-end.test.mjs` (a text in, an offer out through the
+  real sender, with GHL and the network mocked).
+
 #### Engine drafts, one house one underwrite (2026-11-09)
 
 - **What Matt sees on a Price-it draft.** `engineOnDraft` puts `draft.engine { grade, arv, rehab,
@@ -2655,6 +2681,23 @@ call transcripts and the profile extraction), read once at the daily cap on
 the tab (default 60, plus 12 per contact), counted from the store so a
 restart can't reset it. No Apify. Two drafts in flight per location at a
 time. Settled drafts older than the retention (180 days) are pruned daily.
+
+### Our word, a missing address, and questions they already answered (2026-12-12)
+
+Gates on replies to listing agents, from the 2026-12-12 audit. Each one only
+adds a hold.
+
+| The reply | What happens |
+|---|---|
+| says yes to a house ("lock it up for us", "we'll take it", "highest and best") | held for Matt, not rewritten (`commitFlags`, `shared/our-word.js`) |
+| takes on a job outside the thread (calling a company, the seller, an office) | held for Matt, not rewritten (`errandFlags`) |
+| moves ahead on a house nobody has asked the address of | one rewrite that asks for the full address (`needAddressFlags`) |
+| asks for the price, work, timing or address they just gave | one rewrite without the question (`shared/asked-already.js`) |
+| says the number is being finalized, worked up, or waiting on "a piece of info" | the working-on-it gate (`shared/reply-claims.js`) |
+
+A held yes or job says "yours to", so it reaches Needs Matt while held
+replies are on. "I'll get a number put together" now starts the promise
+clock, like "I'll get you a number" (`shared/follow-up.js`).
 
 ### What reaches the model, no scripted stalls, and paper waits for you (2026-12-10, needs Matt's approval)
 
@@ -5958,6 +6001,29 @@ The bot used to get better only when Matt noticed a bad reply and said so in a c
 
 Switch: Conversation AI tab → Nightly coach (`conversationAi.coach { enabled, hour }`). **Off by default.** The autonomy dial does not touch it, since it sends nothing. Routes: `GET /api/dashboard/coach`, `POST /api/dashboard/coach/run { dryRun }`, `POST /api/dashboard/coach/:id/{apply,reject,revert,file,preview}`. State: table `coach_proposals`; run state on `job_cursors` name `coach` (the audit's gate: cursor written before the run, stale run retried, 3 tries a night). `coachedThrough` on the cursor is the bookmark, so a missed night is read the next one (72h at most).
 
+### Reviewed lessons in the next draft (2026-12-12)
+
+The coach was the only way a correction reached a later reply, and it was
+never run. Conversation AI → **Learn from your corrections**
+(`conversationAi.learnFromReviews.enabled`, **off** by default) puts up to 3
+past corrections in the prompt when someone writes the same kind of text. It
+makes no model call of its own.
+
+- **What counts as reviewed** (`shared/reviewed-lessons.js`): a draft Matt
+  edited and sent, a note on a draft's wording, and saved examples past the 12
+  every prompt already carries. The last 180 days. A text he typed in GHL is
+  not one: it is kept on the draft it answered (`answeredWith`) for the
+  coach, which proposes, and he applies.
+- **What never becomes a lesson**: amounts, clock times, addresses, contact
+  details, links, fees, promises and commitments. A lesson shows how he said
+  it, not what to offer. The gates read the new draft exactly as before.
+- **Four lanes that never mix** (`shared/draft-lane.js`): agents, investors,
+  homeowners on a luxury lot, and builders. A draft whose lane can't be told
+  teaches nobody. The coach can't move a lesson across lanes either, and for
+  owners and builders it may propose only examples and code gaps.
+- Each draft keeps `lane` and `learnedFrom` (the lesson ids), so what a lesson
+  did can be counted.
+
 ### Teaching the bot from Today (2026-09-22)
 
 Every row on Today is a place the bot stopped and a person had to act. Matt
@@ -7970,6 +8036,27 @@ puts them there as paper:
 - Unanswered, it drops off Needs Matt once their text is 14 days old (a sent
   one after 7, sooner if the last 1000 drafts reach back less far). The
   reply stays on the Desk.
+
+**Stranded asks (2026-12-12 audit).** Some held replies answer a real ask,
+but the reason they're held isn't one that names a person, so nobody was told.
+**Also put asks nobody is told about on Needs
+Matt** (`conversationAi.heldToNeedsMatt.stranded`,
+**off** by default, and only with held replies on) adds these
+(`shared/stranded-asks.js`):
+
+| Kind | What it is |
+|---|---|
+| `offer_stuck` | they asked for our offer in writing and there was no open offer to send |
+| `your_thread` | Matt texted them by hand, they answered with a number or a question, and the bot stood aside |
+| `held_question` | a plain question to us, our answer held only for its wording |
+| `held_house` | a house that needs work, our answer held only for its wording |
+| `counter_call` | they countered, called, and nobody has talked to them since (no draft behind it) |
+
+- They land as paper, so the pass clock never touches them, and one contact
+  is one row. They leave by the rules above.
+- Left alone: owners on luxury lots, buyers, calls they asked for, small
+  talk and opt-outs.
+- Count it first: the `needs-matt/run` dry run counts them while it's off.
 - Never: replies held only for wording ("reads like a machine", an empty
   draft, low confidence; about 41 of 76), counters, calls they asked for
   (Manual Actions), small talk, buyers, texts after a call. A held reply ranks

@@ -423,7 +423,9 @@ export const AGENT_PAPER_RULE =
   "Never just say 'sounds good' or ask for a phone number as if the write-up were sorted. " +
   // 2026-10-15: only a number Matt approved goes to a write-up.
   "A house the offer book marks NOT APPROVED: don't ask them to write it up, use NWMLS forms or represent us on it yet — " +
-  "say you'll confirm the number on our side today and come right back. " +
+  // "Say you'll confirm the number on our side today and come right back" went
+  // (2026-12-12): it taught the promise PROMISE_RULE forbids.
+  "say the number isn't final on our side yet, with no time for it, and ask what the seller needs it to be. " +
   // 2026-10-21: the Bend market. Oregon agents write offers on OREF forms.
   "A house in Oregon is written up on OREF forms, not NWMLS: wherever these rules say NWMLS, an Oregon house's are OREF.";
 
@@ -455,7 +457,13 @@ export const AGENT_HONESTY_RULE =
   "WHAT YOU CAN'T DO: you cannot send an email, a document, a link or a calendar invite yourself — the app does that, and the context tells you " +
   "when it has. Never say something was sent, emailed, resent, forwarded, scheduled or fixed unless the context says it happened. If they ask for " +
   "something by email, say you'll get it over to them (the app sends it and corrects your wording when it has); if they say it never arrived, don't " +
-  "insist that it went — say you'll check and resend.";
+  "insist that it went — say you'll check and resend. " +
+  // 2026-12-12: "I'll call the alarm company this afternoon and have the service cancelled".
+  "You cannot call, text or email anyone but the person in this thread, and you run no errands: never say you'll call, reach out to or chase " +
+  "the seller, another agent, a company, escrow or an office. Say that one is yours to sort out by hand and set needsHuman with what they asked for. " +
+  // 2026-12-12: "lock it up for us with an inspection period".
+  "And you never buy a house in a text: no 'secure it for us', no 'we'll take it', no 'deal', no promise of a highest and best. Say you're " +
+  "interested, ask for what's missing, and set needsHuman when they're waiting on a yes.";
 
 // The funnel review (2026-10-15): in 37 of 58 dropped negotiations a promise
 // wasn't kept — "let me run it by my underwriting team", "my partner will get
@@ -474,7 +482,12 @@ export const PROMISE_RULE =
   // The 2026-12-10 replay (st04): a seller's counter sat unanswered, and the
   // reply said "I'm confirming the number on our side today".
   "An open counter of theirs, a number or terms we haven't answered, is a number we don't have: never say you'll confirm, " +
-  "answer or come back on it today, or by any time; say you have it, and set needsHuman.";
+  "answer or come back on it today, or by any time; say you have it, and set needsHuman. " +
+  // The 2026-12-12 audit: a number promised on a house nobody had asked the address of.
+  "A HOUSE WITH NO ADDRESS CAN'T BE PRICED: when they have a house and nobody has said where it is, ask for the full address first, before the " +
+  "price, the work or the timing, and promise nothing on it until you have it. Never say the number is being finalized, worked up, put together " +
+  "or waiting on some unnamed information. NEVER ASK WHAT THEY JUST TOLD YOU: when their words already give the price, the work or the timing, use it and " +
+  "ask only for what's still missing, or ask nothing.";
 
 // Agents work for us (2026-10-15): the agents we let represent us on the buy
 // became our off-market sources. But "when it fits — your reply to their
@@ -1155,6 +1168,10 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // instructions. It never applies one; a person does, from Today. Off until
   // switched on, and the autonomy dial leaves it alone — it sends nothing.
   coach: { enabled: false, hour: 20 },
+  // What Matt already corrected (an edit he sent, a note on a draft's words, a
+  // saved example past the twelfth), shown to the bot on the next text of the
+  // same kind in the same lane (shared/reviewed-lessons.js). Off until switched on.
+  learnFromReviews: { enabled: false },
   // The voice check (shared/voice.js, 2026-11-09, Matt: check-ins that read
   // like him, not like AI). `lint`: every text and email the machine sends
   // passes one check, at draft, at queue and as it leaves by itself; a hard
@@ -1192,7 +1209,10 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // set, on its own switch (PR #39 review: nobody has counted those yet; the
   // Needs Matt dry run's `sentFlagged` does). Both off until Matt switches
   // them on; they never send or hold anything.
-  heldToNeedsMatt: { enabled: false, sentFlagged: false },
+  // `stranded` (2026-12-12): an ask of theirs held for a reason nobody is told
+  // about (shared/stranded-asks.js) lands too. Its own switch, off; the dry
+  // run's `stranded` counts what it would add.
+  heldToNeedsMatt: { enabled: false, sentFlagged: false, stranded: false },
   // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
   // 2026-12-10): once a night, each sent draft judged by what came of it in
   // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
@@ -1557,6 +1577,8 @@ export function normalizeConversationAi(doc, seed = {}) {
     examples.push({
       id: str(ex.id, 40) || `ex-${i + 1}`,
       party: oneOf(ex.party, [...PARTIES, "any"], "any"),
+      // Only the homeowner and builder lanes are marked; their examples stay in them.
+      ...(["owner", "builder"].includes(ex.lane) ? { lane: ex.lane } : {}),
       theySaid, weSay,
     });
     if (examples.length >= 30) break;
@@ -1776,8 +1798,10 @@ export function normalizeConversationAi(doc, seed = {}) {
     heldToNeedsMatt: {
       enabled: bool(d.heldToNeedsMatt?.enabled, D.heldToNeedsMatt.enabled),
       sentFlagged: bool(d.heldToNeedsMatt?.sentFlagged, D.heldToNeedsMatt.sentFlagged),
+      stranded: bool(d.heldToNeedsMatt?.stranded, D.heldToNeedsMatt.stranded),
     },
     outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
+    learnFromReviews: { enabled: bool(d.learnFromReviews?.enabled, D.learnFromReviews.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),
   };
   // Version 1 → 2, once. A deploy never edits a saved setting — except this

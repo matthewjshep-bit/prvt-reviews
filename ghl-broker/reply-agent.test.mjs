@@ -10774,3 +10774,56 @@ test("a fixed reply the code wrote in place of the model's does not carry the mo
   assert.equal(d.deskFirst, "unpriced");
   assert.equal(d.promptVersion, 3, "a fixed text no prompt wrote");
 });
+
+/* ---------- our word (the 2026-12-12 audit) ---------- */
+
+// Read off what the bot sent by itself in two days. Every name, street and
+// word here is invented; the shapes are the audit's.
+
+test("the bot never tells an agent to secure a house for us: it waits for Matt and is not written again", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, intent: "deal_available", propertyAddress: "", reply: "Yes please, lock it up for us with an inspection period." },
+    { ...DRAFT, reply: "What's the address?" },
+  ], { offers: [], message: "I can get us in early, want me to lock it up?" });
+  assert.equal(calls.length, 1, "a rewrite would hide the ask from Matt");
+  assert.equal(d.status, "draft");
+  assert.match(d.flags.join(" · "), /commits us to the house .* yours to say/);
+});
+
+test("the bot never says it will call a company for the seller", async () => {
+  const { d, calls } = await claimRun([{ ...DRAFT, reply: "Sorry to hear that. I'll call Acme Alarm this afternoon and have the service cancelled." }],
+    { offers: OFFERS, message: "The seller needs you to cancel the alarm service" });
+  assert.equal(calls.length, 1);
+  assert.equal(d.status, "draft");
+  assert.match(d.flags.join(" · "), /takes on a job .* yours to do/);
+});
+
+test("an agent with a house and no address is asked for the address, and no number is promised", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, intent: "deal_available", propertyAddress: "Alder Lake", reply: "Early next week is tight. Let me push to get our number finished ahead of your listing date." },
+    { ...DRAFT, intent: "deal_available", propertyAddress: "Alder Lake", reply: "Early next week is tight. What's the full address on the lake place?" },
+  ], { offers: OFFERS, message: "I have my own lake house going on the market early next week" });
+  assert.equal(calls.length, 2, "one redraft");
+  assert.match(calls[1].fix.join(" · "), /ask for the full address/);
+  assert.equal(d.reply, "Early next week is tight. What's the full address on the lake place?");
+  assert.deepEqual(d.flags, []);
+});
+
+test("a question they just answered is written again without it", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, reply: "What's the seller hoping to get on 12 Elm?" },
+    { ...DRAFT, reply: "Is there any room under that for a quick close on 12 Elm?" },
+  ], { offers: OFFERS, message: "He'd take 430k on Elm" });
+  assert.equal(calls.length, 2, "one redraft");
+  assert.match(calls[1].fix.join(" · "), /already told us/);
+  assert.equal(d.reply, "Is there any room under that for a quick close on 12 Elm?");
+});
+
+test("an owner on a lot is never read against the agent's thread checks: the luxury lane keeps its own script", async () => {
+  const { threadGateFor } = await import("./reply-agent.js");
+  const args = { party: "agent", transcript: "[2026-12-12 17:50] THEM sms: I have a house there", message: "I have a house there" };
+  assert.equal(threadGateFor({ ...args, lane: "owner" }), null);
+  assert.equal(threadGateFor({ ...args, isCall: true }), null);
+  assert.equal(threadGateFor({ ...args, party: "investor" }), null);
+  assert.equal(threadGateFor(args).inbound, "I have a house there");
+});

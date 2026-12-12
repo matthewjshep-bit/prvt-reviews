@@ -61,13 +61,23 @@ export function underwriteFailure(text = "") {
  * retryableNow(failure, keyHealth) → boolean
  *
  * A network failure, any time. A rejected key, only once the key check's
- * last read of that provider's key came back good — and never one whose
+ * last read of that provider's key came back good, after the failure
+ * (`failedAt`) and with some of the month's usage left — and never one whose
  * provider can't be told from the words.
  */
-export function retryableNow(failure, keyHealth = {}) {
+export function retryableNow(failure, keyHealth = {}, { failedAt = null } = {}) {
   if (!failure) return false;
   if (failure.transient) return true;
-  return Boolean(failure.provider) && providerHealthy(keyHealth, failure.provider);
+  if (!failure.provider || !providerHealthy(keyHealth, failure.provider)) return false;
+  // A good read from before the failure proves nothing (2026-12-12): the key
+  // is read at 7am, so a run refused at noon was retried minutes later on the
+  // morning's answer, refused again, and its one retry was gone.
+  const key = keyHealth?.keys?.[failure.provider] || {};
+  const failed = ms(failedAt), read = ms(key.checkedAt);
+  if (failed != null && read != null && read <= failed) return false;
+  // Nor does a good key at the end of its month: Apify answers who the key is
+  // and still refuses every run until the limit is raised or the month turns.
+  return !(Number(key.usage?.pct) >= 100);
 }
 
 /** stoppedEarlyOn(offer) → { auth, transient, provider, error } | null — a draft whose run died on a provider. */
@@ -123,6 +133,7 @@ export function waitsOnRetry(offer = null, { now = Date.now(), timersOn = false,
   return true;
 }
 
+const failedAtOf = (o) => o?.autoUnderwrite?.finishedAt || o?.createdAt || null;
 const sent = (o) => Boolean(lastSentAt(o) || o?.floatSentAt || (o?.sends || []).length);
 // A house gone from the market (sold, off it) is as settled as a pass.
 const PASSED = new Set(["we_passed", "passed", "unavailable"]);
@@ -165,7 +176,7 @@ export function storedRetries(offers = [], { keyHealth = {}, now = Date.now(), m
   for (const o of rows) {
     if (out.length >= max) break;
     const failure = retryEligible(o, { now });
-    if (!failure || !retryableNow(failure, keyHealth)) continue;
+    if (!failure || !retryableNow(failure, keyHealth, { failedAt: failedAtOf(o) })) continue;
     if (houseSettled(o, offers)) continue;
     out.push({ offerId: o.id, contactId: o.contactId, address: o.address, askingPrice: 0, failure });
   }
@@ -187,7 +198,7 @@ export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = fa
   for (const o of offers || []) {
     if (!o?.id) continue;
     const failure = retryEligible(o, { now });
-    if (!failure || (timersOn && retryableNow(failure, keyHealth))) continue;
+    if (!failure || (timersOn && retryableNow(failure, keyHealth, { failedAt: failedAtOf(o) }))) continue;
     if (houseSettled(o, offers)) continue;
     stuck.push({ o, failure });
   }

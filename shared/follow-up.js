@@ -156,6 +156,8 @@ const THE_PAPER = String.raw`(?:our|the)\s+(?:written\s+|formal\s+|official\s+)?
 const PAPER_PROMISE = [
   new RegExp(String.raw`\b${WE_WILL}(?:send|get|have|shoot)\s+(?:it|that|${THE_PAPER})\s+(?:over|in(?!\s+front)|to\s+you|your\s+way)\b(?!\s+to\s+(?:my|our|the|him|her|them)\b)`, "i"),
   new RegExp(String.raw`\b${WE_WILL}(?:send|get|shoot)\s+over\s+${THE_PAPER}`, "i"),
+  // "I'll have our offer ready this evening" (2026-12-12).
+  new RegExp(String.raw`\b${WE_WILL}(?:get|have)\s+${THE_PAPER}\s+(?:finali[sz]ed|done|ready|put\s+together|written\s+up)\b`, "i"),
 ];
 
 /**
@@ -261,6 +263,13 @@ const OUR_NUMBERS = [
   /(?:^|[.!?]\s+)(?:i'?m\s+|we'?re\s+)?(?:running|crunching|working\s+(?:through|on))\s+(?:the\s+|our\s+)?numbers\s+(?:now|today|tonight|this\s+\w+|on\s+it)\b/i,
   new RegExp(String.raw`\b${WE_SAY}\s+(?:\w+\s+){0,1}?(?:get|send|text|shoot)\s+you\s+(?:a|an|our|the)\s+(?:\w+\s+)?(?:number|figure|price|offer)\b`, "i"),
   /\blet\s+you\s+know\s+where\s+we(?:'d|\s+would|'ll|\s+will)?\s+(?:land|be|stand|come\s+out)\b/i,
+  // 2026-12-12: "let me push to get our number finished", "I'll put a number
+  // together for you", "I'll have this priced out by then". Six went out in twelve days and
+  // none started a clock, so one agent waited four days on a house we had
+  // never asked the address of.
+  new RegExp(String.raw`(?<!\bso\s+)\b${WE_SAY}\s+(?:\w+\s+){0,4}?(?:get|have|put|pull|work)\s+(?:up\s+|together\s+)?(?:a|an|our|the|my|some)\s+(?:\w+\s+)?(?:numbers?|figure|price)\s+(?:put\s+|worked\s+|all\s+)?(?:together|finali[sz]ed|finished|done|ready|locked(?:\s+in|\s+down)?|nailed\s+down|firmed\s+up|up|over\b)`, "i"),
+  new RegExp(String.raw`\b${WE_SAY}\s+(?:\w+\s+){0,2}?(?:finali[sz]e|firm\s+up|nail\s+down|work\s+up|put\s+together|finish)\s+(?:a|an|our|the|my|some)\s+(?:\w+\s+)?(?:numbers?|figure|price)\b`, "i"),
+  new RegExp(String.raw`\b${WE_SAY}\s+(?:get|have)\s+(?:it|this|that|this\s+one|that\s+one|them|both)\s+priced\b`, "i"),
 ];
 const STALL_PROMISE = [
   new RegExp(String.raw`\b(?:have|get)\s+(?:something|it|an\s+answer|a\s+number|numbers|the\s+numbers)\s+(?:back\s+)?(?:to|for)\s+you\b[^.?!]{0,30}?\b${STALL_WHEN}`, "i"),

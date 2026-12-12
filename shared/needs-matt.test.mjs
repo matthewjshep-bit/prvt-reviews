@@ -654,7 +654,7 @@ test("a held text they wrote past, and we answered, doesn't land on Needs Matt",
 // flagged replies while holdOnNeedsHuman is off. Up to 56 agents could land at
 // once. That half gets a switch of its own, off even with held replies on.
 test("a sent reply flagged for a person needs its own switch, past the held replies one", () => {
-  assert.deepEqual(normalizeConversationAi({}).heldToNeedsMatt, { enabled: false, sentFlagged: false });
+  assert.deepEqual(normalizeConversationAi({}).heldToNeedsMatt, { enabled: false, sentFlagged: false, stranded: false });
   assert.equal(normalizeConversationAi({ heldToNeedsMatt: { enabled: true } }).heldToNeedsMatt.sentFlagged, false, "held on doesn't turn it on");
   assert.equal(normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: "yes" } }).heldToNeedsMatt.sentFlagged, false);
   const saved = normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: true } });

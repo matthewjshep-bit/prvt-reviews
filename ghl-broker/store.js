@@ -790,6 +790,18 @@ const pgStore = {
     );
     return rows.map((r) => r.doc);
   },
+  // The drafts a person corrected: sent with other words than the bot's, or
+  // marked with what was wrong (ghl-broker/reviewed-lessons.js, 2026-12-12).
+  async listReviewedDrafts(locationId, { since = null, limit = 300 } = {}) {
+    const { rows } = await query(
+      `select doc from reply_drafts
+        where location_id = $1 and status = any($2::text[]) and ($3::text is null or created_at >= $3::timestamptz)
+          and ((doc->>'edited') = 'true' or jsonb_typeof(doc->'feedback') = 'object')
+        order by created_at desc limit $4`,
+      [locationId, ["sent", "dismissed"], since, limit]
+    );
+    return rows.map((r) => r.doc);
+  },
   // How many, with no limit: the held-replies count (audit 2026-12-05: the
   // outbox list stops at 50 a status, and the count read off it stopped
   // there too). `status` and `contactId` narrow as in listReplyDrafts.
@@ -2438,6 +2450,13 @@ const fileStore = (() => {
         .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
         .slice(0, limit);
+    },
+    async listReviewedDrafts(locationId, { since = null, limit = 300 } = {}) {
+      ensure();
+      return Object.values(data.replyDrafts)
+        .filter((d) => d.locationId === locationId && ["sent", "dismissed"].includes(d.status) && (!since || (d.createdAt || "") >= since))
+        .filter((d) => d.edited === true || (d.feedback && typeof d.feedback === "object" && !Array.isArray(d.feedback)))
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, limit);
     },
     async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
       ensure();

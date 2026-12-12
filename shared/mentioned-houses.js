@@ -183,7 +183,7 @@ const NUMBERED_STREET_RX = new RegExp(`\\b(?:[NSEW]{1,2}\\.?\\s*[-–]?\\s*)?(\\
 
 // What a street goes by: its number ("188") for a numbered street, else its
 // first name word ("somerset"). "" when it isn't a street.
-function streetCore(address = "") {
+export function streetCore(address = "") {
   const p = parseUsAddress(String(address || ""));
   const street = String(p.street || "").trim();
   if (!street) return "";

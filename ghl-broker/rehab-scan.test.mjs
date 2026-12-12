@@ -50,7 +50,7 @@ test("the curated shape yields photos — the ones the runs were missing", async
     assert.match(r.photos[0], /^https:\/\/photos\.zillowstatic\.com/);
     assert.equal(r.listing.status, "sold");
     assert.equal(r.listing.listPrice, 995000);
-    const { house, point, ...core } = r.facts;
+    const { house, point, zillow, ...core } = r.facts;
     assert.deepEqual(core, {
       beds: 3, baths: 1, sqft: 1187, yearBuilt: 1900, lotSqft: null, homeType: "SINGLE_FAMILY",
     });

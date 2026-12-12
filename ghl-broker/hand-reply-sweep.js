@@ -28,6 +28,7 @@ import { searchConversations, listConversationMessages, removeContactTags as def
 import { recordEvent } from "./contact-record.js";
 import { RA_TAGS } from "./reply-agent.js";
 import { HAND_REPLY_EVENT } from "./shared/thread-health.js";
+import { answeredDraft, ANSWERED_WITH_MAX } from "./hand-reply.js";
 import { BOT_ECHO_MS } from "./shared/reply-outcomes.js";
 
 export const HAND_REPLY_CURSOR = "handReplies";
@@ -104,10 +105,12 @@ export async function recordHandText({ client = null, store = defaultStore, loca
   const open = await store.listReplyDrafts(locationId, { contactId: who, status: OPEN, limit: 50 }).catch(() => []);
   const before = open.filter((d) => String(d.createdAt || "") < text.at);
   const ts = new Date().toISOString();
+  const answered = text.channel === "email" ? null : answeredDraft(before);
   for (const d of before) {
     await store.updateReplyDraft(d.id, {
       ...d, status: "dismissed", answeredBy: "you", sendAt: null, sendingAt: null, dismissedAt: ts, updatedAt: ts,
       flags: [...(d.flags || []), "you answered it in GHL — the bot stood aside"],
+      ...(d.id === answered ? { answeredWith: text.body.trim().slice(0, ANSWERED_WITH_MAX) } : {}),
     });
   }
   if (before.length && client) await (deps.removeContactTags || defaultRemoveContactTags)(client, who, [RA_TAGS.draft]).catch(() => {});

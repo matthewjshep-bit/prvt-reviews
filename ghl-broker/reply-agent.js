@@ -129,6 +129,7 @@ import {
   buildSystemPrompt, buildUserContext, schemaFor, CLASSIFY_SYSTEM, CLASSIFY_SCHEMA, buildClassifyContext, CARRIER_CHECKED_KINDS,
   openerPlan, OUR_TEXTS_KINDS,
 } from "./conversation-prompt.js";
+import { reviewedLessonsFor } from "./reviewed-lessons.js";
 import { carrierFlags, coldBuyerFlags } from "./shared/carrier-words.js";
 import { planActions, runActions } from "./conversation-actions.js";
 import { pickDelayMs, nextSendTime, spreadAcrossDay, isWeekend, machineHours, SEND_RETRY_MINUTES } from "./conversation-scheduler.js";
@@ -152,6 +153,8 @@ import { repriceStaleRow } from "./price-v2.js";
 import { numberTimeFlags, workingOnItFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
 import { laneHoldFlags, closeOutFlags, LANE_HOLD_RX, CLOSE_OUT_RX } from "./shared/lane-holds.js";
 import { paperHoldFlags, PAPER_HOLD_RX } from "./shared/paper-topics.js";
+import { commitFlags, errandFlags, needAddressFlags, OUR_WORD_HOLD_RX } from "./shared/our-word.js";
+import { askedAlreadyFlags } from "./shared/asked-already.js";
 import { floatHold } from "./shared/float-hold.js";
 // Passes, goodbyes and what the bot says about us (the 2026-11-09 audit).
 import { notTheirNumber, NEXT_ONE_QUESTION, nextOneAskedToday } from "./shared/flip-read.js";
@@ -1093,6 +1096,11 @@ export function evaluateReplyGates({
   // A reply to a buyer (shared/buyer-reply.js, the 2026-11-23 buyer audit):
   // { inbound, deal, prior, mattSent, now }. Null reads nothing new.
   buyer = null,
+  // A reply to an agent's text (shared/our-word.js, shared/asked-already.js,
+  // 2026-12-12): { transcript, inbound, known, now } — the thread, everything
+  // they've said since our last text, and the addresses on file with them.
+  // Null (a machine text, a call, the sandbox with no thread) reads nothing.
+  thread = null,
 }) {
   const flags = [];
   if (!draft) return { ok: false, flags: ["no draft was produced"] };
@@ -1294,6 +1302,17 @@ export function evaluateReplyGates({
   // A reply confirming the slot they picked is the owed call being booked, not another promise.
   flags.push(...(party === "agent" ? callPromiseFlags(claimed, { callOwedUnkept: callOwedUnkept && !String(draft.chosenSlot || "").trim() }) : []));
   flags.push(...(party === "agent" || party === "investor" ? inventedPeopleFlags(claimed) : []));
+  // A yes that buys the house, or a job the bot can't do (shared/our-word.js, the
+  // 2026-12-12 audit: "lock it up for us", "I'll call the alarm
+  // company today"). Matt's to say or do: held, never rewritten, and "yours
+  // to" puts it on Needs Matt by the rule already there.
+  flags.push(...(party === "agent" ? [...commitFlags(claimed), ...errandFlags(claimed)] : []));
+  // A house nobody can price because nobody asked where it is, and a question
+  // their own words already answer. Both are the bot's to fix in one rewrite.
+  if (party === "agent" && thread) {
+    flags.push(...needAddressFlags({ reply: claimed, intent: draft.intent, address: draft.propertyAddress, inbound: thread.inbound || inboundMessage, known: thread.known || [] }));
+    flags.push(...askedAlreadyFlags({ reply: claimed, transcript: thread.transcript || "", inbound: thread.inbound || inboundMessage, now: thread.now || Date.now() }));
+  }
   flags.push(...(party === "agent" || party === "investor" ? contactClaimFlags(claimed, { connectedCallRecently, callTriedRecently }) : []));
   flags.push(...(party === "agent" ? sentOfferFlags(claimed, { offerWentOut, sendOfferDone }) : []));
   // The bot never promises, asks for or books a call, or names a time to talk
@@ -1411,6 +1430,9 @@ export async function redraftOnGate({ draft, gate, gateFor, config = null, redra
   // to sign is still there after any rewrite, and a rewrite of ours that drops
   // the word only hides it from Matt.
   if (tripped.some((f) => PAPER_HOLD_RX.test(f))) return { draft, gate };
+  // A yes to the house, or a job only he can do (shared/our-word.js): a
+  // rewrite that drops the words hides what the agent is waiting on.
+  if (tripped.some((f) => OUR_WORD_HOLD_RX.test(f))) return { draft, gate };
   // A buyer's question the deal record can't answer, or a walk ask with no
   // window or access on the deal (shared/buyer-reply.js): no rewrite fixes
   // what isn't on file, so none is paid for.
@@ -2226,6 +2248,20 @@ export function theirLatestWords(transcript = "", message = "") {
 }
 
 /**
+ * threadGateFor({ party, isCall, lane, transcript, message, claims, iceHouse, now }) → the gate's `thread` | null
+ *
+ * What a reply to an agent's text is read against (shared/our-word.js
+ * needAddressFlags, shared/asked-already.js). Not a call (the words are a
+ * transcript of both sides), and not the owner lane: a homeowner's lot is the
+ * one we texted them about, and the builder and owner scripts are their own.
+ */
+export function threadGateFor({ party = "", isCall = false, lane = "", transcript = "", message = "", claims = null, iceHouse = null, now = Date.now() } = {}) {
+  if (party !== "agent" || isCall || lane === "owner") return null;
+  return { transcript, inbound: theirLatestWords(transcript, message), now,
+    known: [...(claims?.houses || []).map((h) => h.address), iceHouse?.address].filter(Boolean) };
+}
+
+/**
  * theirWordsSince(transcript, sinceMs, message) → their lines from `sinceMs`
  * on, this message included: everything they've told us about the house
  * since our first text, read as one answer.
@@ -2926,13 +2962,18 @@ export async function assembleConversation({
   // "I'll text it over shortly" until 2026-09-12, because we never sent it.
   const companyContact = { email: saved?.company?.email || "", phone: saved?.company?.phone || "" };
 
+  // What Matt corrected on texts like this one, in this lane only
+  // (reviewed-lessons.js; off until conversationAi.learnFromReviews is on).
+  const learned = light ? { text: "", ids: [] } : await reviewedLessonsFor({ store, locationId, config, party, lane: context.lane || "", message, now });
+  if (learned.text) context = { ...context, text: [context.text, learned.text].filter(Boolean).join("\n\n") };
+
   // The tag that would route them next time, when the words placed them.
   const stampTag = partySource === "classified" && config.routing.tagOnClassify
     ? (config.routing[party === "investor" ? "investorTags" : "agentTags"] || []).find((t) => !t.includes("*")) || null
     : null;
 
   return {
-    config, party, partySource, matchedTags: resolved.matched, classified, stampTag, botOff, dnd, dealHold, humanActive, mattSentLink, hold, gatekeeper, lotOwner, laneBotOff, lane: context?.lane || "", laneBot: lotFinder.bot, optedOut,
+    config, party, partySource, matchedTags: resolved.matched, classified, stampTag, botOff, dnd, dealHold, humanActive, mattSentLink, hold, gatekeeper, lotOwner, laneBotOff, lane: context?.lane || "", laneBot: lotFinder.bot, optedOut, learnedFrom: learned.ids,
     playbook, contact, contactName: name, tags, custom, transcript, context, underwriting, instructions, instructionsStatic, signer, companyContact,
   };
 }
@@ -6304,6 +6345,7 @@ async function runReply(job, ctx) {
   const buyerGate = party === "investor" && !isCall
     ? { inbound: theirLatestWords(a.transcript, job.originalMessage || job.message), prior: voicePrior(a.transcript), mattSent: a.mattSentLink || null, now }
     : null;
+  const threadGate = threadGateFor({ party, isCall, lane: a.lane, transcript: a.transcript, message: job.originalMessage || job.message, claims: context.claims, iceHouse, now });
   const gateFor = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
     draft: d, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [],
     hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: inboundText, channel: job.channel, style: config.style,
@@ -6323,6 +6365,7 @@ async function runReply(job, ctx) {
     formsState: party === "agent" ? formsStateOf(d.propertyAddress, iceHouse?.address) : "",
     voice: replyVoice,
     buyer: buyerGate ? { ...buyerGate, deal: dealRowFor(context?.deals, d.propertyAddress) } : null,
+    thread: threadGate,
   });
   let gate = gateFor(draft);
   // A draft a content gate caught — a number not in the book, "cash close",
@@ -7071,6 +7114,10 @@ async function runReply(job, ctx) {
     // what caught it, and — when the rewrite was caught too — that it was.
     ...(draft.redraftedFor ? { redraftedFor: draft.redraftedFor, replyBeforeRedraft: draft.replyBeforeRedraft || "" } : {}),
     ...(draft.redraftHeld ? { redraftHeld: draft.redraftHeld } : {}),
+    // Whose conversation it is, past the party (shared/draft-lane.js), and the
+    // corrections it was shown.
+    lane: a.lane || "",
+    ...(a.learnedFrom?.length ? { learnedFrom: a.learnedFrom } : {}),
     agentTake,
     propertyDetails: propertyDetails || null,
     autoSendable: gate.ok,
@@ -8098,6 +8145,7 @@ export async function previewConversation({
     voice: config.checkIns?.lint !== false ? { kind: "reply", prior: voicePrior(a.transcript), signOff: config.persona?.signOff, channel: channel === "email" ? "email" : "sms" } : null,
     // The preview reads a buyer reply the way the live run does (shared/buyer-reply.js).
     buyer: party === "investor" ? { inbound: theirLatestWords(a.transcript, message), deal: dealRowFor(context?.deals, draft.propertyAddress), prior: voicePrior(a.transcript), mattSent: a.mattSentLink || null } : null,
+    thread: threadGateFor({ party, lane: a.lane, transcript: a.transcript, message, claims: context.claims, now }),
   });
   const auto = decideAutoSend({ gate, party, intent: draft.intent, channel, config, sendsEnabled, humanActive: a.humanActive, hold: a.hold });
   const plan = playbook ? planActions({ party, intent: draft.intent, confidence: draft.confidence, playbook, minConfidence: config.autoSend?.minConfidence }) : { auto: [], suggested: [] };

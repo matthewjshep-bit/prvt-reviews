@@ -89,6 +89,37 @@ test("saying we have it, asking what moves it, or what they're working on is not
   ]) assert.deepEqual(workingOnItFlags(reply), [], reply);
 });
 
+// The 2026-12-12 audit: three of the 51 answers the bot sent by itself in two
+// days still said a number was coming, in words the check above didn't know.
+test("finalizing, working up, or waiting on an unnamed piece of info is the same claim that nobody is working on", () => {
+  for (const reply of [
+    "Still finalizing the number over here, I want it to be fair to them.",
+    "Still waiting on one piece of info before I finish Larkspur's number.",
+    "Still working up numbers on it, what's the seller hoping to get?",
+    "The price is still getting worked up over here.",
+    "Still finishing up the numbers here.",
+  ]) assert.deepEqual(workingOnItFlags(reply), [WORKING_ON_IT_FLAG], reply);
+});
+
+test("a wait on something real that they can move is a fact, not a stall", () => {
+  for (const reply of [
+    "Still waiting on the well test before we set the number.",
+    "Is the seller still waiting on information from the lender?",
+  ]) assert.deepEqual(workingOnItFlags(reply), [], reply);
+});
+
+test("a push to get our number finalized, or to put one together, is a number promised", () => {
+  for (const reply of [
+    "Let me push to get our number finished ahead of your listing date.",
+    "I'll put a number together for Larkspur and send it across.",
+    "I'll sit down and get a number put together tonight.",
+    "I'll have this priced out by the weekend.",
+  ]) assert.equal(numberTimeFlags(reply, { numberUnpriced: true }).length, 1, reply);
+  for (const reply of ["What's it need so I can get a number together?", "Could you put together the seller's numbers?"]) {
+    assert.deepEqual(numberTimeFlags(reply, { numberUnpriced: true }), [], reply);
+  }
+});
+
 /* ---------- a second call promise ---------- */
 
 test("a call promised after one that never happened is held for Matt, never rewritten", () => {
