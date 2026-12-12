@@ -96,7 +96,7 @@ export async function runCoach({ locationId, saved = {}, store = defaultStore, d
   const aiApiKey = String(saved.aiApiKey || "").trim();
   if (!deps.propose && !aiApiKey) throw Object.assign(new Error("no AI key in settings"), { http: 400 });
   const answer = await (deps.propose || proposeWithModel)({ signals, config, aiApiKey });
-  const screened = screenProposals(answer.proposals, { config, knownIds: signals.knownIds, existing, now });
+  const screened = screenProposals(answer.proposals, { config, knownIds: signals.knownIds, lanes: signals.lanes, existing, now });
   out.summary = answer.summary || ""; out.proposed = (answer.proposals || []).length; out.dropped = screened.dropped;
 
   for (const p of screened.kept) {

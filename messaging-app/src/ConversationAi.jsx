@@ -19,7 +19,7 @@ import { fmtMoney } from "@shared/offer-calc.js";
 import { BTN, BTN_PRIMARY, ErrorBar, FilterChips, KpiRow, Pill, SkeletonRows, TableCard } from "./ui.jsx";
 import {
   AnswersEditor, WriteUpTermsEditor, AutoSendCard, BookingCard, CounterBandCard, ExamplesEditor, FollowUpCard, INPUT_CLS, InvestorBandCard, MediaCard, ContactCardCard, OptOutCard, PartyPlaybooks,
-  CoachSettingsCard, GmailCard, DeliveryWatchCard, HeldToNeedsMattCard, LaneBreakerCard, BootPassCard, ReplyOutcomesCard, PersonaCard, ProfileCard, RequoteCard, RoutingCard, RulesEditor, Section, StyleCard,
+  CoachSettingsCard, LearnFromReviewsCard, GmailCard, DeliveryWatchCard, HeldToNeedsMattCard, LaneBreakerCard, BootPassCard, ReplyOutcomesCard, PersonaCard, ProfileCard, RequoteCard, RoutingCard, RulesEditor, Section, StyleCard,
 } from "./ConversationPlaybooks.jsx";
 import { IntentPill, PartyPill, ago, intentLabel } from "./ConversationOutbox.jsx";
 
@@ -312,6 +312,7 @@ export default function ConversationAi({ settings }) {
           <RequoteCard config={form} patch={patch} />
           <ProfileCard config={form} patch={patch} />
           <CoachSettingsCard config={form} patch={patch} />
+          <LearnFromReviewsCard config={form} patch={patch} />
           <GmailCard config={form} patch={patch} />
           <DeliveryWatchCard config={form} patch={patch} />
           <HeldToNeedsMattCard config={form} patch={patch} />

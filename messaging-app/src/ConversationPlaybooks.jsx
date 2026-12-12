@@ -880,6 +880,18 @@ export function CoachSettingsCard({ config, patch }) {
   );
 }
 
+// What you corrected, shown to the bot next time (shared/reviewed-lessons.js).
+// Off by default; no model call of its own.
+export function LearnFromReviewsCard({ config, patch }) {
+  const l = config.learnFromReviews || { enabled: false };
+  return (
+    <Section title="Learn from your corrections"
+      intro="When someone writes the same kind of text as one you've already corrected, the bot sees up to three of those corrections before it drafts: how you rewrote its reply, or the note you left on one. Agents, buyers, luxury homeowners and lot builders are kept apart. Anything naming a price, a fee, a house or a contact is left out, and every reply still goes through the same checks. Texts you type in GHL aren't used here; the nightly coach reads those and suggests.">
+      <Toggle checked={l.enabled === true} onChange={(v) => patch({ learnFromReviews: { enabled: v } })}>Show the bot my corrections on similar texts</Toggle>
+    </Section>
+  );
+}
+
 // Matt's Gmail, read onto each contact's timeline (ghl-broker/gmail-sync.js).
 export function GmailCard({ config, patch }) {
   const g = config.gmail || { enabled: false, lookbackDays: 60 };
@@ -912,7 +924,7 @@ export function DeliveryWatchCard({ config, patch }) {
 // Held replies to Needs Matt (shared/needs-matt.js heldReplyReason,
 // flaggedSentRows; the 2026-12-10 audit). Off by default; sends nothing.
 export function HeldToNeedsMattCard({ config, patch }) {
-  const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false };
+  const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false, stranded: false };
   return (
     <Section title="Held replies to Needs Matt"
       intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
@@ -921,6 +933,10 @@ export function HeldToNeedsMattCard({ config, patch }) {
         <div className="mt-2 pl-6">
           <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent flagged for you on Needs Matt</Toggle>
           <p className="mt-1 text-xs text-slate-500">A reply that went out while the model asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
+          <div className="mt-2">
+            <Toggle checked={h.stranded === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, stranded: v } })}>Also put asks nobody is told about on Needs Matt</Toggle>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">They asked for our offer in writing and there was none to send, they answered a text you typed yourself, or they asked a question or told us about a fixer and the bot's answer is held only for its wording. Also an agent who countered, called, and got no call back. Same wait and same two-week limit. These never start the pass clock.</p>
         </div>
       )}
     </Section>

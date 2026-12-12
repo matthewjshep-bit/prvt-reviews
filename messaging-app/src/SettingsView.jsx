@@ -1254,6 +1254,13 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
                 onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), gradeBOpenPct: e.target.value === "" ? 10 : Number(e.target.value) })} className={INPUT_CLS} />
             </label>
           </div>
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={form.pricingV2?.requireVerifiedValue === true}
+              onChange={e => set("pricingV2")({ ...(form.pricingV2 || {}), requireVerifiedValue: e.target.checked })} />
+            <span>Require verified value and property type for Grade B
+              <small className="block text-slate-500">Only a repair uncertainty can qualify for the discounted opening. Other cases stay in review.</small>
+            </span>
+          </label>
           <p className="mt-1 text-xs text-slate-500">
             A grade-B house is one the engine is less sure of. In the shadow it writes the number it would have sent on the house's
             draft, its timeline and the scorecard, and sends nothing. Live, it goes out the way grade A does and under every same

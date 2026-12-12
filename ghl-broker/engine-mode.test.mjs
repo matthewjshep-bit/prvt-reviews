@@ -53,11 +53,11 @@ const row = (c, i) => {
     hdpData: { homeInfo: { zpid: `z${i}`, price: c.sqft * c.ppsf, dateSold: Date.now() - (20 + i * 10) * DAY,
       livingArea: c.sqft, bedrooms: 3, bathrooms: 2, homeType: "SINGLE_FAMILY", latitude: lat, longitude: lng } } };
 };
-const subjectRow = ({ price, status = "FOR_SALE", sqft = 1500 }) => ({
+const subjectRow = ({ price, status = "FOR_SALE", sqft = 1500, over = {} }) => ({
   address: { streetAddress: "2210 Quarry Ave N", city: "Shoreline", state: "WA", zipcode: "98133" },
   homeType: "SINGLE_FAMILY", bedrooms: 3, bathrooms: 2, ...(sqft ? { livingArea: sqft } : {}), yearBuilt: 1955, lotSize: 7200, price, homeStatus: status,
   listingPhotos: Array.from({ length: 12 }, (_, i) => ({ url: `https://photos.zillowstatic.com/fp/${i}abc-p_f.jpg` })),
-  description: "Original kitchen, roof near the end of its life.",
+  description: "Original kitchen, roof near the end of its life.", ...over,
 });
 const detailRow = (c) => ({ address: { streetAddress: c.street, city: "Shoreline", state: "WA", zipcode: "98133" }, yearBuilt: 1955,
   livingArea: c.sqft, bedrooms: 3, bathrooms: 2, homeType: "SINGLE_FAMILY", description: c.desc });
@@ -65,22 +65,24 @@ const BRICKED = { id: "b1", arv: 495000, arvConfidence: 0.92, cmv: 330000, total
   property: { address: { fullAddress: ADDRESS }, details: { bedrooms: 3, bathrooms: 2, squareFeet: 1500, yearBuilt: 1955, condition_rating: 3.4 } },
   comps: [1, 2, 3].map((i) => ({ compType: "arv", selected: true, is_renovated: null, renovation_score: 0.85, details: { lastSaleAmount: 490000 + i } })) };
 
-function stubFetch({ near = NEAR, price = 420000, status, sqft } = {}) {
-  const calls = { bricked: 0 };
+function stubFetch({ near = NEAR, price = 420000, status, sqft, mapKnows = true, listing = {} } = {}) {
+  const calls = { bricked: 0, apify: 0 };
   const original = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     const ok = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
     if (u.includes("api.bricked.ai")) { calls.bricked++; return ok(BRICKED); }
+    if (u.includes("geocoding.geo.census.gov") && !mapKnows) return ok({ result: { addressMatches: [] } });
     if (u.includes("geocoding.geo.census.gov")) return ok({ result: { addressMatches: [{ coordinates: { x: LNG, y: LAT }, matchedAddress: "2210 QUARRY AVE N, SHORELINE, WA, 98133" }] } });
     if (u.includes("overpass")) return ok({ elements: [] });
     if (u.includes("apify")) {
+      calls.apify++;
       const body = String(opts.body || "");
       if (body.includes("searchUrls")) return ok(body.includes("for_sale") ? [] : near.map(row));
       let asked = [];
       try { asked = JSON.parse(body).addresses || []; } catch { asked = []; }
       const known = near.filter((c) => asked.some((a) => String(a).startsWith(c.street)));
-      const subj = asked.some((a) => String(a).startsWith("2210 Quarry")) ? [subjectRow({ price, status, sqft })] : [];
+      const subj = asked.some((a) => String(a).startsWith("2210 Quarry")) ? [subjectRow({ price, status, sqft, over: listing })] : [];
       return ok([...subj, ...known.map(detailRow)]);
     }
     return ok({ features: [] });
@@ -92,9 +94,9 @@ const scanPhotos = async () => ({ summary: "Dated throughout.", items: [{ id: "p
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
 
 let n = 0;
-async function run({ saved = {}, near, price, status, sqft, scan = scanPhotos, locationId = `LOC-engine-${++n}`, contactId = `agent-${n}` } = {}) {
+async function run({ saved = {}, near, price, status, sqft, scan = scanPhotos, mapKnows, listing, message = "needs a roof", address = ADDRESS, origin, locationId = `LOC-engine-${++n}`, contactId = `agent-${n}` } = {}) {
   _resetJobs(); _resetCompsCache(); _resetSiteCache(); _resetFactsCache();
-  const { calls, restore } = stubFetch({ near, price, status, sqft });
+  const { calls, restore } = stubFetch({ near, price, status, sqft, mapKnows, listing });
   const made = [];
   try {
     const createOffer = async ({ body }) => {
@@ -104,7 +106,7 @@ async function run({ saved = {}, near, price, status, sqft, scan = scanPhotos, l
       made.push(offer);
       return { offer, warnings: [] };
     };
-    const { job } = await startUnderwrite({ client: { call: async () => ({}) }, locationId, store, contactId, address: ADDRESS, message: "needs a roof",
+    const { job } = await startUnderwrite({ client: { call: async () => ({}) }, locationId, store, contactId, address, message, ...(origin ? { origin } : {}),
       saved: { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, autoUnderwriteMode: "engine", ...saved },
       deps: { scanPhotos: scan, createOffer, onOfferCreated: async () => {} } });
     assert.ok(await until(() => ["held", "done", "error"].includes(job.status)), `still ${job.status}/${job.phase}`);
@@ -267,4 +269,79 @@ test("with grade B live, a grade-B house held by the seller's number stays Matt'
     { mode: "live", open: 90000, sent: false }, "their 100k caps the open, then 10% under");
   assert.equal(draft.draft.engine.gradeB.held, job.brickedHeld);
   assert.match(draft.autoUnderwrite.subjectLine, /grade B opens at \$90,000$/);
+});
+
+/* ---------- two things we were told that can't both be true (2026-12-12) ---------- */
+
+const LIVE = { pricingV2: { liveA: true } };
+// Every one of these would have gone out: "with grade A live, engine mode sends
+// the engine's number on our own read" is the same house at the same price.
+async function heldFor(opts, why) {
+  const { job, made } = await run({ saved: LIVE, price: 270000, ...opts });
+  assert.equal(made.length, 0, "nothing was offered");
+  assert.equal(job.status, "held");
+  assert.match(job.brickedHeld || "", why);
+  const draft = await store.getOffer(job.offerId);
+  assert.equal(isDraftOnly(draft), true, "it waits for Matt");
+  return { job, draft };
+}
+
+test("an agent who corrected the house number doesn't get an offer on the wrong house", async () => {
+  await heldFor({ message: "Sorry it's 2216 not 2210. needs a roof" }, /address conflict: they corrected the number to 2216, and this is 2210 Quarry Ave N/);
+});
+
+test("photos and facts of a different house never set a price that goes out", async () => {
+  await heldFor({ listing: { address: { streetAddress: "2212 Quarry Ave N", city: "Shoreline", state: "WA", zipcode: "98133" } } },
+    /address conflict: the listing facts and photos are for 2212 Quarry Ave N, not 2210 Quarry Ave N/);
+});
+
+const FINISHED = ["roof", "exterior", "kitchen", "bathrooms", "flooring", "paint_walls", "windows", "hvac", "yard"];
+test("a full gut on a house whose photos look finished waits for Matt, and the draft says why", async () => {
+  const gut = async () => ({ ...(await scanPhotos()), items: [{ id: "kitchen-full", note: "" }, { id: "roof", note: "" }],
+    custom: [{ label: "Whole-house gut", cost: 110000, note: "their word for it" }], areas: FINISHED.map((area) => ({ area, grade: "good", note: "" })) });
+  const { job, made } = await run({ saved: LIVE, price: 200000, scan: gut });
+  assert.equal(made.length, 0);
+  assert.ok(job.warnings.some((w) => /^rehab conflict: \$\d+k of work .*the photos grade 9 of 9 areas good and none poor$/.test(w)), JSON.stringify(job.warnings));
+});
+
+test("a house the map doesn't know is priced from Zillow's own point, and held to confirm the town", async () => {
+  const { job, draft } = await heldFor({ mapKnows: false, address: "2210 Quarry Ave N", listing: { latitude: LAT, longitude: LNG } },
+    /address to confirm: the map didn't know "2210 Quarry Ave N"; Zillow has it as 2210 Quarry Ave N, Shoreline, WA 98133/);
+  assert.ok(job.arv > 0 || draft.autoUnderwrite.subjectLine.includes("our comps ARV"), "it has a number to look at");
+});
+
+test("the same agent sending the same house again within a week gets the number we have, and no second lookup", async () => {
+  const who = { locationId: "LOC-engine-again", contactId: "again-1" };
+  const first = await run({ saved: LIVE, price: 270000, ...who });
+  assert.equal(first.made.length, 1);
+  const row = await store.getOffer(first.made[0].id);
+  await store.updateOffer(row.id, { ...row, createdAt: new Date(Date.now() - 3 * DAY).toISOString() });
+
+  const again = await run({ saved: LIVE, price: 270000, message: "any thoughts on this one?", ...who });
+  assert.equal(again.made.length, 0);
+  assert.equal(again.job.offerId, row.id, "the number we already have");
+  assert.equal(again.calls.apify, 0, "no comps or photos bought again");
+
+  const news = await run({ saved: LIVE, price: 270000, message: "seller would take 240k now", ...who });
+  assert.notEqual(news.job.offerId, row.id, "a new figure is news: it is priced again");
+  assert.ok(news.calls.apify > 0);
+});
+
+// The 2026-12-10 audit, U6: 95 of 130 engine drafts carried an asking price of 0 with
+// "listed $X" on their own subject line, so every check against the list read nothing.
+test("an engine draft keeps the list price Zillow showed, so a number published from it still has one to be checked against", async () => {
+  const { job } = await run({ price: 420000 });
+  const draft = await store.getOffer(job.offerId);
+  assert.match(draft.autoUnderwrite.subjectLine, /listed \$420,000/);
+  assert.equal(draft.draft.inputs.askingPrice, 420000);
+});
+
+test("a burst of pricing requests shares the budget and a failed reservation cannot spend",async()=>{
+  const now=Date.parse("2026-12-13T07:59:00Z");
+  const opts={store,now,locationId:"budget",saved:{brickedOnDrafts:true,brickedApiKey:"fake",pricingV2:{brickedPerDay:2}}};
+  const results=await Promise.all(Array.from({length:10},()=>takeBrickedCredit(opts)));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.ok(await takeBrickedCredit({...opts,now:now+60000}));
+  assert.ok(!await takeBrickedCredit(opts));
+  assert.ok(!await takeBrickedCredit({...opts,store:{reserveDailyCredit:async()=>{throw new Error("offline")}}}));
 });

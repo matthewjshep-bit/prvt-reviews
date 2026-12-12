@@ -8,6 +8,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Hammer, Loader2, Plus, Sparkles, X } from "lucide-react";
+import { rehabFloor } from "@shared/rehab-floor.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import {
   REHAB_CATALOG as CATALOG_SHARED, BED_TIERS as BED_TIERS_SHARED,
@@ -81,6 +82,22 @@ const AREA_GRADE_CLS = {
   poor: "bg-red-100 text-red-700",
   not_visible: "bg-slate-100 text-slate-500",
 };
+
+// Explain the baseline without changing the amount applied to the offer.
+export function FloorComparison({ sqft, yearBuilt, amount, bucket }) {
+  if (!Number.isFinite(sqft) || sqft <= 0 || !(Number(yearBuilt) > 0) ||
+      !Number.isFinite(amount) || amount <= 0 || !["light", "medium", "heavy"].includes(bucket)) return null;
+  const { floor } = rehabFloor({ sqft, yearBuilt: Number(yearBuilt) });
+  const gap = floor - amount;
+  return (
+    <div className="mt-2 rounded bg-slate-50 px-2 py-2 text-xs text-slate-700" aria-live="polite">
+      <b>Automatic age floor {fmtMoney(floor)}</b>
+      {gap ? " · " + fmtMoney(Math.abs(gap)) + (gap > 0 ? " above" : " below") + " this estimate." : " · Matches this estimate."}
+      {" "}Condition and other evidence can raise it. Your manual estimate stays unchanged.
+      {bucket === "heavy" && " Major repairs can exceed this range."}
+    </div>
+  );
+}
 
 export default function RehabPane({ sqft, beds, baths, yearBuilt, address, onApply, initialState, onStateChange, checks = null, arv = 0, cures = [] }) {
   const [rows, setRows] = useState(() => ({
@@ -413,6 +430,7 @@ export default function RehabPane({ sqft, beds, baths, yearBuilt, address, onApp
               </label>
             )}
           </div>
+          <FloorComparison sqft={sqftNum} yearBuilt={yearBuilt} amount={parse(bucketAmount)} bucket={bucket} />
         </div>
       )}
 

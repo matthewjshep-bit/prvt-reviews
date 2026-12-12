@@ -18,6 +18,8 @@ import { OUR_BOX_WORDS } from "./shared/asset-type.js";
 import { offerForms } from "./shared/us-address.js";
 import { NEXT_ONE_QUESTION } from "./shared/flip-read.js";
 import { VOICE_RULE } from "./shared/voice.js";
+import { EXAMPLES_IN_PROMPT } from "./shared/reviewed-lessons.js";
+import { LANE_PARTY } from "./shared/draft-lane.js";
 import { NO_CALL_RULE, CALL_INVITE } from "./shared/call-words.js";
 import { CHECK_IN_VOICE_EXAMPLES, BUYER_VOICE_EXAMPLES } from "./shared/check-in.js";
 import { moneyText } from "./shared/offer-send-text.js";
@@ -335,6 +337,12 @@ export const SAVED_NOTES_MAX = 4000;
 /**
  * buildSystemPrompt({ config, party, channel, lane, buyBox }) → string
  */
+/** Matt's saved examples for this conversation: the party's, or only the lane's own for a homeowner or a builder. */
+export const examplesFor = ({ config = null, party = "agent", lane = "" } = {}) => {
+  const own = LANE_PARTY[lane] === party && lane !== party ? lane : "";
+  return (config?.examples || []).filter((e) => (own ? e.lane === own : !e.lane && (e.party === "any" || e.party === party)));
+};
+
 export function buildSystemPrompt({ config, party = "agent", channel = "sms", lane = "", buyBox = "" } = {}) {
   const persona = config?.persona || {};
   const playbook = config?.parties?.[party] || {};
@@ -562,7 +570,9 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
     `\nconfidence is ${CONFIDENCES.join("/")} — how sure you are of the intent AND that the reply is right.`
   );
 
-  const examples = (config?.examples || []).filter((e) => e.party === "any" || e.party === party).slice(0, 12);
+  // The homeowner and builder lanes wear another script (2026-12-12): an agent's
+  // or a flipper's example isn't theirs, and theirs stays out of the rest.
+  const examples = examplesFor({ config, party, lane }).slice(0, EXAMPLES_IN_PROMPT);
   if (examples.length) {
     parts.push(
       "EXAMPLES OF OUR VOICE (match the tone, not the facts):\n" +

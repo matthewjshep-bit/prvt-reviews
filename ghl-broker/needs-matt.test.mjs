@@ -410,3 +410,32 @@ test("a reply sent flagged for a person stays off Needs Matt until its own switc
   const r3 = await runNeedsMatt({ store, locationId: "loc-sc-off", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: ON, now: NOW, deps });
   assert.equal(r3.sentFlagged, null);
 });
+
+// The 2026-12-12 audit: asks held for a reason nobody was told about
+// (shared/stranded-asks.js). Its own switch, off; the dry run counts it first.
+test("a stranded ask is counted by the dry run while off, lands once when on, and is never passed", async () => {
+  const held = { id: "d-st", contactId: "st", party: "agent", status: "draft", intent: "realm_yes", inboundKind: "text",
+    inbound: "Maybe. Send something in writing and I'll show him", reply: "Will do", needsHuman: false,
+    propertyAddress: "5 Gum St, Kent, WA", createdAt: hoursAgo(6), flags: ["the offer didn't go out: no open offer to send"] };
+  const offer = { id: "o-cc", contactId: "cc", address: "6 Gum St, Kent, WA", status: "countered", statusAt: hoursAgo(24 * 20) };
+  const call = { type: "call_attempt", contactId: "cc", at: hoursAgo(30), data: { direction: "inbound" } };
+  const rows = [{ id: "draft:d-st", kind: "draft_waiting", draftId: held.id, contactId: "st", address: held.propertyAddress }];
+  const deps = (sync) => ({ pipelineFor: async () => ({ shownActions: rows, shownCalls: [], drafts: [held], recentDrafts: [], offers: [offer], events: [call] }), syncAgentCard: sync.fn });
+  const ai = (over) => ({ ...ON, conversationAi: { enabled: true, heldToNeedsMatt: { enabled: true, ...over } } });
+  const run = (loc, saved, opts = {}, sync = syncStub()) => runNeedsMatt({ store, locationId: loc, client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved, now: NOW, deps: deps(sync), ...opts });
+
+  const dry = await run("loc-st-dry", ai({}), { dryRun: true });
+  assert.equal(dry.needs, 0);
+  assert.deepEqual(dry.stranded, { on: false, adds: 2, byReason: { offer_stuck: 1, counter_call: 1 } });
+  assert.equal((await run("loc-st-off", ai({}))).needs, 0, "off by default");
+
+  const sync = syncStub();
+  const r = await run("loc-st-on", ai({ stranded: true }), {}, sync);
+  assert.deepEqual(sync.seen.map((x) => [x.contactId, x.need]).sort(), [["cc", "paper"], ["st", "paper"]]);
+  assert.deepEqual([r.passDue, r.passed], [[], []]);
+  const doc = (await store.getJobCursor("loc-st-on", NEEDS_MATT_CURSOR)).doc;
+  assert.doesNotMatch(JSON.stringify(doc.needs), /Send me something|show him/, "their words stay off the cursor");
+  // A week and a half on, still there: nothing of ours passed the house.
+  const later = await runNeedsMatt({ store, locationId: "loc-st-on", client: ghlWith(STAGES), ghl: ghlWith(STAGES), saved: ai({ stranded: true }), now: NOW + 9 * 86400000, deps: deps(syncStub()) });
+  assert.deepEqual([later.needs, later.passDue, later.entered], [2, [], []]);
+});

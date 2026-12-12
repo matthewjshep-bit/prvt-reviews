@@ -195,13 +195,13 @@ test("four price-guessed comps from a widened ring are not a sure ARV", () => {
 });
 
 test("the engine reads the county's condition code when the county has one",
-  { todo: "rehab floor re-seed (BT-04, needs Matt): feed King County's condition code through readsFrom" }, () => {
+  () => {
     const reads = readsFrom({ address: "1 Main St, Vashon, WA 98070", facts: { sqft: 2190, yearBuilt: 1994, countyCondition: 1 } });
     assert.equal(reads.countyCondition, 1);
   });
 
 test("the engine reads the agent's own ARV and drops the grade when ours is more than 10% over it",
-  { todo: "second ARV (BT-07, needs Matt, question 4): theirArv in readsFrom and an arv miss in priceHouse" }, () => {
+  () => {
     const c = live("thin-photos-agent-figure");
     const reads = readsFrom({ address: "1 Main St, Bend, OR 97702", events: [{ type: "agent_estimate", address: "1 Main St, Bend, OR 97702", at: "2026-11-07T01:51:00Z", data: { arv: c.agentArv, rehab: 60000 } }] });
     assert.equal(reads.theirArv, c.agentArv);

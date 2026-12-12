@@ -146,6 +146,20 @@ test("the held-reply count on Postgres counts every row, past the list's limit",
   assert.equal(await s.countReplyDrafts(LOC, { status: "draft", contactId: "held-0" }), 1);
 });
 
+// 2026-12-12: the corrections shown to later drafts (reviewed-lessons.js; its
+// own test has the file store's twin).
+test("the corrected drafts read on Postgres finds edits and notes, and nothing the bot sent by itself", { skip }, async () => {
+  const s = await pg();
+  const loc = `${LOC}-reviewed`;
+  const mk = (o) => s.createReplyDraft({ locationId: loc, contactId: "a-1", status: "sent", edited: false, reply: "made-up words", ...o });
+  const edited = await mk({ edited: true });
+  const noted = await mk({ status: "dismissed", feedback: { code: "too_long", note: "" } });
+  await mk({}); await mk({ feedback: null }); await mk({ status: "draft", edited: true });
+  assert.deepEqual((await s.listReviewedDrafts(loc, { since: new Date(Date.now() - 86400000).toISOString() })).map((d) => d.id).sort(), [edited.id, noted.id].sort());
+  assert.equal((await s.listReviewedDrafts(loc, { limit: 1 })).length, 1);
+  assert.equal((await s.listReviewedDrafts(loc, { since: new Date(Date.now() + 86400000).toISOString() })).length, 0);
+});
+
 // 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
 // has the file store's twin); a blast the machine couldn't schedule is not one.
 test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
@@ -175,6 +189,16 @@ test("the held drafts on Postgres add up by who started them and why they wait",
   assert.deepEqual(mine, { kind: null, machine: false, humanReason: "", autoReason: "", n: 1, stale: 0 });
   const owners = rows.find((r) => r.machine);
   assert.deepEqual(owners, { kind: "lot_owner_open", machine: true, humanReason: "reads like a machine: a greeting with no name", autoReason: "it waits for you", n: 3, stale: 1 });
+});
+
+test("concurrent pricing workers share a location's daily budget", { skip }, async () => {
+  const s = await pg();
+  const reserve = day => s.reserveDailyCredit(LOC, "budget-test", { cap: 2, day, at: day+"T12:00:00Z" });
+  const results = await Promise.all(Array.from({length:10},()=>reserve("2026-12-12")));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.equal(await reserve("2026-12-13"),true);
+  assert.equal(await reserve("2026-12-12"),false);
+  assert.equal((await s.getJobCursor(LOC,"budget-test")).doc.used,1);
 });
 
 test.after(async () => {

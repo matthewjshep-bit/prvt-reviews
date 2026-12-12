@@ -30,6 +30,10 @@
 //              needsHuman, or a gate that says it's a person's call) after
 //              HELD_REPLY_WAIT_HOURS working hours, and a reply that sent
 //              with needsHuman set (flaggedSentRows); see heldReplyReason
+//              since 2026-12-12, while heldToNeedsMatt.stranded is on too,
+//              an ask of theirs held for a reason nobody is told about
+//              (shared/stranded-asks.js), and a call about their counter
+//              that nobody returned (counterCallRows)
 //   price      a house an agent surfaced that has waited PRICE_WAIT_HOURS
 //              for his number, or their number on a house we never priced.
 //              PASS_AFTER_HOURS working hours after it landed (weekdays,
@@ -52,6 +56,7 @@ import { ownerOf, closeSignalFor, termsCallOwed, offerIsOut, houseRowsOf } from 
 import { isCounterDraft, CALL_INTENTS } from "./desk.js";
 import { houseKey, lastSentAt } from "./current-offer.js";
 import { sendWorked } from "./offer-stage.js";
+import { effectiveStatus } from "./offer-status.js";
 import { callEventConnected } from "./talked-to.js";
 import { saysTurnkey, saysCosmeticOnly, workBudgetIn } from "./flip-read.js";
 import { hasHouseNumber } from "./mentioned-houses.js";
@@ -59,6 +64,8 @@ import { isOffMarket } from "./off-market.js";
 import { workingHoursBetween, addWorkingHours, WORK_TZ } from "./paper-follows.js";
 import { LANE_HOLD_RX, CLOSE_OUT_RX } from "./lane-holds.js";
 import { asksOurNumber } from "./conversation-ai.js";
+import { askConflict } from "./evidence-conflicts.js";
+import { strandedAskOf, STRANDED_REASONS } from "./stranded-asks.js";
 
 export const NEEDS_MATT_STAGE_RX = /^needs\s+matt\b/i;
 export const NEEDS_MATT_STAGE_NAME = "Needs Matt";
@@ -74,7 +81,7 @@ export const NEEDS_MATT_KINDS = Object.freeze(["yes", "paper", "price"]);
 const RANK = Object.fromEntries(NEEDS_MATT_KINDS.map((k, i) => [k, i]));
 // A held reply (or a flagged sent one) only lands for an agent with nothing
 // else on the card: it never pushes a price card off the pass clock.
-const HELD_REASONS = new Set(["held_reply", "sent_flagged"]);
+const HELD_REASONS = new Set(["held_reply", "sent_flagged", ...STRANDED_REASONS]);
 const rankOf = (kind, reason) => (HELD_REASONS.has(reason) ? NEEDS_MATT_KINDS.length : RANK[kind]);
 
 // Held replies (the 2026-12-10 audit, BOTOUT-2, MO-1, BOT-5): 89 held replies
@@ -111,6 +118,7 @@ const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t
 // the draft's. Mary S., 2026-11-09: each redraft restarted the clock, so the
 // card left Needs Matt and came back a day later, three times on one text.
 const waitedFrom = (d) => d?.waitingSince || d?.createdAt || null;
+const listOf = (o) => Math.round(Number(o?.askingPrice ?? o?.calc?.inputs?.askingPrice) || 0) || null;
 const street = (a) => String(a || "").split(",")[0].trim();
 const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const k$ = (n) => { const v = Math.round(Number(n) || 0); return v ? `${Math.round(v / 1000)}K` : ""; };
@@ -152,6 +160,7 @@ export function needsMattReason(row, { draftsById = new Map(), offersById = new 
   const kind = String(row?.kind || "");
   if (kind === "approve_number") return { kind: "yes", reason: "approve" };
   if (kind === "their_yes") return { kind: "yes", reason: row.signal || "writing_up" };
+  if (kind === "counter_call") return heldReplies?.stranded ? { kind: "paper", reason: "counter_call" } : null;
   if (kind === "sent_flagged") return heldReplies ? { kind: "paper", reason: "sent_flagged", detail: row.detail || "" } : null;
   if (kind === "draft_waiting") {
     const d = draftsById.get(row.draftId) || null;
@@ -221,7 +230,9 @@ function heldDraftReason(row, d, { offersById, now, heldReplies, events }) {
     const at = ms(waitedFrom(d));
     return at != null && now - at >= PRICE_WAIT_HOURS * HOUR_MS ? { kind: "price", reason: "asked_our_number" } : null;
   }
-  return heldReplies ? heldReplyReason(d, { now, offDays: heldReplies.offDays, events, drafts: heldReplies.drafts || [] }) : null;
+  if (!heldReplies) return null;
+  const ctx = { now, offDays: heldReplies.offDays, events, drafts: heldReplies.drafts || [] };
+  return heldReplyReason(d, ctx) || (heldReplies.stranded ? strandedReason(d, { ...ctx, walkedAway: Boolean(heldReplies.walkedAway?.has?.(row.offerId)) }) : null);
 }
 
 // Held replies nobody else picks up (2026-12-10 audit, BOTOUT-2, MO-1).
@@ -313,6 +324,57 @@ export function flaggedSentRows(drafts = [], { events = [], now = Date.now(), da
   return rows;
 }
 
+/**
+ * strandedReason(draft, { now, offDays, events, drafts, walkedAway }) → { kind: "paper", reason } | null
+ *
+ * An ask of theirs held for a reason nobody is told about (shared/stranded-asks.js),
+ * on the held reply's own clock: HELD_REPLY_WAIT_HOURS working hours, or at
+ * once when they asked for the paper; HELD_REPLY_MAX_DAYS at most; not once he
+ * texted, emailed or talked to them, or they wrote past it. Always "paper":
+ * the pass clock reads price cards only, so this never passes a house.
+ */
+export function strandedReason(d, { now = Date.now(), offDays = null, events = [], drafts = [], walkedAway = false } = {}) {
+  const ask = strandedAskOf(d, { walkedAway });
+  if (!ask) return null;
+  const from = ms(waitedFrom(d));
+  if (from == null || now - from > HELD_REPLY_MAX_DAYS * 24 * HOUR_MS) return null;
+  if (ask.waits && workingHoursBetween(from, now, WORK_TZ, { offDays }) < HELD_REPLY_WAIT_HOURS) return null;
+  if (touchedSince(events, d.contactId, from) || wrotePast(drafts, d)) return null;
+  return { kind: "paper", reason: ask.reason };
+}
+
+/**
+ * counterCallRows({ offers, events, now, offDays }) → [{ id, kind: "counter_call", contactId, offerId, address, at }]
+ *
+ * They countered our offer, rang, and nobody picked up or rang back: the
+ * offer still says countered, their newest missed call came after the
+ * counter, and no text, email or talk of his has happened since. One per
+ * agent, on their newest missed call, after the same wait and for the same
+ * HELD_REPLY_MAX_DAYS as a held reply. A buyer's call is the Desk's
+ * (call_buyer_live_deal). The card names the house, nothing they said.
+ */
+export function counterCallRows({ offers = [], events = [], now = Date.now(), offDays = null } = {}) {
+  const calls = new Map();
+  for (const e of events || []) {
+    if (e?.type !== "call_attempt" || e.data?.direction !== "inbound" || !e.contactId || e.party === "investor") continue;
+    const at = ms(e.at);
+    if (at == null || at > now || now - at > HELD_REPLY_MAX_DAYS * 24 * HOUR_MS) continue;
+    if (at > (calls.get(e.contactId) ?? 0)) calls.set(e.contactId, at);
+  }
+  const rows = new Map();
+  if (!calls.size) return [];
+  for (const o of offers || []) {
+    const called = calls.get(o?.contactId);
+    if (called == null || o.deal || effectiveStatus(o) !== "countered") continue;
+    const countered = ms(o.statusAt) ?? ms((o.statusHistory || []).filter((h) => h?.status === "countered").at(-1)?.ts);
+    if (countered == null || called < countered || rows.has(o.contactId)) continue;
+    if (workingHoursBetween(called, now, WORK_TZ, { offDays }) < HELD_REPLY_WAIT_HOURS || touchedSince(events, o.contactId, called)) continue;
+    const at = new Date(called).toISOString();
+    rows.set(o.contactId, { id: `counter_call:${o.id}:${at}`, kind: "counter_call", contactId: o.contactId, offerId: o.id, address: o.address || "", at });
+  }
+  return [...rows.values()];
+}
+
 function needsMattPlainKind(kind, row, now) {
   if (PAPER_KINDS.has(kind)) return "paper";
   if (kind === "promise_owed") {
@@ -346,6 +408,11 @@ const PAPER_WHY = {
   paper_ask: (at) => `They asked about the paper${at}: send the terms`,
   terms_call: (at) => `They sent terms${at} and we said we'd call: call them or send the terms`,
   lane: (at) => `They offered land, a lot, a teardown or a multi-unit${at}: the bot's no is held, it's yours to look at`,
+  offer_stuck: (at) => `They asked for our offer in writing${at} and none went: there is no open offer to send. Make one or tell them no`,
+  your_thread: (at) => `They answered your own text${at} and the bot left it to you: answer them`,
+  held_question: (at) => `They asked us a question${at} and the bot's answer is held for its wording: fix and send it`,
+  held_house: (at) => `They told us about a house that needs work${at} and the bot's answer is held for its wording: fix and send it`,
+  counter_call: (at) => `They countered${at}, called, and nobody has called back`,
   close_out: (at) => `They handed us a house${at} and the bot's canned pass is held: ask for the details, price it or pass`,
 };
 
@@ -354,7 +421,10 @@ export function needsMattWhy(x = {}) {
   const on = street(x.address);
   const at = on ? ` on ${on}` : "";
   if (x.kind === "yes") {
-    if (x.rowKind === "approve_number") return clip(`They agreed${at}${x.amount ? ` at ${k$(x.amount)}` : ""}: approve the number in Offers → Hot, then the machine asks for the write-up`, 300);
+    // Their number far under the list (2026-12-12: a $435K yes on a $700K
+    // listing was for another house, and the letter went): say so first.
+    const clash = x.rowKind === "approve_number" ? askConflict({ theirs: x.amount, list: x.list }) : "";
+    if (x.rowKind === "approve_number") return clip(`They agreed${at}${x.amount ? ` at ${k$(x.amount)}` : ""}: ${clash ? `${clash.replace(/^price conflict: /, "")}, then ` : ""}approve the number in Offers → Hot, then the machine asks for the write-up`, 300);
     if (YES_WHY[x.reason]) return clip(YES_WHY[x.reason](at), 300);
     return clip(`They said yes${at}: the bot's reply is held for you`, 300);
   }
@@ -438,31 +508,34 @@ export function engineOn({ offer = null, record = null } = {}) {
 export function needsMattByContact(rows = [], { drafts = [], offers = null, offersById = null, now = Date.now(), screened = null, walkedAway = null, engineByOffer = null, heldReplies = null, events = [] } = {}) {
   const draftsById = new Map((drafts || []).filter((d) => d?.id).map((d) => [d.id, d]));
   const byId = offersById instanceof Map ? offersById : new Map((offers || []).filter((o) => o?.id).map((o) => [o.id, o]));
-  const held = heldReplies ? { ...heldReplies, drafts: [...(heldReplies.drafts || []), ...(drafts || [])] } : null;
+  const held = heldReplies ? { ...heldReplies, walkedAway, drafts: [...(heldReplies.drafts || []), ...(drafts || [])] } : null;
   const out = new Map();
   const ranks = new Map();
   for (const row of rows || []) {
     for (const r of [row, ...(row?.also || [])]) {
       const contactId = r?.contactId || row?.contactId;
       if (!contactId) continue;
-      const found = needsMattReason(r, { draftsById, offersById: byId, now, heldReplies: held, events });
+      const d = r.draftId ? draftsById.get(r.draftId) : null;
+      let found = needsMattReason(r, { draftsById, offersById: byId, now, heldReplies: held, events });
+      // A house the bot settles itself (botTakesHouse) never lands.
+      if (found?.kind === "price" && r.offerId && screened?.get?.(r.offerId)) continue;
+      // Their number on a house we walked away from: nothing to price. Unless
+      // it answers a text he typed himself (2026-12-12): that is his thread.
+      if (found?.kind === "price" && r.kind === "draft_waiting" && r.offerId && walkedAway?.has?.(r.offerId)) {
+        found = held?.stranded ? strandedReason(d, { now, offDays: held.offDays, events, drafts: held.drafts, walkedAway: true }) : null;
+      }
       const kind = found?.kind || null;
       if (!kind) continue;
-      // A house the bot settles itself (botTakesHouse) never lands.
-      if (kind === "price" && r.offerId && screened?.get?.(r.offerId)) continue;
-      // Their number on a house we walked away from: nothing to price.
-      if (kind === "price" && r.kind === "draft_waiting" && r.offerId && walkedAway?.has?.(r.offerId)) continue;
-      const d = r.draftId ? draftsById.get(r.draftId) : null;
       const since = r.owedAt || r.readyAt || r.promisedAt || waitedFrom(d) || r.at || null;
       const theirs = kind === "price" && d && isCounterDraft(d) ? Math.round(Number(d.counterAmount) || 0) || null : null;
       const engine = kind === "price" && r.offerId ? engineByOffer?.get?.(r.offerId) || null : null;
       const item = { kind, reason: found.reason || "", detail: found.detail || "", rowKind: r.kind, offerId: r.offerId || null, address: r.address || d?.propertyAddress || "",
-        amount: r.amount || null, title: r.title || "", since, now, theirs, engine,
+        amount: r.amount || null, list: listOf(byId.get(r.offerId)), title: r.title || "", since, now, theirs, engine,
         ours: kind === "price" && d?.unsentCounter?.ours ? Math.round(Number(d.unsentCounter.ours) || 0) || null : null };
       const prev = out.get(contactId);
       if (prev && ranks.get(contactId) <= rankOf(kind, item.reason)) continue;
       ranks.set(contactId, rankOf(kind, item.reason));
-      out.set(contactId, { kind, rowKind: r.kind, offerId: item.offerId, address: item.address, at: since,
+      out.set(contactId, { kind, ...(STRANDED_REASONS.includes(item.reason) ? { reason: item.reason } : {}), rowKind: r.kind, offerId: item.offerId, address: item.address, at: since,
         why: needsMattWhy(item), key: `${NEEDS_MATT_EVENT}:${r.id || `${r.kind}:${contactId}`}`, ...(engine ? { engine } : {}) });
     }
   }

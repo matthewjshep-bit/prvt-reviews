@@ -1257,3 +1257,17 @@ test("an agent whose day-30 rung was missed gets only their current rung, never 
   await settle();
   assert.equal(again.started.length, 0, "and nothing more that morning");
 });
+
+test("the next nudge waits for a real send on the previous job", async () => {
+  for (const status of ["missing","failed","delivered"]) {
+    _resetJobs();
+    const f = { kind:"offer_nudge", step:3, at:at(3), jobId:"j", tracking:1 };
+    const draft = { locationId:"LOC", contactId:"c1", jobId:"j", status:"sent", sentAt:at(3), createdAt:at(3),
+      outbound:{ kind:"offer_nudge", offerId:"o1", step:3 }, delivery:{ status } };
+    const store = fakeStore({ offers:[anOffer({ followUps:[f] })], drafts:status==="missing"?[]:[draft] });
+    const { started, job } = spySweep(store,{ now:T0+8*DAY });
+    await settle();
+    assert.equal(started.length,status==="delivered"?1:0, JSON.stringify(job.results));
+    if (started.length) assert.equal(started[0].subject.step,7);
+  }
+});

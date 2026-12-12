@@ -221,6 +221,9 @@ async function fetchZillowDetail(address, apifyToken, { houseNo = "" } = {}) {
       // garage, the basement, sewer or septic, how long it's been listed.
       // For the buyer-view checks and the package (houseFactsFromDetail).
       house: houseFactsFromDetail(item),
+      // Whose facts these are, as Zillow writes it: checked against the house
+      // being priced (shared/evidence-conflicts.js), never adopted by itself.
+      zillow: item.address?.streetAddress ? { street: String(item.address.streetAddress), city: item.address.city || "", state: item.address.state || "", zip: String(item.address.zipcode || "") } : null,
       // Zillow's own point for the house: comps are measured from Zillow's
       // coordinates, so the street check measures the subject the same way.
       point: Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude)) && Number(item.latitude) !== 0

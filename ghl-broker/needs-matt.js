@@ -47,7 +47,8 @@ import { acquisitionsPipeline, pipelinesFor } from "./ghl-mirror.js";
 import { syncAgentCard } from "./tier-check.js";
 import { fieldId } from "./ghl-pings.js";
 import { normalizeGhlStages, stageKeys } from "./shared/ghl-stages.js";
-import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, HELD_REPLY_MAX_DAYS, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
+import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHouse, engineKeeps, flaggedSentRows, counterCallRows, HELD_REPLY_MAX_DAYS, NEEDS_MATT_CURSOR, NEEDS_MATT_EVENT } from "./shared/needs-matt.js";
+import { STRANDED_REASONS } from "./shared/stranded-asks.js";
 import { waitsOnRetry, stoppedEarlyOn, retryHoldFrom } from "./shared/underwrite-retry.js";
 import { engineNumberFor } from "./price-v2.js";
 import { effectiveStatus } from "./shared/offer-status.js";
@@ -120,7 +121,7 @@ export const MAX_ENGINE_READS = 80;
  *   deps.syncAgentCard  tier-check.js syncAgentCard (tests stub it)
  */
 export async function runNeedsMatt({ store = defaultStore, locationId, client, saved = {}, deps = {}, now = Date.now(), dryRun = false, ghl = null } = {}) {
-  const out = { dryRun, stage: false, needs: 0, byKind: {}, sentFlagged: null, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
+  const out = { dryRun, stage: false, needs: 0, byKind: {}, sentFlagged: null, stranded: null, entered: [], left: [], passDue: [], passed: [], screened: [], unknown: [], synced: 0, moved: 0, noted: 0, errors: [], finishedAt: null };
   const done = () => { out.finishedAt = iso(Date.now()); return out; };
   if (typeof deps.pipelineFor !== "function") throw new Error("runNeedsMatt needs deps.pipelineFor");
   const cfg = normalizeGhlStages(saved?.ghlStages);
@@ -152,7 +153,13 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   const events = [...(read.events || []), ...emails];
   const recentDrafts = read.recentDrafts || [];
   const flagged = heldOn || dryRun ? flaggedSentRows([...recentDrafts, ...(read.drafts || [])], { events, now }) : null;
-  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...(flaggedOn ? flagged : [])];
+  // Stranded asks (the 2026-12-12 audit, shared/stranded-asks.js), on their
+  // own switch (`stranded`) like the flagged sends: a dry run counts what it
+  // would add with any switch. Everything it needs is in the read already.
+  const offDays = ai.autoSend?.offDays || [];
+  const strandedOn = heldOn && ai.heldToNeedsMatt?.stranded === true;
+  const counterCalls = strandedOn || dryRun ? counterCallRows({ offers: read.offers || [], events, now, offDays }) : [];
+  const rows = [...(read.shownActions || []), ...(read.shownCalls || []), ...undelivered, ...(flaggedOn ? flagged : []), ...(strandedOn ? counterCalls : [])];
   // Each offer is read once per run, whichever check asks first.
   const offersRead = new Map();
   const offerOf = (id) => {
@@ -188,9 +195,17 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   }
   // The offers ride along: a held reply that quotes our terms, or asks for
   // the paper where our number is out, is read against them (hand-off.js).
-  const offDays = ai.autoSend?.offDays || [];
-  const needs = needsMattByContact(rows, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer,
-    heldReplies: heldOn ? { offDays, drafts: recentDrafts } : null, events });
+  const needsWith = (over, list = rows) => needsMattByContact(list, { drafts: read.drafts || [], offers: read.offers || [], now, screened, walkedAway, engineByOffer,
+    heldReplies: heldOn || over ? { offDays, drafts: recentDrafts, stranded: strandedOn, ...over } : null, events });
+  const needs = needsWith(null);
+  if (dryRun) {
+    const base = strandedOn ? needsWith({ stranded: false }, rows.filter((r) => r?.kind !== "counter_call")) : needs;
+    const all = strandedOn ? needs : needsWith({ stranded: true }, [...rows, ...counterCalls]);
+    const added = [...all].filter(([id, v]) => !base.has(id) && STRANDED_REASONS.includes(v.reason));
+    const byReason = {};
+    for (const [, v] of added) byReason[v.reason] = (byReason[v.reason] || 0) + 1;
+    out.stranded = { on: strandedOn, adds: added.length, byReason };
+  }
   out.sentFlagged = flagged ? { on: flaggedOn, rows: flagged.length,
     adds: flagged.filter((f) => !needs.has(f.contactId) || needs.get(f.contactId).key === `${NEEDS_MATT_EVENT}:${f.id}`).length } : null;
   const cur = await store.getJobCursor?.(locationId, NEEDS_MATT_CURSOR).catch(() => null);
