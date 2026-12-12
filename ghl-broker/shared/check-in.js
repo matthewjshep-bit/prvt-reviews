@@ -41,6 +41,7 @@ import { isTapback, isAutoReply, cadenceRequest, ourCheckBack } from "./brush-of
 import { checkInRequested, detectLeadTiming } from "./follow-up.js";
 import { isPlainNo } from "./conversation-audit.js";
 import { openerVariant } from "./outreach-opener.js";
+import { houseKey } from "./current-offer.js";
 import { streetMentions } from "./mentioned-houses.js";
 import { parseUsAddress } from "./us-address.js";
 import { WA_CITY_COORDS } from "./wa-city-coords.js";
@@ -711,9 +712,14 @@ function oneThings({ lines = [], theirLast = null, ourLast = [], subject = {}, c
       anchor: "", from: "their text" });
     if (question) add({ kind: "question", key: keyOf("question", question.at), at: question.at, daysAgo: question.daysAgo,
       line: `they asked us ${dayWord(question.daysAgo)} and never got a real answer: "${question.text}"`, anchor: "", from: "their text" });
+    // Keep promised leads and open questions first. Prefer a more recent
+    // written market update to an older call recap, without recycling a hook.
+    const recentMarket = words && call && theirWords.channel === "sms" && ms(words.at)>ms(call.at)
+      && /\b(?:inventory|market|fixers?|listings?|off.market|distressed|flips?)\b/i.test(theirWords.text);
+    if (recentMarket) add(words);
     if (call) add({ kind: "call", key: keyOf("call", call.at), at: call.at, daysAgo: call.daysAgo,
       line: `on a call ${dayWord(call.daysAgo)}: ${call.line}`, anchor: anchorOf(call.line, { skip: skipNames }), from: "a call" });
-    add(words);
+    if (!recentMarket) add(words);
     add(personalHook);
     if (theirNo) add({ kind: "their_no", key: keyOf("their_no", theirNo.at), at: theirNo.at, daysAgo: theirNo.daysAgo,
       line: `${dayWord(theirNo.daysAgo)} they told us nothing was in the works`, anchor: "", from: "their text" });
@@ -898,15 +904,20 @@ export function checkInReport(events = [], { days = 30, now = Date.now() } = {})
   // Count completed seven-day windows separately for agents. Attribute
   // each outcome to the closest preceding check-in for that contact.
   const agentResults = {};
+  const lastMention = new Map();
   const last = new Map();
-  for (const e of [...(events || [])].filter(e => e?.contactId && ms(e.at) >= since && ms(e.at) <= now)
+  for (const e of [...(events || [])].filter(e => e?.contactId && ms(e.at) >= since - 7*DAY_MS && ms(e.at) <= now)
     .sort((a,b) => ms(a.at) - ms(b.at))) {
     const at = ms(e.at);
+    const address = e.type==="house_mentioned" && e.address && parseUsAddress(e.address).houseNo ? houseKey(e.address) : "";
+    const fresh = address && (!lastMention.has(address) || at-lastMention.get(address)>7*DAY_MS);
+    if (address) lastMention.set(address,at);
+    if (at < since) continue;
     if (e.type === "agent_pulse_texted") {
       const ci = e.data?.checkIn;
       const key = ci?.arm === "model" && ci.hook ? String(ci.hook) : "other";
       if (now - at < 7 * DAY_MS) { last.delete(e.contactId); continue; }
-      if (!Object.hasOwn(agentResults,key)) Object.defineProperty(agentResults,key,{enumerable:true,value:{sent:0,replies:0,properties:0,offers:0,stops:0}});
+      if (!Object.hasOwn(agentResults,key)) Object.defineProperty(agentResults,key,{enumerable:true,value:{sent:0,replies:0,properties:0,fresh:0,offers:0,stops:0}});
       const row = agentResults[key];
       row.sent++;
       last.set(e.contactId,{at,row,seen:new Set()});
@@ -917,6 +928,10 @@ export function checkInReport(events = [], { days = 30, now = Date.now() } = {})
     const field = e.type === "text_summary" && e.data?.inbound ? "replies" :
       e.type === "house_mentioned" && e.address && e.data?.heard === "text" ? "properties" :
       e.type === "offer_sent" ? "offers" : e.type === "unsubscribed" ? "stops" : null;
+    if (field==="properties" && fresh && !check.seen.has("fresh")) {
+      check.row.fresh++;
+      check.seen.add("fresh");
+    }
     if (field && !check.seen.has(field)) { check.row[field]++; check.seen.add(field); }
   }
   const replies = new Map();

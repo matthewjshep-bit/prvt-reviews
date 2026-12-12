@@ -239,3 +239,14 @@ test("a published engine draft where Matt changed only the number shows on the c
   assert.deepEqual(card.total.numberOnly, { n: 1, vsOpen: 1.131, vsWalk: 1.09, overWalk: 1 });
   assert.match(scorecardLine(card), /1 where you changed only the number \(yours 113% of the engine's open and 109% of its walk-away at the median; 1 over its walk-away\)/);
 });
+
+test("switching the live ARV rate does not reprice historical comparisons",()=>{
+  const outcome={mattArv:500000,mattRehab:85000};
+  const old={v2:{at:day(8),arv:500000,rehab:85000,investorPrice:265000,walkAway:250000},outcome};
+  const current={v2:{at:day(1),walkAway:275000,policy:{maoPct:75,minFee:15000}},outcome};
+  assert.equal(measure(old,{maoPct:75}).walkVsMatt,1);
+  assert.equal(measure(current,{maoPct:70}).walkVsMatt,1);
+  const {byRate}=scorecard([old,current],{now:NOW});
+  assert.equal(byRate["70%"].n,1);
+  assert.equal(byRate["75%"].n,1);
+});

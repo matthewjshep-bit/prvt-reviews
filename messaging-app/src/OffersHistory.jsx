@@ -53,7 +53,7 @@ import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
 import { Queues } from "./Desk.jsx";
-import { fileDrafts, priority } from "./desk-model.js";
+import { fileDrafts, routeDecisions } from "./desk-model.js";
 import NextFollowUp, { needsFollowUp, groupNext, nextSortKey } from "./NextFollowUp.jsx";
 import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, draftedAt, inDraftStage, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
@@ -549,7 +549,9 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   // stored, so a status change or a pin patched into `offers` re-reads.
   // And told why it's on GHL's Needs Matt stage, when it is (needs-view.js).
   const scoped = attachNeeds(annotateCurrent(typeof only === "function" ? offers.filter(only) : offers), needs);
-  const book = desk ? fileDrafts(scoped).map(o=>({...o,deskRank:priority(o, needsFollowUp(o), viewFor("draft").test(o))})) : scoped;
+  const {offers:book, groups:requests} = desk
+    ? routeDecisions(fileDrafts(scoped),o=>needsFollowUp(o),viewFor("draft").test)
+    : {offers:scoped,groups:[]};
   const needle = q.trim().toLowerCase();
   const searched = !needle
     ? book
@@ -565,6 +567,8 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           isAiGenerated(o) ? `ai auto-underwrite ${(o.autoUnderwrite.held || []).length ? "held review" : ""}` : "",
         ].some((v) => (v || "").toLowerCase().includes(needle)));
 
+  const visibleIds = new Set(searched.map(o=>o.id));
+  const conversations = requests.filter(group=>group.some(o=>visibleIds.has(o.id)));
   const usesAi = book.some(isAiGenerated);
   const view = filter ?? (desk ? (needle ? "all" : "focus") : defaultTab(book));
   const chips = TABS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
@@ -771,7 +775,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
             <span className="truncate" title={o.address || undefined}>{o.address || "—"}</span>
             {o.filedWith && <span className="text-xs text-slate-500">Duplicate · another offer on file</span>}
             <AiPill offer={o} />
-            <NeedsPill need={o.needsMatt} />
+            {!(view==="focus" && o.contactDecision) && <NeedsPill need={o.needsMatt} />}
             {normalizeAsset(o.asset) && normalizeAsset(o.asset).type !== "sfr" && (
               <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-900">{assetLabel(o.asset)}</span>
             )}
@@ -940,7 +944,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
       <UnderwriteStrip onReview={(offerId) => openEdit({ id: offerId })} />
 
       {desk ? <>
-        <Queues views={viewFor} rows={searched} view={view} choose={setFilter}/>
+        <Queues contactCount={conversations.length} views={viewFor} rows={searched} view={view} choose={setFilter}/>
         <div className="sf-stats">
           {kpis.filter(k=>k.label!=="Draft").map(k=><span key={k.label} title={k.hint}><b>{k.value}</b>{k.label}</span>)}
           <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
@@ -948,7 +952,22 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
         </div>
         {view==="automatic" && <p className="sf-note">The app handles these next steps. Open a property to review the thread before sending anything manually.</p>}
-        {view==="focus" && <p className="mb-3 text-xs text-slate-600">Flagged decisions first, then negotiations and follow-ups needing you. Automated drafts stay in Active drafts.</p>}
+        {view==="focus" && <>
+          {conversations.length>0 && <section aria-label="Agent requests" className="mb-4 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+            <h2 className="font-semibold">Agent requests · {conversations.length}</h2>
+            <p className="mb-2 text-xs text-slate-600">These requests match several offers. Check the conversation before choosing a property.</p>
+            {conversations.map(group=>{
+              const row=group[0], need=row.needsMatt;
+              return <details key={row.contactId} className="border-t border-slate-100 py-2">
+                <summary className="cursor-pointer"><strong>{need.name || row.contactName || "Agent"}</strong> · {group.length} properties <NeedsPill need={need}/></summary>
+                <p className="my-1 text-slate-600">{need.why}</p>
+                <ContactLink contactId={row.contactId} name="Open agent conversation" party="agent" className="font-semibold text-blue-700"/>
+                {group.map(o=><button type="button" key={o.id} className="block w-full py-2 text-left hover:underline" onClick={()=>openDetail(o)}>{o.address || "View offer"} · {o.status}</button>)}
+              </details>;
+            })}
+          </section>}
+          <p className="mb-3 text-xs text-slate-600">Property decisions, negotiations and follow-ups needing you. Automated drafts stay in Active drafts.</p>
+        </>}
         {["filed","duplicates","olddraft"].includes(view) && <div className="sf-note">
           Older drafts stay searchable. Filing does not cancel a scheduled action or change a CRM status.{" "}
           <button className="underline" type="button" onClick={()=>setFilter(view==="duplicates"?"filed":"duplicates")}>
@@ -997,7 +1016,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
         </div>
       )}
 
-      {shown.length === 0 ? (
+      {shown.length === 0 && view==="focus" && conversations.length ? null : shown.length === 0 ? (
         <EmptyState action={<button type="button" className={BTN_PRIMARY} onClick={clearFilters}>Clear filters</button>}>
           {needle ? `No offers match "${q.trim()}"` : "Nothing in this view"}
           {view !== "all" && needle ? ` in ${activeFilter.label.toLowerCase()}` : ""}.
@@ -1021,11 +1040,11 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
                 <span className="mt-1.5 flex flex-wrap items-center gap-1">
                   {o.deal ? <StagePill stage={o.deal.stage} small /> : <StatusPill offer={o} small />}
                   <AiPill offer={o} />
-                  <NeedsPill need={o.needsMatt} />
+                  {!(view==="focus" && o.contactDecision) && <NeedsPill need={o.needsMatt} />}
                   {lastSendFailed(o) && <span className="text-[11px] font-semibold text-amber-700">⚠ send failed</span>}
                 </span>
                 {o.filedWith && <span className="block text-xs text-slate-500">Duplicate · another offer on file</span>}
-                {o.needsMatt?.why && <span className="mt-1 block text-xs text-rose-800">{o.needsMatt.why}</span>}
+                {!(view==="focus" && o.contactDecision) && o.needsMatt?.why && <span className="mt-1 block text-xs text-rose-800">{o.needsMatt.why}</span>}
                 <span className="mt-1 block text-xs"><NextFollowUp next={o.nextFollowUp} enriched={o.nextFollowUp !== undefined} /></span>
               </button>
             </li>
@@ -1072,7 +1091,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
               const aiPending = g.offers.filter(needsAiReview).length;
               // Folded, the agent still says what's waiting on Matt, and that
               // a send failed.
-              const need = g.offers.find((o) => o.needsMatt)?.needsMatt || null;
+              const need = g.offers.find((o) => o.needsMatt && !(view==="focus" && o.contactDecision))?.needsMatt || null;
               const failed = g.offers.filter((o) => !o.supersededBy && lastSendFailed(o)).length;
               return (
                 <React.Fragment key={g.key}>

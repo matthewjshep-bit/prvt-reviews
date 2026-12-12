@@ -60,3 +60,15 @@ test("automatic work stays on its own tab unless a person is explicitly needed",
   expect(viewFor("negotiating").test(waiting)).toBe(true);
   expect(priority({...draft,autoUnderwrite:{held:["review"]}},false,true)).toBeNull();
 });
+
+test("one ambiguous agent request links all matching properties and keeps a negotiation visible",()=>{
+  const rows=[draft,{...sent,address:"321 Lake St, Seattle WA",status:"countered"}];
+  const needs=[{contactId:"a",kind:"price",why:"Review this thread"}];
+  const html=renderToStaticMarkup(<OffersHistory desk needs={needs} initialOffers={rows}/>);
+  expect(html).toContain("Agent requests · 1");
+  expect(html).toContain("2 properties");
+  expect(html).toContain('data-offer-row="2"');
+  expect(html).not.toContain('data-offer-row="1"');
+  expect(html).toContain(draft.address);
+  expect(viewFor("automatic").test({...sent,needsMatt:needs[0],nextFollowUp:{who:"machine",kind:"queued"}})).toBe(false);
+});
