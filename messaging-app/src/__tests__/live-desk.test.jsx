@@ -18,7 +18,7 @@ test("a duplicate stays searchable, with original status and no writes",()=>{
   expect(draft.filedWith).toBeUndefined();
 });
 test("exclude a different agent or house, recent work, human requests and scheduled activity",()=>{
-  for(const over of [{contactId:"b"},{address:"246 Main St, Seattle WA"},{updatedAt:ago(2)},{lastActivity:{at:ago(1)}},{needsMatt:{kind:"price"}},{nextFollowUp:{kind:"float"}},{deal:{stage:"closed"}}]){
+  for(const over of [{contactId:"b"},{address:"246 Main St, Seattle WA"},{updatedAt:ago(2)},{needsMatt:{kind:"price"}},{nextFollowUp:{kind:"float"}},{deal:{stage:"closed"}}]){
     expect(fileDrafts([{...draft,...over},sent])[0].filedWith).toBeUndefined();
   }
 });
@@ -31,7 +31,7 @@ test("live desk prioritizes open negotiations and follow-up gaps over drafts and
 });
 
 test("active and scheduled drafts stay out of the archive even when created months ago",()=>{
-  for(const extra of [{lastActivity:{at:ago(3)}},{nextFollowUp:{kind:"float",at:ago(-1)}},{needsMatt:{kind:"price"}}]){
+  for(const extra of [{updatedAt:ago(3)},{nextFollowUp:{kind:"float",at:ago(-1)}},{needsMatt:{kind:"price"}}]){
     const [row]=fileDrafts([{...draft,...extra},sent]);
     expect(viewFor("filed").test(row)).toBeFalsy();
     expect(viewFor("draft").test(row)).toBe(true);
@@ -42,4 +42,21 @@ test("Needs you requests are sorted by deadline and shown before a routine draft
   const needs=[{contactId:"a",kind:"price",passAt:ago(-2)},{contactId:"d",kind:"price",passAt:ago(-1)}];
   const html=renderToStaticMarkup(<OffersHistory desk needs={needs} initialOffers={rows}/>);
   expect([...html.matchAll(/data-offer-row="([^"]+)"/g)].map(m=>m[1])).toEqual(["4","1","3"]);
+});
+
+test("agent-wide activity does not promote unrelated inventory or bury a property edit",()=>{
+  const contactActive={...draft,lastActivity:{at:ago(1)}};
+  const [duplicate]=fileDrafts([contactActive,sent]);
+  expect(duplicate.filedWith).toBe(sent.id);
+  const [old]=fileDrafts([contactActive]);
+  expect(viewFor("draft").test(old)).toBe(false);
+  const [edited]=fileDrafts([{...contactActive,updatedAt:ago(1)},sent]);
+  expect(viewFor("draft").test(edited)).toBe(true);
+});
+test("automatic work stays on its own tab unless a person is explicitly needed",()=>{
+  const waiting={...sent,status:"countered",nextFollowUp:{who:"machine",kind:"queued",at:ago(-1)}};
+  expect(priority(waiting,false,true)).toBeNull();
+  expect(priority({...waiting,needsMatt:{kind:"yes"}},false,true)).toBe(0);
+  expect(viewFor("negotiating").test(waiting)).toBe(true);
+  expect(priority({...draft,autoUnderwrite:{held:["review"]}},false,true)).toBeNull();
 });

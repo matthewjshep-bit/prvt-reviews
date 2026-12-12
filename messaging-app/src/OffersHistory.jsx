@@ -776,6 +776,8 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
               <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-900">{assetLabel(o.asset)}</span>
             )}
           </span>
+          {desk && draft && !o.filedWith && o.autoUnderwrite?.held?.[0] &&
+            <span className="mt-1 block truncate text-xs text-amber-800" title={o.autoUnderwrite.held.join(" · ")}>{o.autoUnderwrite.held[0]}</span>}
           {old && (
             <span className="block text-[11px] text-slate-400">
               superseded by {fmtMoney(o.supersededBy.cashAmount)} · {(o.supersededBy.at || "").slice(5, 10)}
@@ -783,7 +785,9 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           )}
         </td>
         <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums">
-          {o.cashAmount != null ? fmtMoney(o.cashAmount) : "—"}
+          {draft && !Number(o.cashAmount) ? "Unpriced" : o.cashAmount != null ? fmtMoney(o.cashAmount) : "—"}
+          {desk && draft && o.autoUnderwrite?.machineRepairs > 0 &&
+            <span className="block text-xs font-normal text-slate-500">Rehab {fmtMoney(o.autoUnderwrite.machineRepairs)}</span>}
         </td>
         <td className="whitespace-nowrap px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
           {/* A draft is marked from here too (2026-10-19): "We passed"
@@ -905,7 +909,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           <button type="button" className={BTN} onClick={closeSplit} title="Back to the table (Esc)"><ChevronLeft size={13} aria-hidden="true" /> Table</button>
           {stageChips}
           {otherMenu}
-        {desk && <span className="text-xs text-slate-600" aria-live="polite">{activeFilter.label} · {shown.length}</span>}
+        {desk && <span className="text-xs text-slate-600" aria-live="polite">{activeFilter.label} · {shown.length} offers</span>}
           <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[16rem] flex-1 sm:max-w-sm"
             placeholder="Search by contact, address, amount, or date…" label="Search offers" />
         </div>
@@ -942,6 +946,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
           <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
         </div>
+        {view==="focus" && <p className="mb-3 text-xs text-slate-600">Flagged decisions first, then negotiations and follow-ups needing you. Automated drafts stay in Active drafts.</p>}
         {["filed","duplicates","olddraft"].includes(view) && <div className="sf-note">
           Older drafts stay searchable. Filing does not cancel a scheduled action or change a CRM status.{" "}
           <button className="underline" type="button" onClick={()=>setFilter(view==="duplicates"?"filed":"duplicates")}>
