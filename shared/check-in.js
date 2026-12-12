@@ -621,6 +621,19 @@ function oneThings({ lines = [], theirLast = null, ourLast = [], subject = {}, c
       theirWords = { text: clip(t.text, 240), at: t.at, daysAgo: daysAgo(t.at), channel: t.channel || "sms" };
     }
   }
+  // A short acknowledgment can hide a useful market update. Only look
+  // one inbound back and keep the original date, cooldown and spent key.
+  if (context.party === "agent" && t?.read === "other" && ACK_RX.test(t.text) && t.channel === "sms") {
+    const prev = lines.filter(l => l.who === "THEM" && l.text && !isTapback(l.text)).at(-2);
+    const text = prev?.text || "";
+    if (prev?.channel === "sms" && within(prev.at, WORDS_HOOK_DAYS) && text.length >= 20 && text.length <= 240
+      && /\b(?:market|inventory|listings|fixers|fixer uppers|off.market|flips|distressed)\b/i.test(text)
+      && !/[?0-9@$]/.test(text) && !/\b(?:no|none|nothing|not|stop|quit|unsubscribe|remove|don't|later|never|wrong|pass|sold|pending|under contract)\b/i.test(text)
+      && !plainNo(text) && !AI_COMPLAINT_RX.test(text) && !isAutoReply(text) && !namesAHouse(text)
+      && !laterFromTheirs(text, prev.at)) {
+      theirWords = { text, at:prev.at, daysAgo:daysAgo(prev.at), channel:"sms" };
+    }
+  }
   const theirNo = t?.read === "no" && t.daysAgo >= s.afterNoDays ? { text: clip(t.text, 120), at: t.at, daysAgo: t.daysAgo } : null;
 
   // The newest call we really had, by its topic: the sentences of its
@@ -876,9 +889,33 @@ export function spentHookKeys(events = []) {
  * waited. `events` are agent_pulse_texted, pulse_texted, checkin_skipped,
  * text_summary and unsubscribed rows. Counts only.
  */
-export const CHECK_IN_REPORT_TYPES = Object.freeze(["agent_pulse_texted", "pulse_texted", "checkin_skipped", "text_summary", "unsubscribed"]);
+export const CHECK_IN_REPORT_TYPES = Object.freeze(["agent_pulse_texted", "pulse_texted", "checkin_skipped", "text_summary", "unsubscribed", "house_mentioned", "offer_sent"]);
 export function checkInReport(events = [], { days = 30, now = Date.now() } = {}) {
   const since = now - Math.max(1, Number(days) || 30) * DAY_MS;
+  // Count completed seven-day windows separately for agents. Attribute
+  // each outcome to the closest preceding check-in for that contact.
+  const agentResults = {};
+  const last = new Map();
+  for (const e of [...(events || [])].filter(e => e?.contactId && ms(e.at) >= since && ms(e.at) <= now)
+    .sort((a,b) => ms(a.at) - ms(b.at))) {
+    const at = ms(e.at);
+    if (e.type === "agent_pulse_texted") {
+      const ci = e.data?.checkIn;
+      const key = ci?.arm === "model" && ci.hook ? String(ci.hook) : "other";
+      if (now - at < 7 * DAY_MS) { last.delete(e.contactId); continue; }
+      if (!Object.hasOwn(agentResults,key)) Object.defineProperty(agentResults,key,{enumerable:true,value:{sent:0,replies:0,properties:0,offers:0,stops:0}});
+      const row = agentResults[key];
+      row.sent++;
+      last.set(e.contactId,{at,row,seen:new Set()});
+      continue;
+    }
+    const check = last.get(e.contactId);
+    if (!check || at <= check.at || at - check.at > 7 * DAY_MS) continue;
+    const field = e.type === "text_summary" && e.data?.inbound ? "replies" :
+      e.type === "house_mentioned" && e.address && e.data?.heard === "text" ? "properties" :
+      e.type === "offer_sent" ? "offers" : e.type === "unsubscribed" ? "stops" : null;
+    if (field && !check.seen.has(field)) { check.row[field]++; check.seen.add(field); }
+  }
   const replies = new Map();
   const stops = new Map();
   for (const e of events || []) {
@@ -905,5 +942,5 @@ export function checkInReport(events = [], { days = 30, now = Date.now() } = {})
     if (after(stops, e.contactId, t)) { arms[arm].stops++; if (hook) hooks[hook].stops++; }
   }
   const rate = (o) => { for (const v of Object.values(o)) v.replyRate = v.sent ? Math.round((v.replied / v.sent) * 1000) / 10 : 0; return o; };
-  return { days: Math.max(1, Number(days) || 30), arms: rate(arms), hooks: rate(hooks), skips };
+  return { days: Math.max(1, Number(days) || 30), arms: rate(arms), hooks: rate(hooks), skips, agentResults };
 }

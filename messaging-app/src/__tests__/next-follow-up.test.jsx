@@ -61,3 +61,15 @@ test("a paused reminder appears in the follow-up filter and its agent group",()=
   expect(groupNext([{nextFollowUp:{kind:"offer_nudge",at:inDays(2)}},o])).toBe(n);
   expect(html(<NextFollowUp next={n}/>)).toContain("Delivery failed · paused");
 });
+
+test("the automation list distinguishes checked letters from stale or overdue messages", async () => {
+  const {viewFor} = await import("../offer-tabs.js");
+  const next = {kind:"queued",who:"machine",label:"Letter waiting for checks",reason:"outside hours"};
+  const cell = html(<NextFollowUp next={next}/>);
+  expect(cell).toContain("Auto");
+  expect(cell).toContain("outside hours");
+  const queued = viewFor("automatic").test;
+  expect(queued({status:"new",nextFollowUp:next})).toBe(true);
+  expect(queued({status:"new",nextFollowUp:{...next,at:"2000-01-01"}})).toBe(false);
+  expect(queued({status:"new",nextFollowUp:{...next,stale:true}})).toBe(false);
+});

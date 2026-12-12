@@ -260,7 +260,11 @@ export function priceHouse(reads = {}, settings = {}, { ratios = null } = {}) {
   // checks measure this one.
   const rawWalk = investorPrice - s.minFee;
   const cap = list > 0 ? (list * s.maxPctOfList) / 100 : Infinity;
-  let walkAway = Math.max(0, round250(Math.min(rawWalk, cap)));
+  // An equal target and minimum fee leaves no negotiating room. Never
+  // round the buyer's limit or a binding list cap upward on that policy.
+  const fixedFee = s.targetFee === s.minFee;
+  let walkAway = Math.max(0, fixedFee ? Math.floor(Math.min(rawWalk, cap) / 250) * 250
+    : round250(Math.min(rawWalk, cap)));
   let open = Math.max(0, Math.min(round250(investorPrice - s.targetFee), walkAway));
   if (list > 0 && rawWalk > cap) reasons.push(`capped at ${s.maxPctOfList}% of the ${k(list)} list`);
   // Over the list price it is not a steal: the comps or the scope are wrong. The full run has held

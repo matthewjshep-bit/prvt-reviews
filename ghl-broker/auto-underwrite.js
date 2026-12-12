@@ -77,6 +77,7 @@ import { brickedProperty, isRenovatedComp } from "./price-bricked.js";
 import { shadowPrice, engineLive, recordGradeB } from "./price-v2.js";
 import { ENGINE_HOLD } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
+import { flipMargin } from "./shared/flip-margin.js";
 import { normalizePricingV2, gradeBOpen, valueHold } from "./shared/price-engine.js";
 
 /* ---------- the dials ---------- */
@@ -1944,7 +1945,7 @@ async function runUnderwrite(job, ctx) {
       }
     }
   }
-  job.photosAnalyzed = photos.length;
+  job.photosAnalyzed = 0;
   got.listing = listing;
   got.photosCount = photosCount;
 
@@ -2429,11 +2430,14 @@ async function runUnderwrite(job, ctx) {
   if (photos.length && shouldScanPhotos({ arv: arv?.arv || 0, theirArv, theirRehab, describedWork, fill: job.fill })) {
     try {
       scan = await (deps?.scanPhotos || scanRehabFromPhotos)({
-        photos, listing,
+        locationId, address: extraction.address, photos, listing,
         subject: { beds: beds || null, baths: baths || null, sqft: sqft || null, yearBuilt: yearBuilt || null },
         aiApiKey,
       });
-      rehabState = applyScanSuggestion(rehabState, scan, { photosAnalyzed: photos.length });
+      job.photosAnalyzed = scan.photosAnalyzed ?? photos.length;
+      if (scan.reused) job.warnings.push("Reused a matching photo scan from the past day");
+      if (job.photosAnalyzed < photos.length) job.warnings.push(`Scanned ${job.photosAnalyzed} distinct photos of ${photos.length} listed`);
+      rehabState = applyScanSuggestion(rehabState, scan, { photosAnalyzed: job.photosAnalyzed });
       const priced = priceScope(rehabState, sqft);
       scope = priced.lines;
       repairs = priced.total;
@@ -2552,13 +2556,13 @@ async function runUnderwrite(job, ctx) {
   // Engine mode prices at its own ending below (engineFinish), once.
   const engineEnding = underwriteMode(saved) === "engine" && !job.fill && !job.full && !job.anyKind && job.origin !== "operator";
   if (!engineEnding) await shadowPrice({ store, locationId, saved, job, address: extraction.address, listing, facts: subject,
-    comps: arv?.arv ? { arv: arv.arv, n: rehabbed.length } : null, scope: scan ? { total: repairs, photos: photos.length } : null,
+    comps: arv?.arv ? { arv: arv.arv, n: rehabbed.length } : null, scope: scan ? { total: repairs, photos: job.photosAnalyzed } : null,
     listPrice: job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0) });
 
   /* --- the gates --- */
   const gate = evaluateGates({
     extraction, subject, rehabbedComps: rehabbed, arv, describedWork, gut,
-    photosAnalyzed: scan ? photos.length : 0, scan, repairs, proxy, geocode, compsRadiusMiles,
+    photosAnalyzed: job.photosAnalyzed, scan, repairs, proxy, geocode, compsRadiusMiles,
     compsPool: { rows: compsData?.rows ?? null, pulled: compsData?.pulled ?? null, kept: nearby.length, radiusMiles: compsRadiusMiles },
   });
 
@@ -3457,7 +3461,7 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   const { store, locationId, saved } = ctx;
   const listPrice = job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0);
   const comps = arv?.arv ? { arv: arv.arv, n: (rehabbed || []).length, ...(reach || {}) } : null;
-  const scope = scan ? { total: repairs, photos: (photos || []).length } : null;
+  const scope = scan ? { total: repairs, photos: job.photosAnalyzed } : null;
   // `thread`: the run's transcript, so the engine's killers hear the agent's own words about this
   // house since it was first named (price-v2.js houseLines), not only the text that started it.
   // `dossier`: what they told us about the house, whose sellerAsk is one of their numbers.
@@ -3476,7 +3480,7 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   }
   const v2 = engine?.v2 || null;
   const clash = v2 ? [
-    ...rehabConflicts({ rehab: v2.rehab, sqft: partial.subjectSqft, why: v2.rehabWhy, areas, photos: (photos || []).length, remarks: listing?.remarks || "" }),
+    ...rehabConflicts({ rehab: v2.rehab, sqft: partial.subjectSqft, why: v2.rehabWhy, areas, photos: job.photosAnalyzed, remarks: listing?.remarks || "" }),
     askConflict({ theirs: engine.reads?.sellerNumber, list: engine.reads?.list }),
   ].filter(Boolean) : [];
   for (const c of clash) job.warnings.push(c);
@@ -3498,7 +3502,7 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   job.draftOnly = true;
   const v = engine?.v2 || null;
   job.subjectLine = [subjectLineOf(subject, job.listPrice), arv?.arv ? `our comps ARV ${fmtMoney(arv.arv)}` : "",
-    scan ? `rehab ${fmtMoney(repairs)} from ${(photos || []).length} photos` : "",
+    scan ? `rehab ${fmtMoney(repairs)} from ${job.photosAnalyzed} photos` : "",
     v?.walkAway > 0 ? `engine open ${fmtMoney(v.open)} / walk-away ${fmtMoney(v.walkAway)}` : ""].filter(Boolean).join(" · ");
   if (v) engineOnDraft(partial, v);
   // Grade B in the shadow, or held live (2026-11-10): the Price-it draft shows its lower number.
@@ -3685,6 +3689,10 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   const why = engineSendGate({ engine, liveB: s.liveB, requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open });
   if (why) return why;
   if (!(open > 0)) return "the offer engine's number came out at nothing";
+  if (s.maoPct === 75 && s.targetFee === 15000) {
+    const margin = flipMargin({ arv: engine.v2.arv, rehab: engine.v2.rehab, offer: open, fee: s.targetFee }, saved);
+    if (!(margin?.downside > 0)) return "Check flip costs: projected profit is missing or nonpositive at 5% lower resale and 15% higher repairs";
+  }
   if (job.dryRun) return "dry run — nothing was published";
   if (!AUTO_UNDERWRITE_ENABLED) return "AUTO_UNDERWRITE_ENABLED is not set on the broker";
   if (typeof deps?.createOffer !== "function") return "no offer maker wired here";
@@ -3713,7 +3721,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   // approves an amount above it (Matt, 2026-11-09).
   // A grade-B send says so: `engineOpen` is the engine's own open, `open` the lower one it went at.
   const plan = gradeB ? { ...gradeBPlan({ engine, saved }), open, wouldSend: true, sent: true, held: "", offerId: offer.id } : null;
-  offer.pricing = { live: true, grade: v.grade, listPrice, open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
+  offer.pricing = { live: true, grade: v.grade, listPrice, misses: v.misses || [], open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
     rehabWhy: v.rehabWhy, triage: v.triage, spread: v.spread, version: v.version, at: v.at, moves: 0,
     sellerNumber: Math.round(Number(engine.reads?.sellerNumber) || 0),
     // Under 70% of theirs, sent because it reached the send floor (Matt, 2026-12-07).

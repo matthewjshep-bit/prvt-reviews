@@ -708,12 +708,12 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <Num label="Flipper profit" suffix="% of ARV" value={form.flipProfitPct} onChange={set("flipProfitPct")} />
           <Num label="Holding period" suffix="months" value={form.holdMonths} onChange={set("holdMonths")} />
           <Num label="Assignment fee / spread" suffix="$" money value={form.wholesaleFee} onChange={set("wholesaleFee")} />
-          <Num label="Classic 70% rule" suffix="% of ARV" value={form.maoPctOfArv} onChange={set("maoPctOfArv")} />
+          <Num label="Maximum allowable offer" suffix="% of ARV" value={form.maoPctOfArv} onChange={set("maoPctOfArv")} />
         </div>
         <p className="mt-3 text-xs text-slate-500">
           Selling costs default to 7% — 3% listing + 3% buyer agent + ~1% closing. Holding is sized off the
-          deal below. "Classic 70% rule" only applies to the 70%-ARV mode. The <b>Blended</b> mode averages
-          the back-stack, the 90%-ARV anchor and the 70% rule, so these figures reach it too.
+          deal below. "Maximum allowable offer" only applies to the MAO mode. The <b>Blended</b> mode averages
+          the back-stack, the 90%-ARV anchor and the MAO rule, so these figures reach it too.
         </p>
       </section>
 
@@ -1214,8 +1214,9 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         <div className="mb-3 rounded-lg border border-slate-200 p-3">
           <div className="mb-1 text-sm font-semibold">The offer engine (v2)</div>
           <p className="mb-2 text-xs text-slate-500">
-            ARV from remodeled comps, rehab never under the floor for the house's age and condition, 70% of ARV less rehab, a $30k fee
-            to open and a $15k walk-away. Graded A, B or C by how sure it is.
+            {form.pricingV2?.maoPct ?? 70}% of ARV less repairs and a ${Number(form.pricingV2?.targetFee ?? 30000).toLocaleString("en-US")} target fee.
+            Minimum fee ${Number(form.pricingV2?.minFee ?? 15000).toLocaleString("en-US")}.
+            {form.pricingV2?.targetFee === form.pricingV2?.minFee && " Grade A opens at the ceiling."}
           </p>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={Boolean(form.pricingV2?.shadow)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), shadow: e.target.checked })} />

@@ -3956,7 +3956,7 @@ export const NOT_OUR_KIND_REPLY = "Sounds too finished for me, I go after houses
 export const closedHoldReply = ({ amount = "", where = "the house" } = {}) => `We're still at ${amount} on ${where} if anything changes on the seller's side.`;
 /** sentToSellerReply({ first, forms }) → our letter went by text and email for them to show the seller. */
 export const sentToSellerReply = ({ first = "", forms = "" } = {}) =>
-  `${first ? `No rush, ${first}.` : "No rush."} Sent our letter of intent over by text and email so you have it to share with them.` +
+  `${first ? `No rush, ${first}.` : "No rush."} I sent the letter of intent so you can share it with the seller.` +
   (forms ? ` If they're open to it, could you write it up on ${forms} forms for us to sign?` : " Let me know what they think.");
 
 export const CONFIDENT_COMPS = 4;
@@ -4265,7 +4265,9 @@ export function outboundDescriptor({ kind, offer, subject, saved, dossier, stanc
       theirArvK: theirArv ? kText(theirArv) : "", theirRehabK: theirRehab ? kText(theirRehab) : "",
       // A confident auto-underwrite leads with the number, plainly — never a
       // high-stakes house still in range mode.
-      confident: !ranged && ["high", "medium"].includes(numberConfidence({ offer })),
+      confident: !ranged && offer.pricing?.grade !== "B" && ["high", "medium"].includes(numberConfidence({ offer })),
+      ...(offer.pricing?.grade === "B" && offer.pricing?.misses?.includes("rehab") && !theirRehab
+        && !dossier?.have?.condition && !dossier?.have?.workNeeded ? { uncertainRepairs: true } : {}),
       ...(ranged ? { stance: { mode: "range", missing: st.missing } } : {}),
       // The write-up ask only at a number Matt approved (2026-10-15).
       approved: numberApproved(offer),

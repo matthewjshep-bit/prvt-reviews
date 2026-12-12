@@ -182,3 +182,27 @@ test("new qualified Grade A letters use only the PDF, image and matching page", 
   await deps.sendOfferDocs(req);
   assert.equal(messages.length,2);
 });
+
+test("75% offer uses the same fee, seller cap and list cap on creation and retry", async () => {
+  const { directLetter } = await import("./direct-letter.js");
+  const { priceHouse } = await import("./shared/price-engine.js");
+  const { flipMargin } = await import("./shared/flip-margin.js");
+  const pricingV2 = {maoPct:75,targetFee:15000,minFee:15000};
+  const so = {onClearUnderwrite:true,directGradeAFrom:iso(NOW-DAY)};
+  const reads = {comps:{arv:800000,n:5},scope:{total:90000,photos:12},homeType:"SINGLE_FAMILY",list:575000};
+  const v = priceHouse(reads,pricingV2);
+  assert.equal(v.open,495000);
+  assert.equal(v.walkAway,v.open);
+  const o = {id:"o",status:"new",contactId:"c",address:"1 Main",pdfUrl:"pdf",imageUrl:"img",
+    autoUnderwrite:{basis:"engine",grade:"A",startedAt:iso(NOW),passed:true},
+    pricing:{...v,live:true,moves:0,listPrice:reads.list},cashAmount:v.open,calc:{offers:{cash:{amount:v.open}}}};
+  assert.ok(directLetter(o,so,{pricingV2}));
+  assert.ok(!directLetter(o,so,{}));
+  assert.ok(!directLetter(o,so,{pricingV2,holdMonths:48}));
+  assert.ok(!directLetter(o,so,{pricingV2:{...pricingV2,maoPct:80}}));
+  assert.equal(priceHouse({...reads,list:549900},pricingV2).open,494750);
+  assert.equal(priceHouse({...reads,sellerNumber:480100},pricingV2).open,480000);
+  const margin = flipMargin({arv:800000,rehab:90000,offer:495000,fee:15000},
+    {holdingModel:"flat",holdMonths:5,holdMonthlyCost:1000,buyClosingPct:1,sellingCostPct:7});
+  assert.deepEqual(margin,{purchase:510000,base:133900,downside:83200});
+});

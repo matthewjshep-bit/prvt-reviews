@@ -365,7 +365,7 @@ test("fetchZillowUnits still answers with units only", async () => {
 // with 33 photos or fewer that afternoon scanned fine. The stand-in model runs
 // out the same way unless the scan gives it room.
 test("a house with forty listing photos gets a scope of work instead of 'output truncated'", async () => {
-  const photos = Array.from({ length: 40 }, () => "data:image/jpeg;base64,AAAA");
+  const photos = Array.from({ length: 40 }, (_,i) => "data:image/jpeg;base64," + Buffer.from("image"+i).toString("base64"));
   const asked = [];
   const client = {
     messages: {
@@ -385,4 +385,28 @@ test("a house with forty listing photos gets a scope of work instead of 'output 
   assert.equal(scan.summary, "dated throughout");
   assert.equal(asked.length, 1);
   assert.ok(asked[0].max_tokens > 16000);
+});
+
+test("repeated scans pay once per location, property, identical evidence and facts", async () => {
+  let calls = 0;
+  const client = { messages: { stream(body) {
+    calls++;
+    assert.equal(body.messages[0].content.filter(x => x.type === "image").length, 1);
+    return { finalMessage: async () => ({content:[{type:"text",text:'{"items":[],"summary":"dated"}'}]}) };
+  } } };
+  const params = { client, address:"10 Main", locationId:"one", subject:{sqft:1500},
+    photos: [...Array(9).fill("data:image/jpeg;base64,AAAA"), null] };
+  const [first, second] = await Promise.all([scanRehabFromPhotos(params),scanRehabFromPhotos(params)]);
+  assert.equal(first.photosAnalyzed,1);
+  assert.equal(second.reused,true);
+  first.items.push("changed");
+  assert.deepEqual((await scanRehabFromPhotos(params)).items,[]);
+  assert.equal(calls,1);
+  for (const patch of [{locationId:"two"},{address:"12 Main"},{listing:{remarks:"New roof"}},{photos:["data:image/jpeg;base64,BBBB"]}])
+    await scanRehabFromPhotos({...params,...patch});
+  assert.equal(calls,5);
+  const fail = {...params, address:"13 Main",client:{messages:{stream(){throw Error("scan failed");}}}};
+  await assert.rejects(scanRehabFromPhotos(fail),/scan failed/);
+  await scanRehabFromPhotos({...params,address:fail.address});
+  assert.equal(calls,6);
 });

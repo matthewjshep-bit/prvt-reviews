@@ -822,7 +822,7 @@ export const OFFER_LIST_FIELDS = [
   "statusHistory", "realm",
   // Heat (offerHeat): the hand-set flag and the agreed price it is derived from,
   // and the take-back that cancels every agreed marker before it (priceAgreed).
-  "hot", "agreed", "agreedCleared", "pin", "paperHeld",
+  "hot", "agreed", "agreedCleared", "pin", "paperHeld", "autoSendPending", "autoSendGaveUp",
   // The agent sent the paper to sign ({at, kind}, pre-contract.js houseWordsUpdate).
   "paperAt",
   // Matt's approval of the number ({amount, at, by}, numberApproved).

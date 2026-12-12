@@ -256,3 +256,12 @@ test("a new attempt must match its own send before the column advances", () => {
   assert.equal(read([d]).reason,"Delivered");
   assert.equal(read([{...d,delivery:null}]).reason,"Sent · delivery unconfirmed");
 });
+
+test("a pending letter belongs to automation only while enabled, with stops taking priority", () => {
+  const o = offer({status:"new",sends:[],autoSendPending:{by:"grade_a",at:at(0),reason:"outside hours"}});
+  const config = { enabled:true,parties:{agent:{sendOffer:{onClearUnderwrite:true,directGradeAFrom:at(-1)}}}};
+  assert.equal(next(o,{config}).who,"machine");
+  assert.equal(next(o,{config}).reason,"outside hours");
+  assert.equal(next(o,{config:{...config,enabled:false}}).who,"you");
+  assert.equal(next(o,{config,events:[{type:"unsubscribed"}]}).kind,"stopped");
+});

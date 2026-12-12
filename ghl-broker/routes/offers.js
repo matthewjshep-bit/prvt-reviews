@@ -946,7 +946,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // page opened before Lots saved can't put the old lotFinder back. A
       // request without `loaded` (a tab on an older build) writes them as sent.
       if (isPlain(loaded)) {
-        for (const k of PATCHABLE) {
+        for (const k of [...PATCHABLE, "pricingV2", "wholesaleFee", "maoPctOfArv"]) {
           const v = keepUnedited(loaded[k], k in incoming ? incoming[k] : loaded[k], current?.[k]);
           if (v === undefined) delete incoming[k]; else incoming[k] = v;
         }
@@ -2205,7 +2205,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       let suggestion;
       try {
         suggestion = await scanRehabFromPhotos({
-          photos,
+          locationId, address, photos,
           listing,
           subject: {
             beds: Number(req.body?.beds) || facts?.beds || null,
@@ -2222,7 +2222,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       res.json({
         ok: true,
         suggestion,
-        photosAnalyzed: photos.length,
+        photosAnalyzed: suggestion.photosAnalyzed,
         photosCount,
         listing,
       });
@@ -5524,7 +5524,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A confident underwrite leads with the NUMBER in conversation — "based
       // on our analysis we can likely do around 450ish" — and the paper waits
       // for their answer (a yes sends it). Not confident: the old order.
-      const direct = Boolean(job && directLetter(offer, so));
+      const direct = Boolean(job && directLetter(offer, so, fresh));
       const leadWithNumber = !direct && leadsWithNumber({ offer, job, config: cfg, stance });
 
       // The offer itself, unattended — only for a CLEAN underwrite (status
@@ -6524,7 +6524,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!offer) return { ok: false, reason: "offer vanished" };
       const direct = by === "grade_a";
       if (direct) {
-        if (offer.contactId !== contactId || offer.locationId !== locationId || !unattended || !offerId || !conversationConfig(fresh).enabled || !directLetter(offer, so))
+        if (offer.contactId !== contactId || offer.locationId !== locationId || !unattended || !offerId || !conversationConfig(fresh).enabled || !directLetter(offer, so, fresh))
           return { ok: false, held: true, reason: "direct letter no longer qualifies" };
         const book = await store.listOffers(locationId, { contactId, limit: 500 });
         if (paperAlreadyOut(book, { address: offer.address, offerId }))
@@ -8255,8 +8255,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         // An ambiguous provider result must be reconciled before another attempt.
         const key = houseKey(offer.address);
         const latest = await store.getOffer(offer.id);
-        const cfg = conversationConfig(await store.getOfferSettings(locationId) || {});
-        if (!key || !cfg.enabled || !directLetter(latest, cfg.parties.agent.sendOffer)
+        const liveSettings = await store.getOfferSettings(locationId) || {};
+        const cfg = conversationConfig(liveSettings);
+        if (!key || !cfg.enabled || !directLetter(latest, cfg.parties.agent.sendOffer, liveSettings)
           || latest.contactId !== offer.contactId || latest.address !== offer.address || latest.cashAmount !== offer.cashAmount
           || latest.pdfUrl !== offer.pdfUrl || latest.imageUrl !== offer.imageUrl)
           throw new Error("offer changed before sending");
