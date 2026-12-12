@@ -776,7 +776,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
               <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-900">{assetLabel(o.asset)}</span>
             )}
           </span>
-          {desk && draft && !o.filedWith && o.autoUnderwrite?.held?.[0] &&
+          {desk && draft && !o.filedWith && Array.isArray(o.autoUnderwrite?.held) && typeof o.autoUnderwrite.held[0] === "string" &&
             <span className="mt-1 block truncate text-xs text-amber-800" title={o.autoUnderwrite.held.join(" · ")}>{o.autoUnderwrite.held[0]}</span>}
           {old && (
             <span className="block text-[11px] text-slate-400">
