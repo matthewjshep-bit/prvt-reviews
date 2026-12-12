@@ -61,7 +61,8 @@ function world({ photosOf = "2210 Quarry Ave N" } = {}) {
     const body = String(init.body || "");
     if (u.includes("geocoding.geo.census.gov")) return json({ result: { addressMatches: [{ coordinates: { x: LNG, y: LAT }, matchedAddress: ADDRESS.toUpperCase() }] } });
     if (u.startsWith("http://cardgen.test")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-image-width": "1080", "x-image-height": "1400" } });
-    if (u.includes("photos.zillowstatic.com")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    // Distinct listing photos must survive the duplicate-image check.
+    if (u.includes("photos.zillowstatic.com")) return new Response(Buffer.from([0xff, 0xd8, ...Buffer.from(u), 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
     if (u.includes("apify")) {
       asked.apify++;
       if (body.includes("searchUrls")) return json(body.includes("for_sale") ? [] : near.map((c, i) => ({ zpid: `z${i}`, address: `${c.street}, Shoreline, WA 98133`, livingArea: 1500,
