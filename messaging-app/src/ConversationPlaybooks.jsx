@@ -834,13 +834,13 @@ export function CheckInComposerFields({ config, patch }) {
       {report.error && <p className="mt-2 text-xs text-red-600">{report.error}</p>}
       {report.data?.agentResults && <section className="mt-4 overflow-x-auto">
         <h4 className="font-semibold text-slate-900">Agent texts and deal activity</h4>
-        <p className={HINT}>Each column counts check-ins followed by that activity within seven days. Only complete weeks count. Address mentions can include familiar properties.</p>
+        <p className={HINT}>Each column counts check-ins followed by that activity within seven days. Only complete weeks count. Fresh counts texts followed by a street address absent from the previous seven days of property mentions across contacts. It can include older leads.</p>
         {report.data.truncated && <p className="text-xs text-amber-800">Partial history. The report reached the event limit.</p>}
         <table className="mt-2 w-full text-xs tabular-nums">
-          <thead><tr className="text-left text-slate-500"><th>Topic</th><th>Sent</th><th>Reply</th><th>Address</th><th>Offer</th><th>Opt-out</th></tr></thead>
+          <thead><tr className="text-left text-slate-500"><th>Topic</th><th>Sent</th><th>Reply</th><th>Address</th><th>Fresh</th><th>Offer</th><th>Opt-out</th></tr></thead>
           <tbody>{Object.entries(report.data.agentResults).sort((a,b)=>b[1].sent-a[1].sent).map(([key,r])=>
-            <tr className="border-t border-slate-100" key={key}><td className="py-2 capitalize">{key.replace(/_/g," ")}</td>
-              <td>{r.sent}</td><td>{r.replies}</td><td>{r.properties}</td><td>{r.offers}</td><td>{r.stops}</td></tr>)}</tbody>
+            <tr className="border-t border-slate-100" key={key}><td className="py-2 capitalize">{key==="their_words"?"Agent’s own words":key.replace(/_/g," ")}</td>
+              <td>{r.sent}</td><td>{r.replies}</td><td>{r.properties}</td><td>{r.fresh ?? "—"}</td><td>{r.offers}</td><td>{r.stops}</td></tr>)}</tbody>
         </table>
         <h4 className="mt-4 font-semibold">All check-ins, including buyers and recent sends</h4>
       </section>}

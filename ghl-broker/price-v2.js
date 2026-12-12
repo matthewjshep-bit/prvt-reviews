@@ -303,6 +303,8 @@ export async function shadowPrice({ store, locationId, saved = {}, job = {}, add
     const reads = readsFrom({ address, message: job.message, listPrice, askingPrice: job.askingPrice, b, listing, facts, subject, comps, scope, events, offer, dossier, thread, now });
     const priorRehab = priorRehabOf(prev?.doc, now);
     const v2 = priceHouse(priorRehab ? { ...reads, priorRehab } : reads, saved.pricingV2 || {}, { ratios: KC_FLIP_RATIOS });
+    const {maoPct, minFee, targetFee} = normalizePricingV2(saved.pricingV2);
+    v2.policy = {maoPct, minFee, targetFee};
     const comparison = scopeComparison(reads, v2);
     if (comparison) v2.scopeComparison = comparison;
     const doc = nextRecord(prev?.doc, { address, contactId: job.contactId, offerId: job.offerId, leadSource: job.leadSource, reads, v2, at: new Date(now).toISOString() });

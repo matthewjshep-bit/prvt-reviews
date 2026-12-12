@@ -143,12 +143,19 @@ export function measure(doc = {}, { maoPct = 70, minFee = 15000 } = {}) {
   // He kept the engine's ARV and rehab and moved only the number: no formula to measure, so his
   // number is read against the engine's open and walk-away instead (review of PR #42).
   const numberOnly = own.number === true && own.arv === false && own.rehab === false && num(o.mattNumber) > 0;
+  // Recover earlier settings only where the uncapped investor price proves the rate.
+  const inferred = num(v.arv) && num(v.investorPrice) && Number.isFinite(v.rehab)
+    ? [70,75].find(p => Math.round(v.arv*(p/100)-v.rehab)===v.investorPrice) : null;
+  const rate = num(v.policy?.maoPct) || inferred;
+  if (rate) maoPct = rate;
+  if (Number.isFinite(v.policy?.minFee)) minFee = v.policy.minFee;
+  const policy = rate ? String(rate)+"%" : "Unrecorded";
   const mattAtOurs = num(o.mattArv) && (ownArv || ownRehab) ? (maoPct / 100) * o.mattArv - (Number(o.mattRehab) || 0) - minFee : 0;
   // Their number: what the engine knew when it priced, else what they said since.
   const theirs = num(r.sellerNumber) || num(o.theirNumber);
   const theirRehab = num(o.theirRehab) || num(r.theirRepairs);
   return {
-    grade: v.grade || "C", lead: o.leadSource || doc.leadSource || "unknown", triage: v.triage || "unknown", at: v.at || null,
+    policy, grade: v.grade || "C", lead: o.leadSource || doc.leadSource || "unknown", triage: v.triage || "unknown", at: v.at || null,
     arvGap: ownArv && num(v.arv) && num(o.mattArv) ? Math.abs(v.arv / o.mattArv - 1) : null,
     rehabBelow: ownRehab && num(v.rehab) && o.mattRehab != null && o.mattRehab > 0 ? v.rehab < o.mattRehab : null,
     walkVsMatt: num(v.walkAway) && mattAtOurs > 0 ? v.walkAway / mattAtOurs : null,
@@ -298,7 +305,7 @@ export function scorecard(records = [], { now = Date.now(), days = 120, settings
   return {
     generatedAt: new Date(now).toISOString(), days,
     total: summarize(all),
-    byGrade, byLead: group("lead"),
+    byGrade, byLead: group("lead"), byRate: group("policy"),
     trend: { last30: { n: recent.withMatt, arvGap: recent.arvGap, walkVsMatt: recent.walkVsMatt }, prior30: { n: before.withMatt, arvGap: before.arvGap, walkVsMatt: before.walkVsMatt } },
     ready: { A: graduated(byGrade.A), B: graduated(byGrade.B) },
   };

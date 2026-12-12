@@ -538,5 +538,21 @@ test("agent outcomes exclude buyers, partial weeks, and duplicate address events
   const e = (type,days,data={}) => ({type,contactId:"agent",at:new Date(NOW-days*86400000).toISOString(),data});
   const house = {...e("house_mentioned",8,{heard:"text"}),address:"12 Main"};
   const report = checkInReport([e("agent_pulse_texted",10),e("pulse_texted",9),house,house,e("offer_sent",6),e("agent_pulse_texted",1)],{now:NOW});
-  assert.deepEqual(report.agentResults.other,{sent:1,replies:0,properties:1,offers:1,stops:0});
+  assert.deepEqual(report.agentResults.other,{sent:1,replies:0,properties:1,fresh:1,offers:1,stops:0});
+});
+
+test("recent agent market SMS leads an older call unless already used",()=>{
+  const calls=[{at:ago(18),data:{transcribed:true,summary:"She said the Halden market is slow and her sellers are holding out for spring."}}];
+  const lines=[[12,"THEM","Inventory is picking up with more fixers in Halden"]];
+  const p=packOf(lines,{calls});
+  assert.deepEqual(p.hooks.slice(0,2).map(x=>x.kind),["their_words","call"]);
+  assert.equal(packOf(lines,{calls,spent:[p.hooks[0].key]}).hooks[0].kind,"call");
+});
+test("a known street from a different contact in the lookback is not fresh",()=>{
+  const events=[{at:ago(32),type:"house_mentioned",address:"123 Pine Street",contactId:"b"},
+    {at:ago(29),type:"agent_pulse_texted",contactId:"a"},
+    {at:ago(28),type:"house_mentioned",contactId:"a",address:"123 Pine St",data:{heard:"text"}}];
+  const results=checkInReport(events,{now:NOW,days:30}).agentResults.other;
+  assert.equal(results.properties,1);
+  assert.equal(results.fresh,0);
 });

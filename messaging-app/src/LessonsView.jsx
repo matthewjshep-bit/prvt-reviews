@@ -58,7 +58,7 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
   if (!switches?.shadow && !records) {
     return (
       <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600" data-testid="engine-scorecard">
-        <div className="mb-1 font-semibold text-slate-800">Offer engine (shadow)</div>
+        <div className="mb-1 font-semibold text-slate-800">Underwriting accuracy</div>
         Off. Turn it on in Settings → Auto-underwrite → "Price every named house in the shadow" and it starts measuring itself against your numbers.
       </div>
     );
@@ -70,13 +70,19 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
   return (
     <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4" data-testid="engine-scorecard">
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <div className="font-semibold text-slate-800">Offer engine (shadow)</div>
+        <div className="font-semibold text-slate-800">Underwriting accuracy</div>
         <div className="text-xs text-slate-500">{card.total?.n || 0} houses priced · {card.total?.withMatt || 0} with your own number{kept ? ` · ${kept} kept at the engine's own figures` : ""}{numOnly.n ? ` · ${numOnly.n} where you changed only the number` : ""} · {card.total?.withTheir || 0} with their number · last {card.days} days</div>
       </div>
       <p className="mb-3 text-xs text-slate-500">
-        Grades you've switched live send; the rest are priced in the shadow. ARV and rehab are measured against yours and against the agent's own read; the walk-away against your inputs at the same formula (so 100% means it lands where you would), and against the number the seller said.
-        {" "}A figure counts as yours only where you moved it off the engine's: a draft sent as the engine priced it is counted on its own, one where you changed only the number is read against the engine's open and walk-away, and a number you only texted never reaches the offer.
+        Only independent edits count toward accuracy. The comparison uses the original ARV rate when recorded or recoverable. Unrecorded rates use current settings.
       </p>
+      {card.byRate && <div className="mb-3 flex flex-wrap gap-2">
+        {Object.entries(card.byRate).map(([rate,x])=><div key={rate} className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <strong className="text-slate-900">{rate} ARV · {x.n} priced</strong>
+          <p>{x.withMatt} independent comparisons · {x.sent} sent · {x.agreedSent} agreed</p>
+          <p>{x.arvGap == null ? "No independent ARV yet" : "Median ARV difference "+Math.round(x.arvGap*100)+"%"}</p>
+        </div>)}
+      </div>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="text-xs uppercase tracking-wide text-slate-500">

@@ -85,7 +85,7 @@ export const DRAFT_SUBS = [
 export const DESK_VIEWS = [
   ...["price","paper","yes"].map(kind=>({key:"needs-"+kind,label:({price:"Pricing",paper:"Paperwork",yes:"Approval"})[kind],
     test:o => current(o) && o.needsMatt?.kind===kind})),
-  { key:"automatic", label:"Automated follow-up", test:o => current(o) && !o.deal && o.nextFollowUp?.who === "machine" && !o.nextFollowUp.stale && !needsFollowUp(o) },
+  { key:"automatic", label:"Automated follow-up", test:o => current(o) && !o.deal && !o.needsMatt && o.nextFollowUp?.who === "machine" && !o.nextFollowUp.stale && !needsFollowUp(o) },
   { key:"focus", label:"Priority", test:o => o.deskRank != null },
   { key:"negotiating", label:"Negotiating", test:o => current(o) && !o.deal && ["hot","countered"].includes(stageOf(o).sub) },
   { key:"filed", label:"Draft archive", test:o => inDraft(o) && (o.filedWith || !freshDraft(o)) },
