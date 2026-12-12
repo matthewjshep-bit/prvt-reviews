@@ -180,7 +180,20 @@ export default function FlowView() {
         </button>
       </div>
 
-      <River stages={data?.stages || []} onPick={pickStage} />
+      <div className="sf-queues" role="group" aria-label="Acquisitions and closings">
+        {["found","underwritten","offered","contract","closed"].map(key=>{
+          const s = data?.stages?.find(row=>row.key===key);
+          if (!s) return null;
+          return <button key={key} type="button" aria-haspopup="dialog" onClick={()=>pickStage(s)} title={s.hint}>
+            <span>{key==="found" ? "Agents found" : key==="offered" ? "Written offers" : s.label}</span>
+            <b>{s.count}</b><small>{s.machine || 0} automated</small>
+          </button>;
+        })}
+      </div>
+      <details className="rounded-xl border bg-white p-4">
+        <summary className="text-sm font-semibold">All stages · agent outreach to closing</summary>
+        <River stages={data?.stages || []} onPick={pickStage} />
+      </details>
       {stage && (
         <FlowStagePopout stageKey={stage.key} days={viewDays} end={endDate}
           label={stage.label || (data?.stages || []).find((s) => s.key === stage.key)?.label || "Stage"}
