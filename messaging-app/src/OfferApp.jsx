@@ -22,6 +22,8 @@
 import React, { useEffect, useState } from "react";
 import { ChevronDown, PanelRight, Plus } from "lucide-react";
 import { brandMarkSvg } from "@shared/brand-mark.js";
+import { Workspace } from "./Desk.jsx";
+import "./desk.css";
 import NewOffer from "./NewOffer.jsx";
 import OffersHistory from "./OffersHistory.jsx";
 import LaneBreakerStrip from "./LaneBreakerStrip.jsx";
@@ -276,7 +278,7 @@ export default function OfferApp() {
 
   const only = laneFilter(lane, isLuxuryLot);
   const title = LEGACY_NAV ? (FORCED === "outreach" ? "Agent Outreach" : "Dispositions")
-    : lane === "luxury" ? "Luxury" : lane === "all" ? "Deals" : "Offer Generator";
+    : lane === "luxury" ? "Luxury" : lane === "all" ? "Deals" : "Acquisitions";
   const pill = activePill(route);
   const inMore = !LEGACY_NAV && MORE.some((m) => m.view === view);
   const openCompanion = () => window.open(appHref("/contact"), COMPANION_WINDOW, "popup,width=560,height=900");
@@ -300,7 +302,7 @@ export default function OfferApp() {
 
   return (
     <ContactDrawerContext.Provider value={drawer}>
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="sf-workspace">
       {contact && <ContactDrawer contactId={contact.id} party={contact.party} onClose={drawer.close} />}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
         {/* Wraps on a phone: the lockup and New Offer on the first line, the
@@ -352,7 +354,8 @@ export default function OfferApp() {
           )}
         </div>
       </header>
-      <div className={`px-4 py-6 sm:px-6 lg:px-8 ${containerWidth}`}>
+      <div className={`px-4 py-4 sm:px-6 lg:px-8 ${containerWidth}`}>
+        {!LEGACY_NAV && <Workspace lane={lane} view={view} go={go} />}
         {settingsError && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
             Couldn't load saved settings ({settingsError}) — using defaults.
@@ -390,7 +393,7 @@ export default function OfferApp() {
             startLane={lane === "luxury" ? "luxury" : ""}
           />
         )}
-        {(view === "history" || view === "deals") && <LaneBreakerStrip />}
+        {(view === "history" || view === "deals" || view === "advanced" || view === "buyers" || view === "lots") && <LaneBreakerStrip />}
         {/* Luxury: homeowners who answered a lot text and wait on Matt's call
             and number, atop Buyers (where the lane opens), Offers and Lots. */}
         {showsOwnersAnswered(route) && <OwnersAnsweredStrip owners={answered.owners} more={answered.more} />}
@@ -399,7 +402,7 @@ export default function OfferApp() {
             finder found who aren't in the book yet (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
-          <OffersHistory key={lane}
+          <OffersHistory desk key={lane}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}
@@ -419,9 +422,8 @@ export default function OfferApp() {
         {view === "advanced" && (
           <div className="space-y-6">
             <AutopilotView />
-            <LastNightPanel />
-            <CoachCard />
-            <ConversationAi settings={settings} />
+            <details className="rounded-xl border bg-white p-4"><summary className="font-semibold">Nightly audit &amp; coaching</summary><LastNightPanel /><CoachCard /></details>
+            <details className="rounded-xl border bg-white p-4"><summary className="font-semibold">Conversation AI · replies, corrections &amp; follow-up</summary><ConversationAi settings={settings} /></details>
           </div>
         )}
         {view === "agents" && <AgentsTab settings={settings} onSettingsSaved={(s) => setSettings(s)} />}

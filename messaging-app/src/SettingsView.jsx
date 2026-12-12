@@ -1143,7 +1143,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">When an agent names a house</span>
           <select value={["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full"} onChange={(e) => set("autoUnderwriteMode")(e.target.value)}
             className={INPUT_CLS}>
-            <option value="engine">Price it ourselves — our comps and photo scope, the offer engine's number (Bricked only when ours is unsure)</option>
+            <option value="engine">Price it ourselves — our comps and photo scope, the offer engine's number</option>
             <option value="skeleton">Make a skeleton — just the agent and the address, nothing looked up</option>
             <option value="draft">Make a draft — I price it (no comps, no photo scan)</option>
             <option value="full">Underwrite it — comps, photo scan and a priced offer</option>
@@ -1153,11 +1153,11 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <p className="mb-3 mt-1 text-xs text-slate-500">
             Every named house gets our own Zillow comps (the ones whose own listings say remodeled carry the ARV) and a photo scope
             of the rehab (about $0.43 a house). The offer engine prices it and it waits as "Price it" with our ARV and rehab on it,
-            until you switch grade A live below. Bricked is asked only when our comps can't carry the ARV, and at most the number a
-            day you set below, so its credits last.
+            unless a live grade and all delivery checks allow sending.
           </p>
         )}
-        <div className="mb-3 rounded-lg border border-slate-200 p-3">
+        <details className="mb-3 rounded-lg border border-slate-200 p-3">
+          <summary className="mb-2 text-sm font-semibold">Optional valuation provider · {form.brickedOnDrafts ? "Bricked enabled" : "Off"}</summary>
           <label className="flex items-center gap-2 text-sm font-semibold">
             <input type="checkbox" checked={Boolean(form.brickedOnDrafts)} onChange={(e) => set("brickedOnDrafts")(e.target.checked)} />
             Price drafts with Bricked.ai
@@ -1210,12 +1210,11 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
                 onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), brickedPerDay: e.target.value === "" ? 3 : Number(e.target.value) })} className={INPUT_CLS} />
             </label>
           </div>
-        </div>
+        </details>
         <div className="mb-3 rounded-lg border border-slate-200 p-3">
           <div className="mb-1 text-sm font-semibold">The offer engine (v2)</div>
           <p className="mb-2 text-xs text-slate-500">
-            One price per house: ARV from our own remodeled comps or Bricked (when both are read and disagree by more than 10%,
-            the grade drops), rehab never under the floor for the house's age and condition, 70% of ARV less rehab, a $30k fee
+            ARV from remodeled comps, rehab never under the floor for the house's age and condition, 70% of ARV less rehab, a $30k fee
             to open and a $15k walk-away. Graded A, B or C by how sure it is.
           </p>
           <label className="flex items-center gap-2 text-sm">

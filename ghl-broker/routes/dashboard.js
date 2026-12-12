@@ -1067,7 +1067,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   const warnMemo = new Map();
   async function machineWarnings({ locationId, saved, keyHealth, fresh = false, now = Date.now() }) {
     const kept = warnMemo.get(locationId);
-    if (!fresh && kept && now - kept.at < WARN_KEEP_MS) return kept.warnings;
+    if (!fresh && kept && kept.bricked === saved?.brickedOnDrafts && now - kept.at < WARN_KEEP_MS) return kept.warnings;
     const since = new Date(now - 26 * 3600000).toISOString();
     const [errors, events, offers] = await Promise.all([
       Promise.resolve(store.listAppErrorsSince?.(locationId, since, { limit: 100 })).catch(() => []),
@@ -1077,11 +1077,13 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     ]);
     const hold = retryHoldFrom(saved || {});
     const warnings = [
-      ...providerTroubles(errors || [], { now }),
+      ...providerTroubles((errors || []).filter(e =>
+        saved?.brickedOnDrafts !== false || !String(e?.message || "").startsWith("Bricked ")
+      ), { now }),
       stoppedEarlyTrouble(offers || [], { keyHealth: keyHealth?.doc || {}, ...hold, now }),
       ...emptyRunTroubles(events || [], { now }),
     ].filter(Boolean);
-    warnMemo.set(locationId, { at: now, warnings });
+    warnMemo.set(locationId, { at: now, warnings, bricked: saved?.brickedOnDrafts });
     return warnings;
   }
   router.get("/machine", async (req, res) => {

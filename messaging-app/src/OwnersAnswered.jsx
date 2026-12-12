@@ -38,21 +38,27 @@ export function saidLabel(said) {
 
 /** The strip itself, from the rows (exported for the test). Nothing when no one is waiting. */
 export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
+  const [filter,setFilter] = useState("all");
+  const groups = [["all","All replies",()=>true],["number","Named a price",o=>o.said?.kind==="number"],["call","Calls",o=>o.said?.kind==="call" || o.said?.call],["no","Declined",o=>o.said?.kind==="no"]];
+  const visible=owners.filter(groups.find(([key])=>key===filter)[2]);
   if (!owners.length) return null;
   return (
-    <section aria-label="Owners who answered" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+    <details aria-label="Owners who answered" className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <summary>
       <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-amber-900">
         <PhoneCall size={15} aria-hidden="true" />
         <span>Owners who answered · {owners.length}{more > 0 ? "+" : ""}</span>
-        <span className="font-normal text-amber-800">yours to call and price</span>
+        <span className="font-normal text-amber-800">review replies</span>
         {more > 0 && (
           <span className="font-normal text-amber-800" title="The list shows the newest 50 answers from the last 60 days">
             · showing the newest {owners.length}; up to {more} more answered earlier
           </span>
         )}
       </div>
-      <ul className="mt-2 flex flex-wrap gap-2">
-        {owners.map((o) => {
+      </summary>
+      <div className="sf-tabs mt-3">{groups.map(([key,label,test])=><button key={key} type="button" aria-pressed={key===filter} onClick={()=>setFilter(key)}>{label} · {owners.filter(test).length}</button>)}</div>
+      <ul className="mt-2 flex max-h-64 flex-wrap gap-2 overflow-auto">
+        {visible.map((o) => {
           const said = saidLabel(o.said);
           return (
             <li key={o.contactId} className="flex min-w-0 items-center gap-1.5 rounded-full border border-amber-200 bg-white px-3 py-1 text-sm text-slate-700">
@@ -64,7 +70,7 @@ export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
           );
         })}
       </ul>
-    </section>
+    </details>
   );
 }
 
@@ -78,7 +84,7 @@ export function OwnersChip({ count, plus = false, onClick }) {
   const n = `${count}${plus ? "+" : ""}`;
   return (
     <button type="button" onClick={onClick}
-      title={`${n} owner${count === 1 && !plus ? "" : "s"} answered a lot text and wait on your call: show them`}
+      title={`${n} owner${count === 1 && !plus ? "" : "s"} answered a lot text for review: show them`}
       aria-label={`Owners who answered: ${n}`}
       className="-ml-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-200">
       <span className="hidden sm:inline">Owners · </span>{n}

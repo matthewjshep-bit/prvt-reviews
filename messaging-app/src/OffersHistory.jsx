@@ -52,7 +52,9 @@ import { runPaneKey } from "./PaneParts.jsx";
 import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged } from "./offer-sync.js";
-import NextFollowUp, { groupNext, nextSortKey } from "./NextFollowUp.jsx";
+import { Queues } from "./Desk.jsx";
+import { fileDrafts, priority } from "./desk-model.js";
+import NextFollowUp, { needsFollowUp, groupNext, nextSortKey } from "./NextFollowUp.jsx";
 import { TABS, SUBS, DRAFT_SUBS, OTHER, ALL_VIEWS, viewFor, defaultTab, tabOf, notSentAge, waitingSince, draftedAt, inDraftStage, defaultSortFor, heatedAt, needsOrder } from "./offer-tabs.js";
 import PipelineStrip from "./PipelineStrip.jsx";
 import { attachNeeds, needsCounts, shellNeedCounts, needLabel, needTitle } from "./needs-view.js";
@@ -117,6 +119,7 @@ function SentBadge({ offer }) {
 // landing between "sent" and "passed" is the useful order; landing next to "draft" because
 // both start with a letter near C is not.
 const SORTS = {
+  priority: {natural:"asc", of:o=>o.deskRank},
   agent: { natural: "asc", of: (o) => o.contactName || "" },
   date: { natural: "desc", of: (o) => o.createdAt || "" },
   property: { natural: "asc", of: (o) => o.address || "" },
@@ -191,7 +194,7 @@ export function NeedsElsewhere({ items = [] }) {
 const VIEW_KEYS = new Set(ALL_VIEWS.map((v) => v.key));
 const urlSlice = () => (typeof window !== "undefined" ? readTableParams(window.location.search, VIEW_KEYS) : { tab: null, q: "" });
 
-export default function OffersHistory({ onNew = null, onDeal, settings: appSettings = null, only = null,
+export default function OffersHistory({ desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
   needs = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   // `initialOffers`: a book handed in (the tests' static render); the page
   // itself always loads its own.
@@ -545,7 +548,8 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   // Every row told whether it is its house's current offer. Derived here, not
   // stored, so a status change or a pin patched into `offers` re-reads.
   // And told why it's on GHL's Needs Matt stage, when it is (needs-view.js).
-  const book = attachNeeds(annotateCurrent(typeof only === "function" ? offers.filter(only) : offers), needs);
+  const scoped = attachNeeds(annotateCurrent(typeof only === "function" ? offers.filter(only) : offers), needs);
+  const book = desk ? fileDrafts(scoped).map(o=>({...o,deskRank:priority(o, needsFollowUp(o), viewFor("draft").test(o))})) : scoped;
   const needle = q.trim().toLowerCase();
   const searched = !needle
     ? book
@@ -562,7 +566,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
         ].some((v) => (v || "").toLowerCase().includes(needle)));
 
   const usesAi = book.some(isAiGenerated);
-  const view = filter ?? defaultTab(book);
+  const view = filter ?? (desk ? (needle ? "all" : "focus") : defaultTab(book));
   const chips = TABS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
   const subChips = SUBS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
   // Under Draft: the machine's drafts, and the ones older than the tab's window.
@@ -580,6 +584,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   const hasNeeds = book.some((o) => o.needsMatt) || needsElsewhere.length > 0;
   const others = OTHER.filter((f) => (!f.onlyWhenUsed || usesAi) && (!f.onlyWhenNeeds || hasNeeds || filter === "needs"));
   const activeFilter = viewFor(view);
+  const needsSlice = view==="needs" || view.startsWith("needs-");
   const inOther = others.some((f) => f.key === view);
   const otherMenu = (
     <Menu label="Closed and other offers"
@@ -591,11 +596,11 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
   );
   // Hot and Draft open with every agent unfolded; `expanded` then holds the
   // ones you folded, not the ones you opened.
-  const autoOpen = view === "hot" || tabOf(view) === "draft";
+  const autoOpen = ["focus","negotiating","nofollow","duplicates"].includes(view) || view === "hot" || tabOf(view) === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
   // Draft, Hot and Needs you read in their own order until you click a
   // column (defaultSortFor): newest draft, newest heat, soonest pass.
-  const sortBy = (sort.key === "date" && sort.dir === "desc" && defaultSortFor(view)) || sort;
+  const sortBy = (sort.key === "date" && sort.dir === "desc" && defaultSortFor(needsSlice ? "needs" : view)) || sort;
   // Sorted BEFORE grouping, which is what makes the groups follow the sort:
   // an agent lands wherever their leading offer lands, exactly as they used to
   // land by their most recent one (see the grouping note below).
@@ -604,13 +609,18 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
     .slice()
     .sort(compareBy(sortBy.key, sortBy.dir, (o, key) => (SORTS[key] || SORTS.date).of(o)));
 
+  if (sortBy.key==="priority") {
+    const byDeadline = compareBy("needs","asc",needsOrder);
+    const byTouch = compareBy("next","asc",nextSortKey);
+    shown.sort((a,b)=>a.deskRank-b.deskRank || (a.deskRank===0 ? byDeadline(a,b) : byTouch(a,b)));
+  }
   // KPIs run over every offer for the location, not the filtered view — they're
   // the state of the business, not of the current query.
   const real = book.filter((o) => o.status !== "draft" && !o.supersededBy);
   const monthAgo = Date.now() - 30 * 86400000;
   const recent = real.filter((o) => new Date(o.createdAt || 0).getTime() >= monthAgo).length;
   // Every draft, whatever its age: the tab shows the last 14 days, the KPI the whole backlog.
-  const unsentRows = book.filter(inDraftStage);
+  const unsentRows = book.filter(desk ? viewFor("draft").test : inDraftStage);
   const oldestWait = unsentRows.reduce((m, o) => Math.min(m, waitingSince(o) ?? Infinity), Infinity);
   // Reply rate: of everything that actually went out, how much came back with
   // an answer of any kind. "No response" is a non-reply, so it sits in the
@@ -759,6 +769,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
         <td className="max-w-[20rem] px-4 py-2.5">
           <span className="flex items-center gap-1.5">
             <span className="truncate" title={o.address || undefined}>{o.address || "—"}</span>
+            {o.filedWith && <span className="text-xs text-slate-500">Duplicate · another offer on file</span>}
             <AiPill offer={o} />
             <NeedsPill need={o.needsMatt} />
             {normalizeAsset(o.asset) && normalizeAsset(o.asset).type !== "sfr" && (
@@ -894,6 +905,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
           <button type="button" className={BTN} onClick={closeSplit} title="Back to the table (Esc)"><ChevronLeft size={13} aria-hidden="true" /> Table</button>
           {stageChips}
           {otherMenu}
+        {desk && <span className="text-xs text-slate-600" aria-live="polite">{activeFilter.label} · {shown.length}</span>}
           <SearchInput value={q} onChange={setQ} className="ml-auto min-w-[16rem] flex-1 sm:max-w-sm"
             placeholder="Search by contact, address, amount, or date…" label="Search offers" />
         </div>
@@ -923,12 +935,23 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
           nothing when none are live or waiting on a human. */}
       <UnderwriteStrip onReview={(offerId) => openEdit({ id: offerId })} />
 
-      <div className="mb-3">
-        <KpiRow items={kpis} />
-      </div>
-
+      {desk ? <>
+        <Queues views={viewFor} rows={searched} view={view} choose={setFilter}/>
+        <div className="sf-stats">
+          {kpis.filter(k=>k.label!=="Draft").map(k=><span key={k.label} title={k.hint}><b>{k.value}</b>{k.label}</span>)}
+          <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
+          <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
+        </div>
+        {["filed","duplicates","olddraft"].includes(view) && <div className="sf-note">
+          Older drafts stay searchable. Filing does not cancel a scheduled action or change a CRM status.{" "}
+          <button className="underline" type="button" onClick={()=>setFilter(view==="duplicates"?"filed":"duplicates")}>
+            {view==="duplicates"?"Back to archive":"View "+searched.filter(viewFor("duplicates").test).length+" duplicate drafts"}
+          </button>
+        </div>}
+      </> : <KpiRow items={kpis} />}
+      <details className="mb-3"><summary className="text-xs font-semibold text-slate-600">GoHighLevel pipeline &amp; sync</summary>
       <PipelineStrip offerCounts={Object.fromEntries(chips.map((c) => [c.key, c.count]))} stage={tabOf(view)} onStage={setFilter}
-        onNeeds={() => { setQ(""); setFilter("needs"); }} />
+        onNeeds={() => { setQ(""); setFilter("needs"); }} /></details>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {stageChips}
@@ -939,7 +962,15 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
 
       {error && <div className="mb-3"><ErrorBar>{error}</ErrorBar></div>}
       {cardNote && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{cardNote}</div>}
-      {view === "needs" && <NeedsElsewhere items={needsElsewhere} />}
+      {needsSlice && <>
+        {desk && <div className="sf-tabs mb-3">
+          {["needs","needs-price","needs-paper","needs-yes"].map(key=>
+            <button type="button" key={key} aria-pressed={view===key} onClick={()=>{setQ("");setFilter(key)}}>
+              {viewFor(key).label} · {new Set(needs.filter(n=>key==="needs" || key==="needs-"+n.kind).filter(n=>!n.where?.deals || n.where?.offers).map(n=>n.contactId)).size}
+            </button>)}
+        </div>}
+        <NeedsElsewhere items={needsElsewhere.filter(n=>(view==="needs" || view==="needs-"+n.kind) && (!needle || (n.name || "").toLowerCase().includes(needle)))}/>
+      </>}
 
       {picked.size > 0 && (
         <div className="sticky top-14 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white p-3 shadow-sm">
@@ -986,6 +1017,7 @@ export default function OffersHistory({ onNew = null, onDeal, settings: appSetti
                   <NeedsPill need={o.needsMatt} />
                   {lastSendFailed(o) && <span className="text-[11px] font-semibold text-amber-700">⚠ send failed</span>}
                 </span>
+                {o.filedWith && <span className="block text-xs text-slate-500">Duplicate · another offer on file</span>}
                 {o.needsMatt?.why && <span className="mt-1 block text-xs text-rose-800">{o.needsMatt.why}</span>}
                 <span className="mt-1 block text-xs"><NextFollowUp next={o.nextFollowUp} enriched={o.nextFollowUp !== undefined} /></span>
               </button>

@@ -802,6 +802,10 @@ export default function Dispositions({ lane = "" }) {
         </div>
       )}
 
+      {luxury && <div className="sf-tabs" aria-label="Builder criteria">
+        {[["","All criteria"],["documented","Buy box on file"],["missing","Missing buy box"]].map(([key,label])=>
+          <button key={key} type="button" aria-pressed={buyboxStatus===key} onClick={()=>{setSelected(new Set());setBuyboxStatus(key);}}>{label}</button>)}
+      </div>}
       {/* ---- who: the relationship tabs ---- */}
       <div role="tablist" aria-label="Relationship" className="flex flex-wrap gap-1 border-b border-slate-200">
         {WHO_TABS.map((k) => {
