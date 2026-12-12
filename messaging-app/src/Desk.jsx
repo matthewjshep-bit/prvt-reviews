@@ -1,12 +1,13 @@
 import React from "react";
-import {Inbox, ArrowUpRight, CalendarClock, MessagesSquare, FilePenLine, Archive, ChevronRight} from "lucide-react";
+import MessagePreview from "./MessagePreview.jsx";
+import {Inbox, CalendarClock, MessagesSquare, FilePenLine, Archive, ChevronRight} from "lucide-react";
 
 const reports = [["flow","Activity"],["line","Pipeline"],["followup","Follow-up"],["lessons","Lessons"]];
 const automation = [["advanced","Controls & audit"],["agents","Agent outreach"],["investors","Investor outreach"],["gatekeepers","Gatekeepers"]];
 export function Workspace({lane,view,go}) {
   const tabs = reports.some(([v])=>v===view) ? reports : automation.some(([v])=>v===view) ? automation : [];
   const title = tabs === reports ? "Performance" : tabs === automation ? "Autopilot" :
-    view === "deals" ? "Deal pipeline" : view === "history" ? "Deal desk" :
+    view === "deals" ? "Deals" : view === "history" ? (lane==="luxury"?"Lot offers":"Offer desk") :
     view === "buyers" ? "Builder network" : view === "lots" ? "Lot sourcing" : null;
   if (!title) return null;
   return <section className="sf-heading">
@@ -14,10 +15,7 @@ export function Workspace({lane,view,go}) {
       <h1>{title}</h1></div>
     {tabs.length > 0 ? <div className="sf-tabs">{tabs.map(([v,label])=>
       <button type="button" key={v} aria-pressed={v===view} onClick={()=>go({lane:"agents",view:v})}>{label}</button>)}</div> :
-      lane !== "luxury" && <div className="sf-tabs">
-        <button type="button" onClick={()=>go({lane:"agents",view:"advanced"})}>Autopilot <ArrowUpRight size={14}/></button>
-        <button type="button" onClick={()=>go({lane:"agents",view:"flow"})}>Reports <ArrowUpRight size={14}/></button>
-      </div>}
+      <MessagePreview/>}
   </section>
 }
 

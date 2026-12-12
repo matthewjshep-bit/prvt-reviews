@@ -455,7 +455,8 @@ export default function Dispositions({ lane = "" }) {
   const [builders, setBuilders] = useState([]);
   const [lotPockets, setLotPockets] = useState([]);
   const [pocket, setPocket] = useState("");
-  const [view, setView] = useState("table");
+  const [view, setView] = useState(lanePage ? "list" : "table");
+  const [moreFilters, setMoreFilters] = useState(false);
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState(null);
@@ -628,7 +629,7 @@ export default function Dispositions({ lane = "" }) {
   };
   const openBuyer = (id) => {
     const inv = byId.get(id);
-    setView("table");
+    setView(lanePage?"list":"table");
     pickWho(inv?.relationship === "opted_out" ? "opted_out" : "all");
     setExpanded(id);
     setTimeout(() => document.getElementById(`buyer-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
@@ -770,10 +771,10 @@ export default function Dispositions({ lane = "" }) {
             ))}
           </div>
         )}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap gap-2">
           {luxury && (
             <div role="group" aria-label="Table or map" className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
-              {[["table", "Table"], ["map", "Map of focus"]].map(([k, label]) => (
+              {[...(lanePage?[["list","List"]]:[]),["table", "Full table"], ["map", "Map"]].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k}
                   className={`${PILL_CLS} ${view === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
                   title={k === "map" ? "Every luxury buyer at the pockets and cities they focus on: click a place to see who" : "The buyer list"}>
@@ -862,6 +863,10 @@ export default function Dispositions({ lane = "" }) {
             {pocketCounts.map(([p, n]) => <option key={p} value={p}>{(lotPockets.find((x) => x.id === p)?.name) || cityLabel(p)} ({n})</option>)}
           </select>
         )}
+        {lanePage && <button type="button" className={BTN} aria-expanded={moreFilters} onClick={()=>setMoreFilters(!moreFilters)}>
+          More filters{[type,tier,saidStatus,excludeOnDeal].filter(Boolean).length ? " · "+[type,tier,saidStatus,excludeOnDeal].filter(Boolean).length : ""}
+        </button>}
+        {(!lanePage || moreFilters) && <>
         <select value={type} onChange={(e) => { setType(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="What they buy">
           <option value="">Any strategy</option>
           {Object.entries(STRATEGIES).map(([k, label]) => (
@@ -872,11 +877,11 @@ export default function Dispositions({ lane = "" }) {
           <option value="">Any tier</option>
           {["vip", "active", "cold"].map((k) => <option key={k} value={k}>{TIERS[k]} ({data.counts.tiers?.[k] || 0})</option>)}
         </select>
-        <select value={buyboxStatus} onChange={(e) => { setBuyboxStatus(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="Buy box">
+        {!luxury && <select value={buyboxStatus} onChange={(e) => { setBuyboxStatus(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="Buy box">
           <option value="">Buy box: any</option>
           <option value="documented">Has a buy box</option>
           <option value="missing">No buy box yet</option>
-        </select>
+        </select>}
         <select value={saidStatus} onChange={(e) => { setSaidStatus(e.target.value); setSelected(new Set()); }} className={SELECT_CLS} aria-label="In their words">
           <option value="">In their words: any</option>
           <option value="said">Told us how they buy ({(data.counts.withWords || 0).toLocaleString()})</option>
@@ -887,6 +892,7 @@ export default function Dispositions({ lane = "" }) {
           <input type="checkbox" checked={excludeOnDeal} onChange={(e) => { setExcludeOnDeal(e.target.checked); setSelected(new Set()); }} />
           Not on a live deal
         </label>
+        </>}
         {filtersOn && (
           <button type="button" onClick={clearFilters} className="text-xs font-semibold text-slate-500 hover:text-slate-800">Clear filters</button>
         )}
@@ -965,7 +971,7 @@ export default function Dispositions({ lane = "" }) {
               <input value={blastLabel} onChange={(e) => setBlastLabel(e.target.value)} placeholder="2010 NE 54th St"
                 className="w-40 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs focus:border-blue-500 focus:outline-none" />
             </label>
-            <div className="ml-auto flex gap-2">
+            <div className="ml-auto flex flex-wrap gap-2">
               <button type="button" onClick={doPreview} disabled={preview?.busy || blasting}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
                 {preview?.busy ? <Loader2 size={14} className="animate-spin" /> : null} Preview
@@ -1033,6 +1039,41 @@ export default function Dispositions({ lane = "" }) {
               ? "Nobody here yet. Once the next sync counts replies and calls, everyone you've had a real back-and-forth with lands on this tab."
               : "Nobody matches that."}
         </EmptyState>
+      ) : lanePage && view==="list" ? (
+        <div className="sf-list">
+          <div className="sf-builder sf-caption">
+            {[["name","Builder / contact"],["region","Where they build"],["built","Buying criteria / built"],["reply","Relationship"]].map(([key,label])=>
+              <button key={key} type="button" onClick={()=>onSort(key)}>{label}{sort?.key===key?(sort.dir==="asc"?" ↑":" ↓"):""}</button>)}<span/>
+          </div>
+          {visibleRows.map(inv=>{
+            const open=expanded===inv.contactId;
+            const areas=inv.pockets?.length?inv.pockets:(inv.markets?.cities||[]).map(cityLabel);
+            const region=(inv.markets?.regions||[]).map(k=>REGIONS[k]?.label||k);
+            return <article key={inv.contactId} id={`buyer-${inv.contactId}`}>
+              <button type="button" className="sf-builder sf-item" aria-expanded={open}
+                onClick={()=>setExpanded(open?"":inv.contactId)}>
+                <div><strong>{inv.name||"Unnamed buyer"}</strong>
+                  <small>{fmtPhone(inv.phone)||inv.email||"No contact details"}</small>
+                  {inv.onLiveDeal && <small>On a live deal</small>}
+                  {ranking?.results && <small>Match {inv.rank}% {inv.alreadyBlasted?" · Sent":""}</small>}
+                </div>
+                <div>{areas.join(", ")||region.join(", ")||inv.buybox?.areasRaw||"Area unknown"}
+                </div>
+                <div><LuxuryBuyBoxCell inv={inv}/>{inv.built && <small>{builtLine(inv.built)}</small>}</div>
+                <RelationshipCell inv={inv}/>
+                <span aria-hidden="true" className="sf-chevron">{open?"−":"+"}</span>
+              </button>
+              {open && <div className="sf-builder-detail">
+                <ContactLink contactId={inv.contactId} party="investor" name="Open contact" className="font-semibold text-teal-800"/>
+                {inv.read?.summary && <p className="my-2">{inv.read.summary}</p>}
+                <InvestorDetail investor={inv} onSaved={onBuyboxSaved} onRefresh={refresh}/>
+                <button type="button" onClick={()=>archive(inv)} className="mt-3 text-xs font-semibold text-slate-600">
+                  {inv.status==="archived"?"Restore buyer":"Archive buyer"}
+                </button>
+              </div>}
+            </article>
+          })}
+        </div>
       ) : (
         <TableCard>
           <table className="w-full text-sm">
@@ -1189,7 +1230,7 @@ export default function Dispositions({ lane = "" }) {
           {visibleRows.length < rows.length && <button type="button" className={BTN} onClick={()=>setDisplayLimit(visibleRows.length+50)}>Show more</button>}
         </div>
       )}
-      {luxury && <BuildersFoundTable builders={builders} />}
+      {luxury && builders?.length>0 && <details><summary className="text-sm font-semibold">More builders from lot research</summary><BuildersFoundTable builders={builders} /></details>}
     </div>
   );
 }

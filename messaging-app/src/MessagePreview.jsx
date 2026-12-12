@@ -1,0 +1,82 @@
+import React, {useEffect,useRef,useState} from "react";
+import {Clock, FileText, RefreshCw, X} from "lucide-react";
+import ContactLink from "./ContactLink.jsx";
+import {getMessagePreview} from "./api.js";
+
+const pacific = new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZone:"America/Los_Angeles"});
+export function when(at,now,scheduled=true) {
+  const t=Date.parse(at);
+  if(!Number.isFinite(t))return "Time unavailable";
+  return (scheduled && t<=Date.parse(now) ? "Due · " : "")+pacific.format(t)+" PT";
+}
+const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
+export function Preview({data,show,change,refresh,error,busy}) {
+  const wrapper=useRef(null);
+  useEffect(()=>{
+    if(!show)return;
+    const outside=e=>{if(!wrapper.current?.contains(e.target))change("")};
+    const escape=e=>{if(e.key==="Escape"){change("");wrapper.current?.querySelector('[aria-expanded="true"]')?.focus()}};
+    document.addEventListener("pointerdown",outside);
+    document.addEventListener("keydown",escape);
+    return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape)};
+  },[show,change]);
+  const paused=data && (!data.enabled || !data.sendsEnabled);
+  const active=show==="scheduled";
+  const ready=show && data?.show===show;
+  const count=data?.counts?.[show];
+  return <div className="sf-messages" ref={wrapper}>
+    <div className="sf-tabs" role="group" aria-label="Message queue across all lanes">
+      {["scheduled","draft"].map(key=><button type="button" key={key} aria-expanded={show===key}
+        onClick={()=>change(show===key?"":key)}>
+        {key==="scheduled"?<Clock size={15}/>:<FileText size={15}/>}
+        {key==="scheduled"?"Scheduled":"Message drafts"} <b>{error?"—":data?.counts?.[key]??"…"}</b>
+        {key==="scheduled" && !error && (paused ? <span>Paused</span> : data?.next && <span>{when(data.next,data.now)}</span>)}
+      </button>)}
+    </div>
+    {show && <section className="sf-preview" aria-label="Message preview">
+      <div className="flex items-center gap-3">
+        <strong className="mr-auto">{active?"Scheduled messages":"Unscheduled drafts"} · All lanes</strong>
+        <button type="button" disabled={busy} aria-label="Refresh messages" onClick={refresh}><RefreshCw size={16}/></button>
+        <button type="button" aria-label="Close preview" onClick={()=>change("")}><X size={17}/></button>
+      </div>
+      {error ? <p role="alert">Queue unavailable. Refresh to try again.</p> : !ready ? <p role="status">Loading messages…</p> : <>
+        <p>{active ? paused ? "Sending is paused. These times may change." : "Send times depend on final checks. See Offers → Automated follow-up for planned property touches." : "These messages have no send time. Offer drafts are separate."}</p>
+        {!active && data.held && <p>{data.held.replies} replies · {data.held.machine} automated drafts</p>}
+        {!data.rows.length && <p>{count===0 ? active?"No messages scheduled.":"No open message drafts." : "No preview available. Check the queue again."}</p>}
+        {data.rows.length>0 && <p>{active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
+        <ul>{data.rows.map(row=><li key={row.id}>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <ContactLink contactId={row.contactId} name={row.contactName||"Open contact"} party={row.party} className="font-semibold text-teal-800"/>
+            <time>{when(row.at,data.now,active)}</time>
+          </div>
+          <small>{row.channel==="email"?"Email":row.channel==="sms"?"SMS":"Message"} · {names[row.kind]||row.kind.replaceAll("_"," ")}{row.property?" · "+row.property:""}</small>
+          <div>{row.text||"No message text"}</div>
+          {row.reason && <p className="text-amber-800">{row.reason}</p>}
+        </li>)}</ul>
+      </>}
+    </section>}
+  </div>
+}
+
+export default function MessagePreview(){
+  const [show,change]=useState(""),[version,setVersion]=useState(0),[data,setData]=useState(null),[error,fail]=useState(false),[busy,setBusy]=useState(false);
+  useEffect(()=>{
+    let current;
+    function load(){
+      if(document.hidden)return;
+      current?.abort();
+      const controller=new AbortController();
+      current=controller;
+      setBusy(true);
+      getMessagePreview(show,controller.signal).then(r=>{
+        if(!Array.isArray(r.rows)||r.show!==show)throw Error("Unavailable");
+        if(!controller.signal.aborted){setData(r);fail(false)}
+      }).catch(()=>{if(!controller.signal.aborted)fail(true)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});
+    }
+    load();
+    const timer=setInterval(load,show?30000:60000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{current?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
+  },[show,version]);
+  return <Preview {...{data,show,change,error,busy}} refresh={()=>setVersion(n=>n+1)}/>;
+}

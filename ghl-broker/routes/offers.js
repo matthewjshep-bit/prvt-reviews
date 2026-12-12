@@ -7400,6 +7400,27 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         .then((rows) => (Array.isArray(rows) ? heldSummary(rows) : null)).catch(() => null);
       const count = (status, contactId = null) => Promise.resolve(store.countReplyDrafts?.(locationId, { status, ...(contactId ? { contactId } : {}) })).catch(() => null);
       const countsOf = (held, scheduled) => (Number.isFinite(held) && Number.isFinite(scheduled) ? { draft: held, scheduled } : null);
+      // Compact, read-only inbox. Order at the store before limiting, so a
+      // long-standing appointment is not displaced by newer creations.
+      if (req.query.preview === "1") {
+        const detail = ["scheduled", "draft"].includes(req.query.show) ? req.query.show : "";
+        const [saved, held, scheduled, queue, waiting, groups] = await Promise.all([
+          store.getOfferSettings(locationId), count("draft"), count("scheduled"),
+          store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:detail==="scheduled"?20:1}),
+          detail==="draft" ? store.listReplyDrafts(locationId,{status:"draft",limit:20}) : [],
+          detail==="draft" ? heldRead() : null,
+        ]);
+        const rows = detail==="scheduled" ? queue : waiting;
+        res.set("Cache-Control","no-store");
+        return res.json({ok:true, now:new Date().toISOString(), enabled:conversationConfig(saved || {}).enabled,
+          sendsEnabled:CARD_SENDS_ENABLED, counts:countsOf(held,scheduled), next:queue[0]?.sendAt || null,
+          show:detail, held:groups, rows:rows.map(d=>({
+            id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
+            at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
+            property:d.propertyAddress, text:String(d.reply||"").slice(0,500),
+            reason:detail==="draft" ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : ""
+          }))});
+      }
       // ?counts=1: the counts alone, for the strip on Offers and Deals: no rows.
       if (/^(1|true|yes)$/i.test(String(req.query.counts || ""))) {
         const [held, scheduled, groups] = await Promise.all([count("draft"), count("scheduled"), heldRead()]);

@@ -923,3 +923,6 @@ export const suggestLotPocket = (address, radiusMiles) => post(`/api/lot-finder/
 export const runLotFinder = ({ dryRun = true } = {}) => post(`/api/lot-finder/run`, { dryRun, wait: false });
 export const getLotBuilders = ({ pocketId = "", limit = 500 } = {}) =>
   fetch(`${API_BASE}/api/lot-finder/builders?${locq()}${pocketId ? `&pocketId=${encodeURIComponent(pocketId)}` : ""}&limit=${limit}`).then(j);
+
+export const getMessagePreview = (show="",signal) =>
+  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}&preview=1&show=${encodeURIComponent(show)}`,{signal,cache:"no-store"}).then(j);
