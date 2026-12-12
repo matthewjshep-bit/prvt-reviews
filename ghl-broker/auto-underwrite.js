@@ -77,7 +77,7 @@ import { brickedProperty, isRenovatedComp } from "./price-bricked.js";
 import { shadowPrice, engineLive, recordGradeB } from "./price-v2.js";
 import { ENGINE_HOLD } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
-import { normalizePricingV2, gradeBOpen } from "./shared/price-engine.js";
+import { normalizePricingV2, gradeBOpen, valueHold } from "./shared/price-engine.js";
 
 /* ---------- the dials ---------- */
 
@@ -3438,11 +3438,14 @@ export async function takeBrickedCredit({ store, locationId, saved = {}, now = D
   const cap = normalizePricingV2(saved?.pricingV2).brickedPerDay;
   if (!(cap > 0)) return false;
   const day = pacificDay(now);
-  const cur = await store.getJobCursor?.(locationId, BRICKED_BUDGET_CURSOR).catch(() => null);
-  const used = cur?.doc?.day === day ? Number(cur.doc.used) || 0 : 0;
-  if (used >= cap) return false;
-  await store.setJobCursor?.(locationId, BRICKED_BUDGET_CURSOR, { at: new Date(now).toISOString(), doc: { day, used: used + 1, cap } }).catch(() => {});
-  return true;
+  try {
+    return await store.reserveDailyCredit(locationId, BRICKED_BUDGET_CURSOR, {
+      day, cap, at: new Date(now).toISOString(),
+    }) === true;
+  } catch {
+    // No budget record, no paid request. The existing evidence still goes on the draft.
+    return false;
+  }
 }
 
 /** engineUnsure(engine) → true when our own read can't carry the ARV (too few comps, or none). */
@@ -3461,7 +3464,9 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   const base = { store, locationId, saved, job, address: extraction.address, listing, facts: subject, comps, scope, listPrice, thread, dossier, force: true };
   let engine = await shadowPrice(base);
   let b = null;
-  if (engineUnsure(engine) && await takeBrickedCredit({ store, locationId, saved })) {
+  // A paid valuation cannot fix an excluded asset or missing property identity.
+  const excluded = engine?.v2?.killers?.length || engine?.v2?.turnkey || engine?.v2?.misses?.includes("kind");
+  if (engine && !excluded && engineUnsure(engine) && await takeBrickedCredit({ store, locationId, saved })) {
     b = await brickedRead(job, extraction.address, saved, { remarks: listing?.remarks || "" });
     if (b) {
       engine = await shadowPrice({ ...base, b });
@@ -3480,7 +3485,7 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   // A house the send gate holds anyway keeps that reason; these only stop one
   // that would have gone.
   const sv = normalizePricingV2(saved?.pricingV2);
-  if (!engineSendGate({ engine, liveB: sv.liveB, floorPct: sv.sendFloorPct, open: v2?.grade === "B" ? gradeBOpen(v2, sv) : 0 })) dataHeld = [...dataHeld, ...clash];
+  if (!engineSendGate({ engine, liveB: sv.liveB, requireVerifiedValue: sv.requireVerifiedValue, floorPct: sv.sendFloorPct, open: v2?.grade === "B" ? gradeBOpen(v2, sv) : 0 })) dataHeld = [...dataHeld, ...clash];
   const dataWhy = dataHeld.length ? `the underwrite's own checks held it: ${dataHeld.join("; ")}` : "";
   if (engineLive(saved)) {
     const why = await sendEngine(job, ctx, { extraction, partial, engine, b, zillowWhy: dataWhy });
@@ -3512,7 +3517,9 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
  * the scope an "age_floor" allowance row carries the difference, so the draft opens on it.
  */
 export function engineOnDraft(partial, v = {}) {
-  partial.engine = { grade: v.grade || "C", arv: v.arv || 0, rehab: v.rehab || 0, rehabWhy: v.rehabWhy || "", open: v.open || 0,
+  partial.engine = { ...(v.scopeComparison ? { scopeComparison: v.scopeComparison } : {}),
+    ...(v.valueConflict ? { theirArv: v.theirArv } : {}),
+    ...(v.misses?.length ? { misses: v.misses } : {}), grade: v.grade || "C", arv: v.arv || 0, rehab: v.rehab || 0, rehabWhy: v.rehabWhy || "", open: v.open || 0,
     walkAway: v.walkAway || 0, triage: v.triage || "", reasons: [...(partial.conflicts || []), ...(v.reasons || [])].slice(0, 12) };
   const scoped = Number(partial.repairs) || 0;
   if (!(Number(v.rehab) > scoped)) return partial;
@@ -3539,13 +3546,15 @@ export const ENGINE_SENDS_TRIAGE = new Set(["hot", "workable", "long_shot"]);
 // `floorPct` (pricingV2.sendFloorPct, Matt 2026-12-07: "send out the actual offer on what we can
 // do"): a no-fit still goes when the number it opens at (`open`: grade B's lower one; the engine's
 // open by default) is at least this % of the seller's number or the list price. 70 = as before.
-export function engineSendGate({ engine = null, liveB = "off", floorPct = 70, open = 0 } = {}) {
+export function engineSendGate({ engine = null, liveB = "off", requireVerifiedValue = false, floorPct = 70, open = 0 } = {}) {
   const v = engine?.v2;
   if (!v) return "the offer engine had nothing to price (no ARV from any read)";
   // What the engine can't know (audit 2026-11-09), said plainly ahead of the grade it also costs:
   // an uncapped walk-away over the list price, or far over the seller's own number.
   if (v.overList) return "the offer engine's number is over the list price: yours to price";
   if (v.triage === "over_theirs") return "our walk-away is far over their number, likely an ARV error: yours to price";
+  const hold = valueHold(v, requireVerifiedValue);
+  if (hold) return hold;
   const bGoes = v.grade === "B" && liveB === "live";
   if (v.grade !== "A" && !bGoes) return `the offer engine graded it ${v.grade || "C"}${(v.misses || []).length ? ` (not sure of: ${v.misses.join(", ")})` : ""}${(v.killers || []).length ? ` — ${v.killers.join(", ")}` : ""} — yours to price`;
   if (!(v.walkAway > 0) || !(v.open > 0)) return "the offer engine's number came out at nothing";
@@ -3594,8 +3603,9 @@ export function gradeBPlan({ engine = null, saved = {}, dataHeld = "", sendWhy =
   if (s.liveB === "off" || v?.grade !== "B") return null;
   const open = gradeBOpen(v, s);
   const why = s.liveB === "shadow"
-    ? dataHeld || engineSendGate({ engine, liveB: "live", floorPct: s.sendFloorPct, open })
-    : sendWhy || dataHeld || (s.liveA ? "" : "grade-A numbers aren't live, so grade B waits too");
+    ? dataHeld || engineSendGate({ engine, liveB: "live", requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open })
+    : sendWhy || dataHeld || (!s.liveA ? "grade-A numbers aren't live, so grade B waits too"
+      : (v.valueConflict || s.requireVerifiedValue) ? engineSendGate({ engine, liveB: "live", requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open }) : "");
   const stop = why || (open > 0 ? "" : "the lower open came out at nothing");
   return { mode: s.liveB, open, engineOpen: Math.round(Number(v.open) || 0), walkAway: Math.round(Number(v.walkAway) || 0), pct: s.gradeBOpenPct,
     wouldSend: !stop, sent: false, held: stop };
@@ -3672,7 +3682,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   const s = normalizePricingV2(saved?.pricingV2);
   const gradeB = engine?.v2?.grade === "B";
   const open = engine?.v2 ? (gradeB ? gradeBOpen(engine.v2, s) : engine.v2.open) : 0;
-  const why = engineSendGate({ engine, liveB: s.liveB, floorPct: s.sendFloorPct, open });
+  const why = engineSendGate({ engine, liveB: s.liveB, requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open });
   if (why) return why;
   if (!(open > 0)) return "the offer engine's number came out at nothing";
   if (job.dryRun) return "dry run — nothing was published";

@@ -191,6 +191,16 @@ test("the held drafts on Postgres add up by who started them and why they wait",
   assert.deepEqual(owners, { kind: "lot_owner_open", machine: true, humanReason: "reads like a machine: a greeting with no name", autoReason: "it waits for you", n: 3, stale: 1 });
 });
 
+test("concurrent pricing workers share a location's daily budget", { skip }, async () => {
+  const s = await pg();
+  const reserve = day => s.reserveDailyCredit(LOC, "budget-test", { cap: 2, day, at: day+"T12:00:00Z" });
+  const results = await Promise.all(Array.from({length:10},()=>reserve("2026-12-12")));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.equal(await reserve("2026-12-13"),true);
+  assert.equal(await reserve("2026-12-12"),false);
+  assert.equal((await s.getJobCursor(LOC,"budget-test")).doc.used,1);
+});
+
 test.after(async () => {
   if (!PG) return;
   const { pool } = await import("./db.js");

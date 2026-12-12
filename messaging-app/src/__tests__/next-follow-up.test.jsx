@@ -53,3 +53,11 @@ test("sorting puts the soonest first and nothing-coming last; the agent's header
   expect(groupNext(rows).kind).toBe("none");
   expect(groupNext(rows.filter((r) => r.id !== "none")).at).toBe(inDays(1));
 });
+
+test("a paused reminder appears in the follow-up filter and its agent group",()=>{
+  const n={kind:"verify_nudge",label:"Delivery failed",reason:"Check the channel"};
+  const o={status:"sent",nextFollowUp:n};
+  expect(needsFollowUp(o)).toBe(true);
+  expect(groupNext([{nextFollowUp:{kind:"offer_nudge",at:inDays(2)}},o])).toBe(n);
+  expect(html(<NextFollowUp next={n}/>)).toContain("Delivery failed · paused");
+});

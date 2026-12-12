@@ -40,6 +40,7 @@ import { waitingReason } from "./outbox-guard.js";
 import { callOwedReason } from "./agent-focus.js";
 import { botEventsByContact } from "./bot-hold.js";
 import { botHold, holdLine, paceOf, paceScale, MIN_PACE } from "./shared/bot-hold.js";
+import { nudgeReceipt } from "./shared/nudge-receipt.js";
 import { claimDailyRun, closeDailyRun } from "./daily-gate.js";
 import { normalizeTouchBudget } from "./shared/buyer-touch.js";
 import { buyerTouchLimit, slotWord } from "./buyer-touch.js";
@@ -154,7 +155,7 @@ export async function agentCandidates({ store, locationId, config, now = Date.no
     if (!startedAt) continue;
     out.push({
       kind: "offer_nudge", party: "agent", contactId: o.contactId, subjectId: o.id,
-      offerId: o.id, address: o.address, startedAt,
+      offerId: o.id, address: o.address, startedAt, attempts: o.followUps || [],
       sentSteps: (o.followUps || []).filter((f) => f?.kind === "offer_nudge").map((f) => f.step),
       ladder,
     });
@@ -990,7 +991,13 @@ async function runSweep(job, ctx) {
         // answer; whichever source saw them most recently wins.
         lastInboundAt = [lastInboundAt, fromDrafts].filter(Boolean).sort().at(-1) || null;
         lastTouchAt = [lastTouchAt, touched].filter(Boolean).sort().at(-1) || null;
-      } catch { /* no drafts to read is not a reason to skip a nudge */ }
+      } catch {
+        if (c.kind === "offer_nudge") {
+          job.skipped++;
+          push({ contactId: c.contactId, address: c.address, kind: c.kind, status: "skipped", reason: "could not verify inbound and send history" });
+          continue;
+        }
+      }
     }
 
     // They answered, we answered, it went quiet: the open offer is asked
@@ -1061,6 +1068,12 @@ async function runSweep(job, ctx) {
     // "floated, never heard back", a Float pressed by hand — is that day's
     // rung, or the sweep asks the same thing again two days later.
     if (c.kind === "offer_nudge") {
+      const receipt = nudgeReceipt({ ...c, anchor: c.startedAt, drafts: agentDrafts, locationId, now });
+      if (receipt?.blocked) {
+        job.skipped++;
+        push({ contactId: c.contactId, address: c.address, kind: c.kind, status: "skipped", reason: receipt.reason });
+        continue;
+      }
       const covered = rungsCovered({ steps: c.ladder.steps, repeatEvery: c.ladder.repeatEvery, startedAt: c.startedAt, texts: nudgeTimes(agentDrafts, c.offerId), pace });
       if (covered.length) c.sentSteps = [...new Set([...c.sentSteps, ...covered])];
     }
@@ -1252,7 +1265,7 @@ async function runSweep(job, ctx) {
         if (OFFER_KINDS.has(c.kind) && c.offerId) {
           const full = await store.getOffer(c.offerId).catch(() => null);
           if (full) {
-            full.followUps = [...(full.followUps || []), { kind: c.kind, step: d.step, at: iso(now), jobId: r?.job?.id || null }];
+            full.followUps = [...(full.followUps || []), { kind: c.kind, step: d.step, at: iso(now), ...(c.kind === "offer_nudge" ? { tracking: 1 } : {}), jobId: r?.job?.id || null }];
             await store.updateOffer(full.id, full).catch(() => {});
           }
         }

@@ -15,6 +15,7 @@ export const PRICING_V2_DEFAULTS = Object.freeze({
   // record, the draft and the timeline; nothing extra is sent) or "live" (a grade-B house goes out
   // the way grade A does, opening `gradeBOpenPct` lower). Live needs liveA on too.
   liveB: "off",
+  requireVerifiedValue: false,
   gradeBOpenPct: 10,    // grade B opens this % under the engine's open (0–25)
   walkaway: false,      // grade A may come up to the walk-away on a counter
   reads: false,         // the nightly conversation reader
@@ -58,6 +59,7 @@ export function normalizePricingV2(v) {
     : null;
   return {
     shadow: s.shadow === true, liveA: s.liveA === true, walkaway: s.walkaway === true, reads: s.reads === true, autoCalibrate: s.autoCalibrate === true,
+    requireVerifiedValue: s.requireVerifiedValue === true,
     liveB: GRADE_B_MODES.includes(s.liveB) ? s.liveB : D.liveB,
     gradeBOpenPct: numIn(s.gradeBOpenPct, 0, 25, D.gradeBOpenPct),
     maoPct: numIn(s.maoPct, 50, 85, D.maoPct),

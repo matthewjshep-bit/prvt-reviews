@@ -198,6 +198,13 @@ export function priceHouse(reads = {}, settings = {}, { ratios = null } = {}) {
       overList: false, overTheirs: false, killers, turnkey: Boolean(turnkeyBy), misses: ["arv"], reasons: ["no ARV from any read"] };
   }
   if (!arvSure) miss("arv");
+  // Compare in one direction only. A higher agent estimate never lifts our bid.
+  const theirArv = Number(reads.theirArv);
+  const valueConflict = Number.isFinite(theirArv) && theirArv > 0 && arv * 100 > theirArv * 110;
+  if (valueConflict) {
+    miss("arv");
+    reasons.push(`Our ARV ${usd(arv)} exceeds the agent’s ${usd(theirArv)} by over 10%. Check the renovated sales before quoting.`);
+  }
   if (untyped) { miss("kind"); reasons.push("Zillow didn't say what kind of house this is"); }
   // A "list price" a house could never sell for is a rent or a typo (the 2026-11-04 backtest: Zillow's
   // $2,900 a month on a Des Moines rental capped the walk-away at $2,500). Measure against nothing.
@@ -235,7 +242,7 @@ export function priceHouse(reads = {}, settings = {}, { ratios = null } = {}) {
   // Their figure is evidence only above the floor: at or under it, it says nothing the floor didn't
   // (a 60k figure that equalled the floor earned grade A, audit 2026-11-09).
   const theirsCounts = theirs > floor.floor;
-  const rehabEvidence = Boolean(scoped || described || theirsCounts || vouches.tier !== "age" || Number(b?.condition) > 0 || Number(reads.countyCondition) > 0);
+  const rehabEvidence = Boolean(scoped || described || theirsCounts || vouches.tier !== "age" || Number(b?.condition) > 0 || [1, 2].includes(Number(reads.countyCondition)));
   if (!rehabEvidence) miss("rehab");
   reasons.push(`rehab ${k(rehab)}: ${rehabWhy}`);
 
@@ -291,7 +298,7 @@ export function priceHouse(reads = {}, settings = {}, { ratios = null } = {}) {
     : triageOf({ walkAway, sellerNumber: reads.sellerNumber, list });
   return { arv: Math.round(arv), rehab, rehabOwn, rehabWhy, rehabTier: floor.tier, investorPrice, rawWalk: Math.round(rawWalk), walkAway, open, grade,
     triage: t.triage, spread: t.spread, against: t.against, overList, overTheirs, sellerNumber: seller,
-    killers, turnkey: Boolean(turnkeyBy), misses, reasons };
+    killers, turnkey: Boolean(turnkeyBy), ...(valueConflict ? { valueConflict, theirArv } : {}), misses, reasons };
 }
 
 /**
@@ -312,4 +319,12 @@ export function gradeBOpen(v2, settings = {}) {
 function k(n) {
   const v = Math.round(Number(n) || 0);
   return v >= 1e6 ? `${Math.round(v / 10000) / 100}M` : `${Math.round(v / 1000)}k`;
+}
+
+// Applied to the price disclosed in a pass as well as to a proposed offer.
+export function valueHold(v, requireVerifiedValue = false) {
+  if (v?.valueConflict) return "verify the renovated sales because our ARV exceeds the agent’s estimate by over 10%";
+  if (requireVerifiedValue && v?.grade === "B" && !(Array.isArray(v.misses) && v.misses.length === 1 && v.misses[0] === "rehab"))
+    return "Grade B needs verified value and property type before an automatic offer";
+  return "";
 }

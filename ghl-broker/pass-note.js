@@ -14,7 +14,7 @@ import { passNoteHouses, passNoteNotBefore, PASS_NOTE_KEEP_MS, broughtBy, BROUGH
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { WE_PASS_REASON } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
-import { normalizePricingV2, gradeBOpen } from "./shared/price-engine.js";
+import { normalizePricingV2, gradeBOpen, valueHold } from "./shared/price-engine.js";
 
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; };
@@ -55,7 +55,7 @@ export async function startPassNote({ client, locationId, saved = {}, store = de
     const v2 = rec?.doc?.v2 || null;
     const w = Math.round(Number(v2?.walkAway) || 0);
     if (w > 0) walkAways.set(o.offerId, w);
-    if (!pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
+    if (valueHold(v2, pricing.requireVerifiedValue) || !pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
     const said = v2?.grade === "A" ? Math.round(Number(v2.open) || 0) : v2?.grade === "B" ? gradeBOpen(v2, pricing) : 0;
     if (said > 0) numbers.set(o.offerId, said);
   }

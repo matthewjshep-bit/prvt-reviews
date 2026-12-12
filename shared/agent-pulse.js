@@ -254,6 +254,17 @@ export function agentSegment({ offers = [], lastInboundAt = null } = {}) {
   return lastInboundAt || (offers || []).some(offerHasTheirAnswer) ? "engaged" : "cold";
 }
 const broughtUs = (o) => o.leadSource?.source === "agent_brought" || o.autoUnderwrite?.leadSource === "agent_brought";
+// Deduplicate re-priced houses and cap the advantage at two distinct
+// introductions. This never changes eligibility, urgency or a daily limit.
+export function sourceHistory(offers = []) {
+  const houses = new Set();
+  for (const o of offers || []) {
+    if (!o?.address || !broughtUs(o)) continue;
+    const key = addressKey(o.address);
+    if (key && /[0-9]/.test(key)) houses.add(key);
+  }
+  return houses.size;
+}
 const TOP_SEGMENTS = new Set(["partner", "source"]);
 
 /**
@@ -833,16 +844,20 @@ export function pickPulseAgents({ agents = [], settings = {}, config = {}, house
     counts.due[v.pulseReason]++;
     if (LISTING_REASONS.has(v.pulseReason)) counts.fresh.withListing++;
     if (v.focus) counts.fresh.focus++;
-    due.push({ agent: a, verdict: v });
+    due.push({ agent: a, verdict: v, priorHouses: sourceHistory(a.offers) });
   }
   const cmp = (x, y) => {
     const [a0, a1] = x.verdict.priority, [b0, b1] = y.verdict.priority;
-    return a0 - b0 || a1 - b1 || String(x.agent.contactId).localeCompare(String(y.agent.contactId));
+    // Within the same priority, reward repeat sources by up to two
+    // days. A longer wait eventually takes precedence.
+    const score = (t, row) => t - Math.min(row.priorHouses, 2) * DAY_MS;
+    return a0 - b0 || score(a1,x) - score(b1,y) || String(x.agent.contactId).localeCompare(String(y.agent.contactId));
   };
   due.sort(cmp);
   const cap = seats == null ? (s.dailyCap > 0 ? s.dailyCap : Infinity) : Math.max(0, seats);
   counts.dueNoSeat = Math.max(0, due.length - cap);
-  const toPick = ({ agent, verdict }) => ({
+  const toPick = ({ agent, verdict, priorHouses }) => ({
+    ...(priorHouses ? { priorHouses } : {}),
     contactId: agent.contactId, name: agent.name || "", segment: verdict.segment, reason: verdict.pulseReason,
     listingKey: verdict.listing?.listingKey || null,
     // Their own count of check-ins that went: which fixed text is next

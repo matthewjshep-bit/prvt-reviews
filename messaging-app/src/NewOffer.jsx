@@ -768,6 +768,11 @@ export function engineLine(e) {
     kAmt(e.rehab) && `rehab ${kAmt(e.rehab)}${e.rehabWhy ? ` (${e.rehabWhy})` : ""}`,
     ...(Array.isArray(e.reasons) ? e.reasons.slice(0, 3).map(String) : []),
   ].filter(Boolean);
+  const scope = e.scopeComparison;
+  if (scope) bits.push(`Photo scope ${kAmt(scope.total)} · ${scope.scope} guide ${kAmt(scope.low)}–${kAmt(scope.reference)}${scope.openEnded ? "+" : ""}`,
+    scope.aboveReference ? "Verify major work" : scope.reserve > 0 ? `${kAmt(scope.reserve)} added above photo scope` : "");
+  if (e.theirArv) bits.push(`ARV conflict · agent ${kAmt(e.theirArv)} vs engine ${kAmt(e.arv)}`);
+  if (e.misses?.length) bits.push("Check " + e.misses.join(", "));
   const b = gradeBBit(e.gradeB);
   return [b, ...bits].filter(Boolean).join(" · ");
 }

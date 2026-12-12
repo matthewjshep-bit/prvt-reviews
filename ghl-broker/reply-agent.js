@@ -154,7 +154,7 @@ import { numberTimeFlags, workingOnItFlags, callPromiseFlags, inventedPeopleFlag
 import { laneHoldFlags, closeOutFlags, LANE_HOLD_RX, CLOSE_OUT_RX } from "./shared/lane-holds.js";
 import { paperHoldFlags, PAPER_HOLD_RX } from "./shared/paper-topics.js";
 import { commitFlags, errandFlags, needAddressFlags, OUR_WORD_HOLD_RX } from "./shared/our-word.js";
-import { askedAlreadyFlags } from "./shared/asked-already.js";
+import { askedAlreadyFlags, agentAnswerCue } from "./shared/asked-already.js";
 import { floatHold } from "./shared/float-hold.js";
 // Passes, goodbyes and what the bot says about us (the 2026-11-09 audit).
 import { notTheirNumber, NEXT_ONE_QUESTION, nextOneAskedToday } from "./shared/flip-read.js";
@@ -2965,7 +2965,9 @@ export async function assembleConversation({
   // What Matt corrected on texts like this one, in this lane only
   // (reviewed-lessons.js; off until conversationAi.learnFromReviews is on).
   const learned = light ? { text: "", ids: [] } : await reviewedLessonsFor({ store, locationId, config, party, lane: context.lane || "", message, now });
-  if (learned.text) context = { ...context, text: [context.text, learned.text].filter(Boolean).join("\n\n") };
+  const answerCue = !light && party === "agent" && !ownerLane && !gatekeeper
+    ? agentAnswerCue({ transcript, inbound: message, now }) : "";
+  if (learned.text || answerCue) context = { ...context, text: [context.text, learned.text, answerCue].filter(Boolean).join("\n\n") };
 
   // The tag that would route them next time, when the words placed them.
   const stampTag = partySource === "classified" && config.routing.tagOnClassify

@@ -48,6 +48,7 @@ const PROMISE_WINDOW_HOURS = 72;
 // Kinds the column can name. `who` says whether it goes by itself.
 export const NEXT_KINDS = {
   queued:      "Queued to send",
+  verify_nudge: "Verify reminder",
   reply_owed:  "Their text is waiting on you",
   promise:     "We owe them",
   checkin_due: "Check-in they asked for",
@@ -104,6 +105,7 @@ const rungText = (label, step, steps) => {
  * words. `who` is "machine" (goes by itself), "you" (waits for a person), or
  * null. First match wins, in the order below.
  */
+import { nudgeReceipt } from "./nudge-receipt.js";
 export function nextFollowUp({ offer, drafts = [], events = [], config = {}, now = Date.now(), sweepHour = SWEEP_UTC_HOUR, focus = null } = {}) {
   const out = (kind, { at = null, label = NEXT_KINDS[kind], who = null, reason = "", until = null } = {}) => ({
     at: at == null ? null : iso(at), kind, label, who, reason,
@@ -218,6 +220,8 @@ export function nextFollowUp({ offer, drafts = [], events = [], config = {}, now
       const a = offerNudgeAnchor({ startedAt: nudgeFrom, lastInboundAt: times.lastInboundAt, lastHandledAt: times.lastHandledAt });
       if (a.waitingOnUs) ladderNote = "they replied and nothing has answered it";
       else {
+        const receipt = nudgeReceipt({ offerId: offer.id, contactId: offer.contactId, locationId: offer.locationId,
+          attempts: offer.followUps || [], anchor: a.startedAt, drafts, now });
         const sent = [...(offer.followUps || []).filter((f) => f?.kind === "offer_nudge" && (!a.reanchored || String(f.at || "") > a.startedAt)).map((f) => f.step),
           // A nudge the audit or a person already sent is that day's rung (follow-up-sweep.js reads it the same way).
           ...rungsCovered({ steps: L.steps, repeatEvery: L.repeatEvery, startedAt: a.startedAt, texts: nudgeTimes(drafts, offer.id), pace })];
@@ -227,10 +231,11 @@ export function nextFollowUp({ offer, drafts = [], events = [], config = {}, now
           const h = threadHealth({ offer, drafts, events, now });
           if (!h.drive && h.reason !== "two_unanswered") brake = h;
         }
-        if (brake) ladderNote = `the machine stands down: ${brake.detail}`;
+        if (receipt?.blocked) candidates.push(out("verify_nudge", { label: receipt.label, reason: receipt.reason, who: "you" }));
+        else if (brake) ladderNote = `the machine stands down: ${brake.detail}`;
         else if (r) {
           const t = machineGap(r.due ? now : ms(r.at));
-          candidates.push(out("offer_nudge", { at: sweepTime(t, sweepHour, weekends), label: rungText("Nudge", r.step, L.steps), who: whoFor("offer_nudge") }));
+          candidates.push(out("offer_nudge", { at: sweepTime(t, sweepHour, weekends), label: rungText("Nudge", r.step, L.steps), who: whoFor("offer_nudge"), reason: receipt?.label || "" }));
         } else ladderNote = "the nudges ran out";
       }
     }

@@ -154,8 +154,37 @@ export const ASKED_ALREADY_RX = /^the draft asks .+ they already told us\b/;
 /** askedAlreadyFlags(args) → [flag] | [], the correction the redraft reads (under its 200-character clip). */
 export function askedAlreadyFlags(args = {}) {
   const kinds = askedAlready(args);
+  if (FLEX_ASK.test(args.reply || "") && String(args.reply || "").includes("?") && firmPriceKnown(args))
+    return ["the draft asks about flexibility, and they already told us the price is firm — acknowledge it and answer the latest request"];
   if (!kinds.length) return [];
   const what = kinds.map((k) => WORDS[k]).join(" and ");
   return [`the draft asks ${what}, and they already told us — use what they said, and ask only for something still missing, or ask nothing`];
 }
 
+
+// Send only fixed, property-scoped cues to the prompt. Never promote incoming
+// message text into instructions. Keep asking price and flexibility distinct.
+const FIRM = /\b(?:no (?:more |real )?(?:wiggle room|room to (?:move|negotiate)|flexibility)|(?:price|seller|owner|they|we)(?:'s| is| are|'re)? (?:pretty |very )?firm|(?:won't|will not|can't|cannot) (?:budge|come down|go (?:any )?lower))\b/i;
+const FLEX_ASK = /\b(?:wiggle room|flexib(?:le|ility)|room (?:to|on)|move on (?:the )?price|come down|negotiable|how firm|is (?:that|the price|it) firm)\b/i;
+export function firmPriceKnown({ transcript = "", inbound = "", now = Date.now() } = {}) {
+  const texts = [String(inbound || ""), ...turnsIn(transcript)
+    .filter(t => t.who === "them" || newHouse(t.text))
+    .filter(t => Date.parse(t.at) <= now && now - Date.parse(t.at) <= ANSWER_DAYS*86400000)
+    .reverse().map(t => t.text)];
+  for (const text of texts) {
+    if (newHouse(text) || /\b(?:open to|flexible|changed|reduced|price drop|will consider|may consider|might consider|not firm|now willing)\b/i.test(text)) return false;
+    if (!text.includes("?") && FIRM.test(text)) return true;
+  }
+  return false;
+}
+
+export function agentAnswerCue(input = {}) {
+  const text = String(input.inbound || "");
+  if (streetMentions(text).length + (text.match(/https?:\/\//g) || []).length > 1)
+    return "Several properties may be involved. Match each answer to its address. Clarify only the ambiguous property before quoting.";
+  const facts = answersIn(text).map(k => WORDS[k]).filter(Boolean);
+  if (firmPriceKnown(input)) facts.push("their firm position on price");
+  if (!facts.length) return "";
+  return "Use what the agent already gave you about " + facts.join(", ") +
+    ". Answer their latest request first. Ask only for missing information that changes the decision. Do not promise a price or timing without a confirmed task.";
+}

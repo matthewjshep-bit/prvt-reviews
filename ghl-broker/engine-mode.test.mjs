@@ -335,3 +335,13 @@ test("an engine draft keeps the list price Zillow showed, so a number published 
   assert.match(draft.autoUnderwrite.subjectLine, /listed \$420,000/);
   assert.equal(draft.draft.inputs.askingPrice, 420000);
 });
+
+test("a burst of pricing requests shares the budget and a failed reservation cannot spend",async()=>{
+  const now=Date.parse("2026-12-13T07:59:00Z");
+  const opts={store,now,locationId:"budget",saved:{brickedOnDrafts:true,brickedApiKey:"fake",pricingV2:{brickedPerDay:2}}};
+  const results=await Promise.all(Array.from({length:10},()=>takeBrickedCredit(opts)));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.ok(await takeBrickedCredit({...opts,now:now+60000}));
+  assert.ok(!await takeBrickedCredit(opts));
+  assert.ok(!await takeBrickedCredit({...opts,store:{reserveDailyCredit:async()=>{throw new Error("offline")}}}));
+});

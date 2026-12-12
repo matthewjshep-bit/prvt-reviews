@@ -244,3 +244,15 @@ test("an offer whose number we texted in a reply shows its nudge, not 'our numbe
   const unsent = offer({ status: "new", statusAt: null, sends: [] });
   assert.equal(next(unsent, { now: T0 + 4 * DAY }).kind, "float", "a number that never went out is still the float's");
 });
+
+test("a new attempt must match its own send before the column advances", () => {
+  const f = {kind:"offer_nudge",step:3,at:at(3),jobId:"j",tracking:1};
+  const d = {jobId:"j",contactId:"c1",locationId:"l",createdAt:at(3),sentAt:at(3),status:"sent",
+    outbound:{offerId:"o1",kind:"offer_nudge",step:3},delivery:{status:"delivered"}};
+  const read = drafts=>next(offer({locationId:"l",followUps:[f]}),{drafts,now:T0+6*DAY});
+  for (const drafts of [[],[d,d],[{...d,jobId:"other"}],[{...d,locationId:"other"}],[{...d,contactId:"other"}],
+    [{...d,outbound:{...d.outbound,offerId:"other"}}],[{...d,outbound:{...d.outbound,step:7}}],
+    [{...d,status:"draft"}],[{...d,delivery:{status:"undelivered"}}]]) assert.equal(read(drafts).kind,"verify_nudge");
+  assert.equal(read([d]).reason,"Delivered");
+  assert.equal(read([{...d,delivery:null}]).reason,"Sent · delivery unconfirmed");
+});

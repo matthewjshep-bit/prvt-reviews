@@ -196,7 +196,7 @@ test("the trimmed draft keeps every field the columns read, off the doc, and not
   assert.deepEqual(row, {
     id: "d1", locationId: LOC, contactId: "c1", status: "sent", createdAt: ago(DAY), updatedAt: ago(HOUR), sentAt: ago(HOUR),
     autoSent: false, intent: "question", answeredBy: "you", inbound: "a question",
-    outbound: { kind: "offer_nudge", offerId: "o1" },
+    outbound: { kind: "offer_nudge", offerId: "o1", step: 3 },
   });
   assert.deepEqual(draftActivityRow({ id: "d2" }), { id: "d2" });
 });

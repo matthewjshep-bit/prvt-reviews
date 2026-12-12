@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Home, RotateCcw, ArrowRight, CircleCheck, FileText, TriangleAlert, ChevronRight, Clock3 } from 'lucide-react'
 import './desk.css'
-import { rehabGuide } from '../../../shared/rehab-guide.mjs'
+import { rehabGuide } from '../../../shared/rehab-guide.js'
 import { rehabFloor } from '../../../shared/rehab-floor.js'
 import { decisionQueue, followUpState } from './routing.js'
 

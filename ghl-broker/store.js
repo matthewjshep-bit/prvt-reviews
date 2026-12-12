@@ -51,12 +51,13 @@ export function draftLedgerRow(d = {}) {
 // words (pending/sold, annoyed), and it is a text, not the ~10KB of prompt
 // context a whole draft carries. Every value comes off the doc, as the whole
 // draft would give it. Change draftActivityQuery and this together.
-export const DRAFT_ACTIVITY_FIELDS = ["id", "locationId", "contactId", "status", "createdAt", "updatedAt", "sendAt", "sentAt", "autoSent", "intent", "answeredBy", "inbound"];
-export const DRAFT_ACTIVITY_OUTBOUND = ["kind", "offerId"];
+export const DRAFT_ACTIVITY_FIELDS = ["id", "jobId", "locationId", "contactId", "status", "createdAt", "updatedAt", "sendAt", "sentAt", "autoSent", "intent", "answeredBy", "inbound"];
+export const DRAFT_ACTIVITY_OUTBOUND = ["kind", "offerId", "step"];
 export function draftActivityRow(d = {}) {
   const keep = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
   return {
     ...keep(d, DRAFT_ACTIVITY_FIELDS),
+    ...(d.delivery?.status ? { delivery: { status: d.delivery.status } } : {}),
     ...(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound) ? { outbound: keep(d.outbound, DRAFT_ACTIVITY_OUTBOUND) } : {}),
   };
 }
@@ -70,6 +71,7 @@ export function draftActivityQuery({ locationId, since = null, limit = 4000 }) {
   return {
     text: `select jsonb_strip_nulls(jsonb_build_object(
          ${DRAFT_ACTIVITY_FIELDS.map(field).join(", ")},
+         'delivery', case when doc #>> '{delivery,status}' <> '' then jsonb_build_object('status',doc #> '{delivery,status}') end,
          'outbound', case when jsonb_typeof(doc->'outbound') = 'object' then jsonb_build_object(${DRAFT_ACTIVITY_OUTBOUND.map(out).join(", ")}) end
        )) as doc
        from reply_drafts where location_id = $1${where}
@@ -1733,6 +1735,20 @@ const pgStore = {
   },
 
   /* ---- job cursors ---- */
+  // Reserve a paid read in one statement across overlapping workers.
+  async reserveDailyCredit(locationId, name, { day, cap, at }) {
+    if (!Number.isSafeInteger(cap) || cap < 1 || !day) return false;
+    const { rows } = await query(
+      `insert into job_cursors (location_id, name, at, doc)
+       values ($1,$2,$3,jsonb_build_object('day',$4::text,'cap',$5::int,'used',1))
+       on conflict (location_id,name) do update set at = excluded.at,
+         doc = jsonb_set(excluded.doc, '{used}', to_jsonb(case
+           when job_cursors.doc->>'day' = $4 then (job_cursors.doc->>'used')::int + 1 else 1 end))
+       where (job_cursors.doc->>'day') < $4 or
+          ((job_cursors.doc->>'day') = $4 and (job_cursors.doc->>'used')::int between 0 and ($5::int - 1))
+       returning name`, [locationId, name, at, day, cap]);
+    return rows.length === 1;
+  },
   async getJobCursor(locationId, name) {
     const { rows } = await query(
       `select at, doc from job_cursors where location_id = $1 and name = $2`, [locationId, name]);
@@ -3230,6 +3246,17 @@ const fileStore = (() => {
           // Whether our number really went (shared/offer-stage.js wasSent): the float and the sends.
           floatSentAt: o.floatSentAt || null, sends: o.sends || [],
         }));
+    },
+    async reserveDailyCredit(locationId, name, { day, cap, at }) {
+      ensure();
+      const key = `${locationId}|${name}`;
+      const prev = data.jobCursors[key]?.doc;
+      if (!Number.isSafeInteger(cap) || cap < 1 || !day || (prev && (!prev.day || prev.day > day))) return false;
+      const used = prev?.day === day ? Number(prev.used) : 0;
+      if (!Number.isSafeInteger(used) || used < 0 || used >= cap) return false;
+      data.jobCursors[key] = { at, doc: { day, cap, used: used + 1 } };
+      persist();
+      return true;
     },
     async getJobCursor(locationId, name) {
       ensure();

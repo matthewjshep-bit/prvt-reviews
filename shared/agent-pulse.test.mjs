@@ -1007,3 +1007,15 @@ test("no any-fixers check-in goes to an agent we promised a number", () => {
   const kept = { type: "promise_kept", at: ago(4), data: { by: "our_number" } };
   assert.equal(evaluateAgent(agent({ lastInboundAt: ago(30), events: [promised, kept] }), ctx()).status, "due", "the number went: the check-in goes");
 });
+
+test("a repeat source wins a close tie without increasing the seat count",()=>{
+  const brought = address=>passed({address,leadSource:{source:"agent_brought"}});
+  const one = brought("12 Elm St, Renton, WA");
+  const two = brought("67 Pine St, Renton, WA");
+  const agents=[agent({contactId:"a",offers:[one,one],lastInboundAt:ago(60)}),
+    agent({contactId:"z",offers:[one,two],lastInboundAt:ago(60)})];
+  const run=()=>pickPulseAgents({agents,settings:S,config:CONFIG,houses:{live:new Set(),walked:new Map()},seats:1,now:NOW});
+  assert.deepEqual(run().picks.map(p=>[p.contactId,p.priorHouses]),[["z",2]]);
+  agents[0].lastInboundAt=ago(70);
+  assert.equal(run().picks[0].contactId,"a");
+});

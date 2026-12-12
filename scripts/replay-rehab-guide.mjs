@@ -1,6 +1,6 @@
 // Offline sensitivity analysis. No condition labels are inferred from prices.
 import { readFileSync } from 'node:fs'
-import { rehabGuide } from '../shared/rehab-guide.mjs'
+import { rehabGuide } from '../shared/rehab-guide.js'
 import { rehabFloor } from '../shared/rehab-floor.js'
 const {deals}=JSON.parse(readFileSync(new URL('../shared/fixtures/price-golden.json',import.meta.url)))
 const sample=deals.filter(d=>d.sqft>0 && d.matt.rehab>0 && (!d.homeType || d.homeType==='SINGLE_FAMILY'))
