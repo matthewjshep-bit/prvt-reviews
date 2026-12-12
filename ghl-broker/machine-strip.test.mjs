@@ -197,3 +197,15 @@ test("the outbox says how many held drafts are replies and how many the machine 
   assert.equal(full.held.machine, 23);
   assert.ok(Array.isArray(full.drafts));
 });
+
+test("turning off Bricked clears its cached outage but retains unrelated problems", async () => {
+  const loc = fresh();
+  for (let i = 0; i < 3; i++) {
+    await recordProviderFailures({ id: "disabled-"+i, warnings: ["comps search failed (Apify 403): usage limit reached", "Bricked.ai: Bricked 402: An active subscription is required."] }, { store, locationId:loc });
+  }
+  assert.ok((await trouble()).some(t=>t.text.startsWith("Bricked ")));
+  await store.saveOfferSettings(loc, {brickedOnDrafts:false});
+  const r = await get("/api/dashboard/machine");
+  assert.ok(r.trouble.some(t=>t.text.startsWith("Apify ")));
+  assert.ok(!r.trouble.some(t=>t.text.startsWith("Bricked ")));
+});

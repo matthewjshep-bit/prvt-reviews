@@ -49,6 +49,8 @@ export function draftedAt(o) {
 }
 const freshDraft = (o, now = Date.now()) => {
   if (o?.needsMatt) return true;
+  if (o?.filedWith) return false;
+  if (o?.deskActive) return true;
   const at = draftedAt(o);
   return at != null && now - at <= DRAFT_FRESH_DAYS * DAY_MS;
 };
@@ -80,6 +82,14 @@ export const DRAFT_SUBS = [
     test: (o) => inDraft(o) && !freshDraft(o) },
 ];
 
+export const DESK_VIEWS = [
+  ...["price","paper","yes"].map(kind=>({key:"needs-"+kind,label:({price:"Pricing",paper:"Paperwork",yes:"Approval"})[kind],
+    test:o => current(o) && o.needsMatt?.kind===kind})),
+  { key:"focus", label:"Priority", test:o => o.deskRank != null },
+  { key:"negotiating", label:"Negotiating", test:o => current(o) && !o.deal && ["hot","countered"].includes(stageOf(o).sub) },
+  { key:"filed", label:"Draft archive", test:o => inDraft(o) && (o.filedWith || !freshDraft(o)) },
+  { key:"duplicates", label:"Duplicate drafts", test:o => Boolean(o.filedWith) },
+];
 export const OTHER = [
   { key: "all", label: "All offers", test: () => true },
   { key: "offmarket", label: "Off-market", title: "Houses an agent brought us off the market",
@@ -91,7 +101,7 @@ export const OTHER = [
   { key: "needs", label: "Needs you", title: "On GHL's Needs Matt stage: only you can do these", test: (o) => current(o) && Boolean(o.needsMatt), onlyWhenNeeds: true },
 ];
 
-export const ALL_VIEWS = [...TABS, ...SUBS, ...DRAFT_SUBS, ...OTHER];
+export const ALL_VIEWS = [...TABS, ...SUBS, ...DRAFT_SUBS, ...OTHER, ...DESK_VIEWS];
 export const viewFor = (key) => ALL_VIEWS.find((v) => v.key === key) || TABS[0];
 /** The stage tab a view sits under: a Responded chip lights Responded, a Draft chip Draft. */
 export const tabOf = (key) => [...SUBS, ...DRAFT_SUBS].find((s) => s.key === key)?.parent || key;
@@ -117,6 +127,7 @@ export function waitingSince(o) {
 //   Needs  the house the bot passes soonest first, then the longest waiting
 const NEWEST_DRAFT = { key: "drafted", dir: "desc" };
 const VIEW_SORTS = {
+  focus: { key:"priority", dir:"asc" },
   draft: NEWEST_DRAFT, ai: NEWEST_DRAFT, olddraft: NEWEST_DRAFT,
   hot: { key: "heat", dir: "desc" },
   needs: { key: "needs", dir: "asc" },

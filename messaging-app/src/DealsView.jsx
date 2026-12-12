@@ -1488,6 +1488,14 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   const selected = selectedId ? deals.find((o) => o.id === selectedId) : null;
   const serverOffsetMs = openDrafts?.now ? Date.now() - Date.parse(openDrafts.now) : 0;
 
+  const dates = marked.filter(o=>!TERMINAL.has(o.deal.stage)).flatMap(o=>{
+    const closing = dateInfo(o.deal.closingDate);
+    const inspection = dateInfo(o.deal.inspectionDate);
+    return [
+      {o, label:closing ? "Closing" : "Set closing date", event:closing},
+      ...(inspection && inspection.days>=0 ? [{o,label:"Inspection",event:inspection}] : []),
+    ];
+  }).sort((a,b)=>(a.event?.days ?? 0)-(b.event?.days ?? 0));
   const kpis = [
     { label: "Active deals", value: active.length },
     { label: "Potential assignment fees", value: potentialFees ? fmtMoney(potentialFees) : "—" },
@@ -1509,6 +1517,31 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
         </EmptyState>
       ) : (
         <>
+          {dates.length>0 && <section aria-label="Deal deadlines" className="sf-deadlines">
+            {dates.map(({o,label,event})=><button key={o.id+label} className="sf-deadline" type="button" onClick={()=>setSelectedId(o.id)}>
+              <span><small>{label} {event && "· "+event.label+" · "+closingSub(event.days)}</small>{o.address || "Open deal"}</span>
+            </button>)}
+          </section>}
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+          {(needsOnly || waitingOnYou.length > 0) && (
+            <button type="button" onClick={() => setNeedsOnly((v) => !v)} aria-pressed={needsOnly}
+              className="mr-4 mt-2 text-xs font-medium text-rose-700 underline decoration-rose-300 underline-offset-2 hover:text-rose-900">
+              {needsOnly ? "Show every deal" : `Only the ones waiting on you: Needs Matt or a buyer's held reply (${waitingOnYou.length})`}
+            </button>
+          )}
+          {(closed.length > 0 || fell.length > 0) && (
+            <button type="button" onClick={() => setShowTerminal((v) => !v)}
+              className="mt-2 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-slate-900">
+              {showTerminal ? "Hide" : "Show"} closed & fell-through ({closed.length + fell.length})
+            </button>
+          )}
+          {book.some((o) => !isSfr(o)) && (
+            <button type="button" onClick={() => setSfrOnly((v) => !v)} aria-pressed={sfrOnly}
+              className="ml-4 mt-2 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-slate-900">
+              {sfrOnly ? "Show every kind of house" : `Single family only (${(showTerminal ? book : active).filter(isSfr).length})`}
+            </button>
+          )}
+          </div>
           <TableCard>
             <table className="w-full text-sm">
               <thead>
@@ -1586,24 +1619,6 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
               </tbody>
             </table>
           </TableCard>
-          {(needsOnly || waitingOnYou.length > 0) && (
-            <button type="button" onClick={() => setNeedsOnly((v) => !v)} aria-pressed={needsOnly}
-              className="mr-4 mt-2 text-xs font-medium text-rose-700 underline decoration-rose-300 underline-offset-2 hover:text-rose-900">
-              {needsOnly ? "Show every deal" : `Only the ones waiting on you: Needs Matt or a buyer's held reply (${waitingOnYou.length})`}
-            </button>
-          )}
-          {(closed.length > 0 || fell.length > 0) && (
-            <button type="button" onClick={() => setShowTerminal((v) => !v)}
-              className="mt-2 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-slate-900">
-              {showTerminal ? "Hide" : "Show"} closed & fell-through ({closed.length + fell.length})
-            </button>
-          )}
-          {book.some((o) => !isSfr(o)) && (
-            <button type="button" onClick={() => setSfrOnly((v) => !v)} aria-pressed={sfrOnly}
-              className="ml-4 mt-2 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-slate-900">
-              {sfrOnly ? "Show every kind of house" : `Single family only (${(showTerminal ? book : active).filter(isSfr).length})`}
-            </button>
-          )}
         </>
       )}
 

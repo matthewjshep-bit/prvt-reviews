@@ -1827,7 +1827,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
               askingPrice={moneyNum(inputs.askingPrice)}
               onApply={applyUnderwrite}
               declined={() => combineChecks(compsStateRef.current?.checks || null, rehabStateRef.current?.checks || null)?.declined || null}
-              alongside={<BrickedButton address={inputs.address} onApply={applyBricked} />}
+              alongside={settings?.brickedOnDrafts && <BrickedButton address={inputs.address} onApply={applyBricked} />}
             />}
           </div>
           {uwModel === "comps" && <div>

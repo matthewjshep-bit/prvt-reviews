@@ -48,7 +48,9 @@ export function TroubleLines({ lines = [] }) {
       )}
       {amber.length > 0 && (
         <div role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {amber.map((l) => <Line key={l.id || l.text} l={l} />)}
+          <details><summary className="font-semibold">{amber.length} automation {amber.length===1?"warning":"warnings"} · {amber.map(l=>l.text.split(":")[0].slice(0,80)).join(" · ")}</summary>
+            {amber.map((l) => <Line key={l.id || l.text} l={l} />)}
+          </details>
         </div>
       )}
     </>
