@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { laneOfDraft } from "./shared/draft-lane.js";
 import { dbEnabled, query, migrate } from "./db.js";
 import { DEAL_SENT_TYPES as DEAL_SEND_EVENT_TYPES } from "./shared/buyer-score.js";
 import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, toListOffer, leanOfferDoc, effectiveStatus, OPEN_STATUSES } from "./shared/offer-status.js";
@@ -400,10 +401,13 @@ export function claimReplyDraftQuery({ id, from = "scheduled", at, dueBy = null 
 // Scope by message provenance. A single GHL contact can participate in both businesses.
 const ownerKinds = ["lot_owner_open","lot_owner_follow"];
 const luxurySql = `(coalesce(doc->>'lane','') in ('owner','builder','luxury')
+  or coalesce(doc->>'partySource','') in ('lot_owner','lot-finder')
+  or coalesce(doc->>'party','')='owner'
+  or coalesce(doc#>>'{autoSend,code}','')='owner_lane'
   or coalesce(doc#>>'{outbound,kind}','') in ('lot_owner_open','lot_owner_follow'))`;
 const laneSql = lane => lane==="luxury" ? " and "+luxurySql : lane==="agents" ? " and not "+luxurySql : "";
 function inMessageLane(d,lane) {
-  const luxury = ["owner","builder","luxury"].includes(d.lane) || ownerKinds.includes(d.outbound?.kind);
+  const luxury = laneOfDraft(d)==="owner" || ["owner","builder","luxury"].includes(d.lane) || ownerKinds.includes(d.outbound?.kind);
   return lane==="luxury" ? luxury : lane==="agents" ? !luxury : true;
 }
 
@@ -1579,7 +1583,9 @@ const pgStore = {
         `insert into lot_builders (id, location_id, builder_key, pocket_id, doc)
          values ($1,$2,$3,$4,$5)
          on conflict (location_id, builder_key)
-         do update set pocket_id = excluded.pocket_id, doc = lot_builders.doc || excluded.doc, last_seen = now()
+         do update set pocket_id = excluded.pocket_id, doc = lot_builders.doc ||
+           (case when excluded.doc->>'reach'='none' and lot_builders.doc ? 'reach'
+             then excluded.doc - 'reach' else excluded.doc end), last_seen = now()
          returning (xmax = 0) as created`,
         [uuid(), locationId, r.builderKey, r.pocketId, r.doc]
       );
@@ -3180,10 +3186,12 @@ const fileStore = (() => {
       for (const r of rows) {
         const k = `${locationId}|${r.builderKey}`;
         const prev = data.lotBuilders[k];
+        const incoming = {...r.doc};
+        if(incoming.reach==="none" && prev?.doc?.reach) delete incoming.reach;
         data.lotBuilders[k] = {
           status: prev?.status || "new", contactId: prev?.contactId || null, importedAt: prev?.importedAt || null,
           firstSeen: prev?.firstSeen || nowIso(), lastSeen: nowIso(),
-          locationId, builderKey: r.builderKey, pocketId: r.pocketId, doc: { ...(prev?.doc || {}), ...r.doc },
+          locationId, builderKey: r.builderKey, pocketId: r.pocketId, doc: { ...(prev?.doc || {}), ...incoming },
         };
         if (prev) updated++;
         else created++;

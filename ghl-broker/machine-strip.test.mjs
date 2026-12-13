@@ -296,3 +296,13 @@ test("the two queues isolate a shared contact and reset archives only unsent own
   assert.equal((await view("luxury")).rows.length,3);
   for(const d of docs.slice(2))assert.equal((await store.getReplyDraft(d.id)).status,d.status);
 });
+
+test("older owner replies identified by routing source stay out of agent queues",async()=>{
+  const locationId=fresh();
+  await store.createReplyDraft({locationId,contactId:"a",party:"agent",partySource:"lot_owner",status:"draft",inbound:"hello"});
+  const url="/api/offers/automations/conversation?preview=1&show=replies&lane=";
+  const owner=await get(url+"luxury");
+  assert.equal(owner.held.replies,1);
+  assert.equal(owner.rows.length,1);
+  assert.equal((await get(url+"agents")).counts.draft,0);
+});

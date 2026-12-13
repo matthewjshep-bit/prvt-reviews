@@ -217,3 +217,15 @@ test("Postgres owner draft archive never crosses lanes or statuses", {skip},asyn
   assert.equal(await s.archiveOwnerDrafts(locationId,rows.map(x=>x.id)),1);
   assert.equal((await s.listReplyDrafts(locationId,{messageLane:"luxury",status:"draft",offset:0}))[0].id,rows[2].id);
 });
+
+test("older owner messages keep their lane and builder refreshes preserve the contact source",{skip},async()=>{
+  const s=await pg(),locationId=crypto.randomUUID();
+  await s.createReplyDraft({locationId,contactId:"a",party:"agent",partySource:"lot_owner",status:"draft"});
+  assert.equal(await s.countReplyDrafts(locationId,{messageLane:"luxury",status:"draft"}),1);
+  const row={builderKey:"a",pocketId:"p"};
+  await s.upsertLotBuilders(locationId,[{...row,doc:{reach:"builder"}}]);
+  await s.upsertLotBuilders(locationId,[{...row,doc:{reach:"none",exitPrice:3000000}}]);
+  const [b]=await s.listLotBuilders(locationId);
+  assert.equal(b.doc.reach,"builder");
+  assert.equal(b.doc.exitPrice,3000000);
+});
