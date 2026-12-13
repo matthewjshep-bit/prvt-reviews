@@ -7418,6 +7418,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   /* ---- the outbox ---- */
   // Every draft waiting on a person or counting down to an auto-send, plus
   // anything being drafted right now, plus whether Send would actually send.
+  router.post("/automations/conversation/archive-owner-drafts",async(req,res)=>{
+    try {
+      const {locationId}=resolveLocation(req);
+      const ids=req.body?.ids;
+      if(!Array.isArray(ids)||!ids.length||ids.length>1000||
+        ids.some(id=>typeof id!=="string"||!(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))))
+        return res.status(400).json({error:"Explicit owner draft IDs required"});
+      const saved=await store.getOfferSettings(locationId);
+      if(saved?.lotFinder?.focus!=="builders") return res.status(409).json({error:"Pause owner outreach first"});
+      res.json({ok:true,archived:await store.archiveOwnerDrafts(locationId,ids)});
+    }catch(err){fail(res,err)}
+  });
+
   async function conversationOutbox(req, res) {
     try {
       const { locationId } = resolveLocation(req);
@@ -7425,9 +7438,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // replies, and the machine's own texts by kind and why they wait, with
       // how many were held past the lane's four days (ARC-04). Location-wide
       // only; null when the store can't say. Counts and short reasons.
-      const heldRead = () => Promise.resolve(store.heldDraftGroups?.(locationId, { staleBefore: new Date(Date.now() - LANE_BACK_ON_CLOCK_MS).toISOString() }))
+      const messageLane=req.query.preview==="1" && ["agents","luxury"].includes(req.query.lane) ? req.query.lane : "all";
+      const heldRead = () => Promise.resolve(store.heldDraftGroups?.(locationId, { messageLane, staleBefore: new Date(Date.now() - LANE_BACK_ON_CLOCK_MS).toISOString() }))
         .then((rows) => (Array.isArray(rows) ? heldSummary(rows) : null)).catch(() => null);
-      const count = (status, contactId = null) => Promise.resolve(store.countReplyDrafts?.(locationId, { status, ...(contactId ? { contactId } : {}) })).catch(() => null);
+      const count = (status, contactId = null) => Promise.resolve(store.countReplyDrafts?.(locationId, { messageLane, status, ...(contactId ? { contactId } : {}) })).catch(() => null);
       const countsOf = (held, scheduled) => (Number.isFinite(held) && Number.isFinite(scheduled) ? { draft: held, scheduled } : null);
       // Compact, read-only inbox. Order at the store before limiting, so a
       // long-standing appointment is not displaced by newer creations.
@@ -7439,17 +7453,17 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         if (!Number.isSafeInteger(offset) || offset<0) return res.status(400).json({error:"Invalid offset"});
         const [saved, held, scheduled, queue, waiting, groups] = await Promise.all([
           store.getOfferSettings(locationId), count("draft"), count("scheduled"),
-          store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",offset:detail==="scheduled"?offset:0,limit:detail==="scheduled"?size+1:1}),
-          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",offset,limit:size+1}) : [],
+          store.listReplyDrafts(locationId, {messageLane,status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",offset:detail==="scheduled"?offset:0,limit:detail==="scheduled"?size+1:1}),
+          draftsWanted ? store.listReplyDrafts(locationId,{messageLane,status:"draft",answersOnly:detail==="replies",offset,limit:size+1}) : [],
           draftsWanted ? heldRead() : null,
         ]);
         const page = detail==="scheduled" ? queue : waiting;
         const rows = page.slice(0,size);
-        const first = detail==="scheduled" && offset ? (await store.listReplyDrafts(locationId,{status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:1}))[0] : queue[0];
+        const first = detail==="scheduled" && offset ? (await store.listReplyDrafts(locationId,{messageLane,status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:1}))[0] : queue[0];
         res.set("Cache-Control","no-store");
         return res.json({ok:true, now:new Date().toISOString(), enabled:conversationConfig(saved || {}).enabled,
           sendsEnabled:CARD_SENDS_ENABLED, counts:countsOf(held,scheduled), next:first?.sendAt || null,offset,size,more:page.length>size,
-          show:detail, held:groups, rows:rows.map(d=>({
+          lane:messageLane,show:detail, held:groups, rows:rows.map(d=>({
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
             property:d.propertyAddress, text:String(d.reply||"").slice(0,500),

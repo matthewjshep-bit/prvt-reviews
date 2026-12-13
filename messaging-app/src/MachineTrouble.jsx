@@ -73,7 +73,7 @@ export function OperationsWeek({data}) {
   const warn = warnings.length || !["waiting","running","done"].includes(state);
   return <details className={`my-2 rounded-lg border px-3 py-2 text-xs ${warn?"border-amber-300 bg-amber-50 text-amber-900":"border-slate-200 text-slate-700"}`}>
     <summary className="cursor-pointer leading-5">
-      <strong>Automation · {clock.format(new Date(data.at))} PT</strong>
+      <strong>Automation · All lanes · {clock.format(new Date(data.at))} PT</strong>
       {" · Follow-up "+state}{warnings.map(w=><span key={w}> · {w}</span>)}
       <span className="ml-2 underline">Last 7 days</span>
     </summary>
