@@ -79,6 +79,7 @@ import { closeCounter } from "./shared/counter-hold.js";
 import { agentTurnReason } from "./agent-focus.js";
 import { streetOf } from "./shared/agent-focus.js";
 import { holdLine } from "./shared/bot-hold.js";
+import { conditionalPrice, conditionalReason } from "./conditional-price.js";
 import { evaluateCounterBand, evaluateAcceptance, evaluateInvestorBand, autoAcceptCeiling, COUNTER_MARGIN, acceptanceAtOurNumber } from "./shared/auto-accept.js";
 import { houseGone, saysTurnkey, reopensOnTheirNumbers } from "./shared/held-underwrites.js";
 import { passedOnHouse, isTierOneAction, isLowerTierAction, isTierOneCardAction, TIER_ONE_OUT_EVENTS } from "./shared/tier-one.js";
@@ -5569,6 +5570,12 @@ async function runReply(job, ctx) {
     };
     draft = await deps.draft(replyArgs);
   }
+  const tentative = party === "agent" && !isCall && a.lane !== "owner"
+    && conditionalPrice(draft.intent, job.originalMessage || job.message);
+  if (tentative) {
+    draft = {...draft, intent:"other", reply:"", needsHuman:true, humanReason:conditionalReason,
+      summary:conditionalReason, counterAmount:0, confidence:"low"};
+  }
   job.intent = draft.intent;
   job.summary = draft.summary;
 
@@ -5614,7 +5621,7 @@ async function runReply(job, ctx) {
   // number or a revise to theirs — and nothing files it as countered. A
   // plain yes is still a yes at the top; above the top is still a counter.
   let inRange = null;
-  if (party === "agent" && !isCall && ["counter", "realm_yes", "acceptance", "question", "other"].includes(draft.intent)) {
+  if (!tentative && party === "agent" && !isCall && ["counter", "realm_yes", "acceptance", "question", "other"].includes(draft.intent)) {
     const book = await store.listOffers(locationId, { contactId: job.contactId, limit: 50, lean: true }).catch(() => []);
     const open = currentOffers(book).filter(isNegotiable);
     const picked = pickOfferByAddress(open, draft.propertyAddress) || (open.length === 1 ? open[0] : null);
@@ -6406,6 +6413,11 @@ async function runReply(job, ctx) {
     job.intent = draft.intent;
     gate = gateFor(draft);
   }
+  if (tentative) {
+    draft = {...draft,intent:"other",needsHuman:true,humanReason:conditionalReason,reply:"",summary:conditionalReason};
+    job.intent = draft.intent;
+    gate = gateFor(draft);
+  }
   let base = decideAutoSend({ gate, party, intent: draft.intent, channel: job.channel, config, sendsEnabled, humanActive: a.humanActive, hold: a.hold, lane: a.lane, laneBot: a.laneBot });
   // The text after a call is its own allowlist slot on top of the intent's:
   // a question asked on the phone still needs "text after a call" ticked.
@@ -6490,6 +6502,10 @@ async function runReply(job, ctx) {
     draft = optOutAsk
       ? { ...draft, needsHuman: true, humanReason: MAYBE_OPT_OUT_REASON, optOutMaybe: true }
       : { ...draft, needsHuman: true, humanReason: draft.humanReason || optOutHold };
+  }
+  if (tentative && !optOutHold && !a.hold?.held) {
+    auto = { send:false, code:"needs_you", reason:conditionalReason };
+    gate = {...gate,ok:false,flags:[...(gate.flags||[]),conditionalReason]};
   }
   const bookingVerdict = guard?.kind === "booking" ? guard : null;
   const autoWithVerdict = bookingVerdict && !auto.exception ? { ...auto, exception: bookingVerdict } : auto;
@@ -6947,6 +6963,13 @@ async function runReply(job, ctx) {
   // the side, and the offer is stamped so its pane offers the re-quote.
   let paperHold = null;
   const PAPER_ACTIONS = new Set(["send_offer", "mark_offer_realm_yes"]);
+  if (tentative) {
+    const safe = action => !PAPER_ACTIONS.has(action.type) &&
+      !["mark_offer_agreed","revise_offer_to_counter","requote_from_agent_numbers"].includes(action.type) &&
+      !action.tags?.includes("seller-accepted");
+    plan.auto = plan.auto.filter(safe);
+    plan.suggested = plan.suggested.filter(safe);
+  }
   if (party === "agent" && (plan.auto.some((x) => PAPER_ACTIONS.has(x.type)) || ["realm_yes", "acceptance"].includes(draft.intent))
       && !plan.auto.some((x) => x.type === "revise_offer_to_counter")) {
     const rows = await store.listOffers(locationId, { contactId: job.contactId, limit: 50 }).catch(() => []);
@@ -7037,7 +7060,7 @@ async function runReply(job, ctx) {
   // When THIS draft is held for a person and the message didn't turn the
   // conversation (a no, a counter, a yes, an opt-out), the scheduled reply
   // to the earlier texts still goes, and this one waits in the outbox on top.
-  const turned = ["opt_out", "rejection", "counter", "acceptance", "realm_yes", "we_passed"].includes(draft.intent);
+  const turned = tentative || ["opt_out", "rejection", "counter", "acceptance", "realm_yes", "we_passed"].includes(draft.intent);
   const keepScheduled = !auto.send && HELD_FOR_A_PERSON.has(auto.code) && !turned;
   const open = [];
   for (const status of ["draft", "scheduled"]) {
@@ -7137,6 +7160,7 @@ async function runReply(job, ctx) {
     attachments: job.attachments || 0,
     contextSummary: context.summary || {},
     offersInContext: context.offers?.count ?? 0,
+    ...(tentative ? {conditionalPrice:true} : {}),
     autoSend: { decided: auto.send, reason: auto.reason },
     // The band's verdict, on every draft it could have applied to — pass AND
     // fail. A failed one is the row that says how far off the counter was and

@@ -10842,3 +10842,22 @@ test("a Grade B repair gap is a first pass by SMS, never a confident commitment"
   const known = outboundDescriptor({kind:"realm_check",offer,saved:{},dossier:{have:{workNeeded:{value:"roof"}}}});
   assert.equal(known.uncertainRepairs,undefined);
 });
+
+test("would consider our number never tags a seller accepted or queues paper",async()=>{
+  _resetJobs();
+  const {client}=ghlStubFor(["agent"]);
+  const store=negotiationStore(NEGOTIATION_OFFER);
+  const agreed=[];
+  const {job}=await startReply({client,locationId:"LOC",saved:STARTER_SAVED,store,contactId:"c1",sendsEnabled:true,
+    message:"If you came in at $300 the owners would consider it",
+    deps:{draft:yesDraft(),markOfferAgreed:async args=>{agreed.push(args);return {ok:true}}}});
+  await settle();
+  assert.equal(job.status,"done",job.error);
+  const d=await store.getReplyDraft(job.draftId);
+  assert.equal(d.conditionalPrice,true);
+  assert.equal(d.status,"draft");
+  assert.equal(d.intent,"other");
+  assert.equal(d.reply,"");
+  assert.equal(agreed.length,0);
+  assert.ok(!d.actions.some(a=>a.tags?.includes("seller-accepted")||a.type==="send_offer_docs"));
+});

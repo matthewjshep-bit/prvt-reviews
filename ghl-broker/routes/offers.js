@@ -1,3 +1,4 @@
+import { previewSignal } from "../conditional-price.js";
 // routes/offers.js — the offer generator API. Everything the app does lives
 // here: calculate offers, render the offer document (JPEG preview + PDF via
 // cardgen), and associate the offer with a GHL contact (custom fields + note +
@@ -7446,10 +7447,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           show:detail, held:groups, rows:rows.map(d=>({
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
-            ...(detail==="replies" && d.party==="agent" && ["acceptance","counter","realm_yes","deal_available","wants_call"].includes(d.intent)
-              ? {signal:d.intent} : {}),
             property:d.propertyAddress, text:String(d.reply||"").slice(0,500),
-            reason:draftsWanted ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : ""
+            reason:draftsWanted ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : "",
+            ...(draftsWanted ? previewSignal(d,detail==="replies") : {})
           }))});
       }
       // ?counts=1: the counts alone, for the strip on Offers and Deals: no rows.

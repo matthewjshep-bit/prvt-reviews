@@ -10,7 +10,7 @@ export function when(at,now,scheduled=true) {
   return (scheduled && t<=Date.parse(now) ? "Due · " : "")+pacific.format(t)+" PT";
 }
 const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
-const signalLabels={acceptance:"Possible acceptance",counter:"Possible counter",realm_yes:"Price may work",deal_available:"Possible deal",wants_call:"Call requested"};
+const signalLabels={conditional:"Conditional interest",acceptance:"Possible acceptance",counter:"Possible counter",realm_yes:"Price may work",deal_available:"Possible deal",wants_call:"Call requested"};
 export function Preview({data,show,change,refresh,error,busy}) {
   const wrapper=useRef(null);
   const [signalsOnly,setSignalsOnly]=useState(false);
@@ -68,7 +68,7 @@ export function Preview({data,show,change,refresh,error,busy}) {
             <time>{when(row.at,data.now,active)}</time>
           </div>
           <small>{row.channel==="email"?"Email":row.channel==="sms"?"SMS":"Message"} · {names[row.kind]||row.kind.replaceAll("_"," ")}{row.property?" · "+row.property:""}</small>
-          <div>{row.text||"No message text"}</div>
+          <div>{row.signal==="conditional"?null:row.text||"No message text"}</div>
           {row.reason && <p className="text-amber-800">{row.reason}</p>}
         </li>)}</ul>
       </>}
