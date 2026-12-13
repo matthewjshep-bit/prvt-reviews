@@ -246,3 +246,15 @@ test("deal signals remain visible behind newer drafts without exposing the agent
   assert.deepEqual(r.rows.filter(x=>x.signal).map(x=>x.signal),["counter"]);
   assert.ok(!JSON.stringify(r).includes("PRIVATE_COUNTER"));
 });
+
+test("an old acceptance draft with tentative wording cannot show an agreed price in preview",async()=>{
+  const locationId=fresh();
+  await store.createReplyDraft({locationId,contactId:"a",status:"draft",party:"agent",intent:"acceptance",
+    inbound:"They would consider your offer",reply:"Agreed!",humanReason:"They accepted"});
+  for(const show of ["draft","replies"]){
+    const r=await get("/api/offers/automations/conversation?preview=1&show="+show);
+    assert.equal(r.rows[0].signal,"conditional");
+    assert.equal(r.rows[0].text,"");
+    assert.match(r.rows[0].reason,/No agreement confirmed/);
+  }
+});
