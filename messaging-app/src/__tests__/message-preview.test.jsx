@@ -58,3 +58,10 @@ it("labels held agent deal signals without suggesting a binding acceptance",()=>
   expect(html).toContain("Possible acceptance");
   expect(html).toContain("latest conversation");
 });
+
+it("shows queue navigation for older drafts",()=>{
+  const html=render({show:"draft",offset:20,data:{...data,show:"draft",more:true,offset:20,size:20}});
+  expect(html).toContain("Page 2 of 6");
+  expect(html).toContain("Previous");
+  expect(html).toContain("Next");
+});

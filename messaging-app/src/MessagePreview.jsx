@@ -11,7 +11,7 @@ export function when(at,now,scheduled=true) {
 }
 const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
 const signalLabels={conditional:"Conditional interest",acceptance:"Possible acceptance",counter:"Possible counter",realm_yes:"Price may work",deal_available:"Possible deal",wants_call:"Call requested"};
-export function Preview({data,show,change,refresh,error,busy}) {
+export function Preview({data,show,change,refresh,error,busy,offset=0,go}) {
   const wrapper=useRef(null);
   const [signalsOnly,setSignalsOnly]=useState(false);
   useEffect(()=>setSignalsOnly(false),[show]);
@@ -25,7 +25,8 @@ export function Preview({data,show,change,refresh,error,busy}) {
   },[show,change]);
   const paused=data && (!data.enabled || !data.sendsEnabled);
   const active=show==="scheduled";
-  const ready=show && data?.show===show;
+  const ready=show && data?.show===show && (data.offset??0)===offset;
+  useEffect(()=>{if(ready) wrapper.current?.querySelector(".sf-preview")?.scrollTo?.(0,0)},[ready,offset]);
   const replies=show==="replies";
   const signals=replies ? (data?.rows||[]).filter(row=>signalLabels[row.signal]) : [];
   const filtered=replies && signalsOnly && signals.length>0;
@@ -59,7 +60,12 @@ export function Preview({data,show,change,refresh,error,busy}) {
           {data.held.groups.map((g,i)=><p key={i}><strong>{g.n} {g.label}</strong> · {g.reason}{g.stale>0 && ` · ${g.stale} over 4 days old`}</p>)}
         </details>}
         {!data.rows.length && <p>{count===0 ? active?"No messages scheduled.":replies?"No draft replies.":"No open message drafts." : "No preview available. Check the queue again."}</p>}
-        {data.rows.length>0 && <p>{filtered?"Signals in latest":active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
+        {(offset>0||data.more) && <nav className="flex items-center justify-between" aria-label="Queue pages">
+          <button type="button" disabled={!offset||busy} onClick={()=>go(Math.max(0,offset-data.size))}>Previous</button>
+          <span>Page {1+Math.floor(offset/data.size)}{count!=null?" of "+Math.ceil(count/data.size):""}</span>
+          <button type="button" disabled={!data.more||busy} onClick={()=>go(offset+data.size)}>Next</button>
+        </nav>}
+        {offset===0 && data.rows.length>0 && <p>{filtered?"Signals in latest":active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
         {signals.length>0 && <p>Signals come from the original message. Open the contact to check the latest conversation.</p>}
         <ul>{rows.map(row=><li key={row.id}>
           {signalLabels[row.signal] && <strong className="text-teal-800">{signalLabels[row.signal]}</strong>}
@@ -77,7 +83,8 @@ export function Preview({data,show,change,refresh,error,busy}) {
 }
 
 export default function MessagePreview(){
-  const [show,change]=useState(""),[version,setVersion]=useState(0),[data,setData]=useState(null),[error,fail]=useState(false),[busy,setBusy]=useState(false);
+  const [offset,go]=useState(0),[show,setShow]=useState(""),[version,setVersion]=useState(0),[data,setData]=useState(null),[error,fail]=useState(false),[busy,setBusy]=useState(false);
+  const change=React.useCallback(key=>{go(0);setShow(key)},[]);
   useEffect(()=>{
     let current;
     function load(){
@@ -86,7 +93,7 @@ export default function MessagePreview(){
       const controller=new AbortController();
       current=controller;
       setBusy(true);
-      getMessagePreview(show,controller.signal).then(r=>{
+      getMessagePreview(show,controller.signal,offset).then(r=>{
         if(!Array.isArray(r.rows)||r.show!==show)throw Error("Unavailable");
         if(!controller.signal.aborted){setData(r);fail(false)}
       }).catch(()=>{if(!controller.signal.aborted)fail(true)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});
@@ -95,6 +102,6 @@ export default function MessagePreview(){
     const timer=setInterval(load,show?30000:60000);
     document.addEventListener("visibilitychange",load);
     return ()=>{current?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
-  },[show,version]);
-  return <Preview {...{data,show,change,error,busy}} refresh={()=>setVersion(n=>n+1)}/>;
+  },[show,version,offset]);
+  return <Preview {...{data,show,change,error,busy,offset,go}} refresh={()=>setVersion(n=>n+1)}/>;
 }

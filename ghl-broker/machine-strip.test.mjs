@@ -258,3 +258,17 @@ test("an old acceptance draft with tentative wording cannot show an agreed price
     assert.match(r.rows[0].reason,/No agreement confirmed/);
   }
 });
+
+test("queue pages reach older drafts and scheduled messages with tied timestamps",async()=>{
+  const locationId=fresh();
+  for(const status of ["draft","scheduled"]){
+    for(let i=0;i<23;i++) await store.createReplyDraft({locationId,contactId:"c"+i,status,reply:"r"+i,sendAt:"2027-02-01T14:00:00Z"});
+    const page=offset=>get("/api/offers/automations/conversation?preview=1&show="+status+"&offset="+offset);
+    const first=await page(0),last=await page(20);
+    assert.equal(first.more,true);
+    assert.equal(last.more,false);
+    assert.equal(last.rows.length,3);
+    assert.equal(new Set([...first.rows,...last.rows].map(x=>x.id)).size,23);
+    assert.equal(last.next,first.next);
+  }
+});

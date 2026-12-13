@@ -321,7 +321,8 @@ export async function maybeUnderwriteTierOne({ operator=false, client, locationI
   const at = Date.parse(cur?.at || "") || 0;
   if (doc.running && now - at < UW_STALE_MS) return null;
   if (!doc.running && now - at < UW_GAP_MS) return null;
-  if (doc.started >= cfg.underwriteMax || doc.tries >= UW_MAX_TRIES) return null;
+  const remaining = cfg.underwriteUnlimited ? 10 : cfg.underwriteMax - doc.started;
+  if (remaining <= 0 || doc.tries >= UW_MAX_TRIES) return null;
   const tries = doc.tries + 1;
   // Reserve capacity before starting paid work. A crash can leave unused
   // slots reserved for the day, but a second worker cannot spend them again.
@@ -340,7 +341,7 @@ export async function maybeUnderwriteTierOne({ operator=false, client, locationI
   try {
     const list = await loadTierOne({ client, locationId, saved, store, deps: { ...deps, skipBelongs: true }, now });
     const review = deps.reviewOnly===true;
-    const plan = review ? await planReviews({store,locationId,rows:list.rows||[],now,operator,max:cfg.underwriteMax-started}) : autoUnderwritePlan({ rows: list.rows || [], max: cfg.underwriteMax - started });
+    const plan = review ? await planReviews({store,locationId,rows:list.rows||[],now,operator,max:remaining}) : autoUnderwritePlan({ rows: list.rows || [], max: remaining });
     last.considered = (list.rows || []).length;
     last.planned = plan.length;
     if (plan.length && !await claim({ ...doc, tries, running:true, started: started+plan.length })) return null;

@@ -103,6 +103,8 @@ export function normalizeTierOne(v = {}) {
     autoKickMax: Number.isFinite(n) && o.autoKickMax != null && o.autoKickMax !== "" ? Math.min(50, Math.max(1, n)) : TIER_ONE_DEFAULTS.autoKickMax,
     followMachineSends: o.followMachineSends === true,
     autoUnderwrite: o.autoUnderwrite === true,
+    // Only an explicit opt-in lifts the daily budget. Preserve the numeric limit for switching back.
+    ...(o.underwriteUnlimited === true ? { underwriteUnlimited:true } : {}),
     underwriteMax: Number.isFinite(u) && o.underwriteMax != null && o.underwriteMax !== "" ? Math.min(50, Math.max(1, u)) : TIER_ONE_DEFAULTS.underwriteMax,
   };
 }

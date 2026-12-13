@@ -738,11 +738,15 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         <label className="mt-2 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={tierOne.autoUnderwrite} onChange={(e) => setTierOne("autoUnderwrite")(e.target.checked)} />
           <span><span className="font-semibold">Price Tier 1 houses by themselves</span> — a clean Tier 1 card with an address and nothing priced starts its
-            own review draft. Also retry eligible failed lookups once. Runs hourly 8am–5pm under the daily limit. This catch-up never sends an offer.</span>
+            own review draft. Also retry eligible failed lookups once. Runs hourly from 8 a.m. to 5 p.m. Pacific. This catch-up never sends an offer.</span>
         </label>
-        <div className="mt-2 ml-6 w-48">
+        <label className="mt-2 ml-6 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={tierOne.underwriteUnlimited===true} onChange={e=>setTierOne("underwriteUnlimited")(e.target.checked)} />
+          No daily limit on paid Tier 1 reviews (up to 10 per hourly run)
+        </label>
+        {!tierOne.underwriteUnlimited && <div className="mt-2 ml-6 w-48">
           <Num label="At most a day" value={tierOne.underwriteMax} onChange={setTierOne("underwriteMax")} />
-        </div>
+        </div>}
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="ghl-stages-settings">
