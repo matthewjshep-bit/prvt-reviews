@@ -42,3 +42,12 @@ it("counts only replies in the filtered draft list",()=>{
   expect(html).toContain("Latest 1 of 4");
   expect(html).toContain("All drafts 118");
 });
+
+it("keeps current failed and pending letters visible without duplicating replaced offers",async()=>{
+  const {viewFor}=await import("../offer-tabs.js");
+  const letters=viewFor("letters").test;
+  expect(letters({autoSendPending:{at:now}})).toBe(true);
+  expect(letters({sends:[{results:{email:{ok:false}}}]})).toBe(true);
+  expect(letters({supersededBy:"new",paperHeld:{at:now}})).toBe(false);
+  expect(letters({status:"draft"})).toBe(false);
+});

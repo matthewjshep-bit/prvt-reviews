@@ -265,3 +265,11 @@ test("a pending letter belongs to automation only while enabled, with stops taki
   assert.equal(next(o,{config:{...config,enabled:false}}).who,"you");
   assert.equal(next(o,{config,events:[{type:"unsubscribed"}]}).kind,"stopped");
 });
+
+test("a later letter changes the review hint without releasing the reply",()=>{
+  const check=ok=>nextFollowUp({offer:offer({status:"sent",sends:[{ts:at(1),docs:["image"],results:{sms:{ok}}}]}),
+    drafts:[{status:"draft",createdAt:at(0),inbound:"Send your offer"}],config:CONFIG,now:T0+2*DAY});
+  assert.equal(check(true).kind,"reply_owed");
+  assert.match(check(true).label,/Letter sent/);
+  assert.doesNotMatch(check(false).label,/Letter sent/);
+});

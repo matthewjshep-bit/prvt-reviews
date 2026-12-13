@@ -344,7 +344,8 @@ export function promptFor({
       ? `OUR OFFERS TO THIS AGENT (newest first — the only numbers you may quote):\n${offers.text}`
       : "",
   };
-  const system = buildSystemPrompt({ config: cfg, party, channel, lane: ctx.lane || "", buyBox: ctx.buyBox || "" });
+  const system = buildSystemPrompt({ config: cfg, party, channel, lane: ctx.lane || "", buyBox: ctx.buyBox || "" }) +
+    (outbound && channel==="sms" ? "\nBefore following up, match the street to the latest exchange. Do not revive a property we declined or transfer facts between properties. If the thread is ambiguous, hold. Do not repeat unanswered questions or claim progress on permits or paperwork without a new recorded update. Keep personal relationships out of property texts. Ask only about the next property decision." : "");
   const user = buildUserContext({ party, contact, signer, instructions, context: ctx, underwriting, transcript, message, outbound, inboundKind, call, companyContact, fix });
   return { system, user };
 }

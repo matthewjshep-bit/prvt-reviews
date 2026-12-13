@@ -200,6 +200,7 @@ import { fitSnapshot } from "../offer-snapshot.js";
 import { syncDealNumbers } from "../dataroom.js";
 import { buildDataroomForOffer, isDealRoom } from "./dataroom.js";
 import { normalizeAgentPulse } from "../shared/agent-pulse.js";
+import { closeLetterRequest } from "../offer-evidence.js";
 import { directLetter } from "../direct-letter.js";
 import { ensureOfferPage, refreshOfferPages } from "../offer-page.js";
 import { startSweep, getSweepJob, cancelSweepJob, publicSweepJob } from "../enrich-sweep.js";
@@ -8330,6 +8331,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         ts: sentAt,
         channels,
         docs: picked.map(([key]) => key),
+        letter: {direct, image: Boolean(imagePicked && results.sms?.ok),
+          link: !pageLink ? null : results.email?.ok ? "email" : results.sms?.ok ? "sms" : null},
         results,
       }];
 
@@ -8343,7 +8346,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           recordStatus(offer, next, "", sentAt);
         }
       }
-      await store.updateOffer(offer.id, offer).catch(() => {});
+      try {
+        await store.updateOffer(offer.id, offer);
+        await closeLetterRequest(store,offer);
+      } catch (e) { console.warn("Offer send reconciliation failed", offer.id, e?.name); }
 
       if (!outcomes.some((r) => r.ok)) {
         // Nothing went out — error response, like the old route on a failed text.
