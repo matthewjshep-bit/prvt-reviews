@@ -1,3 +1,4 @@
+import {letterStatus} from "@shared/letter-status.js";
 // OffersHistory.jsx — the landing view: every offer created for this location,
 // grouped by agent (contact), with its outcome. One collapsible row per agent,
 // individual offers nested under it. The agent's name opens their record.
@@ -567,11 +568,14 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           o.cashAmount != null ? fmtMoney(o.cashAmount) : "",
           // So typing "ai" narrows to auto-underwritten rows, and "held" to the
           // ones that stopped for review.
+          letterStatus(o)?.label, o.autoUnderwrite?.brickedHeld,
           isAiGenerated(o) ? `ai auto-underwrite ${(o.autoUnderwrite.held || []).length ? "held review" : ""}` : "",
         ].some((v) => (v || "").toLowerCase().includes(needle)));
 
   const visibleIds = new Set(searched.map(o=>o.id));
   const conversations = requests.filter(group=>group.some(o=>visibleIds.has(o.id)));
+  const letters=searched.filter(viewFor("letters").test);
+  const issues=letters.filter(o=>letterStatus(o).attention).length;
   const plans=searched.filter(viewFor("automatic").test);
   const nextPlan=plans.map(nextSortKey).filter(at=>Number.isFinite(Date.parse(at))).sort()[0];
   const pendingLetters=plans.filter(o=>o.autoSendPending?.by==="grade_a" && o.nextFollowUp.kind==="queued" && !o.nextFollowUp.at).length;
@@ -606,7 +610,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   );
   // Hot and Draft open with every agent unfolded; `expanded` then holds the
   // ones you folded, not the ones you opened.
-  const autoOpen = ["focus","automatic","negotiating","nofollow","duplicates"].includes(view) || view === "hot" || tabOf(view) === "draft";
+  const autoOpen = ["focus","letters","automatic","negotiating","nofollow","duplicates"].includes(view) || view === "hot" || tabOf(view) === "draft";
   const openGroup = (key) => setExpanded((prev) => { const n = new Set(prev); autoOpen ? n.delete(key) : n.add(key); return n; });
   // Draft, Hot and Needs you read in their own order until you click a
   // column (defaultSortFor): newest draft, newest heat, soonest pass.
@@ -624,6 +628,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
     const byTouch = compareBy("next","asc",nextSortKey);
     shown.sort((a,b)=>a.deskRank-b.deskRank || (a.deskRank===0 ? byDeadline(a,b) : byTouch(a,b)));
   }
+  if(view==="letters") shown.sort((a,b)=>Number(letterStatus(b).attention)-Number(letterStatus(a).attention));
   // KPIs run over every offer for the location, not the filtered view — they're
   // the state of the business, not of the current query.
   const real = book.filter((o) => o.status !== "draft" && !o.supersededBy);
@@ -958,8 +963,10 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
 
           <button type="button" onClick={()=>{setQ("");setFilter("needs")}}>Needs you · {new Set(book.filter(viewFor("needs").test).map(o=>o.contactId)).size} contacts with offers + {needsElsewhere.length} without</button>
           <button type="button" aria-pressed={view==="automatic"} onClick={()=>setFilter("automatic")}>Automated follow-up · {plans.length}{nextPlan && " · Next "+whenText(nextPlan)}{pendingLetters>0 && " · "+pendingLetters+" awaiting letter checks"}</button>
+          <button type="button" aria-pressed={view==="letters"} onClick={()=>setFilter("letters")}>Offer letters · {letters.length}{issues>0 && " · "+issues+" to check"}</button>
           <button type="button" onClick={clearFilters}>All offers · {book.length}</button>
         </div>
+        {view==="letters" && <p className="sf-note">Latest attempt per property. Sent means the provider accepted the request. Older records may omit page and image details.</p>}
         {view==="automatic" && <p className="sf-note">Planned property follow-ups still need final checks. Only messages with a send time appear in Scheduled.</p>}
         {view==="focus" && <>
           {conversations.length>0 && <section aria-label="Agent requests" className="mb-4 rounded-xl border border-slate-200 bg-white p-3 text-sm">
@@ -1045,6 +1052,9 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
             const [street,...city]=String(o.address || "Untitled").split(",");
             const need=view==="focus" && o.contactDecision ? null : o.needsMatt;
             const draft=o.status==="draft";
+            const delivery=letterStatus(o);
+            const review=o.autoUnderwrite?.secondRead;
+            const why=draft && (o.autoUnderwrite?.brickedHeld || o.autoUnderwrite?.held?.[0]);
             return <li key={o.id}>
               <button type="button" data-offer-row={o.id} aria-busy={opening===o.id||undefined}
                 onClick={()=>opensInSplit(o)?openSplit(o):openEdit(o)} className="sf-offer sf-item">
@@ -1059,10 +1069,12 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
                 <span className="flex flex-wrap items-center gap-1">
                   {o.deal?<StagePill stage={o.deal.stage} small/>:<StatusPill offer={o} small/>}
                   <AiPill offer={o}/><NeedsPill need={need}/>
-                  {lastSendFailed(o) && <span className="text-xs font-semibold text-rose-700">Send failed</span>}
+                  {delivery && <span className={delivery.attention?"text-xs font-semibold text-amber-800":"text-xs font-medium text-teal-800"} title={delivery.why || undefined}>{delivery.label}</span>}
                 </span>
                 <span className="text-xs"><NextFollowUp next={o.nextFollowUp} enriched={o.nextFollowUp!==undefined}/></span>
                 <span className="sf-chevron" aria-hidden="true">›</span>
+                {why && !need?.why && <span className="sf-reason">{why}</span>}
+                {review && <span className="sf-reason">Grade B · {review.median ? fmtMoney(review.median)+" from "+review.n+" additional sales" : "Limited additional sales"}{review.band && " · "+review.band.scope+" rehab "+fmtMoney(review.band.low)+"–"+fmtMoney(review.band.reference)+(review.band.openEnded?"+":"")}</span>}
                 {need?.why && <span className="sf-reason">{need.why}</span>}
               </button>
             </li>

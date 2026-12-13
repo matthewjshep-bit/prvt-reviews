@@ -1,3 +1,4 @@
+import {letterStatus} from "@shared/letter-status.js";
 // offer-tabs.js — the Offers page's tabs: the three stages of an offer as Matt
 // drew them (2026-10-13), shared/offer-stage.js:
 //
@@ -83,6 +84,7 @@ export const DRAFT_SUBS = [
 ];
 
 export const DESK_VIEWS = [
+  { key:"letters", label:"Offer letters", test:o=>current(o)&&!!letterStatus(o) },
   ...["price","paper","yes"].map(kind=>({key:"needs-"+kind,label:({price:"Pricing",paper:"Paperwork",yes:"Approval"})[kind],
     test:o => current(o) && o.needsMatt?.kind===kind})),
   { key:"automatic", label:"Automated follow-up", test:o => current(o) && !o.deal && !o.needsMatt && o.nextFollowUp?.who === "machine" && !o.nextFollowUp.stale && !needsFollowUp(o) },

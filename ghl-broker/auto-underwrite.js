@@ -27,6 +27,7 @@
 // precisely so a crash loop can't reset them.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { recoverSearch, secondRead } from "./offer-evidence.js";
 import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
 import { pullZillowComps, pullZillowActives, filterByUnits, streetKey, mergeFacts } from "./comps-zillow.js";
@@ -2169,6 +2170,7 @@ async function runUnderwrite(job, ctx) {
     // price proxy calls renovated, or — for AI grading, which is priced per
     // comp and so runs once, on the final ring — comps inside the ring at all.
     const lastRing = UW_RADIUS_LADDER[UW_RADIUS_LADDER.length - 1];
+    let priorRadius;
     for (const radius of UW_RADIUS_LADDER) {
       if (canceled(job)) return;
       compsRadiusMiles = radius;
@@ -2178,7 +2180,25 @@ async function runUnderwrite(job, ctx) {
       const pulled = pullAt(radius);
       pulled.catch(() => {});
       barriers = await barriersPromise;
-      compsData = await pulled;
+      try {
+        compsData = await pulled;
+      } catch (error) {
+        if (canceled(job)) return;
+        if (underwriteMode(saved)!=="engine" || job.fill || job.full || job.anyKind || job.origin==="operator") throw error;
+        if (compsData?.comps?.length && priorRadius && error?.providerStatus) {
+          compsRadiusMiles=priorRadius;
+          job.backupReason="Verify earlier sales before offering (wider search unavailable)";
+          warnings.push(job.backupReason);
+          break;
+        }
+        compsData = await recoverSearch({error,key:saved.compsApiKey,subject,address:extraction.address,pull:pullComps});
+        job.compsSource="realestateapi";
+        job.backupReason="Verify backup sales before offering (Zillow unavailable)";
+        warnings.push(job.backupReason);
+        compsRadiusMiles=1;
+        break;
+      }
+      priorRadius=radius;
       // A full proxy stops the ladder; a gut check doesn't — it's what the
       // last ring settles for, not a reason to skip looking wider. Inside a
       // ring the era band gives way first (same-side houses outside it come
@@ -2283,7 +2303,7 @@ async function runUnderwrite(job, ctx) {
         t: checks.site,
       }).catch((e) => ({ status: "unavailable", subject: { flags: {}, nearest: null }, comps: {}, error: String(e?.message || e) }))
     : Promise.resolve(null);
-  const activesPromise = checks?.actives.enabled && compsSource === "zillow" && point
+  const activesPromise = checks?.actives.enabled && job.compsSource === "zillow" && point
     ? (deps?.pullActives || pullZillowActives)({
         apifyToken, lat: point.lat, lng: point.lng, radiusMiles: checks.actives.radiusMiles,
         beds: Number(subject.beds) || 0, baths: Number(subject.baths) || 0, sqft: Number(subject.sqft) || 0,
@@ -3232,6 +3252,7 @@ function auditTrail(job, extraction, gate) {
     addressSource: extraction.source || "conversation",
     extractionNote: extraction.note,
     mode: UW_MODE,
+    ...(job.secondRead ? {secondRead:job.secondRead} : {}),
     compsSource: job.compsSource,
     compsRadiusMiles: job.compsRadiusMiles ?? UW_RADIUS_MILES,
     conditionSource: job.conditionSource,
@@ -3479,6 +3500,11 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
     }
   }
   const v2 = engine?.v2 || null;
+  job.secondRead = secondRead({v:v2,nearby:(partial.nearby||[]).filter(c=>!isAcross(c)),used:rehabbed,
+    sqft:subject?.sqft,comparison:v2?.scopeComparison});
+  if (job.backupReason) dataHeld=[...dataHeld,job.backupReason];
+  if (job.secondRead?.gap <= -10) dataHeld=[...dataHeld,"additional renovated sales suggest at least 10% lower resale"];
+  if (job.secondRead?.band?.belowFloor) dataHeld=[...dataHeld,"repair estimate below the photo-based rehab band"];
   const clash = v2 ? [
     ...rehabConflicts({ rehab: v2.rehab, sqft: partial.subjectSqft, why: v2.rehabWhy, areas, photos: job.photosAnalyzed, remarks: listing?.remarks || "" }),
     askConflict({ theirs: engine.reads?.sellerNumber, list: engine.reads?.list }),
@@ -3682,7 +3708,7 @@ async function siblingFinished(job, ctx, address) {
 // → "" when the offer was made (or the thread's pass finished the run), else why it stays a draft.
 async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zillowWhy = "" }) {
   const { client, locationId, saved, store, deps } = ctx;
-  if (zillowWhy) return zillowWhy;
+  if (job.backupReason || zillowWhy) return job.backupReason || zillowWhy;
   const s = normalizePricingV2(saved?.pricingV2);
   const gradeB = engine?.v2?.grade === "B";
   const open = engine?.v2 ? (gradeB ? gradeBOpen(engine.v2, s) : engine.v2.open) : 0;

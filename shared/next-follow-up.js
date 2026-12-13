@@ -151,6 +151,12 @@ export function nextFollowUp({ offer, drafts = [], events = [], config = {}, now
 
   /* ---- their text is waiting on a person ---- */
   if (times.heldSince) {
+    // Retain the human hold. A letter can answer a request for paper while
+    // still leaving a counter or a question in the same thread unresolved.
+    const laterLetter = offer.sends?.some(s=>ms(s.ts)>ms(times.heldSince) &&
+      (s.results?.sms?.ok || s.results?.email?.ok) && s.docs?.some(k=>k==="image" || k==="pdf"));
+    if (laterLetter) return out("reply_owed", {at:ms(times.heldSince),who:"you",
+      label:"Letter sent since draft · check thread",reason:"Check for an open question before replying again."});
     return out("reply_owed", { at: ms(times.heldSince), label: "Reply held — waiting on you", who: "you", reason: "the bot drafted a reply and held it for you" });
   }
 
