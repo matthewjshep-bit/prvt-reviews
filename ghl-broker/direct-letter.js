@@ -9,7 +9,7 @@ import { flipMargin } from "./shared/flip-margin.js";
 export function directLetter(offer, so, settings = {}) {
   const p = offer?.pricing, u = offer?.autoUnderwrite;
   if (!so?.onClearUnderwrite || !(Date.parse(u?.startedAt) >= Date.parse(so.directGradeAFrom))) return false;
-  if (!p?.live || u.basis !== "engine" || !u.passed || u.dryRun || u.grade !== p.grade || !["A","B"].includes(p.grade)
+  if (u.reviewOnly || u.factCheck || !p?.live || u.basis !== "engine" || !u.passed || u.dryRun || u.grade !== p.grade || !["A","B"].includes(p.grade)
     || !["hot","workable"].includes(p.triage) || p.moves !== 0 || offer.status !== "new" || offer.deal
     || offer.asset?.lane || (offer.asset?.type && offer.asset.type !== "sfr") || offer.sends?.length
     || !offer.pdfUrl || !offer.imageUrl || !offer.address || !offer.contactId) return false;
@@ -29,13 +29,15 @@ export function directLetter(offer, so, settings = {}) {
   }
   const expected = Math.min(Math.round((investor - s.targetFee) / 250) * 250, walkAway);
   let opening = expected;
+  const supported = supportedValue(offer.snapshot, offer.address);
+  if (current && (!supported || arv>supported*1.03 ||
+      !(flipMargin({arv:Math.min(arv,supported),rehab,offer:open,fee:s.targetFee},settings)?.downside>0))) return false;
   if (p.grade === "B") {
     if (!(Date.parse(u.startedAt) >= Date.parse(so.directGradeBFrom)) || !current ||
         !s.liveA || s.liveB !== "live" || s.gradeBOpenPct !== 10 || p.lowerOpenPct !== 10 ||
         p.engineOpen !== expected || !Array.isArray(p.misses) || p.misses.length !== 1 ||
         !["arv","rehab"].includes(p.misses[0]) || valueHold(p,s.requireVerifiedValue)) return false;
-    const supported = supportedValue(offer.snapshot, offer.address);
-    if (!supported || arv > supported*1.03) return false;
+
     const repairs = p.misses[0] === "rehab"
       ? Math.max(rehab, rehabGuide(offer.snapshot.subjectInfo.sqft,"Heavy").reference) : rehab;
     if (!(flipMargin({arv:Math.min(arv,supported),rehab:repairs,offer:open,fee:s.targetFee},settings)?.downside > 0)) return false;

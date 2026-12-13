@@ -27,7 +27,9 @@
 // precisely so a crash loop can't reset them.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { newBuild, supportedSales } from "./renovated-sales.js";
+import { resaleSample } from "./resale-check.js";
+import { recoverSubject } from "./subject-recovery.js";
+import { newBuild, supportedSales, verifyBorderline, supportedValue } from "./renovated-sales.js";
 import { recoverSearch, secondRead } from "./offer-evidence.js";
 import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
@@ -39,7 +41,7 @@ import { calibrate } from "./shared/calibration.js";
 import { gradeComps } from "./comps-grade.js";
 import { recordError } from "./app-errors.js";
 import { providerFailureOf, providerFailed, PROVIDER_FAILURE_AREA } from "./shared/machine-health.js";
-import { fetchZillowPhotos, fetchListingPhotos, fetchZillowFacts, MAX_FACT_LOOKUPS, scanRehabFromPhotos, anthropicErrorToHttp } from "./rehab-scan.js";
+import { gradeCompConditions, fetchZillowPhotos, fetchListingPhotos, fetchZillowFacts, MAX_FACT_LOOKUPS, scanRehabFromPhotos, anthropicErrorToHttp } from "./rehab-scan.js";
 import { kindHold, ruralHold } from "./shared/asset-type.js";
 import { normalizeLotFinder, pocketFor, lotHold, LOT_OWNER_TAG_PATTERNS } from "./shared/lot-finder.js";
 import { lotDealFromSubject } from "./shared/lot-underwrite.js";
@@ -1282,8 +1284,15 @@ export async function startUnderwrite({
   // The buyer-view checks (shared/underwrite-checks.js): `forceChecks` runs
   // them whatever the saved switch says (the backtest); `declined` is what a
   // person removed on the editor; `quiet` is the backtest's no-trace mode.
-  forceChecks = false, declined = null, quiet = false,
+  forceChecks = false, declined = null, quiet = false, reviewOnly=false, prior=null,
 }) {
+  if (reviewOnly) {
+    if (underwriteMode(saved)!=="engine" || !AUTO_UNDERWRITE_ENABLED) return {skipped:"Engine is off"};
+    dryRun=true;
+    queueIfCapped=false;
+    client=quietClient(client);
+    deps={};
+  }
   if (quiet) {
     fill = true;
     client = quietClient(client);
@@ -1292,7 +1301,7 @@ export async function startUnderwrite({
   }
   const aiApiKey = String(saved?.aiApiKey || "").trim();
   if (!aiApiKey) throw Object.assign(new Error("Anthropic API key required (Settings)"), { http: 400 });
-  const compsApiKey = String(saved?.compsApiKey || saved?.rentcastApiKey || "").trim();
+  const compsApiKey = String(saved?.compsApiKey || "").trim();
   // Zillow is the default comps source and needs no RealEstateAPI key at all —
   // Apify covers both the sold-comp search and the subject's listing.
   if (saved?.compsSource === "realestateapi" && !compsApiKey) {
@@ -1371,6 +1380,7 @@ export async function startUnderwrite({
     brickedHeld: "",
     forceChecks: Boolean(forceChecks),
     quiet: Boolean(quiet),
+    ...(reviewOnly?{reviewOnly:true}:{}),
     declined: declined && typeof declined === "object" ? declined : null,
     // What the checks did (the summary kept on the offer) and the numbers
     // before them — a backtest reads both off one run.
@@ -1412,7 +1422,7 @@ export async function startUnderwrite({
   jobs.set(job.id, job);
 
   runOnLane(locationId, () =>
-    runUnderwrite(job, { client, locationId, saved, store, aiApiKey, compsApiKey, apifyToken, deps })
+    runUnderwrite(job, { prior, client, locationId, saved, store, aiApiKey, compsApiKey, apifyToken, deps })
       .then(async () => {
         // A stop is a deliberate act by someone who is looking at the screen,
         // so it clears the uw-* tags outright rather than leaving a
@@ -1596,7 +1606,7 @@ async function runUnderwrite(job, ctx) {
   // is named outright too, and never in the thread's words, so the referee
   // below would always find some older house mentioned later than it.
   const fromPhoto = Boolean(job.suppliedAddress) && photoMarkers(job.message).some((x) => addressKey(x) === addressKey(job.suppliedAddress));
-  const pinned = job.origin === "operator" || job.anyKind || fromPhoto;
+  const pinned = job.reviewOnly || job.origin === "operator" || job.anyKind || fromPhoto;
   let linked = null;
   if (!pinned && job.message) {
     const x = await expandListingLinks(job.message).catch(() => ({ links: [] }));
@@ -1814,7 +1824,7 @@ async function runUnderwrite(job, ctx) {
 
   // Only when this run knows better than the field does. Re-writing the same
   // value would churn the contact's audit trail for nothing.
-  if (extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
+  if (!job.reviewOnly && extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
     await writeSubjectProperty(client, locationId, job.contactId, extraction.address, warnings, { store, jobId: job.id, from: fieldAddress || "" });
   }
 
@@ -1967,6 +1977,19 @@ async function runUnderwrite(job, ctx) {
     extraction.address = full;
     job.address = full;
   }
+  if (compsSource==="zillow" && underwriteMode(saved)==="engine" && !conflicts.length && !job.anyKind) {
+    try {
+      const recovery=await recoverSubject({address:extraction.address,facts,resolved,key:saved.rentcastApiKey});
+      if (recovery) {
+        conflicts.push(recovery.hold);
+        job.factCheck=recovery.hold;
+        if (recovery.facts) {
+          facts=recovery.facts;
+          resolved={...recovery.point,precision:"address",matched:extraction.address,source:"rentcast"};
+        }
+      }
+    } catch { warnings.push("Backup property facts unavailable"); }
+  }
   for (const c of conflicts) warnings.push(c);
   if (!photos.length) {
     warnings.push(`no listing photos for ${extraction.address} — the scope of work can't be scanned`);
@@ -2068,6 +2091,7 @@ async function runUnderwrite(job, ctx) {
   job.compsSource = compsSource;
   if (canceled(job)) return;
 
+  const saleMedia=new Map();
   let compsData;
   let subject;
   let geocode = null;
@@ -2142,8 +2166,16 @@ async function runUnderwrite(job, ctx) {
           }
         }
       }
+      for (const c of comps) {
+        const f=factsCache.get(streetKey(c.address));
+        if (f?.salePhotos && (f.lastSoldDate||f.sales?.[0]?.date)===c.saleDate && Number(f.lastSoldPrice||f.sales?.[0]?.price)===Number(c.price))
+          saleMedia.set(c.id,{photos:f.salePhotos,description:f.description});
+      }
       const enriched = mergeFacts(comps, factsCache);
-      if (!multi) return { ...data, comps: enriched };
+      if (!multi) {
+        job.resaleSamples=enriched.map(c=>resaleSample(c,factsCache.get(streetKey(c.address))?.sales)).filter(Boolean);
+        return { ...data, comps: enriched };
+      }
       const f = filterByUnits(enriched, subject.units);
       return { ...data, comps: f.comps, units: { subject: subject.units, matched: f.matched, dropped: f.dropped, unknown: f.unknown, keptUnknown: f.keptUnknown } };
     };
@@ -2268,6 +2300,17 @@ async function runUnderwrite(job, ctx) {
   }
   const subjectFacts = { ...subject, distance: undefined, saleDate: undefined };
   const nearby = nearbyComps({ compsData, subjectFacts, subjectAddress: extraction.address, radiusMiles: compsRadiusMiles, barriers, eraGivesWay });
+  if (compsCondition==="price" && saleMedia.size && !job.backupReason && !conflicts.length &&
+      !job.fill && !job.reviewOnly && underwriteMode(saved)==="engine" && engineLive(saved)) {
+    try {
+      const verified=await verifyBorderline({subject,address:extraction.address,pool:nearby,media:saleMedia,
+        grade:comps=>gradeCompConditions({subjectAddress:extraction.address,comps,aiApiKey,requirePhotos:true})});
+      for (const c of [...nearby,...compsData.comps]) if (verified.includes(c.id)) {
+        c.verifiedRemodel=true;
+        c.photoVerified=true;
+      }
+    } catch { warnings.push("Comparable photo check unavailable. Kept original evidence."); }
+  }
   job.compsRadiusMiles = compsRadiusMiles;
   Object.assign(got, { subject, compsData, nearby });
 
@@ -2371,11 +2414,13 @@ async function runUnderwrite(job, ctx) {
   if (compsCondition === "price" && !proxy?.gutCheck) {
     const strong = supportedSales(subject, nearby, extraction.address);
     if (strong.length >= UW_MIN_REHABBED_COMPS) {
-      rehabbed = strong.slice(0, UW_MAX_ARV_COMPS);
-      proxy.reason = `${rehabbed.length} comparable renovated sales confirmed by listing descriptions`;
+      rehabbed = strong.slice(0, UW_MAX_ARV_COMPS).map(c=>({...c,conditionSource:"listing",condition:"renovated"}));
+      proxy.reason = `${rehabbed.length} comparable renovated sales supported by listings`;
       for (const c of rehabbed) grades[c.id] = {condition:"renovated", confidence:"high", source:"listing", note:proxy.reason};
     }
   }
+  job.saleEvidence={selected:rehabbed.length,verified:supportedSales(subject,rehabbed,extraction.address).length,
+    photos:rehabbed.filter(c=>c.photoVerified).length};
   job.compsUsed = rehabbed.map((c) => ({
     address: c.address, price: c.price, sqft: c.sqft, distance: c.distance,
     saleDate: c.saleDate, condition: grades[c.id]?.condition || null,
@@ -2998,6 +3043,7 @@ async function stopForThread(job, ctx, address) {
 async function finishHeld(job, ctx, { extraction, held, partial, cleared = false }) {
   const { client } = ctx;
   const warnings = job.warnings;
+  job.arv=partial.engine?.arv || partial.arv?.arv || null;
   const saved = await saveDraft(job, ctx, { extraction, held, partial, cleared });
 
   job.status = "held";
@@ -3033,7 +3079,7 @@ async function finishHeld(job, ctx, { extraction, held, partial, cleared = false
 // open, and a fill run's record is the form on the operator's screen.
 export async function saveLoadedDraft(job, ctx) {
   const got = job._got || {};
-  if (job.fill || !got.extraction?.address) return false;
+  if (job.fill || (job.reviewOnly && job.replaceOfferId) || !got.extraction?.address) return false;
   const subject = got.subject || null;
   const partial = {
     compsData: got.compsData || null,
@@ -3129,6 +3175,21 @@ async function saveDraft(job, ctx, { extraction, held, partial, cleared = false 
     ...(job.lane === "luxury" ? { asset: { type: "sfr", land: "", lane: "luxury", by: "underwrite", at: new Date().toISOString() } } : {}),
     updatedAt: new Date().toISOString(),
   };
+  if (job.reviewOnly) {
+    if (!sameHouse(job.suppliedAddress,record.address)) throw Error("Review address changed");
+    const book=await store.listOffers(locationId,{limit:5000,lean:true});
+    if (book.some(o=>o.id!==job.replaceOfferId && o.address && (sameHouse(o.address,record.address) ||
+      (o.contactId===job.contactId && oneAgentsHouse(o.address,record.address))))) throw Error("House changed during review");
+    if (job.replaceOfferId) {
+      const original=ctx.prior;
+      if (!original || original.id!==job.replaceOfferId) throw Error("Original draft missing");
+      const doc={...original,...record,id:original.id,createdAt:original.createdAt};
+      doc.autoUnderwrite.retriedAt=record.updatedAt;
+      if (!await store.replaceReviewDraft(original,doc)) throw Error("Draft edited during review");
+      return doc;
+    }
+    return store.createOffer(record);
+  }
   const prior = await draftToWriteOver(job, ctx, record.address);
   if (prior) {
     const doc = { ...prior, ...record, id: prior.id, createdAt: prior.createdAt,
@@ -3262,6 +3323,10 @@ function auditTrail(job, extraction, gate) {
     addressSource: extraction.source || "conversation",
     extractionNote: extraction.note,
     mode: UW_MODE,
+    ...(job.arv>0 ? {estimatedArv:job.arv} : {}),
+    ...(job.saleEvidence ? {saleEvidence:job.saleEvidence} : {}),
+    ...(job.factCheck ? {factCheck:job.factCheck} : {}),
+    ...(job.reviewOnly ? {reviewOnly:true} : {}),
     ...(job.secondRead ? {secondRead:job.secondRead} : {}),
     compsSource: job.compsSource,
     compsRadiusMiles: job.compsRadiusMiles ?? UW_RADIUS_MILES,
@@ -3512,6 +3577,8 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   const v2 = engine?.v2 || null;
   job.secondRead = secondRead({v:v2,nearby:(partial.nearby||[]).filter(c=>!isAcross(c)),used:rehabbed,
     sqft:subject?.sqft,comparison:v2?.scopeComparison});
+  if (job.reviewOnly) dataHeld=[...dataHeld,"Recovered for review only. No automatic offer."];
+  if (job.factCheck && !dataHeld.includes(job.factCheck)) dataHeld=[...dataHeld,job.factCheck];
   if (job.backupReason) dataHeld=[...dataHeld,job.backupReason];
   if (job.secondRead?.gap <= -10) dataHeld=[...dataHeld,"additional renovated sales suggest at least 10% lower resale"];
   if (job.secondRead?.band?.belowFloor) dataHeld=[...dataHeld,"repair estimate below the photo-based rehab band"];
@@ -3525,6 +3592,11 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   // A house the send gate holds anyway keeps that reason; these only stop one
   // that would have gone.
   const sv = normalizePricingV2(saved?.pricingV2);
+  if (sv.maoPct===75 && sv.targetFee===15000 && v2?.grade==="A" && engineLive(saved)) {
+    const supported=supportedValue(buildSnapshot({extraction,partial,contact:{}}),extraction.address);
+    if (!supported || v2.arv>supported*1.03)
+      dataHeld.push("Check ARV: need 3–4 similar renovated sales within a year supporting this price");
+  }
   if (!engineSendGate({ engine, liveB: sv.liveB, requireVerifiedValue: sv.requireVerifiedValue, floorPct: sv.sendFloorPct, open: v2?.grade === "B" ? gradeBOpen(v2, sv) : 0 })) dataHeld = [...dataHeld, ...clash];
   const dataWhy = dataHeld.length ? `the underwrite's own checks held it: ${dataHeld.join("; ")}` : "";
   if (engineLive(saved)) {
@@ -3718,6 +3790,7 @@ async function siblingFinished(job, ctx, address) {
 // → "" when the offer was made (or the thread's pass finished the run), else why it stays a draft.
 async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zillowWhy = "" }) {
   const { client, locationId, saved, store, deps } = ctx;
+  if (job.reviewOnly) return job.factCheck || job.backupReason || zillowWhy || "Recovered for review only";
   if (job.backupReason || zillowWhy) return job.backupReason || zillowWhy;
   const s = normalizePricingV2(saved?.pricingV2);
   const gradeB = engine?.v2?.grade === "B";

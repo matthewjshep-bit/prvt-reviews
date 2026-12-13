@@ -516,7 +516,7 @@ export async function fetchZillowFacts(addresses = [], apifyToken, { now = Date.
   for (const a of new Set(addresses.filter(Boolean))) {
     const key = streetKey(a);
     if (!key) continue;
-    const hit = factsCache.get(key);
+    const hit = factsCache.get(String(a).trim().toLowerCase());
     if (hit && now - hit.at <= FACTS_CACHE_TTL_MS) { out.set(key, hit.facts); continue; }
     want.push(a);
   }
@@ -538,13 +538,20 @@ export async function fetchZillowFacts(addresses = [], apifyToken, { now = Date.
     if (!item || item.isValid === false) continue;
     const a = item.address && typeof item.address === "object" ? item.address : null;
     const key = streetKey(a?.streetAddress || item.streetAddress || item.addressOrUrlFromInput || "");
-    if (key) found.set(key, factsFromDetail(item));
+    if (key) {
+      const facts=factsFromDetail(item);
+      // Private to enrichment. Never put listing photo arrays on a saved offer.
+      const photos=(item.listingPhotos?.length ? item.listingPhotos : item.photos || item.responsivePhotos || [])
+        .slice(0,6).map(bestPhotoUrl).filter(u=>/^https:\/\/([a-z0-9-]+\.)*zillowstatic\.com\//i.test(u));
+      if (photos.length) Object.defineProperty(facts,"salePhotos",{value:photos});
+      found.set(key,facts);
+    }
   }
   if (factsCache.size >= FACTS_CACHE_MAX) factsCache.clear();
   for (const a of list) {
     const key = streetKey(a);
     const facts = found.get(key) ?? null;
-    factsCache.set(key, { at: now, facts });
+    factsCache.set(String(a).trim().toLowerCase(), { at: now, facts });
     out.set(key, facts);
   }
   return out;
@@ -961,7 +968,7 @@ const GRADE_SYSTEM_PROMPT =
 // sqft, beds, baths, saleDate, photos: [url...], description}. Returns
 // { grades: [{id, condition, confidence, note}] } — one entry per comp,
 // enforced by the schema.
-export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
+export async function gradeCompConditions({ subjectAddress, comps, aiApiKey, requirePhotos=false }) {
   const client = new Anthropic({ apiKey: aiApiKey });
 
   // One required key per comp id — the structured-output API rejects
@@ -1014,10 +1021,12 @@ export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
 
   // Every comp gets an equal slice of the request's image budget, so a
   // photo-heavy comp early in the list can't crowd out the ones after it.
+  const imagesRead=new Map();
   const perComp = Math.floor(MAX_REQUEST_IMAGE_BYTES / Math.max(1, comps.length));
   const content = [];
   for (const c of comps) {
     const images = await loadImageBlocks((c.photos || []).slice(0, 6), { budget: perComp });
+    imagesRead.set(String(c.id),images.length);
     const header = [
       `COMP ${c.id} — ${c.address}.`,
       c.saleDate || c.price ? `Sold${c.saleDate ? ` ${c.saleDate}` : ""}${c.price ? ` for $${Number(c.price).toLocaleString()}` : ""}.` : "",
@@ -1064,11 +1073,9 @@ export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
   const parsed = JSON.parse(text);
   // Keyed object (or the fallback's array, which already carries id) → the
   // [{id, ...grade}] list the route expects.
-  return {
-    grades: Array.isArray(parsed.grades)
-      ? parsed.grades
-      : Object.entries(parsed.grades || {}).map(([id, g]) => ({ id, ...g })),
-  };
+  const grades=Array.isArray(parsed.grades) ? parsed.grades :
+    Object.entries(parsed.grades || {}).map(([id, g]) => ({ id, ...g }));
+  return {grades:requirePhotos ? grades.map(g=>({...g,imagesRead:imagesRead.get(String(g.id))||0})) : grades};
 }
 
 // Map Anthropic SDK errors to clean HTTP responses.

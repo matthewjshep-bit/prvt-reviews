@@ -12,6 +12,7 @@
 // Gated like every daily job (daily-gate.js), cursor "priceScorecard". No names, phones or message
 // text are logged here.
 
+import { resaleScore } from "./resale-check.js";
 import { claimDailyRun, closeDailyRun } from "./daily-gate.js";
 import { localHour } from "./promise-sweep.js";
 import { fetchZillowListings } from "./rehab-scan.js";
@@ -87,7 +88,11 @@ export async function buildScorecard({ store, locationId, saved = {}, now = Date
     }
   }
   const s = normalizePricingV2(saved?.pricingV2);
-  return { card: scorecard(docs, { now, days, settings: { maoPct: s.maoPct, minFee: s.minFee } }), updated, records: records.length };
+  const card=scorecard(docs, { now, days, settings: { maoPct: s.maoPct, minFee: s.minFee } });
+  const history=records.some(r=>r.doc?.resaleSamples?.length) ?
+    await store.listHousePricing(locationId,{since:iso(now-730*DAY_MS),limit:5000}) : [];
+  card.resales=resaleScore(history,now);
+  return {card,updated,records:records.length};
 }
 
 /**

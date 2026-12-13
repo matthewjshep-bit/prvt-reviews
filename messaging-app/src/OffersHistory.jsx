@@ -84,6 +84,15 @@ const lastSendFailed = (o) => {
   return Boolean(last) && Object.values(last.results || {}).some((r) => !r.ok);
 };
 
+function SaleEvidence({offer}) {
+  const u=offer.autoUnderwrite,e=u?.saleEvidence;
+  if(!u?.reviewOnly && !u?.factCheck && !e?.selected)return null;
+  return <small className="block text-xs text-slate-600">
+    {[u.reviewOnly && "Review only",u.estimatedArv>0 && "ARV "+fmtMoney(u.estimatedArv),
+       e?.selected>0 && `${e.verified}/${e.selected} sales verified`,e?.photos>0 && `${e.photos} by photo`,u.factCheck].filter(Boolean).join(" · ")}
+  </small>;
+}
+
 function SentBadge({ offer }) {
   const sends = offer.sends || [];
   if (!sends.length) return null;
@@ -568,7 +577,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
           o.cashAmount != null ? fmtMoney(o.cashAmount) : "",
           // So typing "ai" narrows to auto-underwritten rows, and "held" to the
           // ones that stopped for review.
-          letterStatus(o)?.label, o.autoUnderwrite?.brickedHeld,
+          letterStatus(o)?.label, o.autoUnderwrite?.brickedHeld, o.autoUnderwrite?.reviewOnly ? "review only recovered" : "", o.autoUnderwrite?.factCheck,
           isAiGenerated(o) ? `ai auto-underwrite ${(o.autoUnderwrite.held || []).length ? "held review" : ""}` : "",
         ].some((v) => (v || "").toLowerCase().includes(needle)));
 
@@ -804,6 +813,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
         </td>
         <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums">
           {draft && !Number(o.cashAmount) ? "Unpriced" : o.cashAmount != null ? fmtMoney(o.cashAmount) : "—"}
+          {desk && draft && <SaleEvidence offer={o}/>}
           {desk && draft && o.autoUnderwrite?.machineRepairs > 0 &&
             <span className="block text-xs font-normal text-slate-500">Rehab {fmtMoney(o.autoUnderwrite.machineRepairs)}</span>}
         </td>
@@ -1064,6 +1074,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
                   {o.supersededBy && <small>Replaced by a newer offer</small>}
                 </span>
                 <span><strong>{draft && !Number(o.cashAmount)?"Unpriced":o.cashAmount!=null?fmtMoney(o.cashAmount):"—"}</strong>
+                  {draft && <SaleEvidence offer={o}/>}
                   {draft && o.autoUnderwrite?.machineRepairs>0 && <small>Rehab {fmtMoney(o.autoUnderwrite.machineRepairs)}</small>}
                 </span>
                 <span className="flex flex-wrap items-center gap-1">

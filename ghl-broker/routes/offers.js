@@ -157,6 +157,7 @@ import { PASS_REASONS } from "../shared/conversation-ai.js";
 import { preContractChecks, preContractRecord, openChecks, tickPreContract, normalizePreContract, houseWordsUpdate, PRE_CONTRACT_KEYS } from "../shared/pre-contract.js";
 import { normalizeMirror, TIER_TAGS } from "../shared/ghl-mirror.js";
 import { mirrorAgent, followTierStage, tierTagsToDrop, followOfferOut } from "../ghl-mirror.js";
+import { maybeUnderwriteTierOne } from "../tier-one.js";
 import { normalizeTierOne } from "../shared/tier-one.js";
 import { normalizeGhlStages, cardHeldBy, HELD_DAYS, raisedHouses, HOUSE_EVENT_TYPES, OUR_TEXT_EVENT_TYPES } from "../shared/ghl-stages.js";
 import { ourReplyPasses } from "../shared/flip-read.js";
@@ -965,7 +966,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // else over a Setup form saved in between — or the form over the chart.
   // Arrays replace; objects merge. Only these sections, never conversationAi.
   // keyHealth (2026-11-23): { enabled } for the daily key check (key-health.js).
-  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth"];
+  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne"];
   const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v);
   const mergeInto = (base, patch) => {
     const out = isPlain(base) ? { ...base } : {};
@@ -5323,6 +5324,21 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // takes it in place, so the offer on screen stays the one offer.
   //
   //   POST { contactId, address, askingPrice } → 202 { ok, jobId }
+  router.reviewMissing = async ({client,locationId,saved,operator=false})=>{
+    if(!AUTO_UNDERWRITE_ENABLED || !conversationConfig(saved).enabled || saved?.autoUnderwriteMode!=="engine") return null;
+    return maybeUnderwriteTierOne({client,locationId,saved,store,operator,deps:{
+      reviewOnly:true,startUnderwrite:item=>startUnderwrite({...item,client,locationId,saved,store,reviewOnly:true,dryRun:true})
+    }});
+  };
+  router.post("/automations/underwrite/review-missing",async(req,res)=>{
+    try {
+      const {locationId,client}=resolveLocation(req);
+      const saved=await store.getOfferSettings(locationId);
+      const result=await router.reviewMissing({client,locationId,saved,operator:true});
+      res.json({ok:true,result});
+    }catch(err){fail(res,err);}
+  });
+
   router.post("/automations/underwrite/run", async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);

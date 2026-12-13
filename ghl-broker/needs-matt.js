@@ -172,7 +172,7 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   for (const r of rows.flatMap((x) => [x, ...(x?.also || [])])) {
     if (!r?.offerId || screened.has(r.offerId) || !["price_it", "number_owed", "promise_owed"].includes(r.kind)) continue;
     const o = await offerOf(r.offerId);
-    const v = o && o.locationId === locationId ? botTakesHouse(o) : null;
+    const v = o && !o.autoUnderwrite?.reviewOnly && o.locationId === locationId ? botTakesHouse(o) : null;
     screened.set(r.offerId, v);
     if (v) out.screened.push({ contactId: r.contactId || o.contactId || null, offerId: r.offerId, ...(v.pass ? { pass: v.pass } : { chase: true }) });
   }
@@ -231,7 +231,7 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
     if (v.kind !== "price" || !v.offerId) continue;
     const o = await offerOf(v.offerId);
     if (!o || o.locationId !== locationId) continue;
-    if (waitsOnRetry(o, hold)) v.waitsRetry = true;
+    if (o.autoUnderwrite?.reviewOnly || waitsOnRetry(o, hold)) v.waitsRetry = true;
     else if (stoppedEarlyOn(o) && o.autoUnderwrite?.retriedAt) v.retriedAt = o.autoUnderwrite.retriedAt;
   }
   out.needs = needs.size;
