@@ -7,8 +7,7 @@
 //
 // Reads GET /api/dashboard/machine (two small cursors, and the warnings the
 // broker keeps five minutes) on open and every ten minutes while the page is
-// up. Renders nothing when all is well, or when the
-// read fails: this line never gets in the way of the page.
+// up. Keep the rolling week collapsed until someone asks for detail.
 
 import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
@@ -57,14 +56,50 @@ export function TroubleLines({ lines = [] }) {
   );
 }
 
+const clock = new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",minute:"2-digit"});
+const date = new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"});
+export function OperationsWeek({data}) {
+  if (data === undefined) return null;
+  if (!data) return <p className="text-xs text-amber-800">Automation status unavailable · Waiting for a fresh check</p>;
+  const today = data.history.at(-1);
+  const warnings = [
+    data.stale && "Checks overdue",
+    data.queueStale && "Outbox check overdue",
+    !data.live && "Automatic messages off",
+    data.failed.length > 0 && "Job errors · "+data.failed.join(", "),
+    data.late>0 && (data.late>100?"100+":data.late)+" over 30 min late",
+  ].filter(Boolean);
+  const state = today?.state || "unknown";
+  const warn = warnings.length || !["waiting","running","done"].includes(state);
+  return <details className={`my-2 rounded-lg border px-3 py-2 text-xs ${warn?"border-amber-300 bg-amber-50 text-amber-900":"border-slate-200 text-slate-700"}`}>
+    <summary className="cursor-pointer leading-5">
+      <strong>Automation · {clock.format(new Date(data.at))} PT</strong>
+      {" · Follow-up "+state}{warnings.map(w=><span key={w}> · {w}</span>)}
+      <span className="ml-2 underline">Last 7 days</span>
+    </summary>
+    <p className="my-2">{data.scheduled} scheduled · {data.replies} reply drafts · {data.drafts-data.replies} outreach drafts · {data.pending} letters pending · {data.reviews} Tier 1 slots used today</p>
+    <div className="overflow-x-auto">
+      <table className="w-full text-left tabular-nums">
+        <thead><tr>{["Pacific date","Follow-up","Started","Checks","Flagged","Peak late"].map(h=><th className="pr-3" key={h}>{h}</th>)}</tr></thead>
+        <tbody>{[...data.history].reverse().map(r=><tr key={r.date} className="border-t">
+          <th className="py-1 pr-3 font-medium">{date.format(r.date*86400000)}</th>
+          <td>{r.state}</td><td>{r.started??"–"}</td><td>{r.checks}</td><td>{r.flagged}</td><td>{r.peakLate>100?"100+":r.peakLate}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <p className="mt-2">Only observed days appear. Flagged checks include delays, pauses and errors. Started counts follow-up jobs. Check Offer letters for send results.</p>
+  </details>;
+}
+
 export default function MachineTrouble() {
+  const [operations, setOperations] = useState();
   const [lines, setLines] = useState([]);
   useEffect(() => {
     let alive = true;
-    const read = () => getMachineTrouble().then((r) => { if (alive) setLines(troubleLines(r)); }).catch(() => {});
+    const read = () => getMachineTrouble().then((r) => { if (alive) { setLines(troubleLines(r)); setOperations(r?.operations ?? null); } }).catch(() => { if (alive) setOperations(null); });
     read();
     const t = setInterval(read, TROUBLE_POLL_MS);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  return <TroubleLines lines={lines} />;
+  return <><TroubleLines lines={lines} /><OperationsWeek data={operations} /></>;
 }

@@ -64,11 +64,11 @@ export function ranThisDay({ dailyAt, now = Date.now(), hourNow = null, startHou
  */
 export async function claimDailyRun({
   store, locationId, cursorName, now = Date.now(), hourNow, startHour, windowHours = 3, running = false,
-  maxTries = MAX_DAILY_TRIES, retryGapMs = RETRY_GAP_MS, staleRunMs = STALE_RUN_MS,
+  strict = false, maxTries = MAX_DAILY_TRIES, retryGapMs = RETRY_GAP_MS, staleRunMs = STALE_RUN_MS,
 }) {
   if (!(hourNow >= startHour && hourNow < startHour + windowHours)) return { go: false };
   if (running) return { go: false };
-  const cursor = await store.getJobCursor?.(locationId, cursorName).catch(() => null);
+  const cursor = strict ? await store.getJobCursor(locationId, cursorName) : await store.getJobCursor?.(locationId, cursorName).catch(() => null);
   const doc = cursor?.doc || {};
   // A cursor written before this gate existed has only `at`: that IS the day's run.
   const dailyAt = doc.lastDaily ? Date.parse(doc.lastDaily) : (cursor?.at ? Date.parse(cursor.at) : null);
@@ -81,10 +81,14 @@ export async function claimDailyRun({
     tries = triedSoFar + 1;
   }
   const { run: _run, failed: _failed, error: _error, ...keep } = doc;
-  await store.setJobCursor?.(locationId, cursorName, {
+  const next = {
     at: iso(now),
     doc: { ...keep, tries, lastDaily: iso(now), run: { startedAt: iso(now) }, last: doc.last || null, ...(stale ? { staleRun: doc.run } : {}) },
-  }).catch(() => {});
+  };
+  if (strict && store.compareJobCursor) {
+    if (!await store.compareJobCursor(locationId, cursorName, cursor, next)) return { go: false };
+  } else if (strict) await store.setJobCursor(locationId, cursorName, next);
+  else await store.setJobCursor?.(locationId, cursorName, next).catch(() => {});
   return { go: true, tries, retry: tries > 1 };
 }
 
@@ -94,11 +98,15 @@ export async function claimDailyRun({
  * The run is over: `run` comes off the cursor, `last` says what it did, and
  * `failed` asks for a retry inside the window.
  */
-export async function closeDailyRun({ store, locationId, cursorName, last = null, failed = false, error = null }) {
+export async function closeDailyRun({ store, locationId, cursorName, claimedAt = null, last = null, failed = false, error = null }) {
   const cursor = await store.getJobCursor?.(locationId, cursorName).catch(() => null);
+  // A slow worker must never close a newer worker's retry.
+  if (claimedAt && cursor?.doc?.run?.startedAt !== claimedAt) return;
   const { run: _run, ...doc } = cursor?.doc || {};
-  await store.setJobCursor?.(locationId, cursorName, {
+  const next = {
     at: cursor?.at || iso(Date.now()),
     doc: { ...doc, last, failed: Boolean(failed), error: error ? String(error).slice(0, 300) : null },
-  }).catch(() => {});
+  };
+  if (claimedAt && store.compareJobCursor) return store.compareJobCursor(locationId, cursorName, cursor, next).catch(() => false);
+  await store.setJobCursor?.(locationId, cursorName, next).catch(() => {});
 }

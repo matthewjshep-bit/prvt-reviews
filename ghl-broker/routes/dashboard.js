@@ -1,3 +1,4 @@
+import { readOperations } from "../operations.js";
 // routes/dashboard.js — read-only aggregates for the standalone Dashboard page.
 // Mounted at /api/dashboard.
 //
@@ -1098,7 +1099,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const keyCheckOn = normalizeKeyHealth(saved?.keyHealth).enabled;
       const now = Date.now();
       const warnings = await machineWarnings({ locationId, saved, keyHealth, fresh: req.query.fresh === "1", now }).catch(() => []);
-      res.json({ ok: true, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, warnings, now }) });
+      const operations = await readOperations(store, locationId, now).catch(() => null);
+      res.set("Cache-Control", "no-store");
+      res.json({ ok: true, operations, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, warnings, now }) });
     } catch (err) { fail(res, err); }
   });
 

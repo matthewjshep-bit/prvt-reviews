@@ -57,6 +57,13 @@
 //   DELETE /api/offers/:id/deal/investors/:contactId    unlink
 //   POST   /api/offers/deals/sync-investor-tags   backfill the on-deal GHL tag for all deal investors
 
+// Rotate bounded checks so ten blocked contacts cannot monopolize every tick.
+export function pendingBatch(waiting, limit, now) {
+  if (!waiting.length || limit <= 0) return [];
+  const offset = Math.floor(now / 900000) % Math.ceil(waiting.length / limit);
+  return waiting.slice(offset * limit, (offset+1) * limit);
+}
+
 import { driveOpenPromises } from "../promise-driver.js";
 import { heldSummary, LANE_BACK_ON_CLOCK_MS } from "../shared/lane-breaker.js";
 import { agreeInvestorPrice } from "../investor-price.js";
@@ -5744,7 +5751,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     if (!machineWorksOn(cfg, now)) return { sent: 0, checked: 0 };
     // Only the offers waiting to send, not the newest 300 whole documents
     // (store.listPendingOfferSends, 2026-11-09).
-    const pending = (await store.listPendingOfferSends(locationId, { limit: 300 })).filter((o) => o?.autoSendPending?.at && !o.deal).slice(0, limit);
+    const waiting = (await store.listPendingOfferSends(locationId, { limit: 300 })).filter((o) =>
+      Number.isFinite(Date.parse(o?.autoSendPending?.at)) && !o.deal);
+    const pending = pendingBatch(waiting, limit, now);
     let sent = 0;
     for (const offer of pending) {
       const heldFor = offer.autoSendPending.reason;

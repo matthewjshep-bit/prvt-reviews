@@ -36,15 +36,22 @@ export function supportedSales(subject, pool, address, now = Date.now()) {
 
 // Rebuild the check from the exact sales that carried the published ARV.
 // Blend raw and size-scaled sale prices to avoid pricing land by floor area.
+export function saleRange(subject, sales) {
+  if (sales.length < 3) return null;
+  const values = sales.map(c => c.price*(1+subject.sqft/c.sqft)/2).sort((a,b)=>a-b);
+  const mid = Math.floor(values.length / 2);
+  const median = values.length % 2 ? values[mid] : (values[mid-1]+values[mid])/2;
+  return { low: values[0], median, high: values.at(-1), wide: values.at(-1)-values[0] > median*0.25 };
+}
+
 export function supportedValue(snapshot, address, now = Date.now()) {
   const s = snapshot?.subjectInfo, cs = snapshot?.comps, selected = cs?.selected;
   if (!Array.isArray(selected) || selected.length < 3 || selected.length > 4 ||
       !Array.isArray(cs.result?.comps) || cs.result.loadedFor !== address) return null;
   const sales = supportedSales(s, cs.result.comps.filter(c => selected.includes(c?.id)), address, now);
   if (sales.length !== selected.length) return null;
-  const values = sales.map(c => c.price*(1+s.sqft/c.sqft)/2).sort((a,b)=>a-b);
-  const median = values.length===3 ? values[1] : (values[1]+values[2])/2;
-  return values.at(-1)-values[0] <= median*0.25 ? median : null;
+  const range = saleRange(s, sales);
+  return range.wide ? null : range.median;
 }
 
 // Pay for one small photo batch only if it could complete a qualifying set.
