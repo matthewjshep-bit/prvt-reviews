@@ -7,8 +7,8 @@ const automation = [["advanced","Controls & audit"],["agents","Agent outreach"],
 export function Workspace({lane,view,go}) {
   const tabs = reports.some(([v])=>v===view) ? reports : automation.some(([v])=>v===view) ? automation : [];
   const title = tabs === reports ? "Performance" : tabs === automation ? "Autopilot" :
-    view === "deals" ? "Deals" : view === "history" ? (lane==="luxury"?"Lot offers":"Offer desk") :
-    view === "buyers" ? "Builder network" : view === "lots" ? "Lot sourcing" : null;
+    view === "deals" ? "Deals" : view === "history" ? (lane==="luxury"?"Sellers with offers":"Offer desk") :
+    view === "buyers" ? "Builders by area" : view === "lots" ? "Lot sourcing" : null;
   if (!title) return null;
   return <section className="sf-heading">
     <div><div className="sf-kicker">Shep Flips <ChevronRight size={12}/> {lane==="luxury"?"Luxury":lane==="all"?"All lanes":tabs.length?"Operations":"Agent outreach"}</div>

@@ -99,6 +99,7 @@ function SortTh({ label, sortKey, sort, onSort, className = "" }) {
     </th>
   );
 }
+import BuilderDirectory from "./BuilderDirectory.jsx";
 import ContactLink from "./ContactLink.jsx";
 
 const INPUT_CLS =
@@ -452,6 +453,9 @@ export default function Dispositions({ lane = "" }) {
   const [data, setData] = useState(null);
   // Luxury: the lot finder's builders (what each buyer built; who isn't in
   // the book yet) and its pockets (the map), the pocket filter, and table or map.
+  const [tools, setTools] = useState(false);
+  const [loadingSites,setLoadingSites] = useState(lanePage);
+  const [issue,setIssue] = useState("");
   const [builders, setBuilders] = useState([]);
   const [lotPockets, setLotPockets] = useState([]);
   const [pocket, setPocket] = useState("");
@@ -508,8 +512,15 @@ export default function Dispositions({ lane = "" }) {
   }, [luxury]);
   useEffect(() => {
     if (!luxury) return;
-    getLotBuilders({ limit: 2000 }).then((r) => setBuilders(r.builders || [])).catch(() => { /* the column just stays empty */ });
-    getLotFinder().then((r) => setLotPockets(r?.settings?.pockets || [])).catch(() => { /* the map just has no pockets */ });
+    let live = true;
+    Promise.allSettled([getLotBuilders({limit:2000}), getLotFinder()]).then(([sites, finder])=>{
+      if (!live) return;
+      setBuilders(sites.value?.builders || []);
+      setLotPockets(finder.value?.settings?.pockets || []);
+      setIssue([sites.status==="rejected" && "Project history unavailable.", finder.status==="rejected" && "Map locations unavailable."].filter(Boolean).join(" "));
+      setLoadingSites(false);
+    });
+    return ()=>{live=false};
   }, [luxury]);
 
   const pickDeal = async (id) => {
@@ -744,12 +755,16 @@ export default function Dispositions({ lane = "" }) {
   };
 
   if (error) return <ErrorBar>{error}</ErrorBar>;
-  if (!data) return <Spinner />;
+  if (!data || (lanePage && loadingSites)) return <Spinner />;
+  if (lanePage && !tools) return <BuilderDirectory investors={investors} projects={builders} pockets={lotPockets}
+    issue={issue} onAdvanced={()=>setTools(true)}
+    profile={inv=><InvestorDetail investor={inv} onSaved={onBuyboxSaved} onRefresh={refresh}/>}/>;
 
   const cols = 9 + (ranking?.results ? 1 : 0) + (luxury ? 1 : 0);
 
   return (
     <div className="space-y-3">
+      {lanePage && <button className={BTN} onClick={()=>setTools(false)}>← Builders by area</button>}
       {/* ---- header ---- */}
       <div className="flex flex-wrap items-center gap-3">
         <div>

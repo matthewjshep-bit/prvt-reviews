@@ -1,0 +1,144 @@
+.lx {
+  font-size: 14px;
+  color: #25434a;
+  overflow-wrap: anywhere;
+}
+.lx-tools,
+.lx-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lx-tools > * {
+  background: white;
+  border: 1px solid #ceddde;
+  border-radius: 9px;
+  padding: 8px 12px;
+  min-height: 40px;
+  max-width: 100%;
+}
+.lx-tools input {
+  flex: 1 1 250px;
+  min-width: 0;
+}
+.lx-tools button:hover,
+.lx-tools [aria-pressed="true"] {
+  background: #115e59;
+  color: white;
+}
+.lx-count {
+  font-size: 13px;
+  color: #486269;
+  margin: 14px 2px;
+  gap: 16px;
+}
+.lx-count label {
+  margin-left: auto;
+  cursor: pointer;
+}
+.lx-count input {
+  accent-color: #115e59;
+}
+.lx-name,
+.lx-count button,
+.lx-detail summary {
+  color: #08665f;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lx a:hover,
+.lx-name button:hover,
+.lx-count button:hover {
+  text-decoration: underline;
+}
+.lx-map {
+  margin-top: 12px;
+  isolation: isolate;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.lx small {
+  display: block;
+  color: #556c73;
+  font-size: 12px;
+  margin-top: 3px;
+  font-weight: 400;
+}
+.lx-builder,
+.lx-offer,
+.lx-seller,
+.lx-site {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+.lx-builder {
+  grid-template-columns: 1.35fr 1fr 1fr 18px;
+  padding: 15px 18px;
+}
+.lx-seller {
+  grid-template-columns: minmax(110px, 23%) 1fr;
+  padding-left: 18px;
+}
+.lx-seller + .lx-seller {
+  border-top: 1px solid #dce6e8;
+}
+.lx-offer {
+  grid-template-columns: 1fr auto minmax(110px, auto) 14px;
+  padding: 16px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lx-offer:first-child,
+.lx article:first-child > .lx-builder {
+  border-top: none;
+}
+.lx-badge {
+  justify-self: start;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+}
+.lx-detail {
+  background: #f6faf9;
+  padding: 16px 20px;
+  line-height: 1.65;
+}
+.lx-site {
+  grid-template-columns: 1.6fr 1fr;
+  padding: 10px 0;
+  margin: 8px 0;
+  border-block-start: 1px solid #dae6e5;
+}
+@media (max-width: 720px) {
+  .lx-seller {
+    display: block;
+    padding: 0;
+  }
+  .lx-seller > .lx-name {
+    padding: 12px 12px 0;
+  }
+  .lx-offer,
+  .lx-builder {
+    padding: 12px;
+    grid-template-columns: 1fr auto 12px;
+    gap: 5px 10px;
+  }
+  .lx-offer > span:first-child,
+  .lx-builder > span:first-child {
+    grid-column: 1/-1;
+  }
+  .lx-count label {
+    margin-left: 0;
+  }
+  .lx-site {
+    display: block;
+  }
+  .lx-site span {
+    display: block;
+    margin-bottom: 4px;
+  }
+}
