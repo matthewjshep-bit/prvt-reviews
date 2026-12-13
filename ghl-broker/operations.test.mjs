@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { queueRead, recordOperations, readOperations, sweepState } from "./operations.js";
 import { claimDailyRun, closeDailyRun } from "./daily-gate.js";
 import { pendingBatch } from "./routes/offers.js";
-import { saleRange } from "./renovated-sales.js";
+import { saleRange, evidenceGap } from "./renovated-sales.js";
 import { buildSystemPrompt } from "./conversation-prompt.js";
 
 const start = Date.parse("2026-12-01T21:00:00Z");
@@ -64,4 +64,9 @@ test("agent SMS negotiation instructions stay out of owner and buyer conversatio
   assert.match(buildSystemPrompt({}),/A counter is information/);
   for (const opts of [{lane:"owner"},{party:"investor"},{channel:"email"}])
     assert.doesNotMatch(buildSystemPrompt(opts),/A counter is information/);
+});
+
+test("an unavailable road map and an unverified remodel explain the hold independently",()=>{
+  const s={homeType:"SINGLE_FAMILY",yearBuilt:1960,beds:3,baths:2,sqft:1600};
+  assert.equal(evidenceGap(s,[s,s,s],[]),"road map unavailable · renovation unconfirmed");
 });

@@ -7436,7 +7436,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         const [saved, held, scheduled, queue, waiting, groups] = await Promise.all([
           store.getOfferSettings(locationId), count("draft"), count("scheduled"),
           store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:detail==="scheduled"?20:1}),
-          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",limit:20}) : [],
+          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",limit:detail==="replies"?200:20}) : [],
           draftsWanted ? heldRead() : null,
         ]);
         const rows = detail==="scheduled" ? queue : waiting;
@@ -7446,6 +7446,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           show:detail, held:groups, rows:rows.map(d=>({
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
+            ...(detail==="replies" && d.party==="agent" && ["acceptance","counter","realm_yes","deal_available","wants_call"].includes(d.intent)
+              ? {signal:d.intent} : {}),
             property:d.propertyAddress, text:String(d.reply||"").slice(0,500),
             reason:draftsWanted ? String(d.humanReason||d.autoSend?.reason||"").slice(0,180) : ""
           }))});

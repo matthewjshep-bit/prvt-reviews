@@ -68,3 +68,17 @@ export async function verifyBorderline({subject,address,pool,media,grade,now=Dat
   return batch.filter(c=>result.grades.some(g=>String(g.id)===String(c.id) &&
     g.condition==="renovated" && g.confidence==="high" && g.imagesRead>=4)).map(c=>c.id);
 }
+
+// Explain the limiting evidence without changing eligibility or commissioning
+// additional lookups. A listing keyword alone cannot verify renovation.
+export function evidenceGap(subject, selected, verified) {
+  if (!house(subject)) return "Incomplete house facts or outside single-family scope";
+  if (selected.length < 3) return "Fewer than three sales";
+  if (verified.length === selected.length) return "";
+  const missing = [];
+  if (selected.some(c=>!Array.isArray(c.side?.across))) missing.push("road map unavailable");
+  if (selected.some(c=>c.side?.across?.length)) missing.push("road crossing");
+  if (selected.some(c=>newBuild(c))) missing.push("new construction");
+  if (selected.some(c=>!c.verifiedRemodel)) missing.push("renovation unconfirmed");
+  return missing.join(" · ") || "Check sale dates, property match and distance";
+}

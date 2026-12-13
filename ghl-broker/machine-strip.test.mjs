@@ -236,3 +236,13 @@ test("desk preview separates drafts and earliest scheduled messages without send
   assert.equal(replies.held.replies,1);
   assert.equal(replies.held.machine,22);
 });
+
+test("deal signals remain visible behind newer drafts without exposing the agent's text",async()=>{
+  const locationId=fresh();
+  await store.createReplyDraft({locationId,contactId:"a",party:"agent",status:"draft",intent:"counter",inbound:"PRIVATE_COUNTER"});
+  for(let i=0;i<21;i++) await store.createReplyDraft({locationId,contactId:"other"+i,party:"investor",intent:"counter",status:"draft"});
+  const r=await get("/api/offers/automations/conversation?preview=1&show=replies");
+  assert.equal(r.rows.length,22);
+  assert.deepEqual(r.rows.filter(x=>x.signal).map(x=>x.signal),["counter"]);
+  assert.ok(!JSON.stringify(r).includes("PRIVATE_COUNTER"));
+});

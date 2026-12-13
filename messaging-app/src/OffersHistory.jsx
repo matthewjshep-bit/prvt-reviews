@@ -90,7 +90,7 @@ function SaleEvidence({offer}) {
   return <small className="block text-xs text-slate-600">
     {[u.reviewOnly && "Review only",u.estimatedArv>0 && "ARV "+fmtMoney(u.estimatedArv),
        e?.selected>0 && `${e.verified}/${e.selected} sales verified`,e?.range && `Adjusted sales ${fmtMoney(Math.round(e.range.low))}–${fmtMoney(Math.round(e.range.high))} · median ${fmtMoney(Math.round(e.range.median))}${e.range.wide ? " · Wide spread" : ""}`,
-       e?.photos>0 && `${e.photos} by photo`,u.factCheck].filter(Boolean).join(" · ")}
+       e?.gap, e?.photos>0 && `${e.photos} by photo`,u.factCheck].filter(Boolean).join(" · ")}
   </small>;
 }
 
