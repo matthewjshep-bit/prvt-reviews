@@ -76,6 +76,12 @@ export function EngineScorecard({ data, onFresh = null, busy = false }) {
       <p className="mb-3 text-xs text-slate-500">
         Only independent edits count toward accuracy. The comparison uses the original ARV rate when recorded or recoverable. Unrecorded rates use current settings.
       </p>
+      {card.resales && <p className="mb-3 text-xs text-slate-600">
+        <strong>Renovated resales</strong> · {card.resales.n ?
+          `${card.resales.n} matched · median absolute ARV error ${card.resales.medianErrorPct}% · ${card.resales.over10} over by more than 10%`
+          : "Waiting for a matching purchase and renovated resale"}.
+        {" "}Uses the first estimate before purchase and later sales found in comp searches.
+      </p>}
       {card.byRate && <div className="mb-3 flex flex-wrap gap-2">
         {Object.entries(card.byRate).map(([rate,x])=><div key={rate} className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
           <strong className="text-slate-900">{rate} ARV · {x.n} priced</strong>

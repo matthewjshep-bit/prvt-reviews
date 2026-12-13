@@ -101,7 +101,7 @@ export function stoppedEarlyOn(offer = null) {
  */
 export function retryEligible(offer = null, { now = Date.now() } = {}) {
   const failure = stoppedEarlyOn(offer);
-  if (!failure || offer.autoUnderwrite?.retriedAt) return null;
+  if (!failure || offer.autoUnderwrite?.reviewOnly || offer.autoUnderwrite?.retriedAt) return null;
   const born = ms(offer.createdAt);
   if (born == null || now - born > RETRY_MAX_AGE_DAYS * DAY_MS) return null;
   if (failure.auth && !failure.provider) return null;

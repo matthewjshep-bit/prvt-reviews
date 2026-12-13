@@ -1243,7 +1243,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                   onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeBFrom: null, directGradeAFrom: v ? new Date().toISOString() : null } })}>
                   <span className="font-semibold">Send new hot or workable Grade A offers immediately</span>
                 </Toggle>
-                <p className={HINT}>Email the nonbinding PDF and page, and text the letter image. Use the offer engine’s pricing, capped at the seller’s price and 90% of list. Check the buyer’s margin before sending.</p>
+                <p className={HINT}>Email the nonbinding PDF and page, and text the letter image. Use the offer engine’s pricing, capped at the seller’s price and 90% of list. Require 3–4 similar renovated sales within one mile and one year, and check the buyer’s margin before sending.</p>
                 {pb.sendOffer.directGradeAFrom && <>
                   <Toggle checked={Boolean(pb.sendOffer.directGradeBFrom)}
                     onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeBFrom: v ? new Date().toISOString() : null } })}>

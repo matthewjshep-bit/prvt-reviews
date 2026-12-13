@@ -195,7 +195,7 @@ export async function sweepHeldUnderwrites({
   const stale = await retireStaleUnsent({ client, locationId, saved, store, offers, now, dryRun: !may }).catch(() => ({ retired: 0, findings: [], acted: [] }));
   findings.push(...stale.findings);
   acted.push(...stale.acted);
-  const held = offers.filter((o) => o && effectiveStatus(o) === "draft" && isAiGenerated(o) && aiHoldReasons(o).length > 0);
+  const held = offers.filter((o) => o && effectiveStatus(o) === "draft" && !o.autoUnderwrite?.reviewOnly && isAiGenerated(o) && aiHoldReasons(o).length > 0);
   counts.held = held.length;
   if (!held.length) return { findings, acted, counts, reason: "" };
 

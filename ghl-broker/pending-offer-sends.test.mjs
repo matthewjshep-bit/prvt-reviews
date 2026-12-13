@@ -196,7 +196,17 @@ test("75% offer uses the same fee, seller cap and list cap on creation and retry
   const o = {id:"o",status:"new",contactId:"c",address:"1 Main",pdfUrl:"pdf",imageUrl:"img",
     autoUnderwrite:{basis:"engine",grade:"A",startedAt:iso(NOW),passed:true},
     pricing:{...v,live:true,moves:0,listPrice:reads.list},cashAmount:v.open,calc:{offers:{cash:{amount:v.open}}}};
+  assert.ok(!directLetter(o,so,{pricingV2}));
+  const subjectInfo={sqft:1600,homeType:"SINGLE_FAMILY",beds:3,baths:2,yearBuilt:1975};
+  const comps=[1,2,3,4].map(id=>({...subjectInfo,id,address:id+" A St",status:"SOLD",price:v.arv,
+    distance:0.2,saleDate:iso(Date.now()-DAY),remodel:"renovated",verifiedRemodel:true,side:{across:[]}}));
+  o.snapshot={subjectInfo,comps:{selected:[1,2,3,4],result:{loadedFor:o.address,comps}}};
   assert.ok(directLetter(o,so,{pricingV2}));
+  for (const patch of [{reviewOnly:true},{factCheck:"needs review"}])
+    assert.ok(!directLetter({...o,autoUnderwrite:{...o.autoUnderwrite,...patch}},so,{pricingV2}));
+  comps[0].verifiedRemodel=false;
+  assert.ok(!directLetter(o,so,{pricingV2}));
+  comps[0].verifiedRemodel=true;
   assert.ok(!directLetter(o,so,{}));
   assert.ok(!directLetter(o,so,{pricingV2,holdMonths:48}));
   assert.ok(!directLetter(o,so,{pricingV2:{...pricingV2,maoPct:80}}));

@@ -308,6 +308,8 @@ export async function shadowPrice({ store, locationId, saved = {}, job = {}, add
     const comparison = scopeComparison(reads, v2);
     if (comparison) v2.scopeComparison = comparison;
     const doc = nextRecord(prev?.doc, { address, contactId: job.contactId, offerId: job.offerId, leadSource: job.leadSource, reads, v2, at: new Date(now).toISOString() });
+    const samples=[...(prev?.doc?.resaleSamples||[]),...(job.resaleSamples||[])];
+    if(samples.length)doc.resaleSamples=[...new Map(samples.map(x=>[x.address+"|"+x.sold,x])).values()].slice(-50);
     await store.upsertHousePricing(locationId, key, doc);
     return doc;
   } catch (e) {

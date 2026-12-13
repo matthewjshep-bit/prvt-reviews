@@ -509,6 +509,12 @@ const pgStore = {
   // cash_amount from the COLUMN (it feeds the dashboard's daily cash buckets),
   // so a doc-only write would leave the table showing one number and the chart
   // another, permanently. Every caller passes a whole doc, so mirror all three.
+  async replaceReviewDraft(original,doc) {
+    const {rowCount}=await query(
+      "update offers set doc=$2, updated_at=now() where id=$1 and doc=$3::jsonb and status='draft'",
+      [original.id,doc,original]);
+    return rowCount===1;
+  },
   async updateOffer(id, doc) {
     const { rowCount } = await query(
       `update offers set doc = $2, contact_id = $3, address = $4, cash_amount = $5,
@@ -2199,6 +2205,13 @@ const fileStore = (() => {
     async getOffer(id) {
       ensure();
       return data.offers[id] || null;
+    },
+    async replaceReviewDraft(original,doc) {
+      ensure();
+      if(original.status!=="draft" || JSON.stringify(data.offers[original.id])!==JSON.stringify(original))return false;
+      data.offers[original.id]=doc;
+      persist();
+      return true;
     },
     async updateOffer(id, doc) {
       ensure();

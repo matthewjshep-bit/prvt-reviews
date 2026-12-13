@@ -738,7 +738,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         <label className="mt-2 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={tierOne.autoUnderwrite} onChange={(e) => setTierOne("autoUnderwrite")(e.target.checked)} />
           <span><span className="font-semibold">Price Tier 1 houses by themselves</span> — a clean Tier 1 card with an address and nothing priced starts its
-            own underwrite (Tier 1 → Draft), hourly 8am–5pm, under the usual underwrite limits.</span>
+            own review draft. Also retry eligible failed lookups once. Runs hourly 8am–5pm under the daily limit. This catch-up never sends an offer.</span>
         </label>
         <div className="mt-2 ml-6 w-48">
           <Num label="At most a day" value={tierOne.underwriteMax} onChange={setTierOne("underwriteMax")} />

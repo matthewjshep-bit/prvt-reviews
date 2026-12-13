@@ -698,7 +698,7 @@ export function buildPipeline({
       });
       counts.lanes.underwriting++;
     }
-    if (j.status === "error" && ms(j.finishedAt) != null && now - ms(j.finishedAt) < 3600000) {
+    if (!j.reviewOnly && !j.fill && !j.quiet && j.status === "error" && ms(j.finishedAt) != null && now - ms(j.finishedAt) < 3600000) {
       push({ kind: "underwrite_failed", severity: "fyi", jobId: j.id, failedAt: j.finishedAt, error: String(j.error || "").slice(0, 160), askingPrice: Number(j.askingPrice) || 0, contactId: j.contactId || null, contactName: j.contactName || "",
         address: j.address || j.suppliedAddress || "", offerId: j.offerId || null,
         title: `Underwrite failed on ${j.address || j.suppliedAddress || "an address"}`, detail: String(j.error || "").slice(0, 160),

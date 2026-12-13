@@ -46,3 +46,18 @@ export function supportedValue(snapshot, address, now = Date.now()) {
   const median = values.length===3 ? values[1] : (values[1]+values[2])/2;
   return values.at(-1)-values[0] <= median*0.25 ? median : null;
 }
+
+// Pay for one small photo batch only if it could complete a qualifying set.
+// Reuse detail photos already retrieved for these sales. Never upgrade a
+// price proxy alone or infer renovation from an inconclusive photo scan.
+export async function verifyBorderline({subject,address,pool,media,grade,now=Date.now()}) {
+  const confirmed=supportedSales(subject,pool,address,now);
+  if (confirmed.length>=3) return [];
+  const candidates=supportedSales(subject,pool.filter(c=>!c.verifiedRemodel).map(c=>({...c,verifiedRemodel:true})),address,now)
+    .filter(c=>media.get(c.id)?.photos?.length>=4 && !confirmed.some(v=>v.id===c.id || street(v.address)===street(c.address)));
+  if (confirmed.length+candidates.length<3) return [];
+  const batch=candidates.slice(0,3-confirmed.length).map(c=>({...c,...media.get(c.id)}));
+  const result=await grade(batch);
+  return batch.filter(c=>result.grades.some(g=>String(g.id)===String(c.id) &&
+    g.condition==="renovated" && g.confidence==="high" && g.imagesRead>=4)).map(c=>c.id);
+}
