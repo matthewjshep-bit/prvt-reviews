@@ -29,8 +29,8 @@ export const PILLS = [
 // the buyers first… see basically all of our buyers and their buy box");
 // Offers led until then (2026-11-23).
 export const LUXURY_TABS = [
-  { view: "buyers", label: "Buyers" },
-  { view: "history", label: "Offers" },
+  { view: "buyers", label: "Builders" },
+  { view: "history", label: "Sellers" },
   { view: "lots", label: "Lots" },
   { view: "deals", label: "Deals" },
 ];

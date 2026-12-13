@@ -26,7 +26,7 @@ test("every page reachable before the shell still opens from its URL", () => {
 // basically all of our buyers and their buy box." The lane is reverse
 // wholesale, so /luxury opens on Buyers, ahead of Offers, Lots and Deals.
 test("Luxury opens on Buyers, and Buyers only lives under Luxury", () => {
-  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Buyers", "Offers", "Lots", "Deals"]);
+  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Builders", "Sellers", "Lots", "Deals"]);
   expect(routeOf("/luxury", "")).toEqual({ lane: "luxury", view: "buyers" });
   expect(PILLS.find((p) => p.key === "luxury").view).toBe("buyers");
   expect(routeOf("/", "?view=buyers")).toEqual({ lane: "luxury", view: "buyers" });

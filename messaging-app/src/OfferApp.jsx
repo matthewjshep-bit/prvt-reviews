@@ -402,7 +402,7 @@ export default function OfferApp() {
             finder found who aren't in the book yet (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
-          <OffersHistory desk key={lane}
+          <OffersHistory desk sellerView={lane==="luxury"} key={lane}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}

@@ -35,6 +35,7 @@ import {
   setOfferStatus, setOfferStatusBulk, MAKE_CURRENT, requoteOffer,
 } from "./api.js";
 import SendModal, { CHANNEL_LABELS } from "./SendModal.jsx";
+import {SellerDirectory} from "./LuxuryDirectory.jsx";
 import ContactLink from "./ContactLink.jsx";
 import ContractModal from "./ContractModal.jsx";
 import PsaModal from "./PsaModal.jsx";
@@ -205,10 +206,11 @@ export function NeedsElsewhere({ items = [] }) {
 const VIEW_KEYS = new Set(ALL_VIEWS.map((v) => v.key));
 const urlSlice = () => (typeof window !== "undefined" ? readTableParams(window.location.search, VIEW_KEYS) : { tab: null, q: "" });
 
-export default function OffersHistory({ desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
+export default function OffersHistory({ sellerView = false, desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
   needs = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   // `initialOffers`: a book handed in (the tests' static render); the page
   // itself always loads its own.
+  const [tools,setTools] = useState(false);
   const [offers, setOffers] = useState(initialOffers);
   // The split: the offer open beside the rail, and the rail's rows — the
   // table's order, frozen when it opened (re-frozen when the filter, search or
@@ -869,7 +871,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
         // These are lean rows: the rail only shows address, date and status,
         // and picking one re-enters through openDetail, which hydrates it.
         const key = groupKeyOf(selected);
-        const siblings = annotateCurrent(offers).filter((o) => groupKeyOf(o) === key);
+        const siblings = (sellerView ? scoped : annotateCurrent(offers)).filter((o) => groupKeyOf(o) === key);
         // The frozen queue, re-read off the live list so a status recorded in
         // the popout shows on the row you'll arrow back to. A deleted offer
         // simply falls out.
@@ -960,8 +962,16 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
     );
   }
 
+  if (sellerView && !tools) return <>
+    <MachineTrouble/>
+    {error && <ErrorBar>{error}</ErrorBar>}
+    <SellerDirectory offers={scoped} onOpen={openDetail} opening={opening} onAdvanced={()=>setTools(true)}/>
+    {modals}
+  </>;
+
   return (
     <>
+      {sellerView && <button className={BTN} onClick={()=>setTools(false)}>← Sellers with offers</button>}
       {/* A rejected key or a stopped revenue job (renders nothing when all is well). */}
       <MachineTrouble />
       {/* Runs kicked off by a GHL workflow when an agent texts in. Renders
