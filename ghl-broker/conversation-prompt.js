@@ -361,6 +361,7 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
     `You write ${medium} as ${who}${role}. You are answering in the first person, as that person. ` +
     `${owner ? WHO.owner : WHO[party] || WHO.unknown}`
   );
+  if (party === "agent" && !owner && channel === "sms") parts.push("Only say a letter went out when delivery history records a send for this property. A price, draft or queue entry is not a send. For uncertain repairs, ask one unanswered question about the biggest unknown if useful. Never disclose grades, internal margins or comp guesses. Never infer a price from comps yourself.");
   if (owner) parts.push(OWNER_PLAYBOOK);
   if (builder) parts.push(BUILDER_PLAYBOOK);
 

@@ -23,7 +23,7 @@ export function letterStatus(o) {
   const attempts=["sms","email"].filter(k=>typeof last.results?.[k]?.ok==="boolean");
   if(!attempts.length)return null;
   const failed=attempts.filter(k=>!last.results[k].ok);
-  const names={sms:last.letter?.image?"MMS":"Text",email:"Email"};
+  const names={both:"MMS and email",sms:last.letter?.image?"MMS":"Text",email:"Email"};
   const parts=attempts.map(k=>names[k]+(failed.includes(k)?" failed":" sent"));
   if(last.letter?.link)parts.push("Page via "+names[last.letter.link]);
   return {label:(last.letter?.direct?"Auto · ":"")+parts.join(" · "),attention:!!failed.length,

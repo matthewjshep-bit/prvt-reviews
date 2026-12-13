@@ -163,10 +163,11 @@ export function nextFollowUp({ offer, drafts = [], events = [], config = {}, now
     return out("reply_owed", { at: ms(times.heldSince), label: "Reply held — waiting on you", who: "you", reason: "the bot drafted a reply and held it for you" });
   }
 
-  if (status === "new" && !paperWent(offer) && offer.autoSendPending?.by === "grade_a") {
+  if (status === "new" && !paperWent(offer) && ["grade_a","grade_b"].includes(offer.autoSendPending?.by)) {
     const pending = offer.autoSendPending;
     const waiting = ms(pending.at);
     const active = config.enabled && pb.sendOffer?.onClearUnderwrite && pb.sendOffer.directGradeAFrom
+      && (pending.by !== "grade_b" || pb.sendOffer.directGradeBFrom)
       && waiting != null && waiting >= now - 7 * DAY_MS;
     return out(active ? "queued" : "none", { who: active ? "machine" : "you",
       label: active ? "Letter waiting for checks" : "Review pending letter", reason: pending.reason || "" });

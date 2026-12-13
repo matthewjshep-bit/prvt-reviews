@@ -424,6 +424,7 @@ function factsFromDetail(item) {
     units: unitsFromDetail(item) || null,
     lastSoldPrice: Number(item.lastSoldPrice ?? item.resoFacts?.lastSoldPrice) || null,
     lastSoldDate: item.dateSold ? new Date(item.dateSold).toISOString().slice(0, 10) : null,
+    ...(item.isNewConstruction || item.resoFacts?.isNewConstruction || item.newConstruction ? {isNewConstruction:true} : {}),
     // The listing's own words, for the comp's finish (shared/comp-match.js remodelSignal).
     description: String(item.description || "").slice(0, 800) || null,
     // Every sale on the page, newest first (the lot finder reads a new

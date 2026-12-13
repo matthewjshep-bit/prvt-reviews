@@ -1240,10 +1240,17 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <p className={HINT}>Send during working hours to agents who have replied. The number-first rule still applies unless the direct letter option below is on.</p>
               {party === "agent" && pb.sendOffer?.onClearUnderwrite && <>
                 <Toggle checked={Boolean(pb.sendOffer.directGradeAFrom)}
-                  onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeAFrom: v ? new Date().toISOString() : null } })}>
+                  onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeBFrom: null, directGradeAFrom: v ? new Date().toISOString() : null } })}>
                   <span className="font-semibold">Send new hot or workable Grade A offers immediately</span>
                 </Toggle>
-                <p className={HINT}>Email the nonbinding PDF and page, and text the letter image. Use the offer engine’s pricing, capped at the seller’s price and 90% of list. Check the buyer’s margin before sending. Other grades start with a conversation.</p>
+                <p className={HINT}>Email the nonbinding PDF and page, and text the letter image. Use the offer engine’s pricing, capped at the seller’s price and 90% of list. Check the buyer’s margin before sending.</p>
+                {pb.sendOffer.directGradeAFrom && <>
+                  <Toggle checked={Boolean(pb.sendOffer.directGradeBFrom)}
+                    onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeBFrom: v ? new Date().toISOString() : null } })}>
+                    <span className="font-semibold">Include qualified Grade B offers</span>
+                  </Toggle>
+                  <p className={HINT}>New hot or workable houses only. Require at least three nearby renovated sales within a year, exclude new construction and open 10% lower. Other B deals start with a conversation.</p>
+                </>}
               </>}
             </div>
             {party === "agent" && (

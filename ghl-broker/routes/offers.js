@@ -5526,6 +5526,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // on our analysis we can likely do around 450ish" — and the paper waits
       // for their answer (a yes sends it). Not confident: the old order.
       const direct = Boolean(job && directLetter(offer, so, fresh));
+      const directBy = offer.pricing?.grade === "B" ? "grade_b" : "grade_a";
       const leadWithNumber = !direct && leadsWithNumber({ offer, job, config: cfg, stance });
 
       // The offer itself, unattended — only for a CLEAN underwrite (status
@@ -5543,7 +5544,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const stoppedHere = so.onClearUnderwrite && cfg.enabled && CARD_SENDS_ENABLED
         ? await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id }) : null;
       if (stoppedHere?.held) console.log(`clean-underwrite send waiting for ${offer.id}: ${holdLine(stoppedHere)}`);
-      else if (so.onClearUnderwrite && (direct || (!so.directGradeAFrom && !leadWithNumber)) && !agentNumbers && cfg.enabled && CARD_SENDS_ENABLED && effectiveStatus(offer) === "new" && !offer.deal) {
+      else if (so.onClearUnderwrite && (direct || (!so.directGradeAFrom && offer.pricing?.grade !== "B" && !leadWithNumber)) && !agentNumbers && cfg.enabled && CARD_SENDS_ENABLED && effectiveStatus(offer) === "new" && !offer.deal) {
         const why = await (async () => {
           const drafts = await store.listReplyDrafts(locationId, { contactId: offer.contactId, limit: 40 }).catch(() => []);
           if (!drafts.some((d) => d.inbound)) return "they have never replied to us";
@@ -5557,16 +5558,16 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           return null;
         })();
         if (!why) {
-          const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: "grade_a" } : {}) });
+          const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: directBy } : {}) });
           if (r.ok && !r.dryRun && !r.unchanged) {
             console.log(`offer ${offer.id} sent itself after a clean underwrite (${r.channels.join("+")})`);
             await createContactNote(client, offer.contactId, { body: `Sent our offer on ${offer.address} (${fmtMoney(offer.cashAmount)}) automatically after a clean underwrite — ${r.channels.join(" + ")}.` }).catch(() => {});
             return;
           }
           console.log(`clean-underwrite send skipped for ${offer.id}: ${r.reason || (r.dryRun ? "sends off" : "already sent")}`);
-          if (r.dryRun) await markSendPending(offer.id, "sends were off", direct ? { by: "grade_a" } : {});
+          if (r.dryRun) await markSendPending(offer.id, "sends were off", direct ? { by: directBy } : {});
           if (r.unread || r.threadUnread || r.waitingAgent) {
-            await markSendPending(offer.id, r.reason, direct ? { by: "grade_a" } : {});
+            await markSendPending(offer.id, r.reason, direct ? { by: directBy } : {});
             return;
           }
           if (r.stopped || r.unchanged) return;
@@ -5576,7 +5577,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           }
         } else {
           console.log(`clean-underwrite send skipped for ${offer.id}: ${why}`);
-          await markSendPending(offer.id, why, direct ? { by: "grade_a" } : {});
+          await markSendPending(offer.id, why, direct ? { by: directBy } : {});
           if (direct) return;
         }
       }
@@ -5731,7 +5732,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     let sent = 0;
     for (const offer of pending) {
       const heldFor = offer.autoSendPending.reason;
-      const direct = offer.autoSendPending.by === "grade_a";
+      const directBy = offer.autoSendPending.by;
+      const direct = ["grade_a","grade_b"].includes(directBy);
       const clear = async (patch = {}) => {
         const full = await store.getOffer(offer.id);
         if (!full) return;
@@ -5750,7 +5752,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (floatHold({ drafts, address: offer.address, now })) continue;
       // Stopped (shared/bot-hold.js): it stays pending, and its week runs.
       if ((await holdFor({ store, locationId, contactId: offer.contactId, offerId: offer.id, now })).held) continue;
-      const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: "grade_a" } : {}) });
+      const r = await conversationDeps({ client, locationId, saved: fresh }).sendOfferDocs({ contactId: offer.contactId, offerId: offer.id, addressHint: offer.address, unattended: true, ...(direct ? { by: directBy } : {}) });
       if (r.ok && r.dryRun) continue;
       // Its opt-out check couldn't be read (GHL or the store had a bad moment):
       // it stays pending, and its week runs.
@@ -6523,9 +6525,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const lean = picked || open[0];
       const offer = await store.getOffer(lean.id);
       if (!offer) return { ok: false, reason: "offer vanished" };
-      const direct = by === "grade_a";
+      const direct = ["grade_a","grade_b"].includes(by);
       if (direct) {
-        if (offer.contactId !== contactId || offer.locationId !== locationId || !unattended || !offerId || !conversationConfig(fresh).enabled || !directLetter(offer, so, fresh))
+        if (by !== (offer.pricing?.grade === "B" ? "grade_b" : "grade_a") || offer.contactId !== contactId || offer.locationId !== locationId || !unattended || !offerId || !conversationConfig(fresh).enabled || !directLetter(offer, so, fresh))
           return { ok: false, held: true, reason: "direct letter no longer qualifies" };
         const book = await store.listOffers(locationId, { contactId, limit: 500 });
         if (paperAlreadyOut(book, { address: offer.address, offerId }))
@@ -8196,12 +8198,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         pageLink = room?.shareToken ? `${publicBaseUrl}/o/${room.shareToken}` : "";
       }
 
-      // SMS: the message, with the image as the MMS attachment. The page link
+      // Direct letters include the page in both channels. For other sends the link
       // rides in the email when one is going — a link in a text is what the
       // carriers block most (2026-10-02) — and in the text only when it's the
       // one way the agent would get it. PDFs are email-only.
       const emailGoing = channels.includes("email") && Boolean(email);
-      const smsText = pageLink && !emailGoing ? `${text}\n\n${pageLink}` : pageLink ? `${text} The comps and numbers are in your email.` : text;
+      const smsText = pageLink && (direct || !emailGoing) ? `${text}\n\n${pageLink}` : pageLink ? `${text} The comps and numbers are in your email.` : text;
       const smsAttachments = imagePicked ? [offer.imageUrl] : [];
 
       // Email: every picked document attached as a file, short HTML body.
@@ -8332,7 +8334,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         channels,
         docs: picked.map(([key]) => key),
         letter: {direct, image: Boolean(imagePicked && results.sms?.ok),
-          link: !pageLink ? null : results.email?.ok ? "email" : results.sms?.ok ? "sms" : null},
+          link: !pageLink ? null : direct && results.sms?.ok && results.email?.ok ? "both" : results.email?.ok ? "email" : results.sms?.ok ? "sms" : null},
         results,
       }];
 

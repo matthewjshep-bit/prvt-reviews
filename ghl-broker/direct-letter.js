@@ -1,12 +1,15 @@
 // Only newly priced agent houses. Revalidate the original engine inputs and
 // the published letter on every attempt, including the next business day.
 import { normalizePricingV2 } from "./shared/pricing-v2-settings.js";
+import { supportedValue } from "./renovated-sales.js";
+import { gradeBOpen, valueHold } from "./shared/price-engine.js";
+import { rehabGuide } from "./shared/rehab-guide.js";
 import { flipMargin } from "./shared/flip-margin.js";
 
 export function directLetter(offer, so, settings = {}) {
   const p = offer?.pricing, u = offer?.autoUnderwrite;
   if (!so?.onClearUnderwrite || !(Date.parse(u?.startedAt) >= Date.parse(so.directGradeAFrom))) return false;
-  if (!p?.live || u.basis !== "engine" || !u.passed || u.dryRun || u.grade !== "A" || p.grade !== "A"
+  if (!p?.live || u.basis !== "engine" || !u.passed || u.dryRun || u.grade !== p.grade || !["A","B"].includes(p.grade)
     || !["hot","workable"].includes(p.triage) || p.moves !== 0 || offer.status !== "new" || offer.deal
     || offer.asset?.lane || (offer.asset?.type && offer.asset.type !== "sfr") || offer.sends?.length
     || !offer.pdfUrl || !offer.imageUrl || !offer.address || !offer.contactId) return false;
@@ -25,6 +28,19 @@ export function directLetter(offer, so, settings = {}) {
     if (!(flipMargin({ arv, rehab, offer: open, fee: s.targetFee }, settings)?.downside > 0)) return false;
   }
   const expected = Math.min(Math.round((investor - s.targetFee) / 250) * 250, walkAway);
-  return investor === p.investorPrice && expected === open && open <= cap
+  let opening = expected;
+  if (p.grade === "B") {
+    if (!(Date.parse(u.startedAt) >= Date.parse(so.directGradeBFrom)) || !current ||
+        !s.liveA || s.liveB !== "live" || s.gradeBOpenPct !== 10 || p.lowerOpenPct !== 10 ||
+        p.engineOpen !== expected || !Array.isArray(p.misses) || p.misses.length !== 1 ||
+        !["arv","rehab"].includes(p.misses[0]) || valueHold(p,s.requireVerifiedValue)) return false;
+    const supported = supportedValue(offer.snapshot, offer.address);
+    if (!supported || arv > supported*1.03) return false;
+    const repairs = p.misses[0] === "rehab"
+      ? Math.max(rehab, rehabGuide(offer.snapshot.subjectInfo.sqft,"Heavy").reference) : rehab;
+    if (!(flipMargin({arv:Math.min(arv,supported),rehab:repairs,offer:open,fee:s.targetFee},settings)?.downside > 0)) return false;
+    opening = gradeBOpen({grade:"B",open:expected},s);
+  }
+  return investor === p.investorPrice && opening === open && open <= cap
     && open === offer.cashAmount && open === offer.calc?.offers?.cash?.amount;
 }
