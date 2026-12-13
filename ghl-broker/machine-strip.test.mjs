@@ -272,3 +272,27 @@ test("queue pages reach older drafts and scheduled messages with tied timestamps
     assert.equal(last.next,first.next);
   }
 });
+
+test("the two queues isolate a shared contact and reset archives only unsent owner outreach",async()=>{
+  const locationId=fresh();
+  const make=patch=>store.createReplyDraft({locationId,contactId:"both",status:"draft",...patch});
+  const outbound={kind:"lot_owner_open"};
+  const docs=await Promise.all([{outbound},{outbound:{kind:"lot_owner_follow"}},
+    {outbound:{kind:"outreach_open"}},{lane:"owner",inbound:"a reply"},{lane:"builder"},
+    {outbound,status:"scheduled",sendAt:"2028-01-01T12:00:00Z"},{outbound,status:"sent"},
+    {outbound,locationId:"elsewhere"},{outbound,inbound:"protect this"}].map(make));
+  const base="/api/offers/automations/conversation";
+  const view=lane=>get(base+"?preview=1&show=draft&lane="+lane);
+  const reset=()=>fetch(B+base+"/archive-owner-drafts",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({ids:docs.map(d=>d.id)})});
+  assert.equal((await reset()).status,409);
+  await store.saveOfferSettings(locationId,{lotFinder:{focus:"builders"}});
+  assert.deepEqual((await view("agents")).counts,{draft:1,scheduled:0});
+  assert.equal((await view("agents")).next,null);
+  const luxury=await view("luxury");
+  assert.deepEqual(luxury.counts,{draft:5,scheduled:1});
+  assert.equal(luxury.held.replies,2);
+  assert.equal((await (await reset()).json()).archived,2);
+  assert.equal((await (await reset()).json()).archived,0);
+  assert.equal((await view("luxury")).rows.length,3);
+  for(const d of docs.slice(2))assert.equal((await store.getReplyDraft(d.id)).status,d.status);
+});

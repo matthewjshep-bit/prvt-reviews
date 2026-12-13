@@ -65,3 +65,10 @@ it("shows queue navigation for older drafts",()=>{
   expect(html).toContain("Previous");
   expect(html).toContain("Next");
 });
+
+it("distinguishes the luxury and regular acquisition queues",()=>{
+  const luxury=render({lane:"luxury",show:"scheduled"});
+  expect(luxury).toContain("Luxury · Owners");
+  expect(luxury).not.toContain("All lanes");
+  expect(render({lane:"agents",show:"scheduled"})).toContain("Agent acquisitions");
+});

@@ -206,3 +206,14 @@ test.after(async () => {
   const { pool } = await import("./db.js");
   await pool?.end().catch(() => {});
 });
+
+test("Postgres owner draft archive never crosses lanes or statuses", {skip},async()=>{
+  const s=await pg(), locationId=crypto.randomUUID();
+  const add=patch=>s.createReplyDraft({locationId,contactId:"both",status:"draft",...patch});
+  const outbound={kind:"lot_owner_follow"};
+  const rows=await Promise.all([{outbound},{outbound,status:"scheduled"},{lane:"owner",inbound:"hello"},{}].map(add));
+  assert.equal(await s.countReplyDrafts(locationId,{messageLane:"agents",status:"draft"}),1);
+  assert.equal((await s.heldDraftGroups(locationId,{messageLane:"luxury"})).length,2);
+  assert.equal(await s.archiveOwnerDrafts(locationId,rows.map(x=>x.id)),1);
+  assert.equal((await s.listReplyDrafts(locationId,{messageLane:"luxury",status:"draft",offset:0}))[0].id,rows[2].id);
+});

@@ -924,5 +924,5 @@ export const runLotFinder = ({ dryRun = true } = {}) => post(`/api/lot-finder/ru
 export const getLotBuilders = ({ pocketId = "", limit = 500 } = {}) =>
   fetch(`${API_BASE}/api/lot-finder/builders?${locq()}${pocketId ? `&pocketId=${encodeURIComponent(pocketId)}` : ""}&limit=${limit}`).then(j);
 
-export const getMessagePreview = (show="",signal,offset=0) =>
-  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}&preview=1&show=${encodeURIComponent(show)}&offset=${offset}`,{signal,cache:"no-store"}).then(j);
+export const getMessagePreview = (show="",signal,offset=0,lane="all") =>
+  fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}&preview=1&show=${encodeURIComponent(show)}&offset=${offset}&lane=${encodeURIComponent(lane)}`,{signal,cache:"no-store"}).then(j);

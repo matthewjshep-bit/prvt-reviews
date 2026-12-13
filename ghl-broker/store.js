@@ -397,6 +397,16 @@ export function claimReplyDraftQuery({ id, from = "scheduled", at, dueBy = null 
  * Postgres backend
  * ============================================================= */
 
+// Scope by message provenance. A single GHL contact can participate in both businesses.
+const ownerKinds = ["lot_owner_open","lot_owner_follow"];
+const luxurySql = `(coalesce(doc->>'lane','') in ('owner','builder','luxury')
+  or coalesce(doc#>>'{outbound,kind}','') in ('lot_owner_open','lot_owner_follow'))`;
+const laneSql = lane => lane==="luxury" ? " and "+luxurySql : lane==="agents" ? " and not "+luxurySql : "";
+function inMessageLane(d,lane) {
+  const luxury = ["owner","builder","luxury"].includes(d.lane) || ownerKinds.includes(d.outbound?.kind);
+  return lane==="luxury" ? luxury : lane==="agents" ? !luxury : true;
+}
+
 const pgStore = {
   // `onSchema(result)` hears how the migration went as soon as it is known,
   // before the slower backfills below: the broker records a failure under
@@ -786,7 +796,7 @@ const pgStore = {
   // `outbound` object, such as a blast it couldn't schedule). Deals reads the
   // buyers' held replies this way (2026-12-05), so fifty newer agents' drafts
   // can't hide one.
-  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
+  async listReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
@@ -800,7 +810,7 @@ const pgStore = {
     const size = params.push(limit);
     const page = offset == null ? "" : ` offset $${params.push(offset)}`;
     const { rows } = await query(
-      `select doc from reply_drafts where location_id = $1${where}
+      `select doc from reply_drafts where location_id = $1${where}${laneSql(messageLane)}
        order by ${dueBy ? "(doc->>'sendAt') asc" : "created_at desc"}${page ? ", id" : ""} limit $${size}${page}`,
       params
     );
@@ -821,13 +831,27 @@ const pgStore = {
   // How many, with no limit: the held-replies count (audit 2026-12-05: the
   // outbox list stops at 50 a status, and the count read off it stopped
   // there too). `status` and `contactId` narrow as in listReplyDrafts.
-  async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+  // Archive only explicit IDs that are still unsent owner outreach. Never teach
+  // the reply coach from a campaign reset or touch a shared contact's GHL tags.
+  async archiveOwnerDrafts(locationId, ids) {
+    const at = nowIso();
+    const {rows} = await query(
+      `update reply_drafts set status='dismissed', updated_at=$3,
+        doc=doc || jsonb_build_object('status','dismissed','dismissedBy','luxury_reset',
+          'sendAt',null,'dismissedAt',$4::text,'updatedAt',$4::text)
+       where location_id=$1 and id=any($2::uuid[]) and status='draft'
+         and doc->>'status'='draft' and doc#>>'{outbound,kind}'=any($5::text[])
+         and coalesce(doc->>'inbound','')='' and doc->>'sentAt' is null
+         and doc->>'sendingAt' is null returning id`, [locationId,ids,at,at,ownerKinds]);
+    return rows.length;
+  },
+  async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
     else if (status && !Array.isArray(status)) { params.push(status); where += ` and status = $${params.length}`; }
     if (contactId) { params.push(contactId); where += ` and contact_id = $${params.length}`; }
-    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}`, params);
+    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}${laneSql(messageLane)}`, params);
     return Number(rows[0]?.n) || 0;
   },
   // The held drafts added up (2026-12-10 audit UX10-F2): by who started them
@@ -835,7 +859,7 @@ const pgStore = {
   // by kind and the hold's words, with how many were held before
   // `staleBefore`. Counts and short reasons only; a person's reply is one
   // count with no reason (its words can be theirs).
-  async heldDraftGroups(locationId, { staleBefore = null } = {}) {
+  async heldDraftGroups(locationId, { messageLane = null, staleBefore = null } = {}) {
     const { rows } = await query(
       `select kind, machine, "humanReason", "autoReason", count(*)::int as n,
               count(*) filter (where $2::text is not null and held < $2)::int as stale
@@ -844,7 +868,7 @@ const pgStore = {
                       case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc->>'humanReason', ''), 160) else '' end as "humanReason",
                       case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc #>> '{autoSend,reason}', ''), 160) else '' end as "autoReason",
                       coalesce(doc->>'heldAt', doc->>'createdAt') as held
-                 from reply_drafts where location_id = $1 and status = 'draft') d
+                 from reply_drafts where location_id = $1 and status = 'draft'${laneSql(messageLane)}) d
         group by 1, 2, 3, 4 order by n desc limit 1000`,
       [locationId, staleBefore]
     );
@@ -2490,10 +2514,10 @@ const fileStore = (() => {
       persist();
       return full;
     },
-    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
+    async listReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
-        .filter((d) => d.locationId === locationId)
+        .filter((d) => d.locationId === locationId && inMessageLane(d,messageLane))
         .filter((d) => !status || (Array.isArray(status) ? status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
         .filter((d) => !since || (d.createdAt || "") >= since)
@@ -2512,19 +2536,33 @@ const fileStore = (() => {
         .filter((d) => d.edited === true || (d.feedback && typeof d.feedback === "object" && !Array.isArray(d.feedback)))
         .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, limit);
     },
-    async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+    async archiveOwnerDrafts(locationId, ids) {
+      ensure();
+      let changed=0;
+      const at=nowIso();
+      for (const id of ids) {
+        const d=data.replyDrafts[id];
+        if (d?.locationId!==locationId || d.status!=="draft" || d.inbound || d.sentAt || d.sendingAt ||
+          !ownerKinds.includes(d.outbound?.kind)) continue;
+        Object.assign(d,{status:"dismissed",dismissedBy:"luxury_reset",sendAt:null,dismissedAt:at,updatedAt:at});
+        changed++;
+      }
+      if(changed) persist();
+      return changed;
+    },
+    async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
-        .filter((d) => d.locationId === locationId)
+        .filter((d) => d.locationId === locationId && inMessageLane(d,messageLane))
         .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
         .length;
     },
-    async heldDraftGroups(locationId, { staleBefore = null } = {}) {
+    async heldDraftGroups(locationId, { messageLane = null, staleBefore = null } = {}) {
       ensure();
       const groups = new Map();
       for (const d of Object.values(data.replyDrafts)) {
-        if (d.locationId !== locationId || d.status !== "draft") continue;
+        if (d.locationId !== locationId || d.status !== "draft" || !inMessageLane(d,messageLane)) continue;
         const machine = Boolean(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
         const row = { kind: machine ? d.outbound.kind || null : null, machine,
           humanReason: machine ? String(d.humanReason || "").slice(0, 160) : "", autoReason: machine ? String(d.autoSend?.reason || "").slice(0, 160) : "" };

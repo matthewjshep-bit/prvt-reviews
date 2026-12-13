@@ -15,7 +15,7 @@ export function Workspace({lane,view,go}) {
       <h1>{title}</h1></div>
     {tabs.length > 0 ? <div className="sf-tabs">{tabs.map(([v,label])=>
       <button type="button" key={v} aria-pressed={v===view} onClick={()=>go({lane:"agents",view:v})}>{label}</button>)}</div> :
-      <MessagePreview/>}
+      <MessagePreview key={lane} lane={lane}/>}
   </section>
 }
 

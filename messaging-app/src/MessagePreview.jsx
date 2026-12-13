@@ -9,9 +9,10 @@ export function when(at,now,scheduled=true) {
   if(!Number.isFinite(t))return "Time unavailable";
   return (scheduled && t<=Date.parse(now) ? "Due · " : "")+pacific.format(t)+" PT";
 }
-const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
+const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",lot_owner_follow:"Owner follow-up",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
 const signalLabels={conditional:"Conditional interest",acceptance:"Possible acceptance",counter:"Possible counter",realm_yes:"Price may work",deal_available:"Possible deal",wants_call:"Call requested"};
-export function Preview({data,show,change,refresh,error,busy,offset=0,go}) {
+export function Preview({data,show,change,refresh,error,busy,offset=0,go,lane="all"}) {
+  const laneName=lane==="luxury"?"Luxury · Owners & builders":lane==="agents"?"Agent acquisitions":"All lanes";
   const wrapper=useRef(null);
   const [signalsOnly,setSignalsOnly]=useState(false);
   useEffect(()=>setSignalsOnly(false),[show]);
@@ -34,7 +35,7 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go}) {
   const selected=replies?"draft":show;
   const count=replies?data?.held?.replies:data?.counts?.[show];
   return <div className="sf-messages" ref={wrapper}>
-    <div className="sf-tabs" role="group" aria-label="Message queue across all lanes">
+    <div className="sf-tabs" role="group" aria-label={"Message queue · "+laneName}>
       {["scheduled","draft"].map(key=><button type="button" key={key} aria-expanded={selected===key}
         onClick={()=>change(selected===key?"":key)}>
         {key==="scheduled"?<Clock size={15}/>:<FileText size={15}/>}
@@ -44,7 +45,7 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go}) {
     </div>
     {show && <section className="sf-preview" aria-label="Message preview">
       <div className="flex items-center gap-3">
-        <strong className="mr-auto">{active?"Scheduled messages":"Unscheduled drafts"} · All lanes</strong>
+        <strong className="mr-auto">{active?"Scheduled messages":"Unscheduled drafts"} · {laneName}</strong>
         <button type="button" disabled={busy} aria-label="Refresh messages" onClick={refresh}><RefreshCw size={16}/></button>
         <button type="button" aria-label="Close preview" onClick={()=>change("")}><X size={17}/></button>
       </div>
@@ -82,7 +83,7 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go}) {
   </div>
 }
 
-export default function MessagePreview(){
+export default function MessagePreview({lane="all"}){
   const [offset,go]=useState(0),[show,setShow]=useState(""),[version,setVersion]=useState(0),[data,setData]=useState(null),[error,fail]=useState(false),[busy,setBusy]=useState(false);
   const change=React.useCallback(key=>{go(0);setShow(key)},[]);
   useEffect(()=>{
@@ -93,8 +94,8 @@ export default function MessagePreview(){
       const controller=new AbortController();
       current=controller;
       setBusy(true);
-      getMessagePreview(show,controller.signal,offset).then(r=>{
-        if(!Array.isArray(r.rows)||r.show!==show)throw Error("Unavailable");
+      getMessagePreview(show,controller.signal,offset,lane).then(r=>{
+        if(!Array.isArray(r.rows)||r.show!==show||r.lane!==lane)throw Error("Unavailable");
         if(!controller.signal.aborted){setData(r);fail(false)}
       }).catch(()=>{if(!controller.signal.aborted)fail(true)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});
     }
@@ -102,6 +103,6 @@ export default function MessagePreview(){
     const timer=setInterval(load,show?30000:60000);
     document.addEventListener("visibilitychange",load);
     return ()=>{current?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
-  },[show,version,offset]);
-  return <Preview {...{data,show,change,error,busy,offset,go}} refresh={()=>setVersion(n=>n+1)}/>;
+  },[show,version,offset,lane]);
+  return <Preview {...{data,show,change,error,busy,offset,go,lane}} refresh={()=>setVersion(n=>n+1)}/>;
 }
