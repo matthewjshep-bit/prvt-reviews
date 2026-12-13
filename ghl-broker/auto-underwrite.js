@@ -29,7 +29,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { resaleSample } from "./resale-check.js";
 import { recoverSubject } from "./subject-recovery.js";
-import { newBuild, supportedSales, verifyBorderline, supportedValue } from "./renovated-sales.js";
+import { newBuild, evidenceGap, saleRange, supportedSales, verifyBorderline, supportedValue } from "./renovated-sales.js";
 import { recoverSearch, secondRead } from "./offer-evidence.js";
 import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
@@ -2419,7 +2419,9 @@ async function runUnderwrite(job, ctx) {
       for (const c of rehabbed) grades[c.id] = {condition:"renovated", confidence:"high", source:"listing", note:proxy.reason};
     }
   }
-  job.saleEvidence={selected:rehabbed.length,verified:supportedSales(subject,rehabbed,extraction.address).length,
+  const verifiedSales = supportedSales(subject, rehabbed, extraction.address);
+  job.saleEvidence={selected:rehabbed.length,verified:verifiedSales.length,
+    range: saleRange(subject, verifiedSales), gap: evidenceGap(subject, rehabbed, verifiedSales),
     photos:rehabbed.filter(c=>c.photoVerified).length};
   job.compsUsed = rehabbed.map((c) => ({
     address: c.address, price: c.price, sqft: c.sqft, distance: c.distance,

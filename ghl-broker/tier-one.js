@@ -316,14 +316,25 @@ export async function maybeUnderwriteTierOne({ operator=false, client, locationI
   const hour = localHour(now);
   if (!operator && (hour < UW_HOURS[0] || hour >= UW_HOURS[1])) return null;
   const day = new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-  const cur = await store.getJobCursor?.(locationId, TIER1_UW_CURSOR).catch(() => null);
+  const cur = await store.getJobCursor(locationId, TIER1_UW_CURSOR);
   const doc = cur?.doc?.day === day ? cur.doc : { day, started: 0, tries: 0 };
   const at = Date.parse(cur?.at || "") || 0;
   if (doc.running && now - at < UW_STALE_MS) return null;
   if (!doc.running && now - at < UW_GAP_MS) return null;
   if (doc.started >= cfg.underwriteMax || doc.tries >= UW_MAX_TRIES) return null;
   const tries = doc.tries + 1;
-  await store.setJobCursor?.(locationId, TIER1_UW_CURSOR, { at: new Date(now).toISOString(), doc: { ...doc, tries, running: true } });
+  // Reserve capacity before starting paid work. A crash can leave unused
+  // slots reserved for the day, but a second worker cannot spend them again.
+  let lease = cur;
+  async function claim(nextDoc) {
+    const next = { at: new Date(now).toISOString(), doc: nextDoc };
+    if (store.compareJobCursor) {
+      if (!await store.compareJobCursor(locationId,TIER1_UW_CURSOR,lease,next)) return false;
+    } else await store.setJobCursor(locationId,TIER1_UW_CURSOR,next);
+    lease = next;
+    return true;
+  }
+  if (!await claim({ ...doc, tries, running: true })) return null;
   const last = { considered: 0, planned: 0, started: 0, skipped: [] };
   let started = doc.started;
   try {
@@ -332,6 +343,7 @@ export async function maybeUnderwriteTierOne({ operator=false, client, locationI
     const plan = review ? await planReviews({store,locationId,rows:list.rows||[],now,operator,max:cfg.underwriteMax-started}) : autoUnderwritePlan({ rows: list.rows || [], max: cfg.underwriteMax - started });
     last.considered = (list.rows || []).length;
     last.planned = plan.length;
+    if (plan.length && !await claim({ ...doc, tries, running:true, started: started+plan.length })) return null;
     for (const p of plan) {
       const r = await (review ? startReview({item:p,client,store,locationId,start:deps.startUnderwrite,day}) :
         deps.startUnderwrite({ contactId: p.contactId, message: "", address: p.address })).catch((e) => ({ skipped: String(e?.message || e).slice(0, 120) }));
@@ -344,6 +356,6 @@ export async function maybeUnderwriteTierOne({ operator=false, client, locationI
     console.log(`tier-one underwrite loc=${locationId} considered=${last.considered} planned=${last.planned} started=${last.started}`);
     return last;
   } finally {
-    await store.setJobCursor?.(locationId, TIER1_UW_CURSOR, { at: new Date(now).toISOString(), doc: { day, started, tries, running: false, last } }).catch(() => {});
+    await claim({ day, started, tries, running: false, last });
   }
 }

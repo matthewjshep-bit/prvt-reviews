@@ -51,3 +51,10 @@ it("keeps current failed and pending letters visible without duplicating replace
   expect(letters({supersededBy:"new",paperHeld:{at:now}})).toBe(false);
   expect(letters({status:"draft"})).toBe(false);
 });
+
+it("labels held agent deal signals without suggesting a binding acceptance",()=>{
+  const html=render({show:"replies",data:{...data,show:"replies",held:{replies:1},rows:[{...data.rows[0],signal:"acceptance"}]}});
+  expect(html).toContain("Deal signals 1");
+  expect(html).toContain("Possible acceptance");
+  expect(html).toContain("latest conversation");
+});

@@ -57,3 +57,14 @@ test("the page shows as many amber lines as the broker sends", async () => {
   const lines = troubleLines({ trouble: Array.from({ length: MAX_WARNINGS + 2 }, (_, i) => warn(i)) });
   expect(lines).toHaveLength(MAX_WARNINGS);
 });
+
+test("a stopped queue stays visible even if the last sweep finished", async () => {
+  const {OperationsWeek}=await import("../MachineTrouble.jsx");
+  const html=renderToStaticMarkup(<OperationsWeek data={{at:"2026-12-12T23:00:00Z",live:true,
+    queueStale:true,failed:[],late:101,scheduled:105,drafts:4,replies:1,reviews:0,pending:3,
+    history:[{date:20500,checks:6,flagged:2,state:"done",started:5,peakLate:101}]}}/>);
+  expect(html).toContain("Outbox check overdue");
+  expect(html).toContain("100+ over 30 min late");
+  expect(html).toContain("3 letters pending");
+  expect(renderToStaticMarkup(<OperationsWeek data={null}/>)).toContain("unavailable");
+});

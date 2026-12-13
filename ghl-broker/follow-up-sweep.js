@@ -1347,13 +1347,14 @@ export async function maybeStartFollowUpSweep({ client, locationId, saved, store
   // Once a day, and back again the same morning if a deploy killed it
   // (daily-gate.js). A finished day never runs twice.
   const gate = await claimDailyRun({ store, locationId, cursorName: CURSOR_NAME, now, hourNow: h, startHour: utcHour,
-    windowHours: DAILY_WINDOW_HOURS, running: jobs.get(locationId)?.status === "running" });
+    strict: true, windowHours: DAILY_WINDOW_HOURS, running: jobs.get(locationId)?.status === "running" });
   if (!gate.go) return false;
   startFollowUpSweep({ client, locationId, saved, store, sendsEnabled, now, deps, trigger: "daily",
-    onDone: (job) => closeDailyRun({ store, locationId, cursorName: CURSOR_NAME, failed: job.status === "error", error: job.error,
+    onDone: (job) => closeDailyRun({ store, locationId, cursorName: CURSOR_NAME, claimedAt: new Date(now).toISOString(), failed: job.status === "error", error: job.error,
       last: { id: job.id, status: job.status, considered: job.considered, due: job.due, started: job.started, skipped: job.skipped, errors: job.errors, emailed: job.emailed, finishedAt: job.finishedAt,
         readTruncated: Boolean(job.readTruncated) } }) });
   return true;
 }
-// The morning's window for the sweep, from its hour.
-export const DAILY_WINDOW_HOURS = 3;
+// Catch missed mornings through 22:59 UTC. Existing daily limits,
+// workdays and send-time checks still apply to every scheduled item.
+export const DAILY_WINDOW_HOURS = 7;

@@ -59,6 +59,7 @@ import { maybeRunLaneBreaker, laneHoldsFor } from "./lane-breaker.js";
 import createLaneBreakerRouter from "./routes/lane-breaker.js";
 import { recordError } from "./app-errors.js";
 import { maybeRunCoach } from "./coach.js";
+import { queueRead, recordOperations } from "./operations.js";
 import { runLocationTick } from "./tick.js";
 import { maybeRunAgentPulse, maybeRunMattsFifteen } from "./agent-pulse.js";
 import { maybeRunShowingSweep } from "./showing-sweep.js";
@@ -523,7 +524,11 @@ const runTick = guarded(async () => {
       const token = getTokenFor(locationId);
       if (!token) continue;
       const saved = await store.getOfferSettings(locationId);
-      await runLocationTick({ locationId, saved, client: makeClient(token) }, TICK_JOBS, { store, recordError });
+      const { failed } = await runLocationTick({ locationId, saved, client: makeClient(token) }, TICK_JOBS, { store, recordError });
+      const config = conversationConfig(saved || {});
+      await recordOperations({ store, locationId, failed, hour: FOLLOW_UP_UTC_HOUR,
+        expected: Boolean(config.enabled && saved?.aiApiKey && config.parties.agent?.followUp?.enabled),
+        live: Boolean(CONVERSATION_SENDS_LIVE && config.enabled) });
     } catch (e) {
       // Only the settings read can land here now; every job fails on its own.
       console.error(`tick failed for ${locationId}: ${e.message}`);
@@ -591,7 +596,7 @@ const sendLoop = guarded(async () => {
       .filter((l) => l.token)
       .map(({ locationId, token }) => ({ locationId, client: makeClient(token) }));
     const r = await sendDueDrafts({
-      store, locations, live: CONVERSATION_SENDS_LIVE, send: sendReplyDraft, log: console.log,
+      store, locations, onRead: queueRead, live: CONVERSATION_SENDS_LIVE, send: sendReplyDraft, log: console.log,
       enabledFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).enabled,
       // What the machine started waits for its own hours (machineUntil, 5pm).
       windowFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).autoSend,

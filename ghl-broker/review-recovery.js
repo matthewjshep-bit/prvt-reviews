@@ -1,4 +1,5 @@
 // Catch up missing agent drafts. This path never publishes a price or an offer.
+import {threadPassed} from "./shared/flip-read.js";
 import {parseUsAddress,sameHouse,oneAgentsHouse} from "./shared/us-address.js";
 import {retryEligible,houseSettled,retryableNow} from "./shared/underwrite-retry.js";
 import {pricedByHand} from "./shared/underwrite-model.js";
@@ -54,6 +55,9 @@ export async function planReviews({store,locationId,rows,max,now,operator}) {
 
 export async function startReview({item,client,store,locationId,start,day}) {
   const {address,contactId,replaceOfferId}=item;
+  // Mirror the underwriter's own pass check before it consumes a daily slot.
+  const drafts = await store.listReplyDrafts(locationId, {contactId,status:["draft","scheduled","sent"],limit:30});
+  if (threadPassed({address,drafts})) return {skipped:"Already passed or waiting on the agent"};
   const contact=await getContact(client,contactId);
   if(contact?.id!==contactId || (await holdFor({store,locationId,contactId,offerId:replaceOfferId})).held ||
      await optedOutFor({store,locationId,contactId,contact,strict:true}))return {skipped:"Contact paused or unavailable"};

@@ -298,7 +298,7 @@ export function waitsForAWorkday(d) {
   return MACHINE_STARTED_KINDS.has(kind) || kind === "blast_open";
 }
 
-export async function sendDueDrafts({ store, locations = [], live = false, now = Date.now(), send, enabledFor = null, windowFor = null, heldKindsFor = null, log = () => {}, maxPerTick = MAX_SENDS_PER_TICK, paceMs = PACE_MS, random = Math.random, stopping = () => false }) {
+export async function sendDueDrafts({ store, onRead = null, locations = [], live = false, now = Date.now(), send, enabledFor = null, windowFor = null, heldKindsFor = null, log = () => {}, maxPerTick = MAX_SENDS_PER_TICK, paceMs = PACE_MS, random = Math.random, stopping = () => false }) {
   const out = { sent: 0, failed: 0, recovered: 0, returned: 0, deferred: 0, afterHours: 0 };
   for (const { locationId, client } of locations) {
     // Two texts never leave in the same second, and a tick sends at most a
@@ -311,6 +311,7 @@ export async function sendDueDrafts({ store, locations = [], live = false, now =
       // waiting days for a buyer's week must not crowd out one due now.
       scheduled = await store.listReplyDrafts(locationId, { status: "scheduled", dueBy: new Date(now).toISOString(), limit: 50 });
       sending = await store.listReplyDrafts(locationId, { status: "sending", limit: 50 });
+      onRead?.(locationId);
     } catch (e) {
       log(`scheduler: could not list drafts for ${locationId}: ${e.message}`);
       continue;

@@ -474,6 +474,13 @@ const pgStore = {
     return lean ? rows.map((r) => toListOffer(r.doc)) : rows.map((r) => r.doc);
   },
   // See pendingSendsQuery. Full documents, but only the few waiting on a send.
+  async countPendingLetters(locationId) {
+    const {rows} = await query(
+      `select count(*)::int as n from offers where location_id=$1
+       and jsonb_typeof(doc->'autoSendPending')='object'
+       and coalesce(doc->'deal','null'::jsonb) in ('null'::jsonb,'false'::jsonb)`, [locationId]);
+    return rows[0].n;
+  },
   async listPendingOfferSends(locationId, { limit = 300, floatedSince = null } = {}) {
     const { text, params } = pendingSendsQuery({ locationId, limit, floatedSince });
     const { rows } = await query(text, params);
@@ -1755,6 +1762,19 @@ const pgStore = {
        returning name`, [locationId, name, at, day, cap]);
     return rows.length === 1;
   },
+  // Only one broker can acquire a sweep during a rolling deployment.
+  async compareJobCursor(locationId, name, prior, next) {
+    const result = prior ? await query(
+      `update job_cursors set at=$3, doc=$4 where location_id=$1 and name=$2
+       and at=$5 and doc=$6::jsonb returning name`,
+      [locationId,name,next.at,next.doc,prior.at,prior.doc]
+    ) : await query(
+      `insert into job_cursors (location_id,name,at,doc) values ($1,$2,$3,$4)
+       on conflict (location_id,name) do nothing returning name`,
+      [locationId,name,next.at,next.doc]
+    );
+    return result.rows.length === 1;
+  },
   async getJobCursor(locationId, name) {
     const { rows } = await query(
       `select at, doc from job_cursors where location_id = $1 and name = $2`, [locationId, name]);
@@ -2152,6 +2172,9 @@ const fileStore = (() => {
       // Trimmed the way Postgres trims (leanOfferDoc), so a test here sees
       // the row production sees.
       return lean ? rows.map((o) => toListOffer(leanOfferDoc(o))) : rows;
+    },
+    async countPendingLetters(locationId) {
+      return (await this.listPendingOfferSends(locationId,{limit:Number.MAX_SAFE_INTEGER})).length;
     },
     // Same answer as pendingSendsQuery: among the newest `limit`, never a deal.
     async listPendingOfferSends(locationId, { limit = 300, floatedSince = null } = {}) {

@@ -10,8 +10,11 @@ export function when(at,now,scheduled=true) {
   return (scheduled && t<=Date.parse(now) ? "Due · " : "")+pacific.format(t)+" PT";
 }
 const names={agent_pulse:"Agent check-in",buyer_pulse:"Buyer check-in",lot_owner_open:"Owner introduction",float:"Price discussion",reply:"Reply",outreach_nudge:"Agent follow-up"};
+const signalLabels={acceptance:"Possible acceptance",counter:"Possible counter",realm_yes:"Price may work",deal_available:"Possible deal",wants_call:"Call requested"};
 export function Preview({data,show,change,refresh,error,busy}) {
   const wrapper=useRef(null);
+  const [signalsOnly,setSignalsOnly]=useState(false);
+  useEffect(()=>setSignalsOnly(false),[show]);
   useEffect(()=>{
     if(!show)return;
     const outside=e=>{if(!wrapper.current?.contains(e.target))change("")};
@@ -24,6 +27,9 @@ export function Preview({data,show,change,refresh,error,busy}) {
   const active=show==="scheduled";
   const ready=show && data?.show===show;
   const replies=show==="replies";
+  const signals=replies ? (data?.rows||[]).filter(row=>signalLabels[row.signal]) : [];
+  const filtered=replies && signalsOnly && signals.length>0;
+  const rows=filtered ? signals : data?.rows||[];
   const selected=replies?"draft":show;
   const count=replies?data?.held?.replies:data?.counts?.[show];
   return <div className="sf-messages" ref={wrapper}>
@@ -45,15 +51,18 @@ export function Preview({data,show,change,refresh,error,busy}) {
         <p>{active ? paused ? "Sending is paused. These times may change." : "Send times depend on final checks. See Offers → Automated follow-up for planned property touches." : "These messages have no send time. Offer drafts are separate."}</p>
         {!active && <div className="sf-tabs mt-2" role="group" aria-label="Filter message drafts">
           <button type="button" aria-pressed={!replies} onClick={()=>change("draft")}>All drafts {data.counts?.draft?.toLocaleString("en-US")}</button>
-          <button type="button" aria-pressed={replies} onClick={()=>change("replies")}>Replies only {data.held?.replies}</button>
+          <button type="button" aria-pressed={replies && !filtered} onClick={()=>{setSignalsOnly(false);change("replies")}}>Replies only {data.held?.replies}</button>
+          {signals.length>0 && <button type="button" aria-pressed={!!filtered} onClick={()=>setSignalsOnly(!filtered)}>Deal signals {signals.length}</button>}
         </div>}
         {!active && !replies && !!data.held?.groups?.length && <details className="mt-2 text-sm">
           <summary className="cursor-pointer">Why {data.held.machine} automated drafts are held</summary>
           {data.held.groups.map((g,i)=><p key={i}><strong>{g.n} {g.label}</strong> · {g.reason}{g.stale>0 && ` · ${g.stale} over 4 days old`}</p>)}
         </details>}
         {!data.rows.length && <p>{count===0 ? active?"No messages scheduled.":replies?"No draft replies.":"No open message drafts." : "No preview available. Check the queue again."}</p>}
-        {data.rows.length>0 && <p>{active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
-        <ul>{data.rows.map(row=><li key={row.id}>
+        {data.rows.length>0 && <p>{filtered?"Signals in latest":active?"Earliest":"Latest"} {data.rows.length} of {count??"unknown"} · Updated {when(data.now,data.now,false)}</p>}
+        {signals.length>0 && <p>Signals come from the original message. Open the contact to check the latest conversation.</p>}
+        <ul>{rows.map(row=><li key={row.id}>
+          {signalLabels[row.signal] && <strong className="text-teal-800">{signalLabels[row.signal]}</strong>}
           <div className="flex flex-wrap items-center justify-between gap-1">
             <ContactLink contactId={row.contactId} name={row.contactName||"Open contact"} party={row.party} className="font-semibold text-teal-800"/>
             <time>{when(row.at,data.now,active)}</time>

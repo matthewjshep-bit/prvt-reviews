@@ -633,6 +633,16 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
       "(priceMax, marketAreas, exclusions, rehabAppetite) so we stop sending them the wrong thing."
     );
   }
+  if (party === "agent" && !owner && channel === "sms") {
+    parts.push(
+      "Before replying, match the latest message to one property and the last promise on that thread. " +
+      "If two addresses fit, clarify before discussing price. Answer the direct question first. " +
+      "Ask at most one missing fact that would change our next step. Never ask again for facts already supplied. " +
+      "Respect requested callback dates and passes. Do not pivot a live negotiation to prospecting. " +
+      "A counter is information, not approval to raise our number. Never quote internal limits, " +
+      "turn a review draft into an offer, accept terms, or claim a letter went out without a recorded send."
+    );
+  }
   return parts.join("\n\n");
 }
 
