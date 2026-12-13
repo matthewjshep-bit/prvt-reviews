@@ -1383,6 +1383,8 @@ function normalizePlaybook(p, party, seed = {}) {
       const docs = list(so.docs, { max: 6, each: 20, lower: true }).filter((d) => OFFER_DOC_KEYS.includes(d));
       const af = so.afterFloat && typeof so.afterFloat === "object" ? so.afterFloat : {};
       return {
+        ...(party === "agent" && typeof so.directGradeBFrom === "string" && Number.isFinite(Date.parse(so.directGradeBFrom))
+          ? { directGradeBFrom: new Date(so.directGradeBFrom).toISOString() } : {}),
         ...(party === "agent" && typeof so.directGradeAFrom === "string" && Number.isFinite(Date.parse(so.directGradeAFrom))
           ? { directGradeAFrom: new Date(so.directGradeAFrom).toISOString() } : {}),
         onClearUnderwrite: bool(so.onClearUnderwrite, false), channels: channels.length ? channels : ["sms"], docs: docs.length ? docs : ["image", "pdf"],

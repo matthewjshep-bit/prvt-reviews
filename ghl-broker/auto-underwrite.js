@@ -27,6 +27,7 @@
 // precisely so a crash loop can't reset them.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { newBuild, supportedSales } from "./renovated-sales.js";
 import { recoverSearch, secondRead } from "./offer-evidence.js";
 import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
@@ -644,7 +645,7 @@ export function nearbyComps({ compsData, subjectFacts, subjectAddress = "", radi
       return { ...withDist, match: scoreComp(subjectFacts, withDist), similarity: similarity(subjectFacts, withDist, { radiusMiles }) };
     })
     .filter((c) => c.distance != null && c.distance <= radiusMiles)
-    .filter((c) => !isSelf(c))
+    .filter((c) => !isSelf(c) && !newBuild(c))
     .filter(keep)
     .sort(compareByMatch);
 }
@@ -2126,7 +2127,8 @@ async function runUnderwrite(job, ctx) {
       const multi = subject.homeType === "MULTI_FAMILY" && subject.units > 0;
       const limit = multi ? MAX_FACT_LOOKUPS : enrichLimit;
       if (limit > 0 && comps.length) {
-        const sided = barriers ? markSides({ subject, comps, context: barriers }) : comps;
+        const existing = multi ? comps : comps.filter(c => !newBuild(c));
+        const sided = barriers ? markSides({ subject, comps: existing, context: barriers }) : existing;
         const ranked = multi ? comps : [...sided]
           .map((c) => ({ c, s: similarity(subject, { ...c, distance: c.distance ?? milesBetween(data.subject || {}, c) }, { radiusMiles }).score ?? -1 }))
           .sort((a, b) => b.s - a.s).map((x) => x.c);
@@ -2366,6 +2368,14 @@ async function runUnderwrite(job, ctx) {
       .slice(0, UW_MAX_ARV_COMPS);
   }
 
+  if (compsCondition === "price" && !proxy?.gutCheck) {
+    const strong = supportedSales(subject, nearby, extraction.address);
+    if (strong.length >= UW_MIN_REHABBED_COMPS) {
+      rehabbed = strong.slice(0, UW_MAX_ARV_COMPS);
+      proxy.reason = `${rehabbed.length} comparable renovated sales confirmed by listing descriptions`;
+      for (const c of rehabbed) grades[c.id] = {condition:"renovated", confidence:"high", source:"listing", note:proxy.reason};
+    }
+  }
   job.compsUsed = rehabbed.map((c) => ({
     address: c.address, price: c.price, sqft: c.sqft, distance: c.distance,
     saleDate: c.saleDate, condition: grades[c.id]?.condition || null,

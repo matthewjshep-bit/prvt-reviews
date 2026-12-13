@@ -206,3 +206,58 @@ test("75% offer uses the same fee, seller cap and list cap on creation and retry
     {holdingModel:"flat",holdMonths:5,holdMonthlyCost:1000,buyClosingPct:1,sellingCostPct:7});
   assert.deepEqual(margin,{purchase:510000,base:133900,downside:83200});
 });
+
+test("new Grade B agent letters require comparable completed renovations, including on retry", async () => {
+  const { directLetter } = await import("./direct-letter.js");
+  const { mergeFacts,streetKey } = await import("./comps-zillow.js");
+  const { nearbyComps } = await import("./auto-underwrite.js");
+  const contactId = "agent-b-direct", address="1218 Avery St, Kent, WA";
+  const so = {onClearUnderwrite:true,directGradeAFrom:iso(NOW-DAY),directGradeBFrom:iso(NOW-DAY)};
+  const saved = {pricingV2:{liveA:true,liveB:"live",maoPct:75,minFee:15000,targetFee:15000,gradeBOpenPct:10},
+    conversationAi:{enabled:true,parties:{agent:{sendOffer:so}}}};
+  await store.saveOfferSettings(LOC,saved);
+  const subjectInfo={homeType:"SINGLE_FAMILY",sqft:1600,beds:3,baths:2,yearBuilt:1975};
+  const rows=[1,2,3].map(id=>({...subjectInfo,id,address:id+" Apple St",saleDate:iso(Date.now()-DAY*95).slice(0,10),
+    status:"SOLD",price:780000+id*10000,distance:id/10,side:{across:[]}}));
+  const enrich=description=>mergeFacts(rows,new Map(rows.map(c=>[streetKey(c.address),{description}])));
+  const comps=enrich("Fully renovated home with a fenced yard.");
+  const snapshot={subjectInfo,comps:{selected:[1,2,3],result:{loadedFor:address,comps}}};
+  const pricing={live:true,grade:"B",triage:"workable",moves:0,arv:800000,rehab:90000,investorPrice:510000,
+    open:445500,engineOpen:495000,lowerOpenPct:10,walkAway:495000,listPrice:575000,sellerNumber:0,misses:["rehab"]};
+  const o=await mk({address,contactId,pricing,snapshot,cashAmount:pricing.open,
+    autoUnderwrite:{startedAt:iso(NOW),basis:"engine",passed:true,grade:"B"},
+    calc:{offers:{cash:{amount:pricing.open}}},imageUrl:"https://example.org/b.jpg",pdfUrl:"https://example.org/b.pdf"});
+  assert.ok(directLetter(o,so,saved));
+  assert.ok(!directLetter(o,{...so,directGradeBFrom:iso(NOW+1)},saved));
+  assert.ok(!directLetter(o,so,{...saved,pricingV2:{...saved.pricingV2,liveB:"shadow"}}));
+  for(const patch of [{misses:["zip"]},{triage:"no_fit"},{lowerOpenPct:0},{sellerNumber:440000},{engineOpen:500000}])
+    assert.ok(!directLetter({...o,pricing:{...pricing,...patch}},so,saved));
+  for(const patch of [{yearBuilt:new Date().getUTCFullYear()},{isNewConstruction:true},{address:rows[1].address},
+    {status:"FOR_SALE"},{side:null},{side:{across:[{}]}},{distance:1.05},{beds:5},{baths:4},{sqft:2000},
+    {yearBuilt:null},{saleDate:iso(Date.now()-366*DAY)},{price:1200000},{verifiedRemodel:false}]) {
+    const changed=structuredClone(o);
+    Object.assign(changed.snapshot.comps.result.comps[0],patch);
+    assert.ok(!directLetter(changed,so,saved),JSON.stringify(patch));
+  }
+  for(const text of ["Like new with new paint and new carpet", "Potential for a fully renovated home"])
+    assert.ok(!enrich(text)[0].verifiedRemodel);
+  assert.equal(nearbyComps({compsData:{comps:enrich("New construction, fully renovated home.")},subjectFacts:subjectInfo,eraGivesWay:true}).length,0);
+  const messages=[];
+  const agent={call:async(p,opts)=>{
+    if(p.startsWith("/contacts/"))return {contact:{id:contactId,phone:"+12065550102",email:"agent@example.org"}};
+    if(p==="/conversations/messages")messages.push(opts.body);
+    return {};
+  }};
+  const deps=router.conversationDepsFor({locationId:LOC,client:agent,saved});
+  const req={contactId,offerId:o.id,transcript:"Thanks",by:"grade_b",unattended:true};
+  await store.createReplyDraft({locationId:LOC,contactId,status:"sent",inbound:"Thanks",party:"agent",channel:"sms"});
+  assert.equal((await deps.sendOfferDocs({...req,by:"grade_a"})).ok,false);
+  const result=await deps.sendOfferDocs(req);
+  assert.ok(result.ok,result.reason);
+  await deps.sendOfferDocs(req);
+  assert.deepEqual(messages.map(m=>m.type),["Email","SMS"]);
+  assert.deepEqual(messages[0].attachments,[o.pdfUrl,o.imageUrl]);
+  assert.deepEqual(messages[1].attachments,[o.imageUrl]);
+  assert.match(messages[0].html,/\/o\//);
+  assert.match(messages[1].message,/\/o\//);
+});

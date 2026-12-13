@@ -578,7 +578,7 @@ export default function OffersHistory({ desk = false, onNew = null, onDeal, sett
   const issues=letters.filter(o=>letterStatus(o).attention).length;
   const plans=searched.filter(viewFor("automatic").test);
   const nextPlan=plans.map(nextSortKey).filter(at=>Number.isFinite(Date.parse(at))).sort()[0];
-  const pendingLetters=plans.filter(o=>o.autoSendPending?.by==="grade_a" && o.nextFollowUp.kind==="queued" && !o.nextFollowUp.at).length;
+  const pendingLetters=plans.filter(o=>["grade_a","grade_b"].includes(o.autoSendPending?.by) && o.nextFollowUp.kind==="queued" && !o.nextFollowUp.at).length;
   const usesAi = book.some(isAiGenerated);
   const view = filter ?? (desk ? (needle ? "all" : "focus") : defaultTab(book));
   const chips = TABS.map((f) => ({ key: f.key, label: f.label, title: f.title, count: searched.filter(f.test).length }));
