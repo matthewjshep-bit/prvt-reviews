@@ -450,3 +450,17 @@ test("a stage pick is refused with two open cards, an unknown stage, or a Tier 2
     assert.equal((await setStage(h, "n1", "offerOut")).status, 200, "other stages still move");
   } finally { h.close(); }
 });
+
+test("only explicit unlimited review mode can pass the daily total and it keeps hourly pacing", async()=>{
+  const {LOC,ghl}=await tierOneBoard();
+  await store.setJobCursor(LOC,"tierOneUnderwrite",{at:new Date(TEN_AM-7200000).toISOString(),doc:{day:"2026-10-13",started:10,tries:1}});
+  const tierOne={autoUnderwrite:true,underwriteMax:10};
+  const args={client:ghl.client,locationId:LOC,store,now:TEN_AM,saved:{tierOne},deps:{startUnderwrite:async()=>({job:{id:"one"}})}};
+  assert.equal(await maybeUnderwriteTierOne(args),null);
+  tierOne.underwriteUnlimited="true";
+  assert.equal(await maybeUnderwriteTierOne(args),null);
+  tierOne.underwriteUnlimited=true;
+  assert.equal((await maybeUnderwriteTierOne(args)).started,1);
+  assert.equal((await store.getJobCursor(LOC,"tierOneUnderwrite")).doc.started,11);
+  assert.equal(await maybeUnderwriteTierOne({...args,now:TEN_AM+60000}),null);
+});

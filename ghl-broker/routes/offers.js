@@ -7434,16 +7434,21 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (req.query.preview === "1") {
         const detail = ["scheduled", "draft", "replies"].includes(req.query.show) ? req.query.show : "";
         const draftsWanted = detail==="draft" || detail==="replies";
+        const size = detail==="replies" ? 200 : 20;
+        const offset = Number(req.query.offset ?? 0);
+        if (!Number.isSafeInteger(offset) || offset<0) return res.status(400).json({error:"Invalid offset"});
         const [saved, held, scheduled, queue, waiting, groups] = await Promise.all([
           store.getOfferSettings(locationId), count("draft"), count("scheduled"),
-          store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:detail==="scheduled"?20:1}),
-          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",limit:detail==="replies"?200:20}) : [],
+          store.listReplyDrafts(locationId, {status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",offset:detail==="scheduled"?offset:0,limit:detail==="scheduled"?size+1:1}),
+          draftsWanted ? store.listReplyDrafts(locationId,{status:"draft",answersOnly:detail==="replies",offset,limit:size+1}) : [],
           draftsWanted ? heldRead() : null,
         ]);
-        const rows = detail==="scheduled" ? queue : waiting;
+        const page = detail==="scheduled" ? queue : waiting;
+        const rows = page.slice(0,size);
+        const first = detail==="scheduled" && offset ? (await store.listReplyDrafts(locationId,{status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",limit:1}))[0] : queue[0];
         res.set("Cache-Control","no-store");
         return res.json({ok:true, now:new Date().toISOString(), enabled:conversationConfig(saved || {}).enabled,
-          sendsEnabled:CARD_SENDS_ENABLED, counts:countsOf(held,scheduled), next:queue[0]?.sendAt || null,
+          sendsEnabled:CARD_SENDS_ENABLED, counts:countsOf(held,scheduled), next:first?.sendAt || null,offset,size,more:page.length>size,
           show:detail, held:groups, rows:rows.map(d=>({
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",

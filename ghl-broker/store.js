@@ -786,7 +786,7 @@ const pgStore = {
   // `outbound` object, such as a blast it couldn't schedule). Deals reads the
   // buyers' held replies this way (2026-12-05), so fifty newer agents' drafts
   // can't hide one.
-  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
+  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
@@ -797,10 +797,11 @@ const pgStore = {
     if (intent) { params.push(intent); where += ` and (doc->>'intent') = $${params.length}`; }
     if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
     if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
-    params.push(limit);
+    const size = params.push(limit);
+    const page = offset == null ? "" : ` offset $${params.push(offset)}`;
     const { rows } = await query(
       `select doc from reply_drafts where location_id = $1${where}
-       order by ${dueBy ? "(doc->>'sendAt') asc" : "created_at desc"} limit $${params.length}`,
+       order by ${dueBy ? "(doc->>'sendAt') asc" : "created_at desc"}${page ? ", id" : ""} limit $${size}${page}`,
       params
     );
     return rows.map((r) => r.doc);
@@ -2489,7 +2490,7 @@ const fileStore = (() => {
       persist();
       return full;
     },
-    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
+    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
         .filter((d) => d.locationId === locationId)
@@ -2500,8 +2501,9 @@ const fileStore = (() => {
         .filter((d) => !intent || d.intent === intent)
         .filter((d) => !party || d.party === party)
         .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
-        .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
-        .slice(0, limit);
+        .sort((a,b) => (dueBy ? String(a.sendAt).localeCompare(String(b.sendAt)) : (b.createdAt || "").localeCompare(a.createdAt || ""))
+          || (offset == null ? 0 : String(a.id).localeCompare(String(b.id))))
+        .slice(offset ?? 0, (offset ?? 0) + limit);
     },
     async listReviewedDrafts(locationId, { since = null, limit = 300 } = {}) {
       ensure();
