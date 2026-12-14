@@ -15,6 +15,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { PhoneCall } from "lucide-react";
 import { shortMoney } from "@shared/deal-pulse.js";
+import { SELLER_READS } from "@shared/seller-leads.js";
 import { getAnsweredLotOwners } from "./api.js";
 import ContactLink from "./ContactLink.jsx";
 import { ago } from "./ui.jsx";
@@ -33,11 +34,12 @@ export function saidLabel(said) {
     return `${said.call ? "called; " : ""}${named} earlier`;
   }
   if (said.kind === "call") return "called";
+  if (SELLER_READS[said.kind]) return SELLER_READS[said.kind];
   return "";
 }
 
 /** The strip itself, from the rows (exported for the test). Nothing when no one is waiting. */
-export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
+export function OwnersAnsweredStrip({ owners = [], more = 0, onTrack = null }) {
   const [filter,setFilter] = useState("all");
   const groups = [["all","All replies",()=>true],["number","Named a price",o=>o.said?.kind==="number"],["call","Calls",o=>o.said?.kind==="call" || o.said?.call],["no","Declined",o=>o.said?.kind==="no"]];
   const visible=owners.filter(groups.find(([key])=>key===filter)[2]);
@@ -66,6 +68,10 @@ export function OwnersAnsweredStrip({ owners = [], more = 0 }) {
               {o.name && o.street && <span className="truncate text-slate-500">{o.street}</span>}
               {said && <span className="whitespace-nowrap text-xs font-medium text-amber-900">{said}</span>}
               <span className="whitespace-nowrap text-xs text-slate-400">{ago(o.at)}{o.replies > 1 ? ` · ${o.replies} texts` : ""}</span>
+              {onTrack && (
+                <button type="button" onClick={() => onTrack(o)} aria-label={`Track ${o.name || o.street || "this owner"} as an interested seller`}
+                  className="whitespace-nowrap rounded-full border border-teal-700 px-2 text-xs font-medium text-teal-800 hover:bg-teal-50">Track</button>
+              )}
             </li>
           );
         })}
@@ -93,14 +99,15 @@ export function OwnersChip({ count, plus = false, onClick }) {
 }
 
 /**
- * useAnsweredOwners(enabled, lane) → { owners, more, total, plus } — read once
+ * useAnsweredOwners(enabled, lane) → { owners, more, leads, total, plus, reload } — read once
  * when the shell mounts (the broker's few-minute copy, unless it opens on
  * Luxury) and fresh each time Matt comes into Luxury, never on a timer.
+ * `total` counts the leads still waiting on his number with the rest.
  */
 export function useAnsweredOwners(enabled, lane) {
-  const [state, setState] = useState({ owners: [], more: 0 });
+  const [state, setState] = useState({ owners: [], more: 0, leads: [] });
   const load = useCallback((fresh) => getAnsweredLotOwners({ fresh })
-    .then((r) => setState({ owners: Array.isArray(r?.owners) ? r.owners : [], more: Math.max(0, Number(r?.more) || 0) }))
+    .then((r) => setState({ owners: Array.isArray(r?.owners) ? r.owners : [], more: Math.max(0, Number(r?.more) || 0), leads: Array.isArray(r?.leads) ? r.leads : [] }))
     .catch(() => {}), []);
   const inLuxury = lane === "luxury";
   const first = useRef(true);
@@ -109,5 +116,6 @@ export function useAnsweredOwners(enabled, lane) {
     if (first.current || inLuxury) load(inLuxury);
     first.current = false;
   }, [enabled, inLuxury]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return { ...state, total: state.owners.length, plus: state.more > 0 };
+  const reload = useCallback(() => load(true), [load]);
+  return { ...state, reload, total: state.owners.length + state.leads.filter((l) => l.stage === "new").length, plus: state.more > 0 };
 }

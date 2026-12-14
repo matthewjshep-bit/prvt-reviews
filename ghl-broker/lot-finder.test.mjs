@@ -1094,3 +1094,42 @@ test("a first text held for reading like a machine goes out once the rewrite rea
     assert.deepEqual(kept.flags, ["Matt is handling this one"]);
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
 });
+
+// Matt, 2026-12-14: 1,104 owners texted, 34 answers, and the three who asked
+// for a number sat in one list with the noes, with no address and nowhere to
+// write what he told them.
+test("an owner who asked for a price is on the seller board with Matt's number, not lost among the noes", async () => {
+  const { answeredOwners, markSeller, _resetAnsweredCache } = await import("./lot-finder.js");
+  _resetAnsweredCache();
+  const L = "L-sellers";
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, read) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied", at: at(minutes),
+    address: `${minutes} Alder St`, source: "conversation", ref: `s-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:s-${contactId}-${minutes}`, data: { channel: "sms", call: false, read } });
+  await store.upsertContactProfile(L, "s-ask", { party: "owner", name: "Robin Sample" });
+  await replied("s-ask", 30, "price");
+  await replied("s-ask", 20, "unclear");
+  await replied("s-no", 25, "no");
+  await replied("s-gone", 24, "interested");
+  await recordEvent({ store, locationId: L, contactId: "s-gone", party: "owner", type: "unsubscribed", at: at(5), source: "conversation", ref: "x" });
+  await replied("s-priced", 23, "price");
+  await store.createOffer({ locationId: L, contactId: "s-priced", address: "23 Alder St, Bellevue, WA 98008", status: "sent", cashAmount: 1200000, asset: { type: "sfr", lane: "luxury", by: "you" } });
+
+  const first = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(first.leads.map((l) => [l.contactId, l.name, l.read, l.stage, l.price]), [
+    ["s-ask", "Robin Sample", "price", "new", null],
+    ["s-priced", "", "price", "offered", 1200000],
+  ]);
+  assert.deepEqual(first.owners.map((o) => [o.contactId, o.said]), [["s-no", { kind: "no" }]], "a lead isn't listed twice, and a no says so");
+
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "offered", price: "$1,150,000" }, now: T0 })).ok, true);
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { followUpOn: "2026-12-18", note: "wants a fast close" }, now: T0 + 1000 })).ok, true);
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "won" }, now: T0 })).ok, false);
+  const l = (await answeredOwners({ store, locationId: L, now: T0 + 2000 })).leads.find((x) => x.contactId === "s-ask");
+  assert.deepEqual([l.stage, l.price, l.followUpOn, l.note, l.street], ["offered", 1150000, "2026-12-18", "wants a fast close", "20 Alder St"]);
+
+  await markSeller({ store, locationId: L, contactId: "s-no", patch: { stage: "new" }, street: "25 Alder St", now: T0 });
+  await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "closed" }, now: T0 + 3000 });
+  const last = await answeredOwners({ store, locationId: L, now: T0 + 4000 });
+  assert.deepEqual(last.leads.map((x) => x.contactId).sort(), ["s-no", "s-priced"], "Matt can put anyone on the board, and take anyone off");
+  assert.deepEqual(last.owners, []);
+});

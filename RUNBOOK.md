@@ -664,6 +664,27 @@ reply gate (`numberByHand` in `loadAgentContext` → `claimFacts`), so a draft
 like "I'll have a number for you today" is flagged `NUMBER_TIME_FLAG` and
 held; the agent-worded `MATT_PRICES_LINE` stays out of the owner prompt.
 
+**Interested sellers** (Matt, 2026-12-14: "a better way to keep track of these
+people who replied affirmatively in our luxury tab"). A board above Owners who
+answered, on the same Luxury tabs (`InterestedSellers.jsx`, rules in
+`shared/seller-leads.js`). Each answer is read as it arrives into a gist on
+its `lot_owner_replied` row (`data.read`, by plain rules, no model, never the
+words): **asked about price**, **open to talking** or **not yet** puts the
+owner on the board; a no, a wrong person, an auto-reply or anything unclear
+stays in the strip, which now says which (its **Track** button puts a misread
+one on the board). Three groups: **Needs your number**, **Number given**,
+**Follow up later**. Matt sets the stage, his number (typing one moves them to
+Number given), a follow-up day (due ones come first, marked **Follow up now**)
+and a note. `POST /api/lot-finder/sellers/:contactId` writes each save as a
+`lot_owner_stage` event, so the history is kept; there is no table and no
+text is ever sent from here. His stage stands until they answer again: a later
+no takes them off, and a closed owner who writes back with interest returns.
+An owner who opted out drops off; a lot offer of his shows as Number given.
+Answers from before 2026-12-14 carry no gist, so those owners wait in the
+strip for Track. An owner uploaded to GHL by hand (no lot-finder text on
+record) shows the street on their contact. Leads are read over a year; the
+Luxury pill counts the ones still waiting on a number.
+
 A **builder** in front of a luxury-lot deal talks to the investor-side bot with
 the **builder playbook** (lane `builder`, set when a deal in their context is a
 lot: `buildInvestorContext`): the deal line reads "a teardown lot: N sqft,
