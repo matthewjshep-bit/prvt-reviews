@@ -100,6 +100,7 @@ import { findOrCreateCustomFieldByKey, updateContact } from "./ghl.js";
 import { matchTagPatterns } from "./conversation-party.js";
 import { GATEKEEPER_TAG_PATTERNS } from "./shared/gatekeeper.js";
 import { GATEKEEPER_OUT_KINDS } from "./shared/gatekeeper-sequence.js";
+import { readSellerReply } from "./shared/seller-leads.js";
 import { LOT_OWNER_TAG_PATTERNS, LOT_OWNER_OUT_KINDS, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, normalizeLotFinder } from "./shared/lot-finder.js";
 import { anthropicErrorToHttp } from "./rehab-scan.js";
 import { expandListingLinks } from "./listing-links.js";
@@ -5436,12 +5437,16 @@ async function runReply(job, ctx) {
   // A homeowner on a lot answered: the finder stops writing to them, and Matt
   // gets a Needs Matt ping to call (shared/slack-notify.js owner_answered) —
   // whether the bot drafts a reply below or Matt has it off for owners. The
-  // event carries the street our first text was about, never their words.
+  // event carries the street our first text was about, never their words, and
+  // what the answer amounts to (shared/seller-leads.js), so the Luxury page
+  // can keep the interested ones apart. An owner uploaded by hand has no
+  // text of ours on record: the street is the one on their contact.
   if (a.lotOwner) {
+    const said = [...(job.burst || []), job.originalMessage || job.message].filter(Boolean).join("\n");
     await recordEvent({ store, locationId, contactId: job.contactId, party: LOT_OWNER_PARTY, type: LOT_OWNER_EVENTS.replied,
-      at: new Date(now).toISOString(), address: await lotOwnerStreet(store, locationId, job.contactId),
+      at: new Date(now).toISOString(), address: (await lotOwnerStreet(store, locationId, job.contactId)) || String(a.contact?.address1 || "").trim(),
       source: "conversation", ref: job.id, dedupeKey: `${LOT_OWNER_EVENTS.replied}:${job.id}`,
-      data: { channel: job.channel || "sms", call: Boolean(isCall) } }).catch(() => {});
+      data: { channel: job.channel || "sms", call: Boolean(isCall), ...(isCall ? {} : { read: readSellerReply(said) }) } }).catch(() => {});
   }
   const handsOff = handsOffReason(a);
   if (handsOff) {

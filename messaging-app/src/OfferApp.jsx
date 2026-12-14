@@ -42,6 +42,7 @@ import CoachCard from "./CoachCard.jsx";
 import AgentsTab from "./AgentsTab.jsx";
 import GatekeepersTab from "./GatekeepersTab.jsx";
 import LotsTab from "./LotsTab.jsx";
+import { InterestedSellers } from "./InterestedSellers.jsx";
 import { OwnersAnsweredStrip, OwnersChip, useAnsweredOwners } from "./OwnersAnswered.jsx";
 import { isLuxuryLot } from "@shared/asset-type.js";
 import InvestorsTab from "./InvestorsTab.jsx";
@@ -396,7 +397,7 @@ export default function OfferApp() {
         {(view === "history" || view === "deals" || view === "advanced" || view === "buyers" || view === "lots") && <LaneBreakerStrip />}
         {/* Luxury: homeowners who answered a lot text and wait on Matt's call
             and number, atop Buyers (where the lane opens), Offers and Lots. */}
-        {showsOwnersAnswered(route) && <OwnersAnsweredStrip owners={answered.owners} more={answered.more} />}
+        {showsOwnersAnswered(route) && <InterestedSellers leads={answered.leads} owners={answered.owners} more={answered.more} reload={answered.reload} />}
         {/* Luxury → Buyers: the book narrowed to builders and lot buyers, each
             with their buy box and what they've built, and the builders the
             finder found who aren't in the book yet (Dispositions lane="luxury"). */}
