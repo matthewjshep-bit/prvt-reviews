@@ -12,9 +12,17 @@ test("an owner open to a talk reads as open, and a later reads as later", () => 
   reads("interested", ["Yes", "Maybe, call me", "Sure, let's talk", "We might be interested", "I would consider it"]);
   reads("later", ["Not right now", "Maybe next year", "Try me in a few months"]);
 });
+test("a no with a price in it is a lead: the best owners answer that way", () => {
+  reads("price", ["Not looking to sell, but if the price is right we could talk", "Not for sale. I'd consider 5 million cash", "We'd only consider an above market offer", "What price?",
+    "Not interested unless there were an offer I couldn't refuse", "No number in mind, will move if the offer is attractive"]);
+});
+test("an owner who wants a call, or can't keep the house, is a lead", () => {
+  reads("interested", ["Give me a ring at the house", "Oh yes please, I can't afford it any more", "I wanted to discuss possibly selling my house", "Ok let me know"]);
+  reads("later", ["Maybe in 10 years", "I will be selling in 2029, check back"]);
+});
 test("a no, a stop, a wrong person and a phone in a car are never leads", () => {
-  reads("no", ["No", "Nope", "No, thank you.", "Not interested", "I'm not selling", "It's not for sale, quit wasting my time", "Stop", "Please remove me from the list", "Do not text me again", "gtfo"]);
-  reads("wrong", ["Wrong number", "Wrong person, sorry", "This isn't Robin", "There's no Robin here", "I rent the place", "I don't own that house"]);
+  reads("no", ["No", "Nope", "Nope, still have projects here, thanks", "Not at all interested", "No plans for that", "No, thank you.", "Not interested", "I'm not selling", "It's not for sale, quit wasting my time", "Stop", "Please remove me from the list", "Do not text me again", "Don't ever text me again", "gtfo"]);
+  reads("wrong", ["Wrong number", "Wrong #", "Wrong person, sorry", "This isn't Robin", "No, and I'm not Robin", "Not my property", "I don't know anyone named Robin", "There's no Robin here", "I rent the place", "I don't own that house"]);
   reads("auto", ["I'm driving - sent from my car"]);
   reads("unclear", ["", "Thank you", "Who is this?"]);
 });

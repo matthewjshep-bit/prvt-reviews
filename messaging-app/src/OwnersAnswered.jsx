@@ -41,7 +41,7 @@ export function saidLabel(said) {
 /** The strip itself, from the rows (exported for the test). Nothing when no one is waiting. */
 export function OwnersAnsweredStrip({ owners = [], more = 0, onTrack = null }) {
   const [filter,setFilter] = useState("all");
-  const groups = [["all","All replies",()=>true],["number","Named a price",o=>o.said?.kind==="number"],["call","Calls",o=>o.said?.kind==="call" || o.said?.call],["no","Declined",o=>o.said?.kind==="no"]];
+  const groups = [["all","All replies",()=>true],["number","Named a price",o=>o.said?.kind==="number"],["call","Calls",o=>o.said?.kind==="call" || o.said?.call],["read","Worth a read",o=>!o.said],["no","Declined",o=>o.said?.kind==="no"]];
   const visible=owners.filter(groups.find(([key])=>key===filter)[2]);
   if (!owners.length) return null;
   return (

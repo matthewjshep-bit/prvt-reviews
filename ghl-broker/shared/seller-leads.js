@@ -42,14 +42,18 @@ const ENDS_IT = new Set(["no", "wrong"]);
 
 const clean = (s) => String(s || "").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 
-const STOP_RX = /\b(?:stop|unsubscribe|remove me|take me off|(?:do not|don't|dont|never|quit) (?:text|contact|call|message|bother)(?:ing)?|leave me alone|gtfo|f+u+c*k+ (?:off|you))\b/i;
+const STOP_RX = /\b(?:stop|unsubscribe|remove me|take me off|(?:do not|don't|dont|never|quit)(?: you)?(?: ever)? (?:text|contact|call|message|bother)(?:ing)?|leave me alone|gtfo|f+u+c*k+ (?:off|you))\b/i;
 const AUTO_RX = /\b(?:i'?m driving|sent from my car|do not disturb)\b/i;
-const WRONG_RX = /\bwrong (?:number|person|house|address)\b|\bthis (?:is not|isn't) (?!for sale|a good|the (?:right )?time|something|interesting)[a-z]+[.! ]*$|\b(?:no one|nobody|there's no|there is no) .{0,20}\b(?:here|by that name)\b|\bi(?:'m| am)? (?:just )?(?:rent|a renter|a tenant)\b|\b(?:don't|do not|never|no longer) own(?:ed)?\b|\b(?:already )?sold (?:it|that house|the house)\b/i;
-const PRICE_RX = /\b(?:text|send|make|give|shoot|email) (?:me|us) (?:an?|your|the)?\s*(?:best |written |real |cash )*(?:offer|number|price)\b|\bwhat(?:'s| is| would be|s) (?:your|the) (?:best )?(?:offer|number|price)\b|\bhow much\b|\b(?:big|large|wide|huge) range\b|\brange is\b|\bmore (?:precise|specific|exact|accurate)\b|\b(?:worth|need|want|take|least|for|over|above|around|under|at)\s+(?:more than |at least |about |around |over )*\$?\d+(?:\.\d+)?\s*(?:m|mil|mill|million|k)\b|\$\s?\d|\bright (?:price|offer|number)\b|\b(?:at|for) that price\b|\btoo low\b|\bdepends on (?:the|your) (?:number|price|offer)\b|\bworth (?:way |a lot |much )?more\b/i;
-const LATER_RX = /\bnot (?:right now|now|yet|at (?:this|the) (?:time|moment)|today)\b|\b(?:maybe|try|ask|check|reach out|text|call)\b.{0,25}\b(?:later|next|in a (?:few|couple))\b|\b(?:next (?:year|spring|summer|fall|winter)|down the road|few (?:months|years)|some ?day)\b/i;
-const NO_RX = /\bnot? (?:for sale|interested|selling|looking to sell|going to sell)\b|\bno interest\b|\b(?:won't|will not|wouldn't|would not|never|don't want to|do not want to|not going to|no plans? to) (?:be )?(?:sell|selling|consider)\b|\bwaste (?:of )?(?:my )?time\b/i;
+const WRONG_RX = /\bwrong (?:(?:number|person|house|address)\b|#)|\bthis (?:is not|isn't) (?!for sale|a good|the (?:right )?time|something|interesting)[a-z]+[.! ]*$|\b(?:no one|nobody|there's no|there is no) .{0,20}\b(?:here|by that name)\b|\bi(?:'m| am) not (?!interested|selling|looking|sure|ready|in |at |going|able|the one|opposed|against|available)[a-z]+[.! ]*$|\bnot my (?:property|house|home)\b|\bdo(?:n't| not) know (?:any(?:one|body)|who)\b|\bno longer (?:there|live|at)\b|\bi(?:'m| am)? (?:just )?(?:rent|a renter|a tenant)\b|\b(?:don't|do not|never|no longer) own(?:ed)?\b|\b(?:already )?sold (?:it|that house|the house)\b/i;
+// Open at a price, said beside a no ("not looking to sell, but if the price is
+// right…"): the likeliest lead there is, so it is read before any no.
+const AT_A_PRICE_RX = /\b(?:if|when|unless|depends|only if)\b.{0,30}\b(?:price|offer|number|money)\b|\b(?:price|offer|number)\b.{0,12}\b(?:is|was|were) (?:right|good|attractive)\b|\b(?:would|might|may|could|we'd|i'd)(?: only)? (?:consider|entertain|listen|sell)\b.{0,40}(?:\d|\boffer\b|\bprice\b|\bright\b)|\boffer (?:i|we|that i|that we) (?:simply )?(?:couldn't|can't|could not) (?:refuse|pass)|\b(?:always|happy to) listen\b|\babove[- ]market\b|\bif (?:there (?:was|were)|you (?:have|had|made)) an? .{0,15}offer\b/i;
+const PRICE_RX = /\b(?:text|send|make|give|shoot|email) (?:me|us) (?:an?|your|the)?\s*(?:best |written |real |cash )*(?:offer|number|price)\b|\bwhat(?:'s| is| would be|s) (?:your|the) (?:best )?(?:offer|number|price)\b|\bwhat (?:price|number|amount)\b|\bknow what your (?:number|offer|price)\b|\bstart with a \d\b|\bhow much\b|\bbe worth\b|\b(?:big|large|wide|huge) range\b|\brange is\b|\bmore (?:precise|specific|exact|accurate)\b|\b(?:worth|need|want|take|least|for|over|above|around|under|at)\s+(?:more than |at least |about |around |over )*\$?\d+(?:\.\d+)?\s*(?:m|mil|mill|million|k)\b|\$\s?\d|\bright (?:price|offer|number)\b|\b(?:at|for) that price\b|\btoo low\b|\bdepends on (?:the|your) (?:number|price|offer)\b|\bworth (?:way |a lot |much )?more\b/i;
+const LATER_RX = /\bnot (?:right now|now|yet|at (?:this|the) (?:time|moment)|today)\b|\b(?:maybe|try|ask|check|reach out|text|call)\b.{0,25}\b(?:later|next|in a (?:few|couple))\b|\bmaybe in \d+ years?\b|\b(?:check|circle|reach|touch) (?:back|base)\b|\bwill be selling in\b|\bkeep (?:you|me) in mind\b|\b(?:next (?:year|spring|summer|fall|winter)|down the road|few (?:months|years)|some ?day)\b/i;
+const NO_RX = /\bnot (?:at all|really|even) interested\b|\bno plans?\b|\b(?:only|my forever|our forever) (?:place|home|house)\b|\bnot? (?:for sale|interested|selling|looking to sell|going to sell)\b|\bno interest\b|\b(?:won't|will not|wouldn't|would not|never|don't want to|do not want to|not going to|no plans? to) (?:be )?(?:sell|selling|consider)\b|\bwaste (?:of )?(?:my )?time\b/i;
+const OPENS_NO_RX = /^(?:no|nope|nah)\b(?! (?:problem|worries|rush|timeline))/i;
 const FLAT_NO_RX = /^(?:no|nope|nah|no thanks?|no,? thank you|no sir|pass|hard pass)(?:[\s,.!]*(?:thanks?|thank you|sorry))*[\s.!]*$/i;
-const YES_RX = /^(?:yes|yeah|yep|yup|sure|maybe|possibly|perhaps|depends|i might|we might|potentially)\b|\b(?:i'?m|i am|we'?re|we are|might be|could be|very|still) (?:interested|open)\b|\binterested\b|\b(?:call|text|email) me\b|\b(?:let'?s|we can|happy to|love to|like to|can we) (?:talk|chat|meet|discuss|hear)\b|\b(?:would|might|may|could) consider\b|\btell me more\b|\bopen to\b|\bworth a (?:chat|talk)\b/i;
+const YES_RX = /^(?:(?:oh|hi|hey|hello|well|ok|okay)[,! ]+)?(?:yes|yeah|yep|yup|sure|maybe|possibly|perhaps|depends|i might|we might|potentially)\b|\b(?:i'?m|i am|we'?re|we are|might be|could be|very|still) (?:interested|open)\b|\binterested\b|\b(?:call|text|email|phone) me\b|\b(?:me|us) a (?:call|ring|buzz)\b|\b(?:get|hop|jump) on (?:the phone|a call)\b|\b(?:discuss|talk about|thinking (?:about|of)|consider(?:ing)?) (?:possibly )?selling\b|\bi(?:'d|'ll| would| will)(?: \w+)? sell\b|\bcan(?:'t| no longer|not) afford\b|\blet me know\b|\bvisit\b|\b(?:let'?s|we can|happy to|love to|like to|can we) (?:talk|chat|meet|discuss|hear)\b|\b(?:would|might|may|could) consider\b|\btell me more\b|\bopen to\b|\bworth a (?:chat|talk)\b/i;
 
 /**
  * readSellerReply(text) → a SELLER_READS key, or "unclear".
@@ -62,11 +66,12 @@ export function readSellerReply(text = "") {
   if (!t) return "unclear";
   if (STOP_RX.test(t)) return "no";
   if (AUTO_RX.test(t) || isAutoReply(t)) return "auto";
+  if (AT_A_PRICE_RX.test(t)) return "price";
   if (WRONG_RX.test(t) || saysWrongPerson(t) || wrongPersonMaybe(t)) return "wrong";
   if (FLAT_NO_RX.test(t)) return "no";
   if (PRICE_RX.test(t)) return "price";
   if (LATER_RX.test(t)) return "later";
-  if (NO_RX.test(t)) return "no";
+  if (NO_RX.test(t) || OPENS_NO_RX.test(t)) return "no";
   if (YES_RX.test(t)) return "interested";
   return "unclear";
 }
