@@ -1,7 +1,7 @@
 // LuxuryTracker.jsx — the stage dropdown, the stage chips and the read/save
-// hook the Luxury Sellers and Builders pages share (Matt, 2026-12-14: "a
-// lightweight way to track the potential sellers… a separate page for
-// builders… similar but around the disposition channel"). Stages and rules in
+// hook of the Luxury Builders page (Matt, 2026-12-14: "a separate page for
+// builders… around the disposition channel"). Sellers have their own list
+// (LuxuryDirectory.jsx) since 2026-12-15. Stages and rules in
 // shared/luxury-tracker.js; saved through POST /api/luxury/tracker. Nothing
 // here sends anything.
 
@@ -75,21 +75,22 @@ export function StageNote({ value = "", onSave, label = "Note" }) {
 }
 
 /**
- * The filter chips: Open (the default: everything but the closed-out stage),
- * any `extra` chips ({ key, label, count }), one per stage, then All.
+ * The filter chips: All (everything but the closed-out stage), any `extra`
+ * chips ({ key, label, count }), then one per stage that has someone in it.
+ * A stage nobody is in has no chip: with 129 builders not yet contacted, ten
+ * chips reading 0 were noise.
  */
 export function StageChips({ side, counts, value, onChange, extra = [] }) {
   const chips = [
-    { key: "", label: "Open", count: counts.open },
-    ...extra,
-    ...stagesFor(side).map((s) => ({ key: s.key, label: s.label, count: counts[s.key] || 0 })),
-    { key: "all", label: "All", count: counts.all },
+    { key: "", label: "All", count: counts.open },
+    ...[...extra, ...stagesFor(side).map((s) => ({ key: s.key, label: s.label, count: counts[s.key] || 0 }))]
+      .filter((c) => c.count > 0 || c.key === value),
   ];
+  if (chips.length <= 2) return null;   // everyone in one stage: nothing to filter
   return (
     <div className="lx-chips" role="group" aria-label="Filter by stage">
       {chips.map((c) => (
-        <button key={c.key || "open"} type="button" aria-pressed={value === c.key} onClick={() => onChange(c.key)}
-          disabled={!c.count && value !== c.key && c.key !== "" && c.key !== "all"}>
+        <button key={c.key || "open"} type="button" aria-pressed={value === c.key} onClick={() => onChange(c.key)}>
           {c.label} <b>{c.count}</b>
         </button>
       ))}

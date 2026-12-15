@@ -4,12 +4,17 @@ import {Inbox, CalendarClock, MessagesSquare, FilePenLine, Archive, ChevronRight
 
 const reports = [["flow","Activity"],["line","Pipeline"],["followup","Follow-up"],["lessons","Lessons"]];
 const automation = [["advanced","Controls & audit"],["agents","Agent outreach"],["investors","Investor outreach"],["gatekeepers","Gatekeepers"]];
-export function Workspace({lane,view,go}) {
+export function Workspace({lane,view,go,luxuryTabs=null}) {
   const tabs = reports.some(([v])=>v===view) ? reports : automation.some(([v])=>v===view) ? automation : [];
   const title = tabs === reports ? "Performance" : tabs === automation ? "Autopilot" :
     view === "deals" ? "Deals" : view === "history" ? (lane==="luxury"?"Sellers":"Offer desk") :
     view === "buyers" ? "Builders" : view === "lots" ? "Lot sourcing" : null;
   if (!title) return null;
+  // Luxury: its tabs are the heading (2026-12-15). The crumb and a title that
+  // repeated the lit tab were a second and third name for the same page.
+  if (lane==="luxury" && luxuryTabs) return <section className="sf-heading">
+    <h1 className="sr-only">Luxury {title}</h1>{luxuryTabs}<MessagePreview key={lane} lane={lane}/>
+  </section>;
   return <section className="sf-heading">
     <div><div className="sf-kicker">Shep Flips <ChevronRight size={12}/> {lane==="luxury"?"Luxury":lane==="all"?"All lanes":tabs.length?"Operations":"Agent outreach"}</div>
       <h1>{title}</h1></div>

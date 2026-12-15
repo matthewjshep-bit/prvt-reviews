@@ -3,7 +3,7 @@ vi.mock("react-leaflet", () => { const C = () => null; return { MapContainer: C,
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { directory, selectBuilders } from "../builder-directory.js";
-import { SellerDirectory, sellerGroups } from "../LuxuryDirectory.jsx";
+import { SellerList, dayToSave } from "../LuxuryDirectory.jsx";
 import BuilderDirectory from "../BuilderDirectory.jsx";
 
 const investor = { contactId: "A", name: "Example", lux: { fits: true }, pockets: ["east", "north"] };
@@ -42,49 +42,42 @@ it("keeps named research distinct and excludes agents, archived and opted-out co
     expect(rows[0].inv).toBeUndefined();
   }
 });
-const offers = [
-  { id: "1", contactId: "1", contactName: "Lee", address: "Hill", status: "draft" },
-  {
-    id: "2",
-    contactId: "1",
-    contactName: "Lee",
-    address: "Lake",
-    status: "countered",
-    cashAmount: 1200000,
-    isCurrent: true,
-  },
-  { id: "3", contactName: "Lee", status: "we_passed" },
-  { id: "4", contactName: "Lee", status: "we_passed" },
-];
-it("groups by seller ID and keeps unknown sellers separate", () => {
-  const rows = sellerGroups(offers, "", "");
-  expect(rows).toHaveLength(3);
-  expect(rows[0].map((o) => o.id)).toEqual(["2", "1"]);
-  expect(sellerGroups(offers, "hill", "draft").flat()).toEqual([offers[0]]);
-  expect(sellerGroups(offers, "Lake", "draft")).toHaveLength(0);
+const lead = (over) => ({ contactId: "c1", name: "Robin Sample", street: "4 Fern Way", at: new Date().toISOString(), replies: 1, read: "price", stage: "new", price: null, followUpOn: null, note: "", ...over });
+
+it("lists every seller once, grouped by stage, with the column names said once", () => {
+  const html = renderToStaticMarkup(<SellerList today="2026-12-14" leads={[
+    lead(), lead({ contactId: "c2", name: "", street: "9 Oak Pl", stage: "offered", price: 1250000, priceAt: "2026-12-03T18:00:00Z", followUpOn: "2026-12-14", note: "wants 30 days" }),
+  ]} />);
+  for (const s of ["Needs our offer <b>1</b>", "Offer out <b>1</b>", "Robin Sample", "4 Fern Way", "asked about price", "9 Oak Pl", "$1,250,000", "Dec 3", "wants 30 days", "Follow up now"]) expect(html).toContain(s);
+  expect(html.match(/>Our offer</g)).toHaveLength(1);
+  expect(html).not.toContain("Follow up later <b>");
 });
-it("shows the seller, price, outcome and unpriced draft without opening a modal", () => {
-  const html = renderToStaticMarkup(<SellerDirectory offers={offers} tracker={[]} />);
-  for (const s of ["Lee", "$1,200,000", "Countered", "Unpriced"]) expect(html).toContain(s);
-  // Sellers whose every offer we passed on are closed out: off the default view.
-  expect(html).not.toContain("We passed");
+
+it("ties our offer to the seller: the written one opens from their row, and anyone without one can be written one", () => {
+  const html = renderToStaticMarkup(<SellerList leads={[lead(), lead({ contactId: "c2", name: "Lee Sample" }), lead({ contactId: "c3", name: "Jo Sample" })]} offers={[
+    { id: "o2", contactId: "c2", status: "sent", cashAmount: 2100000, statusAt: "2026-12-08" },
+    { id: "o3", contactId: "c3", status: "draft" },
+    { id: "o4", contactId: "c4", contactName: "Sam Sample", address: "9 Fir Ln, Medina, WA", status: "sent", cashAmount: 2400000, statusAt: "2026-12-09T20:00:00Z" },
+  ]} />);
+  for (const s of ["Write offer", "Open offer · Sent", "Finish draft offer", "Sam Sample", "9 Fir Ln", "$2,400,000", "Dec 9"]) expect(html).toContain(s);
+  expect(html).toContain("Offer out <b>1</b>");
 });
-it("lists the owners who answered on Sellers, each with a stage dropdown, newest replies first", () => {
-  const html = renderToStaticMarkup(
-    <SellerDirectory
-      offers={offers}
-      owners={[{ contactId: "o9", name: "Pat Owner", street: "3 Cedar Ct", at: new Date().toISOString(), replies: 2, said: { kind: "call" } }]}
-      tracker={[{ key: "1", stage: "interested", note: "wants spring" }]}
-    />,
-  );
-  expect(html.indexOf("Pat Owner")).toBeLessThan(html.indexOf("Lee"));
-  expect(html).toContain("called");
-  expect(html).toContain('aria-label="Stage for Pat Owner"');
-  expect(html).toContain("Talk to them");
-  expect(html).toMatch(/<option value="interested"[^>]*selected="">Interested<\/option>/);
-  expect(html).toContain('value="wants spring"');
-  expect(html).toMatch(/Open <b>2<\/b>/);
+
+it("an owner who answered without interest is folded away, with Track to bring them up", () => {
+  const owners = [{ contactId: "c3", name: "Lee", street: "1 Elm St", at: new Date().toISOString(), replies: 1, said: { kind: "no" } }];
+  const html = renderToStaticMarkup(<SellerList owners={owners} onTrack={() => {}} />);
+  expect(html).toContain("Track Lee as a seller");
+  expect(html).toContain("said no");
+  expect(html).toContain("No sellers yet");
+  expect(renderToStaticMarkup(<SellerList owners={owners} />)).not.toContain("Track Lee");
 });
+
+it("a half-typed follow-up day isn't saved", () => {
+  expect(["0002-12-18", "0202-12-18", ""].map((v) => dayToSave(v))).toEqual([false, false, false]);
+  expect(dayToSave("2026-12-18")).toBe(true);
+  expect(dayToSave("", { leaving: true })).toBe(true);
+});
+
 it("gives every builder a disposition stage and filters to the ones working with us", () => {
   const html = renderToStaticMarkup(
     <BuilderDirectory investors={[investor]} projects={projects} pockets={pockets} profile={() => null}
@@ -92,20 +85,17 @@ it("gives every builder a disposition stage and filters to the ones working with
   );
   expect(html).toContain('aria-label="Stage for Example"');
   expect(html).toMatch(/<option value="sent"[^>]*selected="">Sent a lot<\/option>/);
-  expect(html).toMatch(/Working with us <b>1<\/b>/);
+  expect(html).not.toContain("Not contacted <b>");
   expect(html).not.toContain("Owners who answered");
 });
-it("leaves interested sellers to the board above, and offers Track on everyone else who answered", () => {
+it("shows a stage chip only when a builder is in it, and lists the ones we're working first", () => {
+  const two = [investor, { contactId: "B", name: "Second", lux: { fits: true }, pockets: ["east"] }];
   const html = renderToStaticMarkup(
-    <SellerDirectory
-      offers={offers}
-      owners={[{ contactId: "o9", name: "Pat Owner", street: "3 Cedar Ct", at: new Date().toISOString() }]}
-      onBoard={[{ contactId: "1", stage: "new" }]}
-      onTrack={() => {}}
-      tracker={[]}
-    />,
+    <BuilderDirectory investors={two} projects={[...projects, { contactId: "B", pocketId: "east", builderKey: "9", doc: { address: "Site 9" } }]}
+      pockets={pockets} profile={() => null} tracker={[{ key: "B", stage: "working", note: "" }]} />,
   );
-  expect(html).not.toContain("Lee");
-  expect(html).toContain("Everyone else");
-  expect(html).toContain('aria-label="Track Pat Owner as an interested seller"');
+  expect(html).toMatch(/Working with us <b>1<\/b>/);
+  expect(html).toMatch(/Not contacted <b>1<\/b>/);
+  expect(html).not.toContain("Reach out <b>");
+  expect(html.indexOf("Second")).toBeLessThan(html.indexOf("Example"));
 });

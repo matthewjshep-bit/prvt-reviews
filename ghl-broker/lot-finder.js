@@ -386,7 +386,9 @@ async function leadRow({ store, locationId, lead }) {
   const offer = (offers || []).filter((o) => hasLotOffer([o]) && Number(o.cashAmount) > 0)
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
   return { ...lead, name: String(profile?.name || "").trim(),
-    stage: offer && lead.stage === "new" ? "offered" : lead.stage, price: lead.price ?? (offer ? Number(offer.cashAmount) : null) };
+    stage: offer && lead.stage === "new" ? "offered" : lead.stage, price: lead.price ?? (offer ? Number(offer.cashAmount) : null),
+    // The day our number went to them: the save that carried it, else the written offer's.
+    priceAt: lead.priceAt || (lead.price == null && offer ? String(offer.statusAt || offer.createdAt || "") : "") };
 }
 
 /**

@@ -17,9 +17,14 @@ import { saysWrongPerson, wrongPersonMaybe } from "./opt-out.js";
 export const SELLER_REPLIED = "lot_owner_replied";   // shared/lot-finder.js LOT_OWNER_EVENTS.replied
 export const SELLER_MARKED = "lot_owner_stage";
 
+// One set of stages for the whole Sellers page (Matt, 2026-12-15: "efficient,
+// effective, and minimal"). "new" and "offered" keep their keys from the first
+// board, so every mark already saved still reads.
 export const SELLER_STAGES = [
-  { key: "new", label: "Needs your number" },
-  { key: "offered", label: "Number given" },
+  { key: "talk", label: "Talk to them" },
+  { key: "new", label: "Needs our offer" },
+  { key: "offered", label: "Offer out" },
+  { key: "contract", label: "Under contract" },
   { key: "later", label: "Follow up later" },
   { key: "closed", label: "Not a lead" },
 ];
@@ -108,7 +113,7 @@ export function sellerMark(patch = {}, prev = null) {
 /**
  * foldSellers(events) → { leads, marked }
  *
- *   leads   [{ contactId, at, street, replies, read, stage, price, followUpOn, note, markedAt }]
+ *   leads   [{ contactId, at, street, replies, read, stage, price, priceAt, followUpOn, note, markedAt }]
  *   marked  Set of every contactId Matt has put a stage on, closed ones too
  *
  * A person is a lead once an answer of theirs reads as price, interested or
@@ -129,13 +134,15 @@ export function foldSellers(events = []) {
   const marked = new Set();
   for (const [contactId, list] of by) {
     list.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
-    const r = { contactId, at: "", street: "", replies: 0, read: "", stage: "", price: null, followUpOn: null, note: "", markedAt: "" };
+    const r = { contactId, at: "", street: "", replies: 0, read: "", stage: "", price: null, priceAt: "", followUpOn: null, note: "", markedAt: "" };
     for (const e of list) {
       const street = String(e.address || "").split(",")[0].trim();
       if (street) r.street = street;
       if (e.type === SELLER_MARKED) {
         const m = sellerMark(e.data || {});
         if (!m.ok) continue;
+        // When our number went to them: the save that first carried this number.
+        if (m.mark.price !== r.price) r.priceAt = m.mark.price ? String(e.at || "") : "";
         Object.assign(r, m.mark, { markedAt: String(e.at || "") });
         marked.add(contactId);
         continue;
@@ -174,4 +181,54 @@ export function sellersByStage(leads = [], today = "") {
     rows: (leads || []).filter((l) => l.stage === s.key)
       .sort((a, b) => due(a) - due(b) || String(b.at || b.markedAt || "").localeCompare(String(a.at || a.markedAt || ""))),
   }));
+}
+
+// ---- our offer, tied to the seller (2026-12-15) ----
+// Matt: "have a way to associate offers, like our offer, to a seller so that
+// we can easily track an offer gone to a seller." The seller row carries our
+// number and the day it went (priceAt, off the saves); when a written lot
+// offer exists for the same contact it is linked on the row, and a seller who
+// only has a written offer (never answered a text) is listed as Offer out.
+
+const DEAD_OFFER = new Set(["passed", "we_passed", "unavailable"]);
+const offerAt = (o) => String(o?.statusAt || o?.updatedAt || o?.createdAt || "");
+const offerState = (o) => o?.status || (o?.deal ? "accepted" : (o?.sends || []).length ? "sent" : "new");
+
+/**
+ * linkedOffer(offers) → the one offer to show for a seller, or null: the
+ * newest live one with a price, else their newest draft (to finish). Retired
+ * and dead offers are never the link.
+ */
+export function linkedOffer(offers = []) {
+  const live = (offers || []).filter((o) => o && !o.retired && !o.supersededBy && !DEAD_OFFER.has(offerState(o)));
+  const newest = (list) => [...list].sort((a, b) => offerAt(b).localeCompare(offerAt(a)))[0] || null;
+  return newest(live.filter((o) => Number(o.cashAmount) > 0 && offerState(o) !== "draft")) || newest(live);
+}
+
+/**
+ * sellerBook({ leads, offers }) → the Sellers page's rows: every lead with its
+ * linked offer (`offer`), then a row for each contact who only has a written,
+ * priced offer out. Those read as Offer out (Under contract once accepted)
+ * until Matt saves anything on them, which puts them on the board for good.
+ */
+export function sellerBook({ leads = [], offers = [] } = {}) {
+  const by = new Map();
+  for (const o of offers || []) {
+    if (!o?.contactId) continue;
+    if (!by.has(o.contactId)) by.set(o.contactId, []);
+    by.get(o.contactId).push(o);
+  }
+  const rows = (leads || []).map((l) => {
+    const offer = linkedOffer(by.get(l.contactId));
+    by.delete(l.contactId);
+    return { ...l, offer };
+  });
+  for (const [contactId, list] of by) {
+    const offer = linkedOffer(list);
+    if (!offer || !(Number(offer.cashAmount) > 0) || offerState(offer) === "draft") continue;
+    rows.push({ contactId, name: offer.contactName || "", street: String(offer.address || "").split(",")[0].trim(), at: "", replies: 0, read: "",
+      stage: offerState(offer) === "accepted" ? "contract" : "offered", price: Number(offer.cashAmount), priceAt: offerAt(offer),
+      followUpOn: null, note: "", markedAt: "", offerOnly: true, offer });
+  }
+  return rows;
 }

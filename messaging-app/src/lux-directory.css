@@ -1,8 +1,174 @@
+/* Luxury → Sellers (LuxuryDirectory.jsx) and Builders (BuilderDirectory.jsx). */
 .lx {
   font-size: 14px;
   color: #25434a;
   overflow-wrap: anywhere;
 }
+.lx small {
+  display: block;
+  color: #556c73;
+  font-size: 12px;
+  margin-top: 2px;
+  font-weight: 400;
+}
+.lx-name {
+  color: #08665f;
+  font-weight: 600;
+}
+.lx a:hover,
+.lx-name button:hover {
+  text-decoration: underline;
+}
+.lx-error {
+  margin-bottom: 10px;
+  color: #b91c1c;
+}
+.lx-none {
+  padding: 28px 4px;
+  color: #556c73;
+}
+/* A plain text button for the way out to the full tools. */
+.lx-quiet {
+  display: block;
+  margin: 18px 2px 0;
+  font-size: 13px;
+  color: #486269;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lx-quiet:hover {
+  color: #08665f;
+}
+
+/* ---- Sellers: one table, grouped by stage ---- */
+.lx-table {
+  background: white;
+  border: 1px solid #d9e4e5;
+  border-radius: 12px;
+  padding: 4px 18px 8px;
+}
+.lx-head,
+.lx-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.5fr) 168px 150px 150px minmax(160px, 2fr);
+  gap: 12px;
+  align-items: start;
+}
+.lx-head {
+  padding: 12px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b8087;
+}
+.lx-table h2 {
+  margin: 18px 0 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #25434a;
+}
+.lx-table h2 b,
+.lx-rest summary b {
+  margin-left: 4px;
+  font-weight: 500;
+  color: #6b8087;
+}
+.lx-row {
+  padding: 9px 0;
+  border-top: 1px solid #e8eff0;
+}
+.lx-row[aria-busy="true"] {
+  opacity: 0.55;
+}
+.lx-who {
+  min-width: 0;
+  padding-top: 2px;
+}
+.lx-row input,
+.lx-row select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #d9e4e5;
+  border-radius: 8px;
+  background: white;
+  color: #25434a;
+  font-size: 14px;
+}
+.lx-row input:hover,
+.lx-row select:hover {
+  border-color: #9fb8bb;
+}
+.lx-row input::placeholder {
+  color: #7c9096;
+}
+.lx-row input.lx-empty {
+  color: #7c9096;
+}
+.lx-offercell input {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.lx-offercell button {
+  color: #08665f;
+  font-weight: 600;
+}
+.lx-offercell button:hover {
+  text-decoration: underline;
+}
+.lx-due input {
+  border-color: #c2410c;
+}
+.lx-due small {
+  color: #9a3412;
+  font-weight: 600;
+}
+
+/* Everyone else who answered, folded away. */
+.lx-rest {
+  margin-top: 14px;
+  padding: 0 18px;
+  border: 1px solid #d9e4e5;
+  border-radius: 12px;
+  background: white;
+}
+.lx-rest summary {
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lx-rest li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #e8eff0;
+}
+.lx-rest li span {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #556c73;
+}
+.lx-rest li button {
+  border: 1px solid #0f766e;
+  border-radius: 999px;
+  padding: 2px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #115e59;
+}
+.lx-rest li button:hover {
+  background: #e3f4f1;
+}
+.lx-rest p {
+  padding: 10px 0 12px;
+  border-top: 1px solid #e8eff0;
+  font-size: 12px;
+  color: #556c73;
+}
+
+/* ---- Builders ---- */
 .lx-tools,
 .lx-count {
   display: flex;
@@ -30,7 +196,7 @@
 .lx-count {
   font-size: 13px;
   color: #486269;
-  margin: 14px 2px;
+  margin: 12px 2px;
   gap: 16px;
 }
 .lx-count label {
@@ -40,15 +206,12 @@
 .lx-count input {
   accent-color: #115e59;
 }
-.lx-name,
 .lx-count button,
 .lx-detail summary {
   color: #08665f;
   font-weight: 600;
   cursor: pointer;
 }
-.lx a:hover,
-.lx-name button:hover,
 .lx-count button:hover {
   text-decoration: underline;
 }
@@ -58,93 +221,6 @@
   border-radius: 12px;
   overflow: hidden;
 }
-.lx small {
-  display: block;
-  color: #556c73;
-  font-size: 12px;
-  margin-top: 3px;
-  font-weight: 400;
-}
-.lx-builder,
-.lx-offer,
-.lx-seller,
-.lx-site {
-  display: grid;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  text-align: left;
-}
-.lx-builder {
-  grid-template-columns: 1.35fr 1fr 1fr 18px;
-  padding: 15px 18px;
-}
-.lx-seller {
-  grid-template-columns: minmax(110px, 23%) 1fr;
-  padding-left: 18px;
-}
-.lx-seller + .lx-seller {
-  border-top: 1px solid #dce6e8;
-}
-.lx-offer {
-  grid-template-columns: 1fr auto minmax(110px, auto) 14px;
-  padding: 16px 12px;
-  font-variant-numeric: tabular-nums;
-}
-.lx-offer:first-child,
-.lx article:first-child > .lx-builder {
-  border-top: none;
-}
-.lx-badge {
-  justify-self: start;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 9px;
-}
-.lx-detail {
-  background: #f6faf9;
-  padding: 16px 20px;
-  line-height: 1.65;
-}
-.lx-site {
-  grid-template-columns: 1.6fr 1fr;
-  padding: 10px 0;
-  margin: 8px 0;
-  border-block-start: 1px solid #dae6e5;
-}
-@media (max-width: 720px) {
-  .lx-seller {
-    display: block;
-    padding: 0;
-  }
-  .lx-seller > .lx-name {
-    padding: 12px 12px 0;
-  }
-  .lx-offer,
-  .lx-builder {
-    padding: 12px;
-    grid-template-columns: 1fr auto 12px;
-    gap: 5px 10px;
-  }
-  .lx-offer > span:first-child,
-  .lx-builder > span:first-child {
-    grid-column: 1/-1;
-  }
-  .lx-count label {
-    margin-left: 0;
-  }
-  .lx-site {
-    display: block;
-  }
-  .lx-site span {
-    display: block;
-    margin-bottom: 4px;
-  }
-}
-
-/* The stage tracker (LuxuryTracker.jsx, 2026-12-14): chips to filter by
-   stage, a dropdown and a note on every seller and builder row. */
 .lx-chips {
   display: flex;
   flex-wrap: wrap;
@@ -172,22 +248,49 @@
 .lx-chips button[aria-pressed="true"] b {
   color: #d7f0ec;
 }
-.lx-chips button:disabled {
-  opacity: 0.45;
-  cursor: default;
+.lx-brow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.lx-builder,
+.lx-site {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+.lx-builder {
+  grid-template-columns: 1.35fr 1fr 1fr 18px;
+  padding: 12px 18px;
+}
+.lx-brow > .lx-builder {
+  border-top: none;
+}
+.lx-brow + .lx-brow {
+  border-top: 1px solid #e3ecec;
+}
+.lx-builder svg {
+  color: #6b8087;
+  transition: transform 0.15s ease-out;
+}
+.lx-builder svg.lx-open {
+  transform: rotate(180deg);
 }
 .lx-track {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding-right: 14px;
 }
 .lx-stage,
 .lx-tnote {
-  border: 1px solid #ceddde;
+  border: 1px solid transparent;
   border-radius: 8px;
   padding: 6px 9px;
   font-size: 13px;
-  background: white;
+  background: transparent;
   min-height: 34px;
 }
 .lx-stage {
@@ -198,182 +301,99 @@
   width: 200px;
   max-width: 100%;
 }
-/* Stage colours: to do in amber, warm in teal, done in green, closed in grey. */
-.lx-stage-seller-new,
-.lx-stage-builder-new {
-  background: #f4f7f7;
+.lx-tnote::placeholder {
+  color: #7c9096;
 }
-.lx-stage-seller-talk,
-.lx-stage-builder-reach {
+/* Quiet until used: 129 empty boxes were louder than the builders. */
+.lx-brow:hover .lx-stage,
+.lx-brow:hover .lx-tnote,
+.lx-stage:focus,
+.lx-tnote:focus,
+.lx-tnote:not(:placeholder-shown) {
+  border-color: #ceddde;
+  background: white;
+}
+/* A stage worth seeing keeps its colour: to do in amber, warm in teal, a deal in blue, done in green. */
+.lx-stage-builder-new {
+  color: #6b8087;
+  font-weight: 500;
+}
+.lx-stage.lx-stage-builder-reach {
   background: #fff4dc;
   border-color: #f0c770;
   color: #7a4b00;
 }
-.lx-stage-seller-talking,
-.lx-stage-seller-interested,
-.lx-stage-builder-talking,
-.lx-stage-builder-interested {
+.lx-stage.lx-stage-builder-talking,
+.lx-stage.lx-stage-builder-interested {
   background: #e3f4f1;
   border-color: #8ccbc1;
   color: #0b5d55;
 }
-.lx-stage-seller-offer,
-.lx-stage-builder-sent,
-.lx-stage-builder-working {
+.lx-stage.lx-stage-builder-sent,
+.lx-stage.lx-stage-builder-working {
   background: #e6effc;
   border-color: #9dbbe8;
   color: #1d4f91;
 }
-.lx-stage-seller-contract,
-.lx-stage-builder-bought {
+.lx-stage.lx-stage-builder-bought {
   background: #e3f6e6;
   border-color: #86c993;
   color: #1c6a2b;
 }
-.lx-stage-seller-later {
-  background: #f3effa;
-  border-color: #c4b3e3;
-  color: #54358f;
-}
-.lx-stage-seller-dead,
-.lx-stage-builder-pass {
+.lx-stage.lx-stage-builder-pass {
   background: #f1f1f0;
-  color: #6b6b68;
+  color: #5f5f5c;
 }
-.lx-tracked {
-  grid-template-columns: minmax(160px, 1fr) auto;
-  gap: 8px 16px;
-  padding: 14px 18px;
-}
-.lx-tracked .lx-offers {
+.lx-detail {
   grid-column: 1 / -1;
-  border: 1px solid #e3ecec;
-  border-radius: 10px;
+  background: #f6faf9;
+  padding: 16px 20px;
+  line-height: 1.65;
 }
-.lx-tracked .lx-offer {
-  padding: 10px 12px;
+.lx-site {
+  grid-template-columns: 1.6fr 1fr;
+  padding: 10px 0;
+  margin: 8px 0;
+  border-block-start: 1px solid #dae6e5;
 }
-.lx-tracked .lx-offer + .lx-offer {
-  border-top: 1px solid #e3ecec;
-}
-.lx-brow {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-}
-.lx-brow > .lx-track {
-  padding-right: 14px;
-}
-.lx-brow > .lx-detail {
-  grid-column: 1 / -1;
-}
-@media (max-width: 720px) {
-  .lx-tracked {
-    display: grid;
-    grid-template-columns: 1fr;
-    padding: 12px;
+
+@media (max-width: 900px) {
+  .lx-head {
+    display: none;
+  }
+  .lx-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .lx-row > .lx-who,
+  .lx-row > input:last-child {
+    grid-column: 1 / -1;
   }
   .lx-brow {
     grid-template-columns: 1fr;
   }
-  .lx-brow > .lx-track {
-    padding: 0 12px 12px;
-  }
   .lx-track {
+    padding: 0 12px 12px;
     flex-wrap: wrap;
   }
   .lx-tnote {
     flex: 1 1 160px;
   }
-}
-.lx-board {
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  background: white;
-  border: 1px solid #ceddde;
-  border-radius: 12px;
-}
-.lx-board h2 {
-  font-size: 16px;
-  font-weight: 600;
-}
-.lx-board h3 {
-  margin: 12px 0 2px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #486269;
-}
-.lx-lead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 12px;
-  padding: 10px 0;
-  border-top: 1px solid #e4edee;
-}
-.lx-lead[aria-busy="true"] {
-  opacity: 0.6;
-}
-.lx-lead .lx-name {
-  flex: 1 1 210px;
-  min-width: 0;
-}
-.lx-lead .lx-name small {
-  display: block;
-  font-weight: 400;
-  color: #486269;
-}
-.lx-lead label {
-  display: grid;
-  gap: 2px;
-  font-size: 12px;
-  color: #486269;
-}
-.lx-lead input,
-.lx-lead select {
-  min-height: 38px;
-  max-width: 100%;
-  padding: 6px 10px;
-  border: 1px solid #ceddde;
-  border-radius: 9px;
-  background: white;
-  color: #25434a;
-  font-size: 14px;
-}
-.lx-lead input[inputmode="numeric"] {
-  width: 120px;
-}
-.lx-lead .lx-note {
-  flex: 1 1 220px;
-}
-.lx-lead .lx-due {
-  color: #9a3412;
-  font-weight: 600;
-}
-.lx-lead .lx-due input {
-  border-color: #c2410c;
-}
-.lx-error {
-  margin-top: 8px;
-  color: #b91c1c;
-}
-
-/* Luxury → Sellers under the Interested sellers board (2026-12-14). */
-.lx-listhead {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 4px 2px 0;
-}
-.lx-trackbtn {
-  border: 1px solid #0f766e;
-  color: #115e59;
-  background: white;
-  border-radius: 999px;
-  padding: 4px 11px;
-  font-size: 12px;
-  font-weight: 600;
-  min-height: 30px;
-}
-.lx-trackbtn:hover {
-  background: #e3f4f1;
+  .lx-builder {
+    padding: 12px;
+    grid-template-columns: 1fr auto 16px;
+    gap: 5px 10px;
+  }
+  .lx-builder > span:first-child {
+    grid-column: 1 / -1;
+  }
+  .lx-count label {
+    margin-left: 0;
+  }
+  .lx-site {
+    display: block;
+  }
+  .lx-site span {
+    display: block;
+    margin-bottom: 4px;
+  }
 }

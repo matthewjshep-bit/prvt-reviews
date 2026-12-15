@@ -206,7 +206,7 @@ export function NeedsElsewhere({ items = [] }) {
 const VIEW_KEYS = new Set(ALL_VIEWS.map((v) => v.key));
 const urlSlice = () => (typeof window !== "undefined" ? readTableParams(window.location.search, VIEW_KEYS) : { tab: null, q: "" });
 
-export default function OffersHistory({ sellerView = false, owners = [], ownersMore = 0, onBoard = [], onTrack = null, desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
+export default function OffersHistory({ sellerView = false, leads = [], owners = [], ownersMore = 0, reloadSellers = null, desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
   needs = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   // `initialOffers`: a book handed in (the tests' static render); the page
   // itself always loads its own.
@@ -963,9 +963,9 @@ export default function OffersHistory({ sellerView = false, owners = [], ownersM
   }
 
   if (sellerView && !tools) return <>
-    <MachineTrouble/>
     {error && <ErrorBar>{error}</ErrorBar>}
-    <SellerDirectory offers={scoped} owners={owners} more={ownersMore} onBoard={onBoard} onTrack={onTrack} onOpen={openDetail} opening={opening} onAdvanced={()=>setTools(true)}/>
+    <SellerDirectory leads={leads} offers={scoped} owners={owners} more={ownersMore} reload={reloadSellers}
+      onOpen={openDetail} onNew={onNew} opening={opening} onAdvanced={()=>setTools(true)}/>
     {modals}
   </>;
 

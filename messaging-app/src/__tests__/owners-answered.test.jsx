@@ -4,23 +4,24 @@
 import { test, expect, vi, afterEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OwnersAnsweredStrip, OwnersChip, saidLabel } from "../OwnersAnswered.jsx";
+import { OwnersChip, saidLabel } from "../OwnersAnswered.jsx";
+import { SellerList } from "../LuxuryDirectory.jsx";
 import { ContactDrawerContext } from "../ContactLink.jsx";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; vi.restoreAllMocks(); });
 
-test("owners who answered show as a strip with a count, each opening their record", () => {
+test("owners who answered and are not leads sit folded under the sellers, with a count, each opening their record", () => {
   const owners = [
     { contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date(Date.now() - 2 * 3600000).toISOString(), replies: 2 },
     { contactId: "c-b", name: "", street: "4 Ridge Rd", at: new Date().toISOString(), replies: 1 },
   ];
   const html = renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} /></ContactDrawerContext.Provider>);
-  expect(html).toContain("Owners who answered · 2");
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} /></ContactDrawerContext.Provider>);
+  expect(html).toMatch(/Answered, not a lead <b>2<\/b>/);
   expect(html).toContain("Pat Example");
   expect(html).toContain("9 Lakeview Ln");
-  expect(html).toContain("2h ago · 2 texts");
+  expect(html).toContain("2h ago");
   expect(html).toContain("4 Ridge Rd");
   expect(html).toContain('title="Open their record"');
 });
@@ -38,7 +39,7 @@ test("an owner's chip says what they said when the record already knows it", () 
   ];
   expect(owners.map((o) => saidLabel(o.said))).toEqual(["said no", "named $2.4M", "named a number", "called", ""]);
   const html = renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} /></ContactDrawerContext.Provider>);
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} /></ContactDrawerContext.Provider>);
   for (const s of ["said no", "named $2.4M", "named a number", "called"]) expect(html).toContain(s);
 });
 
@@ -54,10 +55,10 @@ test("an owner who named a number and texted again still shows the number", () =
 test("past the 50 it shows, the strip says how many more answered", () => {
   const owners = [{ contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date().toISOString(), replies: 1 }];
   const html = renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} more={12} /></ContactDrawerContext.Provider>);
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} more={12} /></ContactDrawerContext.Provider>);
   expect(html).toContain("up to 12 more answered earlier");
   expect(renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} /></ContactDrawerContext.Provider>)).not.toContain("more answered");
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} /></ContactDrawerContext.Provider>)).not.toContain("more answered");
 });
 
 // "more" counts every answer past the cap, some of whom may have a lot offer
@@ -65,9 +66,9 @@ test("past the 50 it shows, the strip says how many more answered", () => {
 test("past the cap the count says 50+, not a sum it can't vouch for", () => {
   const owners = [{ contactId: "c-a", name: "Pat Example", street: "9 Lakeview Ln", at: new Date().toISOString(), replies: 1 }];
   const html = renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={{ open: () => {} }}><OwnersAnsweredStrip owners={owners} more={12} /></ContactDrawerContext.Provider>);
-  expect(html).toContain("Owners who answered · 1+");
-  expect(html).not.toContain("Owners who answered · 13");
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} more={12} /></ContactDrawerContext.Provider>);
+  expect(html).toMatch(/Answered, not a lead <b>1\+<\/b>/);
+  expect(html).not.toContain("<b>13");
   const pill = renderToStaticMarkup(<OwnersChip count={50} plus onClick={() => {}} />);
   expect(pill).toContain("50+");
   expect(pill).toContain('aria-label="Owners who answered: 50+"');
@@ -81,8 +82,8 @@ test("the Luxury pill carries how many owners answered, and nothing when no one 
   expect(renderToStaticMarkup(<OwnersChip count={0} onClick={() => {}} />)).toBe("");
 });
 
-test("no one waiting shows nothing", () => {
-  expect(renderToStaticMarkup(<OwnersAnsweredStrip owners={[]} />)).toBe("");
+test("no one waiting shows no folded list", () => {
+  expect(renderToStaticMarkup(<SellerList owners={[]} />)).not.toContain("Answered, not a lead");
 });
 
 test("the strip asks for the cheap answered list, nothing heavier", async () => {

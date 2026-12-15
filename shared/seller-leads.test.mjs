@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readSellerReply, foldSellers, sellerMark, sellersByStage, lastMark } from "./seller-leads.js";
+import { readSellerReply, foldSellers, sellerMark, sellersByStage, lastMark, linkedOffer, sellerBook, SELLER_STAGES } from "./seller-leads.js";
 
 const reads = (want, texts) => { for (const t of texts) assert.equal(readSellerReply(t), want, t); };
 
@@ -62,4 +62,43 @@ test("saving a note keeps the number already saved, and a bad value is refused",
 test("owners due a follow-up come first in their group", () => {
   const { leads } = foldSellers([reply("a", 5, "price"), reply("b", 1, "price"), mark("b", 2, { stage: "new", followUpOn: "2026-12-14" })]);
   assert.deepEqual(sellersByStage(leads, "2026-12-14").find((g) => g.key === "new").rows.map((r) => r.contactId), ["b", "a"]);
+});
+
+test("the sellers page has one set of stages, and the old saved ones still read", () => {
+  assert.deepEqual(SELLER_STAGES.map((s) => s.label), ["Talk to them", "Needs our offer", "Offer out", "Under contract", "Follow up later", "Not a lead"]);
+  for (const stage of ["talk", "new", "offered", "contract", "later", "closed"]) assert.equal(sellerMark({ stage }).ok, true, stage);
+});
+
+test("the day our number went to a seller is the save that first carried it", () => {
+  const mark = (at, data) => ({ contactId: "c1", type: "lot_owner_stage", at, data });
+  const { leads } = foldSellers([
+    mark("2026-12-01T10:00:00Z", { stage: "new" }),
+    mark("2026-12-03T10:00:00Z", { stage: "offered", price: 2250000 }),
+    mark("2026-12-09T10:00:00Z", { stage: "offered", price: 2250000, note: "wants a 1031" }),
+  ]);
+  assert.deepEqual([leads[0].price, leads[0].priceAt], [2250000, "2026-12-03T10:00:00Z"]);
+});
+
+test("a seller's written offer is tied to their row: the live priced one, else the draft to finish", () => {
+  const draft = { id: "d", contactId: "c1", status: "draft", createdAt: "2026-12-10" };
+  const sent = { id: "s", contactId: "c1", status: "sent", cashAmount: 2100000, statusAt: "2026-12-08" };
+  const dead = { id: "x", contactId: "c1", status: "we_passed", cashAmount: 1, statusAt: "2026-12-12" };
+  assert.equal(linkedOffer([draft, sent, dead]).id, "s");
+  assert.equal(linkedOffer([draft, dead]).id, "d");
+  assert.equal(linkedOffer([dead, { ...sent, retired: true }]), null);
+});
+
+test("a seller who only has a written offer out is listed as offer out, with the day it went", () => {
+  const rows = sellerBook({
+    leads: [{ contactId: "c1", stage: "new", name: "Robin Sample" }],
+    offers: [
+      { id: "a", contactId: "c1", status: "draft" },
+      { id: "b", contactId: "c2", contactName: "Lee Sample", address: "9 Fir Ln, Medina, WA", status: "sent", cashAmount: 2400000, statusAt: "2026-12-08" },
+      { id: "c", contactId: "c3", status: "draft" },
+      { id: "d", contactId: "c4", status: "accepted", cashAmount: 3000000 },
+      { id: "e", contactId: "c5", status: "passed", cashAmount: 1000000 },
+    ],
+  });
+  assert.deepEqual(rows.map((r) => [r.contactId, r.stage, r.offer?.id]), [["c1", "new", "a"], ["c2", "offered", "b"], ["c4", "contract", "d"]]);
+  assert.deepEqual([rows[1].street, rows[1].price, rows[1].priceAt], ["9 Fir Ln", 2400000, "2026-12-08"]);
 });
