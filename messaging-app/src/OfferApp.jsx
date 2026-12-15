@@ -395,14 +395,16 @@ export default function OfferApp() {
         )}
         {(view === "history" || view === "deals" || view === "advanced" || view === "buyers" || view === "lots") && <LaneBreakerStrip />}
         {/* Luxury: homeowners who answered a lot text and wait on Matt's call
-            and number, atop Buyers (where the lane opens), Offers and Lots. */}
+            and number, atop Lots. Sellers (where the lane opens) lists them
+            as rows with a stage (LuxuryDirectory.jsx). */}
         {showsOwnersAnswered(route) && <OwnersAnsweredStrip owners={answered.owners} more={answered.more} />}
-        {/* Luxury → Buyers: the book narrowed to builders and lot buyers, each
-            with their buy box and what they've built, and the builders the
-            finder found who aren't in the book yet (Dispositions lane="luxury"). */}
+        {/* Luxury → Builders: the book narrowed to builders and lot buyers, by
+            neighborhood, each with a disposition stage (BuilderDirectory.jsx);
+            All tools opens the full book (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
           <OffersHistory desk sellerView={lane==="luxury"} key={lane}
+            owners={lane === "luxury" ? answered.owners : []} ownersMore={lane === "luxury" ? answered.more : 0}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}

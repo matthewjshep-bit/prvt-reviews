@@ -10,8 +10,8 @@
 //   agents  the agent-outreach book at /: luxury lots left out
 //   luxury  the teardown lane at /luxury (Matt, 2026-11-23: "keep track of
 //           Luxury separately"): its own Buyers, Offers, Lots and Deals.
-//           Buyers first (Matt, 2026-12-01): the lane is reverse wholesale,
-//           so it opens on who we can sell a lot to and their buy box.
+//           Sellers first (Matt, 2026-12-14), each with a stage; Builders
+//           is its own page, each builder with a disposition stage.
 //   all     /deals, which shows every kind of deal on purpose (OfferApp)
 //
 // Old links keep landing: /autopilot and /reports are redirected by
@@ -22,15 +22,18 @@
 export const PILLS = [
   { key: "offers", label: "Offers", lane: "agents", view: "history" },
   { key: "deals", label: "Deals", lane: "agents", view: "deals" },
-  { key: "luxury", label: "Luxury", lane: "luxury", view: "buyers" },
+  { key: "luxury", label: "Luxury", lane: "luxury", view: "history" },
 ];
 
-// Inside Luxury, its own four tabs. Buyers first (Matt, 2026-12-01: "prioritize
-// the buyers first… see basically all of our buyers and their buy box");
-// Offers led until then (2026-11-23).
+// Inside Luxury, its own four tabs. Sellers first (Matt, 2026-12-14: "Let's
+// just open up Luxury and default to sellers… and then have a separate page
+// for builders"): every owner who answered and every seller with an offer,
+// each with a stage. Builders led from 2026-12-01 to 12-14, Offers before.
+// The view keys stay ("history" is Sellers, "buyers" is Builders) so old
+// links still land.
 export const LUXURY_TABS = [
-  { view: "buyers", label: "Builders" },
   { view: "history", label: "Sellers" },
+  { view: "buyers", label: "Builders" },
   { view: "lots", label: "Lots" },
   { view: "deals", label: "Deals" },
 ];
@@ -75,7 +78,7 @@ export const pathForLane = (lane) => (lane === "luxury" ? "/luxury" : lane === "
 /**
  * resolveView(lane, view) → { lane, view } — a view that exists. Lots and
  * Buyers are Luxury's; anything the lane doesn't have falls to the lane's
- * first page (Offers, or Buyers in Luxury), and /deals (every kind) only ever
+ * first page (Offers, or Sellers in Luxury), and /deals (every kind) only ever
  * shows Deals or the editor.
  */
 export function resolveView(lane = "agents", view = "") {
@@ -131,10 +134,12 @@ export function activePill({ lane, view }) {
   return null;
 }
 
-// Owners who answered (OwnersAnswered.jsx) sits atop Luxury's Buyers, Offers
-// and Lots. Buyers since 2026-12-10: the lane opens there, and the owners
-// were a tab away from where Matt lands.
-const OWNERS_VIEWS = new Set(["buyers", "history", "lots"]);
+// The Owners who answered strip (OwnersAnswered.jsx) sits atop Luxury → Lots
+// only. Since 2026-12-14 Sellers, where the lane opens, lists those owners as
+// rows with a stage, and Builders is builders only (Matt: "I don't like the
+// current screen, where it actually defaults to builders but then shows the
+// sellers within there").
+const OWNERS_VIEWS = new Set(["lots"]);
 export const showsOwnersAnswered = ({ lane, view } = {}) => lane === "luxury" && OWNERS_VIEWS.has(view);
 
 /** The More menu's label while one of its pages shows. */

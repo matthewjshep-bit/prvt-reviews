@@ -1,7 +1,18 @@
+// LuxuryDirectory.jsx — Luxury → Sellers, where the Luxury page opens (Matt,
+// 2026-12-14: "Let's just open up Luxury and default to sellers… keep track of
+// the sellers who have responded to us"). One row per seller: the owners who
+// answered a lot text (GET /api/lot-finder/answered), the sellers with a
+// luxury offer, and anyone Matt gave a stage, each with a stage dropdown
+// ("Talk to them", "Interested"…) and a note. Rules in shared/luxury-tracker.js.
+
 import React, { useState } from "react";
 import ContactLink from "./ContactLink.jsx";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { effectiveStatus, OFFER_STATUS } from "@shared/offer-status.js";
+import { sellerRows, filterByStage, orderSellers, stageCounts } from "@shared/luxury-tracker.js";
+import { StageChips, StageNote, StagePicker, useLuxuryTracker } from "./LuxuryTracker.jsx";
+import { saidLabel } from "./OwnersAnswered.jsx";
+import { ago } from "./ui.jsx";
 import "./lux-directory.css";
 
 const matches = (q, ...fields) => fields.join(" ").toLowerCase().includes(q.trim().toLowerCase());
@@ -33,13 +44,18 @@ export function sellerGroups(offers, query, status) {
     .sort((a, b) => order(a[0], b[0]));
 }
 
-export function SellerDirectory({ offers, onOpen, opening, onAdvanced }) {
+export function SellerDirectory({ offers = [], owners = [], more = 0, onOpen, opening, onAdvanced, tracker = null }) {
   const [q, search] = useState("");
-  const [status, filter] = useState("");
-  const groups = sellerGroups(offers, q, status);
-  const statuses = [...new Set(offers.map(effectiveStatus))];
+  const [stage, setStage] = useState("");
+  const { entries, save, error } = useLuxuryTracker("seller", tracker);
+  const rows = sellerRows({ owners, offers, tracker: [...entries.values()] }).filter((r) =>
+    !q.trim() || matches(q, r.name, r.street, ...r.offers.flatMap((o) => [o.address, o.contactName, o.cashAmount])));
+  const counts = stageCounts("seller", rows);
+  const shown = orderSellers(filterByStage("seller", rows, stage));
+  const order = (a, b) => priority(a) - priority(b) || date(b).localeCompare(date(a));
+  const keep = (r, patch) => save(r.key, { stage: r.stage, note: r.note, label: { name: r.name, street: r.street }, ...patch });
   return (
-    <section className="lx" aria-label="Sellers with offers">
+    <section className="lx" aria-label="Sellers">
       <div className="lx-tools">
         <input
           type="search"
@@ -48,61 +64,68 @@ export function SellerDirectory({ offers, onOpen, opening, onAdvanced }) {
           value={q}
           onChange={(e) => search(e.target.value)}
         />
-        <select aria-label="Offer status" value={status} onChange={(e) => filter(e.target.value)}>
-          <option value="">All statuses</option>
-          {statuses.map((s) => (
-            <option key={s} value={s}>
-              {OFFER_STATUS[s]?.label || s}
-            </option>
-          ))}
-        </select>
-        <button onClick={onAdvanced}>All tools</button>
+        <button onClick={onAdvanced}>All offer tools</button>
       </div>
+      <StageChips side="seller" counts={counts} value={stage} onChange={setStage} />
+      {error && <p role="alert" className="text-amber-800">{error}</p>}
       <p className="lx-count" aria-live="polite">
-        {groups.length} seller{groups.length === 1 ? "" : "s"} · {groups.flat().length} offer
-        {groups.flat().length === 1 ? "" : "s"}
+        {shown.length} seller{shown.length === 1 ? "" : "s"}
+        {more > 0 && <span title="The answered list holds the newest 50 from the last 60 days"> · up to {more} more answered earlier</span>}
       </p>
       <div className="sf-list">
-        {!groups.length && (
+        {!shown.length && (
           <p className="p-5">
-            {offers.length
-              ? "No matches. Try another name or status."
-              : "Luxury offers will appear here by seller."}
+            {rows.length || q ? "No sellers here. Try another stage or search." : "Owners who answer and sellers with a luxury offer will appear here."}
           </p>
         )}
-        {groups.map((rows) => {
-          const first = rows[0];
+        {shown.map((r) => {
+          const said = saidLabel(r.said);
+          const list = [...r.offers].sort(order);
           return (
-            <article className="lx-seller" key={first.contactId || first.id}>
-              <div className="lx-name">
-                <ContactLink contactId={first.contactId} name={first.contactName || "Unknown seller"} />
-                {rows.length > 1 && <small>{rows.length} offers</small>}
+            <article className="lx-seller lx-tracked" key={r.key}>
+              <div className="lx-who">
+                {r.contactId ? (
+                  <ContactLink contactId={r.contactId} party="owner" name={r.name || r.street || "Unknown seller"} className="lx-name" />
+                ) : (
+                  <strong>{r.name || "Unknown seller"}</strong>
+                )}
+                <small>
+                  {[r.name && r.street, r.answeredAt && `answered ${ago(r.answeredAt)}${r.replies > 1 ? ` · ${r.replies} texts` : ""}`, said]
+                    .filter(Boolean).join(" · ") || (r.at ? `updated ${ago(r.at)}` : "")}
+                </small>
               </div>
-              <div>
-                {rows.map((o) => {
-                  const s = OFFER_STATUS[effectiveStatus(o)];
-                  return (
-                    <button
-                      className="lx-offer sf-item"
-                      key={o.id}
-                      data-offer-row={o.id}
-                      onClick={() => onOpen(o)}
-                      aria-busy={opening === o.id}
-                    >
-                      <span>
-                        <strong>{o.address || "Address missing"}</strong>
-                        <small>
-                          {o.retired ? "Retired · " : o.supersededBy ? "Replaced · " : ""}
-                          {date(o).slice(0, 10)}
-                        </small>
-                      </span>
-                      <strong>{Number(o.cashAmount) > 0 ? fmtMoney(o.cashAmount) : "Unpriced"}</strong>
-                      <span className={"lx-badge " + (s?.cls || "")}>{s?.label || effectiveStatus(o)}</span>
-                      <span aria-hidden="true">{opening === o.id ? "…" : "›"}</span>
-                    </button>
-                  );
-                })}
+              <div className="lx-track">
+                <StagePicker side="seller" value={r.stage} label={`Stage for ${r.name || r.street || "seller"}`}
+                  onChange={(v) => keep(r, { stage: v })} />
+                <StageNote value={r.note} label={`Note for ${r.name || r.street || "seller"}`} onSave={(note) => keep(r, { note })} />
               </div>
+              {!!list.length && (
+                <div className="lx-offers">
+                  {list.map((o) => {
+                    const s = OFFER_STATUS[effectiveStatus(o)];
+                    return (
+                      <button
+                        className="lx-offer sf-item"
+                        key={o.id}
+                        data-offer-row={o.id}
+                        onClick={() => onOpen?.(o)}
+                        aria-busy={opening === o.id}
+                      >
+                        <span>
+                          <strong>{o.address || "Address missing"}</strong>
+                          <small>
+                            {o.retired ? "Retired · " : o.supersededBy ? "Replaced · " : ""}
+                            {date(o).slice(0, 10)}
+                          </small>
+                        </span>
+                        <strong>{Number(o.cashAmount) > 0 ? fmtMoney(o.cashAmount) : "Unpriced"}</strong>
+                        <span className={"lx-badge " + (s?.cls || "")}>{s?.label || effectiveStatus(o)}</span>
+                        <span aria-hidden="true">{opening === o.id ? "…" : "›"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </article>
           );
         })}

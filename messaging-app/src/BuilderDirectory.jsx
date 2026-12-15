@@ -3,6 +3,8 @@ import { MapContainer, TileLayer, CircleMarker, Tooltip } from "react-leaflet";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { directory, pretty, projectDate, selectBuilders } from "./builder-directory.js";
 import ContactLink from "./ContactLink.jsx";
+import { filterByStage, stageCounts } from "@shared/luxury-tracker.js";
+import { StageChips, StageNote, StagePicker, useLuxuryTracker } from "./LuxuryTracker.jsx";
 import "./lux-directory.css";
 
 function AreaMap({ areas, area, choose }) {
@@ -49,7 +51,13 @@ function AreaMap({ areas, area, choose }) {
   );
 }
 
-export default function BuilderDirectory({ investors, projects, pockets, issue, onAdvanced, profile }) {
+// Luxury → Builders (Matt, 2026-12-14): builders by neighborhood, each with a
+// disposition stage ("Reach out", "Sent a lot", "Working a deal"…) and a note.
+// The stage is keyed by the row id: a contact id, or "entity:<name>" for a
+// builder known only from public records.
+export default function BuilderDirectory({ investors, projects, pockets, issue, onAdvanced, profile, tracker = null }) {
+  const [stage, setStage] = useState("");
+  const { entries, save, error } = useLuxuryTracker("builder", tracker);
   const [area, setArea] = useState("");
   const [q, search] = useState("");
   const [recorded, setRecorded] = useState(projects.length > 0 && investors.length > 0);
@@ -71,7 +79,14 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
         .sort((a, b) => a.name.localeCompare(b.name)),
     [rows, pockets, q, recorded],
   );
-  const shown = selectBuilders(rows, area, q, recorded);
+  const picked = selectBuilders(rows, area, q, recorded).map((r) => {
+    const e = entries.get(r.id);
+    return { ...r, stage: e?.stage || "new", note: e?.note || "" };
+  });
+  const counts = stageCounts("builder", picked);
+  const shown = filterByStage("builder", picked, stage);
+  const keep = (r, patch) =>
+    save(r.id, { stage: r.stage, note: r.note, label: { name: r.name, street: r.labels[0] || r.cities[0] || "" }, ...patch });
   const total = shown.reduce((n, r) => n + r.sites.length, 0);
   const choose = (id) => {
     setArea(id);
@@ -102,8 +117,11 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
         <button aria-pressed={map} onClick={() => setMap(!map)}>
           {map ? "Hide map" : "Map"}
         </button>
-        <button onClick={onAdvanced}>All tools</button>
+        <button onClick={onAdvanced}>All buyer tools</button>
       </div>
+      <StageChips side="builder" counts={counts} value={stage} onChange={setStage}
+        extra={[{ key: "inplay", label: "Working with us", count: counts.inplay }]} />
+      {error && <p role="alert" className="text-amber-800">{error}</p>}
       {issue && (
         <p role="alert" className="text-amber-800">
           {issue}
@@ -119,7 +137,7 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
           <input type="checkbox" checked={recorded} onChange={(e) => setRecorded(e.target.checked)} /> With
           projects only
         </label>
-        {(area || q) && <button onClick={reset}>Clear filters</button>}
+        {(area || q || stage) && <button onClick={() => { reset(); setStage(""); }}>Clear filters</button>}
       </div>
       <div className="sf-list">
         {!shown.length && <p className="p-5">No builders match this view.</p>}
@@ -132,7 +150,7 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
               ? r.labels
               : r.cities;
           return (
-            <article key={r.id}>
+            <article key={r.id} className="lx-brow">
               <button
                 className="lx-builder sf-item"
                 aria-expanded={active}
@@ -160,6 +178,10 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
                 </span>
                 <span aria-hidden="true">{active ? "−" : "+"}</span>
               </button>
+              <div className="lx-track">
+                <StagePicker side="builder" value={r.stage} label={`Stage for ${r.name}`} onChange={(v) => keep(r, { stage: v })} />
+                <StageNote value={r.note} label={`Note for ${r.name}`} onSave={(note) => keep(r, { note })} />
+              </div>
               {active && (
                 <div className="lx-detail">
                   {r.inv && (

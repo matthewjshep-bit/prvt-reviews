@@ -705,6 +705,45 @@ The builder list itself (what each builder wants, where the list comes from)
 is the next piece of work; the method is the next section. Where it shows:
 the Luxury page opens on it (Buyers, below).
 
+### Luxury → Sellers and Builders, each with a stage (2026-12-14)
+
+Matt, 2026-12-14: "I don't like the current screen, where it actually
+defaults to builders but then shows the sellers within there. Let's just open
+up Luxury and default to sellers… and then have a separate page for
+builders… keep track of the sellers who have responded to us and the
+builders who were working with the disposition." So:
+
+- **`/luxury` opens on Sellers** (`LUXURY_TABS`: Sellers, Builders, Lots,
+  Deals; the view keys stay `history` and `buyers`, so old links land). The
+  Owners who answered strip now sits atop **Lots only** (`showsOwnersAnswered`);
+  the Luxury pill's count still opens Sellers.
+- **Sellers** (`LuxuryDirectory.jsx`, rules `shared/luxury-tracker.js
+  sellerRows`) is one row per seller: every owner who answered a lot text
+  (`GET /api/lot-finder/answered`, with the gist: called, named $2.4M, said
+  no), every seller with a luxury offer (the offer rows open the offer as
+  before), and anyone Matt gave a stage, by the name and street saved with it,
+  so a seller stays after falling off the answered list (60 days, newest 50).
+  Each row has a **stage** dropdown: New · Talk to them · Talking · Interested
+  · Offer out · Under contract · Follow up later · Not interested, and a
+  one-line **note**. Until Matt picks one the offers say it (`unstagedSeller`):
+  an accepted offer is Under contract, one out is Offer out, a seller whose
+  every offer died and who hasn't answered is Not interested, else New.
+  Chips filter by stage; **Open** (the default) hides Not interested. New
+  sits on top. **All offer tools** opens the full offers table as before.
+- **Builders** (`BuilderDirectory.jsx`) keeps its neighborhoods, map and
+  project records, and gives every builder a **disposition stage**: Not
+  contacted · Reach out · Talking · Wants lots · Sent a lot · Working a deal ·
+  Bought from us · Not a fit, plus a note. **Working with us** is Talking
+  through Bought (`BUILDER_IN_PLAY`); **Open** hides Not a fit. A builder known
+  only from records is keyed `entity:<name>`, like the row. **All buyer tools**
+  opens the Dispositions book as before.
+
+Stored in `luxury_tracker` (location, side, key, stage, note, label, updated
+at), one row per seller or builder, through `GET/POST /api/luxury/tracker`
+(`routes/luxury.js`). A save shows at once and is put back if refused. The
+stage is Matt's bookkeeping only: nothing reads it to send, schedule, price or
+hold anything, and it does not touch the offer's own status.
+
 ### Luxury → Buyers — who we can sell a lot to (2026-12-01)
 
 Matt, 2026-12-01: "prioritize the buyers first, like the buyers and builders.
