@@ -9915,6 +9915,26 @@ test("a lot owner's answer is recorded with the street our first text asked abou
   assert.equal(replied.length, 1);
   assert.equal(replied[0].address, "4 Fenwick Ln");
   assert.equal(JSON.stringify(replied[0]).includes("depends on the number"), false, "never their words");
+  assert.equal(replied[0].data.read, "price", "but what it amounts to, for the seller board");
+});
+
+// 2026-12-14: a list uploaded to GHL by hand has no text of ours on record,
+// so its owners showed on the Luxury page with no house beside them.
+test("an owner uploaded by hand answers with the street on their contact", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["lot-owner"]);
+  const stub = client.call;
+  client.call = async (path, opts = {}) => (/^\/contacts\/c1$/.test(path) && !opts.method
+    ? { contact: { id: "c1", firstName: "Sam", lastName: "Lee", tags: ["lot-owner"], address1: "7 Alder St" } } : stub(path, opts));
+  const store = fakeStore();
+  const { job } = await startReply({
+    client, locationId: "LOC", saved: { ...SAVED, lotFinder: { bot: "draft" } }, store, contactId: "c1", message: "Not for sale", channel: "sms",
+    deps: { draft: async () => ({ ...DRAFT, intent: "rejection", propertyAddress: "", reply: "Understood, thanks for letting me know." }) },
+  });
+  await settle(); await settle();
+  assert.equal(job.status, "done", job.error);
+  const replied = (await store.listContactEvents("LOC", "c1")).filter((e) => e.type === "lot_owner_replied");
+  assert.deepEqual(replied.map((e) => [e.address, e.data.read]), [["7 Alder St", "no"]]);
 });
 
 

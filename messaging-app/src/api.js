@@ -916,6 +916,8 @@ export const getLotOwners = ({ pocketId = "", status = "", limit = 500 } = {}) =
 // Homeowners who answered a lot text and have no lot offer from Matt yet (the Luxury page's strip).
 // The broker keeps a few-minute copy; `fresh` (coming into Luxury) reads anew.
 export const getAnsweredLotOwners = ({ fresh = false } = {}) => fetch(`${API_BASE}/api/lot-finder/answered?${locq()}${fresh ? "&fresh=1" : ""}`).then(j);
+// Matt's mark on an interested owner: { stage, price, followUpOn, note, street }. Only the keys sent change.
+export const markSeller = (contactId, patch) => post(`/api/lot-finder/sellers/${encodeURIComponent(contactId)}`, patch);
 export const setLotOwnerStatus = (ownerKey, status) => post(`/api/lot-finder/owners/${encodeURIComponent(ownerKey)}/status`, { status });
 export const suggestLotPocket = (address, radiusMiles) => post(`/api/lot-finder/suggest`, { address, radiusMiles });
 // Starts the run and returns at once: a real run takes minutes and Render's

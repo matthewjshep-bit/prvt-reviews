@@ -44,11 +44,20 @@ export function sellerGroups(offers, query, status) {
     .sort((a, b) => order(a[0], b[0]));
 }
 
-export function SellerDirectory({ offers = [], owners = [], more = 0, onOpen, opening, onAdvanced, tracker = null }) {
+// `onBoard`: the Interested sellers board's leads (InterestedSellers.jsx, atop
+// this list), left out here so nobody shows twice. `onTrack(owner)` puts an
+// owner who answered on that board, like the strip's Track button.
+export function SellerDirectory({ offers = [], owners = [], more = 0, onBoard = [], onTrack = null, onOpen, opening, onAdvanced, tracker = null }) {
   const [q, search] = useState("");
   const [stage, setStage] = useState("");
+  const [tracking, setTracking] = useState("");
   const { entries, save, error } = useLuxuryTracker("seller", tracker);
-  const rows = sellerRows({ owners, offers, tracker: [...entries.values()] }).filter((r) =>
+  const boarded = new Set(onBoard.map((l) => l.contactId).filter(Boolean));
+  const track = async (r) => {
+    setTracking(r.contactId);
+    try { await onTrack({ contactId: r.contactId, street: r.street, name: r.name }); } finally { setTracking(""); }
+  };
+  const rows = sellerRows({ owners, offers, tracker: [...entries.values()] }).filter((r) => !boarded.has(r.contactId)).filter((r) =>
     !q.trim() || matches(q, r.name, r.street, ...r.offers.flatMap((o) => [o.address, o.contactName, o.cashAmount])));
   const counts = stageCounts("seller", rows);
   const shown = orderSellers(filterByStage("seller", rows, stage));
@@ -56,6 +65,7 @@ export function SellerDirectory({ offers = [], owners = [], more = 0, onOpen, op
   const keep = (r, patch) => save(r.key, { stage: r.stage, note: r.note, label: { name: r.name, street: r.street }, ...patch });
   return (
     <section className="lx" aria-label="Sellers">
+      {!!boarded.size && <h2 className="lx-listhead">Everyone else</h2>}
       <div className="lx-tools">
         <input
           type="search"
@@ -95,6 +105,12 @@ export function SellerDirectory({ offers = [], owners = [], more = 0, onOpen, op
                 </small>
               </div>
               <div className="lx-track">
+                {onTrack && r.answeredAt && r.contactId && (
+                  <button type="button" className="lx-trackbtn" onClick={() => track(r)} aria-busy={tracking === r.contactId}
+                    aria-label={`Track ${r.name || r.street || "this owner"} as an interested seller`}>
+                    {tracking === r.contactId ? "…" : "Track"}
+                  </button>
+                )}
                 <StagePicker side="seller" value={r.stage} label={`Stage for ${r.name || r.street || "seller"}`}
                   onChange={(v) => keep(r, { stage: v })} />
                 <StageNote value={r.note} label={`Note for ${r.name || r.street || "seller"}`} onSave={(note) => keep(r, { note })} />

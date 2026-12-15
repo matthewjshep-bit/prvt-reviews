@@ -68,7 +68,7 @@ export function StageNote({ value = "", onSave, label = "Note" }) {
   useEffect(() => setText(value), [value]);
   const commit = () => { if (text.trim() !== value.trim()) onSave(text.trim()); };
   return (
-    <input className="lx-note" type="text" aria-label={label} placeholder="Add a note" maxLength={500}
+    <input className="lx-tnote" type="text" aria-label={label} placeholder="Add a note" maxLength={500}
       value={text} onChange={(e) => setText(e.target.value)} onBlur={commit}
       onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
   );

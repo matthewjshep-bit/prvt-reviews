@@ -95,3 +95,17 @@ it("gives every builder a disposition stage and filters to the ones working with
   expect(html).toMatch(/Working with us <b>1<\/b>/);
   expect(html).not.toContain("Owners who answered");
 });
+it("leaves interested sellers to the board above, and offers Track on everyone else who answered", () => {
+  const html = renderToStaticMarkup(
+    <SellerDirectory
+      offers={offers}
+      owners={[{ contactId: "o9", name: "Pat Owner", street: "3 Cedar Ct", at: new Date().toISOString() }]}
+      onBoard={[{ contactId: "1", stage: "new" }]}
+      onTrack={() => {}}
+      tracker={[]}
+    />,
+  );
+  expect(html).not.toContain("Lee");
+  expect(html).toContain("Everyone else");
+  expect(html).toContain('aria-label="Track Pat Owner as an interested seller"');
+});

@@ -51,6 +51,7 @@ import {
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
+import { foldSellers, lastMark, sellerMark, SELLER_MARKED, SELLER_READS } from "./shared/seller-leads.js";
 import { heldDraft } from "./shared/lane-breaker.js";
 import { agentNotBuyer } from "./shared/luxury-buyers.js";
 
@@ -328,12 +329,27 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * off the offers already read (ownerSaid), never their words. `more`: how
  * many answered past the `limit` shown, not read further, so an upper bound
  * (one of them may have a lot offer since).
+ *
+ * `leads` (2026-12-14): the ones worth a number (shared/seller-leads.js), over
+ * LEAD_DAYS, each with Matt's stage, number, day and note. They and anyone he
+ * has put a stage on leave `owners`. A lot offer of his reads as "offered"
+ * until he says otherwise; an owner who has opted out is dropped.
  */
 export async function answeredOwners({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
-  const events = (await store.listContactEventsSince(locationId, since, { types: [LOT_OWNER_EVENTS.replied], limit: 5000 }).catch(() => [])) || [];
+  const all = (await store.listContactEventsSince(locationId, iso(now - LEAD_DAYS * 86400000), { types: [LOT_OWNER_EVENTS.replied, SELLER_MARKED], limit: 5000 }).catch(() => [])) || [];
+  const events = all.filter((e) => e.type === LOT_OWNER_EVENTS.replied && String(e.at) >= since);
+  const { leads: found, marked } = foldSellers(all);
+  const onBoard = new Set([...marked, ...found.map((l) => l.contactId)]);
+  const leads = [];
+  for (let k = 0; k < found.length; k += ANSWERED_READS_AT_ONCE) {
+    leads.push(...(await Promise.all(found.slice(k, k + ANSWERED_READS_AT_ONCE).map((l) => leadRow({ store, locationId, lead: l })))).filter(Boolean));
+  }
+  // The newest answer that said something, for the strip's gist.
+  const readOf = new Map();
+  for (const e of [...events].sort((a, b) => String(a.at).localeCompare(String(b.at)))) if (SELLER_READS[e.data?.read]) readOf.set(e.contactId, e.data.read);
   const out = [];
-  const people = repliesByOwner(events);
+  const people = repliesByOwner(events).filter((p) => !onBoard.has(p.contactId));
   const readOne = async (r) => {
     const [offers, profile] = await Promise.all([
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
@@ -344,7 +360,7 @@ export async function answeredOwners({ store = defaultStore, locationId, now = D
       ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
       : [];
     if (hasLotOffer(offers, { events: passes })) return null;
-    return { ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call, at: r.at }) };
+    return { ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call, at: r.at }) || (readOf.has(r.contactId) ? { kind: readOf.get(r.contactId) } : null) };
   };
   // Never more at once than the list still has room for, so nobody past the
   // cap is read and `more` counts exactly the people not read.
@@ -354,7 +370,41 @@ export async function answeredOwners({ store = defaultStore, locationId, now = D
     for (const row of await Promise.all(batch.map(readOne))) if (row) out.push(row);
     i += batch.length;
   }
-  return { owners: out, more: people.length - i };
+  return { owners: out, more: people.length - i, leads };
+}
+
+const LEAD_DAYS = 365;
+
+// One lead with their name and what Matt has already offered; null once they opted out.
+async function leadRow({ store, locationId, lead }) {
+  const [offers, profile, outs] = await Promise.all([
+    store.listOffers(locationId, { contactId: lead.contactId, limit: 10, lean: true }).catch(() => []),
+    store.getContactProfile?.(locationId, lead.contactId).catch(() => null),
+    store.listContactEvents(locationId, lead.contactId, { types: ["unsubscribed"], limit: 1 }).catch(() => []),
+  ]);
+  if ((outs || []).length) return null;
+  const offer = (offers || []).filter((o) => hasLotOffer([o]) && Number(o.cashAmount) > 0)
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
+  return { ...lead, name: String(profile?.name || "").trim(),
+    stage: offer && lead.stage === "new" ? "offered" : lead.stage, price: lead.price ?? (offer ? Number(offer.cashAmount) : null) };
+}
+
+/**
+ * markSeller({ store, locationId, contactId, patch, street, now }) → { ok, mark } | { ok: false, error }
+ *
+ * Matt's edit on one seller lead, laid over his last one and written as a
+ * timeline event, so the history of stages and numbers is kept. Sends nothing.
+ */
+export async function markSeller({ store = defaultStore, locationId, contactId, patch = {}, street = "", now = Date.now() }) {
+  const prev = lastMark(await store.listContactEvents(locationId, contactId, { types: [SELLER_MARKED], limit: 20 }));
+  const r = sellerMark(patch, prev);
+  if (!r.ok) return r;
+  // Every save is its own row: no dedupe key, or a stage set twice would be dropped.
+  const saved = await recordEvent({ store, locationId, contactId, party: LOT_OWNER_PARTY, type: SELLER_MARKED, at: iso(now), dedupeKey: null,
+    address: String(street || "").trim().slice(0, 120), source: "operator", ref: "luxury-sellers", data: r.mark });
+  answeredCache.delete(locationId);
+  if (!saved.inserted) throw new Error("that didn't save, try again");
+  return r;
 }
 
 const ANSWERED_READS_AT_ONCE = 6;
