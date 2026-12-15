@@ -1164,7 +1164,7 @@ test("a seller Matt adds by hand is on the list under their GHL contact, once, a
   assert.deepEqual((await leads()).map((l) => [l.contactId, l.name, l.street, l.stage, l.note]), [["g-new-1", "Robin Sample", "4 Fern Way", "talk", "met at the open house"]]);
 
   // Added again: refused, and what he saved since stands.
-  await markSeller({ store, locationId: L, contactId: "g-new-1", patch: { stage: "offered", price: 2000000 } });
+  await markSeller({ store, locationId: L, contactId: "g-new-1", patch: { stage: "offered", price: 2000000 }, now: Date.now() + 1000 });   // later than the add, never the same millisecond
   const again = await add({ name: "Robin S", phone: "2065550142" });
   assert.deepEqual([again.code, created.length], [409, 1]);
   assert.match(again.body.error, /already on the list, under Offer out/);
