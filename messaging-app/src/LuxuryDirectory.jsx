@@ -9,6 +9,8 @@
 // and the written offer when there is one (Open offer), or Write offer to
 // start one for them. A seller who only has a written offer out is listed too.
 //
+// Add seller (AddSeller.jsx) puts anyone else on it by hand.
+//
 // Everyone else who answered (a no, a wrong person, nothing clear) is folded
 // away at the bottom; Track brings one up. Nothing here texts anyone.
 
@@ -17,6 +19,7 @@ import { SELLER_READS, SELLER_STAGES, followUpDue, sellerBook, sellersByStage } 
 import { fmtMoney } from "@shared/offer-calc.js";
 import { effectiveStatus, OFFER_STATUS } from "@shared/offer-status.js";
 import { markSeller } from "./api.js";
+import AddSeller from "./AddSeller.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { saidLabel } from "./OwnersAnswered.jsx";
 import { ago } from "./ui.jsx";
@@ -90,12 +93,13 @@ function SellerRow({ row, today, busy, opening, onSave, onOpen, onNew }) {
 
 /** The page from its rows (exported for the test). */
 export function SellerList({ leads = [], offers = [], owners = [], more = 0, today = localDay(), busyId = "", error = "", opening = "",
-  onSave = () => {}, onTrack = null, onOpen, onNew, onAdvanced }) {
+  onSave = () => {}, onTrack = null, onAdded = null, onOpen, onNew, onAdvanced }) {
   const rows = sellerBook({ leads, offers });
   const groups = sellersByStage(rows, today).filter((g) => g.rows.length);
   return (
     <section className="lx" aria-label="Sellers">
       {error && <p role="alert" className="lx-error">{error}</p>}
+      {onAdded && <AddSeller listed={new Set(rows.map((r) => r.contactId))} onAdded={onAdded} />}
       {groups.length ? (
         <div className="lx-table">
           <div className="lx-head" aria-hidden="true">
@@ -112,7 +116,7 @@ export function SellerList({ leads = [], offers = [], owners = [], more = 0, tod
           ))}
         </div>
       ) : (
-        <p className="lx-none">No sellers yet. An owner who answers with interest shows here, and so does anyone you send an offer.</p>
+        <p className="lx-none">No sellers yet. An owner who answers with interest shows here, and so does anyone you add or send an offer.</p>
       )}
       {!!owners.length && (
         <details className="lx-rest">
@@ -158,6 +162,6 @@ export function SellerDirectory({ leads = [], offers = [], owners = [], more = 0
   };
   return (
     <SellerList leads={leads} offers={offers} owners={owners} more={more} busyId={busyId} error={error} opening={opening}
-      onSave={save} onTrack={(o) => save(o, { stage: "new" })} onOpen={onOpen} onNew={onNew} onAdvanced={onAdvanced} />
+      onSave={save} onTrack={(o) => save(o, { stage: "new" })} onAdded={() => reload?.()} onOpen={onOpen} onNew={onNew} onAdvanced={onAdvanced} />
   );
 }

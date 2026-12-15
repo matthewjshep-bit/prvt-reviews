@@ -738,6 +738,15 @@ two sets of stage names.
   a lead (`new` and `offered` keep their keys, so marks saved before still
   read). Saves are the same `lot_owner_stage` events through
   `POST /api/lot-finder/sellers/:contactId`; nothing is texted.
+- **Add seller** (Matt, 2026-12-15: "a way to manually add sellers in the
+  luxury lane to keep track of"; `AddSeller.jsx`, broker `addSeller`) puts
+  anyone on the list: a contact picked from GHL, or a new person by name,
+  phone or just the address, with a stage and a note. The list is keyed by GHL
+  contact, so a new person is matched by phone or created there, and tagged
+  `lot-owner` so a text from them is read as a homeowner's (an agent, buyer or
+  gatekeeper keeps their own tags). Someone already listed, or opted out, is
+  refused with the reason. With no phone there is nothing to match, so the
+  same person added twice makes two contacts. Nothing is texted.
 - **Our offer is tied to the seller** on the row: the number (typing one on
   someone waiting moves them to Offer out), the day it went (`priceAt`: the
   save that first carried that number, or the written offer's date), and the
@@ -762,8 +771,10 @@ two sets of stage names.
   builders only now; sellers have their timeline). **Full buyer book** opens
   the Dispositions book.
 
-Every stage here is Matt's bookkeeping: nothing reads one to send, schedule,
-price or hold anything.
+Every stage here is Matt's bookkeeping: nothing reads one to send, schedule or
+price anything. The one thing a place on the Sellers list does is stop: the lot
+finder drafts no first text or follow-up to anyone who has been put there by
+hand, at any stage, even if it imports them later (`nextOwnerStep`).
 
 ### Luxury → Buyers — who we can sell a lot to (2026-12-01)
 

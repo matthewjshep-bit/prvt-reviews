@@ -46,7 +46,9 @@ export const STOP_TYPES = [LOT_OWNER_EVENTS.replied, "call_summary", "call_booke
 // A send the carrier bounced (shared/delivery.js send_failed) doesn't count as
 // the first text going: the follow-up clock waits for the retry.
 export const SEND_FAILED_TYPE = "send_failed";
-export const SEQUENCE_EVENT_TYPES = ["import", LOT_OWNER_EVENTS.queued, LOT_OWNER_EVENTS.sent, SEND_FAILED_TYPE, ...STOP_TYPES];
+// Matt put them on Luxury → Sellers (shared/seller-leads.js SELLER_MARKED).
+export const TRACKED_TYPE = "lot_owner_stage";
+export const SEQUENCE_EVENT_TYPES = [TRACKED_TYPE, "import", LOT_OWNER_EVENTS.queued, LOT_OWNER_EVENTS.sent, SEND_FAILED_TYPE, ...STOP_TYPES];
 // "tracing": in a Tracerfy batch queue; "dnc_check": the owner's cell is in a DNC scrub (ghl-broker/tracerfy-batch.js).
 export const OWNER_STATUSES = ["new", "tracing", "dnc_check", "traced", "no_phone", "imported", "skipped", "do_not_contact"];
 export const MAX_POCKETS = 12;
@@ -549,7 +551,9 @@ const at = (e) => Date.parse(e?.at || "") || 0;
  *
  * The first text once imported; one follow-up `followUpDays` after the first
  * actually went (the sent event, never the draft); then nothing. Any reply,
- * call, opt-out or hand text stops it for good.
+ * call, opt-out or hand text stops it for good. So does a place on Luxury →
+ * Sellers, even from before the import: a seller Matt added by hand must not
+ * get a cold "would you sell" when the finder reaches their house later.
  */
 export function nextOwnerStep({ events = [], followUpDays = 1, now = Date.now() } = {}) {
   const evs = [...events].sort((a, b) => at(a) - at(b));
@@ -557,6 +561,7 @@ export function nextOwnerStep({ events = [], followUpDays = 1, now = Date.now() 
   if (!imported) return { step: null, why: "not imported yet" };
   const stop = evs.find((e) => STOP_TYPES.includes(e.type) && at(e) >= at(imported));
   if (stop) return { stop: stop.type === "unsubscribed" ? "they opted out" : stop.type === "drive_stopped" ? "you stopped the bot on them" : "they answered — yours to call" };
+  if (evs.some((e) => e.type === TRACKED_TYPE)) return { stop: "on your Sellers list — yours to call" };
   const queued = (step) => evs.filter((e) => e.type === LOT_OWNER_EVENTS.queued && e.data?.step === step);
   const failed = new Set(evs.filter((e) => e.type === SEND_FAILED_TYPE).map((e) => e.data?.draftId).filter(Boolean));
   const sent = (step) => evs.filter((e) => e.type === LOT_OWNER_EVENTS.sent && e.data?.step === step && !failed.has(e.data?.draftId));

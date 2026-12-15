@@ -25,7 +25,7 @@
 import { store as defaultStore } from "./store.js";
 import { recordError, scrubMessage } from "./app-errors.js";
 import { providerSaid } from "./shared/machine-health.js";
-import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
+import { recordEvent, recordEvents, ensureProfile, contactName } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
 import { scanPocketCounty } from "./county-builders.js";
@@ -47,13 +47,15 @@ import { pullCountyPocketsIsolated } from "./county-parcels.js";
 import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
   normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
-  lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
+  lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_TAG, LOT_OWNER_TAG_PATTERNS, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
 import { foldSellers, lastMark, sellerMark, SELLER_MARKED, SELLER_READS } from "./shared/seller-leads.js";
 import { heldDraft } from "./shared/lane-breaker.js";
 import { agentNotBuyer } from "./shared/luxury-buyers.js";
+import { GATEKEEPER_TAG_PATTERNS } from "./shared/gatekeeper.js";
+import { sellerEntry, SELLER_REPLIED, SELLER_STAGES } from "./shared/seller-leads.js";
 
 export const CURSOR_NAME = "lotFinder";
 export const SWEEP_HOUR = 10;              // Pacific; after the gatekeepers, with the outreach sweep
@@ -407,6 +409,48 @@ export async function markSeller({ store = defaultStore, locationId, contactId, 
   answeredCache.delete(locationId);
   if (!saved.inserted) throw new Error("that didn't save, try again");
   return r;
+}
+
+/**
+ * addSeller({ client, store, locationId, saved, body, deps, now }) →
+ *   { ok, contactId, name, matched, mark } | { ok: false, error, status }
+ *
+ * A seller Matt adds by hand. The list is keyed by GHL contact, so this finds
+ * theirs (the one he picked, else by phone) or makes one, then writes his
+ * mark. `matched`: the phone was already in GHL, under `name`. Their contact
+ * is tagged lot-owner so a text from them is read as a homeowner's, unless
+ * they are already tagged an agent, a buyer or a gatekeeper. Someone already
+ * on the list is refused, never overwritten. Sends nothing.
+ */
+export async function addSeller({ client, store = defaultStore, locationId, saved = {}, body = {}, deps = {}, now = Date.now() }) {
+  const r = sellerEntry(body);
+  if (!r.ok) return { ...r, status: 400 };
+  const { entry } = r;
+  const matched = !entry.contactId && entry.phone
+    ? (await (deps.findDuplicateContact || ((args) => findDuplicateContact(client, locationId, args)))({ phone: entry.phone }))?.id || "" : "";
+  let contactId = entry.contactId || matched;
+  let name = entry.name;
+  if (contactId) {
+    const contact = await (deps.getContact || ((id) => getContact(client, id)))(contactId);
+    name = contactName(contact) || name;
+    const events = await store.listContactEvents(locationId, contactId, { types: [SELLER_REPLIED, SELLER_MARKED, "unsubscribed"], limit: 200 });
+    const who = name || "That contact";
+    if (events.some((e) => e.type === "unsubscribed")) return { ok: false, status: 409, error: `${who} opted out, so they can't go on this list` };
+    const on = foldSellers(events.map((e) => ({ ...e, contactId }))).leads[0];
+    if (on) return { ok: false, status: 409, error: `${who} is already on the list, under ${SELLER_STAGES.find((s) => s.key === on.stage)?.label}. Nothing was changed` };
+    const routing = conversationConfig(saved).routing || {};
+    const placed = matchTagPatterns(contact?.tags || [], [...(routing.agentTags || []), ...(routing.investorTags || []), ...GATEKEEPER_TAG_PATTERNS, ...LOT_OWNER_TAG_PATTERNS]);
+    if (!placed.length) await (deps.addContactTags || ((id, tags) => addContactTags(client, id, tags)))(contactId, [LOT_OWNER_TAG]);
+  } else {
+    // Tagged as it is made, so a failed second call can't leave one untagged.
+    contactId = await (deps.createContact || ((b) => createContact(client, locationId, b)))({
+      firstName: entry.firstName || "Owner", ...(entry.lastName ? { lastName: entry.lastName } : {}), ...(entry.phone ? { phone: entry.phone } : {}),
+      ...(entry.address ? { address1: entry.address.split(",")[0].trim() } : {}), tags: [LOT_OWNER_TAG], source: "luxury-sellers" });
+    if (!contactId) throw new Error("GHL didn't return the new contact, try again");
+  }
+  await ensureProfile({ store, locationId, contactId, party: LOT_OWNER_PARTY, name: name || null, phone: entry.phone || null });
+  const saving = await markSeller({ store, locationId, contactId, patch: entry.patch, street: entry.address, now });
+  return saving.ok ? { ok: true, contactId, name, matched: Boolean(matched), mark: saving.mark } : { ...saving, status: 400 };
 }
 
 const ANSWERED_READS_AT_ONCE = 6;

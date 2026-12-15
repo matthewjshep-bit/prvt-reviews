@@ -131,6 +131,14 @@ test("the first text once imported, one follow-up a day after it went, then noth
   assert.match(nextOwnerStep({ events: [imported, queued, sent, opted], now: T0 + 90000000 }).stop, /opted out/);
 });
 
+// 2026-12-15: Matt can add a seller by hand. The finder may reach that house weeks later.
+test("a seller Matt is already tracking never gets a cold first text, even when the finder imports them later", () => {
+  const T0 = Date.parse("2026-12-15T18:00:00Z");
+  const tracked = { type: "lot_owner_stage", at: new Date(T0).toISOString(), data: { stage: "talk" } };
+  const imported = { type: "import", at: new Date(T0 + 9 * 86400000).toISOString() };
+  assert.match(nextOwnerStep({ events: [tracked, imported], now: T0 + 10 * 86400000 }).stop, /Sellers list/);
+});
+
 test("an owner contact is tagged apart from agents and buyers, by pocket", () => {
   assert.deepEqual(lotOwnerTags(pocket), ["lot-owner", "lot-pocket-clyde-hill"]);
 });

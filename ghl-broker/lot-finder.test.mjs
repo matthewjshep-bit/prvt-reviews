@@ -1133,3 +1133,56 @@ test("an owner who asked for a price is on the seller board with Matt's number, 
   assert.deepEqual(last.leads.map((x) => x.contactId).sort(), ["s-no", "s-priced"], "Matt can put anyone on the board, and take anyone off");
   assert.deepEqual(last.owners, []);
 });
+
+// Matt, 2026-12-15: "need a way to manually add sellers in the luxury lane to keep track of".
+test("a seller Matt adds by hand is on the list under their GHL contact, once, and nothing is texted", async () => {
+  const { answeredOwners, markSeller, _resetAnsweredCache } = await import("./lot-finder.js");
+  const { default: createLotFinderRouter } = await import("./routes/lot-finder.js");
+  _resetAnsweredCache();
+  const L = "L-add";
+  const book = { "g-old": { id: "g-old", firstName: "Lee", lastName: "Sample", phone: "+12065550111", tags: [] }, "g-agent": { id: "g-agent", firstName: "Jo", lastName: "Broker", tags: ["agent"] }, "g-out": { id: "g-out", firstName: "Sam", tags: [] } };
+  const created = [], tagged = [];
+  const deps = {
+    findDuplicateContact: async ({ phone }) => Object.values(book).find((c) => c.phone === phone) || null,
+    getContact: async (id) => book[id],
+    createContact: async (b) => { created.push(b); const id = `g-new-${created.length}`; book[id] = { id, ...b }; return id; },
+    addContactTags: async (id, tags) => { tagged.push([id, tags]); },
+  };
+  const router = createLotFinderRouter({ resolveLocation: () => ({ locationId: L, client: null }), getSettings: async () => ({ conversationAi: { routing: { agentTags: ["agent"] } } }), deps });
+  const add = async (body) => {
+    const layer = router.stack.find((l) => l.route?.path === "/sellers" && l.route.methods.post);
+    const out = { code: 200 };
+    const res = { status(c) { out.code = c; return this; }, json(b) { out.body = b; return this; } };
+    await layer.route.stack[0].handle({ query: {}, body }, res, () => {});
+    return out;
+  };
+  const leads = async () => (await answeredOwners({ store, locationId: L })).leads;
+
+  const made = await add({ name: "Robin Sample", phone: "206-555-0142", address: "4 Fern Way, Medina, WA", stage: "talk", note: "met at the open house" });
+  assert.equal(made.code, 200, JSON.stringify(made.body));
+  assert.deepEqual([created[0].firstName, created[0].lastName, created[0].phone, created[0].address1, created[0].tags], ["Robin", "Sample", "+12065550142", "4 Fern Way", ["lot-owner"]]);
+  assert.deepEqual((await leads()).map((l) => [l.contactId, l.name, l.street, l.stage, l.note]), [["g-new-1", "Robin Sample", "4 Fern Way", "talk", "met at the open house"]]);
+
+  // Added again: refused, and what he saved since stands.
+  await markSeller({ store, locationId: L, contactId: "g-new-1", patch: { stage: "offered", price: 2000000 } });
+  const again = await add({ name: "Robin S", phone: "2065550142" });
+  assert.deepEqual([again.code, created.length], [409, 1]);
+  assert.match(again.body.error, /already on the list, under Offer out/);
+  assert.equal((await leads())[0].price, 2000000);
+
+  // A phone GHL already has is that contact, and the answer says whose it is.
+  const old = await add({ name: "L Sample", phone: "2065550111" });
+  assert.deepEqual([old.body.contactId, old.body.name, old.body.matched, created.length], ["g-old", "Lee Sample", true, 1]);
+  assert.deepEqual(tagged, [["g-old", ["lot-owner"]]]);
+
+  // An agent who is selling keeps their tags; someone who opted out is refused, not silently left off.
+  assert.equal((await add({ contactId: "g-agent" })).code, 200);
+  assert.equal(tagged.length, 1);
+  await recordEvent({ store, locationId: L, contactId: "g-out", type: "unsubscribed", source: "conversation", ref: "x" });
+  const out = await add({ contactId: "g-out" });
+  assert.deepEqual([out.code, /opted out/.test(out.body.error)], [409, true]);
+  assert.equal((await add({ note: "no one" })).code, 400);
+
+  assert.deepEqual((await leads()).map((l) => l.contactId).sort(), ["g-agent", "g-new-1", "g-old"]);
+  assert.deepEqual([...(await store.listReplyDrafts(L, { limit: 50 }))], [], "no text was written");
+});

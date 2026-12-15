@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { directory, selectBuilders } from "../builder-directory.js";
 import { SellerList, dayToSave } from "../LuxuryDirectory.jsx";
+import { AddSellerForm, addedLine } from "../AddSeller.jsx";
 import BuilderDirectory from "../BuilderDirectory.jsx";
 
 const investor = { contactId: "A", name: "Example", lux: { fits: true }, pockets: ["east", "north"] };
@@ -98,4 +99,13 @@ it("shows a stage chip only when a builder is in it, and lists the ones we're wo
   expect(html).toMatch(/Not contacted <b>1<\/b>/);
   expect(html).not.toContain("Reach out <b>");
   expect(html.indexOf("Second")).toBeLessThan(html.indexOf("Example"));
+});
+
+it("has a way to add a seller by hand, even when the list is empty, and says whose contact a phone matched", () => {
+  expect(renderToStaticMarkup(<SellerList onAdded={() => {}} />)).toContain("+ Add seller");
+  const form = renderToStaticMarkup(<AddSellerForm />);
+  for (const s of ["Name", "Phone", "Property address", "Needs our offer", "Nothing is texted"]) expect(form).toContain(s);
+  expect(form).not.toContain("Not a lead");
+  expect(addedLine({ name: "Lee Sample", matched: true })).toContain("already in GHL as Lee Sample");
+  expect(addedLine({}, "4 Fern Way, Medina, WA")).toBe("4 Fern Way is on the list.");
 });

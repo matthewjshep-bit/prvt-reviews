@@ -19,11 +19,12 @@ import { lotDealFromSubject } from "@shared/lot-underwrite.js";
 import {
   addContactNote, cancelUnderwrite, getContactDetail, getContactNotes, getOffer, getSettings, getUnderwrite,
   ghlContactUrl, listDatarooms, listOffers, previewDocument, promoteDeal, publishOffer, runUnderwrite, brickedRead, saveDraft,
-  saveOfferWorkspace, saveSettings, searchContacts, setOfferStatus, suggestAddresses, updateDataroom,
+  saveOfferWorkspace, saveSettings, searchContacts, setOfferStatus, updateDataroom,
   updateOffer, zillowUrl,
   requoteOffer, MAKE_CURRENT, getLotTeardowns,
 } from "./api.js";
 import { LIVE as UW_LIVE, PHASE as UW_PHASE } from "./UnderwriteStrip.jsx";
+import AddressInput from "./AddressInput.jsx";
 import CompsPane from "./CompsPane.jsx";
 import RehabPane from "./RehabPane.jsx";
 import IncomeUnderwriter from "./IncomeUnderwriter.jsx";
@@ -62,53 +63,6 @@ function pickContactAddress(custom) {
     if (s > bestScore) { bestScore = s; best = val; }
   }
   return best;
-}
-
-// Address input with debounced suggestions (broker-proxied geocoder).
-function AddressInput({ value, onChange, placeholder }) {
-  const [options, setOptions] = useState([]);
-  const [open, setOpen] = useState(false);
-  const timer = useRef(null);
-  const skipNext = useRef(false);
-
-  useEffect(() => {
-    clearTimeout(timer.current);
-    if (skipNext.current) { skipNext.current = false; return; }
-    if (!open || value.trim().length < 5) { setOptions([]); return; }
-    timer.current = setTimeout(() => {
-      suggestAddresses(value.trim()).then((s) => setOptions(s || [])).catch(() => setOptions([]));
-    }, 350);
-    return () => clearTimeout(timer.current);
-  }, [value, open]);
-
-  return (
-    <div className="relative">
-      <input
-        className={INPUT_CLS}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => { setOpen(true); onChange(e.target.value); }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        autoComplete="off"
-      />
-      {open && options.length > 0 && (
-        <div className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
-          {options.map((o) => (
-            <button
-              key={o}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { skipNext.current = true; onChange(o); setOptions([]); setOpen(false); }}
-              className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50"
-            >
-              {o}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 const INPUT_CLS =
