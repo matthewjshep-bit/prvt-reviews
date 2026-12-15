@@ -22,13 +22,13 @@ test("every page reachable before the shell still opens from its URL", () => {
   expect(routeOf("/", "")).toEqual({ lane: "agents", view: "history" });
 });
 
-// Matt, 2026-12-01: "prioritize the buyers first… go into luxury and see
-// basically all of our buyers and their buy box." The lane is reverse
-// wholesale, so /luxury opens on Buyers, ahead of Offers, Lots and Deals.
-test("Luxury opens on Buyers, and Buyers only lives under Luxury", () => {
-  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Builders", "Sellers", "Lots", "Deals"]);
-  expect(routeOf("/luxury", "")).toEqual({ lane: "luxury", view: "buyers" });
-  expect(PILLS.find((p) => p.key === "luxury").view).toBe("buyers");
+// Matt, 2026-12-14: "Let's just open up Luxury and default to sellers… and
+// then have a separate page for builders." /luxury opens on Sellers; Builders
+// is the next tab and keeps its ?view=buyers links.
+test("Luxury opens on Sellers, with Builders its own tab that only lives under Luxury", () => {
+  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Sellers", "Builders", "Lots", "Deals"]);
+  expect(routeOf("/luxury", "")).toEqual({ lane: "luxury", view: "history" });
+  expect(PILLS.find((p) => p.key === "luxury").view).toBe("history");
   expect(routeOf("/", "?view=buyers")).toEqual({ lane: "luxury", view: "buyers" });
   expect(activePill({ lane: "luxury", view: "buyers" })).toBe("luxury");
 });
@@ -38,8 +38,8 @@ test("a retired tab opens the page that took its place, and Lots only opens unde
   expect(routeOf("/", "?view=activity")).toEqual({ lane: "agents", view: "flow" });
   expect(routeOf("/", "?view=conversation")).toEqual({ lane: "agents", view: "advanced" });
   expect(routeOf("/", "?view=lots")).toEqual({ lane: "luxury", view: "lots" });
-  // Luxury has no machine pages; an unknown view falls to its first page, Buyers.
-  expect(routeOf("/luxury", "?view=flow")).toEqual({ lane: "luxury", view: "buyers" });
+  // Luxury has no machine pages; an unknown view falls to its first page, Sellers.
+  expect(routeOf("/luxury", "?view=flow")).toEqual({ lane: "luxury", view: "history" });
   // The every-kind Deals page only shows deals (or the editor).
   expect(resolveView("all", "history")).toEqual({ lane: "all", view: "deals" });
 });
@@ -86,13 +86,13 @@ test("the companion window keeps its own address", () => {
   expect(historyUrl({ lane: "agents", view: "flow" }, { pathname: "/", search: "?location_id=L1" })).toBe("/?location_id=L1&view=flow");
 });
 
-// Audit 2026-12-10 (UX9, UX10-F4): Luxury opens on Buyers, and Owners who
-// answered showed only on its Offers and Lots tabs.
-test("Owners who answered shows on Luxury's landing tab, Offers and Lots, and nowhere outside Luxury", () => {
-  expect(showsOwnersAnswered(routeOf("/luxury", ""))).toBe(true);
-  for (const v of ["buyers", "history", "lots"]) expect(showsOwnersAnswered({ lane: "luxury", view: v }), v).toBe(true);
+// Since 2026-12-14 Sellers lists the owners who answered as rows with a
+// stage, and Builders is builders only, so the strip stays on Lots alone.
+test("the builders page no longer shows the sellers; the Owners who answered strip is on Lots only", () => {
+  expect(showsOwnersAnswered(routeOf("/luxury", ""))).toBe(false);
+  for (const v of ["buyers", "history"]) expect(showsOwnersAnswered({ lane: "luxury", view: v }), v).toBe(false);
+  expect(showsOwnersAnswered({ lane: "luxury", view: "lots" })).toBe(true);
   expect(showsOwnersAnswered({ lane: "luxury", view: "deals" })).toBe(false);
-  expect(showsOwnersAnswered({ lane: "luxury", view: "new" })).toBe(false);
   expect(showsOwnersAnswered({ lane: "agents", view: "history" })).toBe(false);
 });
 

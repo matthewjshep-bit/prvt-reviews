@@ -88,7 +88,9 @@ export function SellerBoard({ leads = [], today = localDay(), busyId = "", error
   );
 }
 
-export function InterestedSellers({ leads = [], owners = [], more = 0, reload }) {
+// `strip={false}` on Luxury → Sellers: the seller list under the board holds
+// everyone else who answered, each with a Track button (LuxuryDirectory.jsx).
+export function InterestedSellers({ leads = [], owners = [], more = 0, reload, strip = true }) {
   const [busyId, setBusy] = useState("");
   const [error, setError] = useState("");
   // One save at a time: each is laid over the last one saved, so two at once would lose one.
@@ -107,7 +109,7 @@ export function InterestedSellers({ leads = [], owners = [], more = 0, reload })
   return (
     <>
       <SellerBoard leads={leads} busyId={busyId} error={error} onSave={save} />
-      <OwnersAnsweredStrip owners={owners} more={more} onTrack={(o) => save(o, { stage: "new" })} />
+      {strip && <OwnersAnsweredStrip owners={owners} more={more} onTrack={(o) => save(o, { stage: "new" })} />}
     </>
   );
 }

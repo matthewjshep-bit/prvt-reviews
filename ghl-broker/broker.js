@@ -16,6 +16,7 @@ import createOutreachRouter from "./routes/outreach.js";
 import createGatekeepersRouter from "./routes/gatekeepers.js";
 import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
 import createLotFinderRouter from "./routes/lot-finder.js";
+import createLuxuryRouter from "./routes/luxury.js";
 import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
 import createDispoRouter from "./routes/dispo.js";
@@ -176,6 +177,8 @@ const gatekeepersRouter = createGatekeepersRouter({ resolveLocation });
 app.use("/api/gatekeepers", gatekeepersRouter);
 // The luxury teardown lane's front end: parcels → skip trace → owner texts.
 app.use("/api/lot-finder", createLotFinderRouter({ resolveLocation }));
+// The Luxury page's hand-picked seller and builder stages. Never sends.
+app.use("/api/luxury", createLuxuryRouter({ resolveLocation }));
 // The lane breaker's strip on the Offers page: which lanes are stopped, and
 // Matt's one click to let one go again (lane-breaker.js). Never sends.
 app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation }));

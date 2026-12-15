@@ -229,3 +229,14 @@ test("older owner messages keep their lane and builder refreshes preserve the co
   assert.equal(b.doc.reach,"builder");
   assert.equal(b.doc.exitPrice,3000000);
 });
+
+test("Postgres keeps a Luxury stage per side and never wipes a saved name with an empty one",{skip},async()=>{
+  const s=await pg(),locationId=crypto.randomUUID();
+  await s.setLuxuryTracker(locationId,{side:"seller",key:"c1",stage:"talk",note:"",label:{name:"Pat Owner",street:"3 Cedar Ct"}});
+  await s.setLuxuryTracker(locationId,{side:"seller",key:"c1",stage:"interested",note:"spring",label:{name:"",street:""}});
+  await s.setLuxuryTracker(locationId,{side:"builder",key:"c1",stage:"sent"});
+  const [e]=await s.listLuxuryTracker(locationId,"seller");
+  assert.deepEqual([e.stage,e.note,e.label.name,e.label.street],["interested","spring","Pat Owner","3 Cedar Ct"]);
+  assert.equal(typeof e.updatedAt,"string");
+  assert.equal((await s.listLuxuryTracker(locationId)).length,2);
+});

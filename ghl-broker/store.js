@@ -1594,6 +1594,31 @@ const pgStore = {
     }
     return { created, updated };
   },
+  /* ---- luxury tracker (the Luxury page's hand-picked stages) ---- */
+  async listLuxuryTracker(locationId, side = null) {
+    const { rows } = await query(
+      `select side, key, stage, note, label, updated_at as "updatedAt"
+       from luxury_tracker where location_id = $1 and ($2::text is null or side = $2)`,
+      [locationId, side]
+    );
+    return rows.map((r) => ({ ...r, updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : r.updatedAt }));
+  },
+  async setLuxuryTracker(locationId, { side, key, stage, note = "", label = {} }) {
+    // Only the parts of the label we have: an empty name never wipes a saved one.
+    const kept = Object.fromEntries(Object.entries(label || {}).filter(([, v]) => v));
+    const { rows } = await query(
+      `insert into luxury_tracker (location_id, side, key, stage, note, label, updated_at)
+       values ($1,$2,$3,$4,$5,$6,now())
+       on conflict (location_id, side, key)
+       do update set stage = excluded.stage, note = excluded.note,
+         label = case when excluded.label = '{}'::jsonb then luxury_tracker.label else luxury_tracker.label || excluded.label end,
+         updated_at = now()
+       returning side, key, stage, note, label, updated_at as "updatedAt"`,
+      [locationId, side, key, stage, note, kept]
+    );
+    const r = rows[0];
+    return { ...r, updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : r.updatedAt };
+  },
   async listLotBuilders(locationId, { pocketId = null, status = null, limit = 5000 } = {}) {
     const { rows } = await query(
       `select builder_key as "builderKey", pocket_id as "pocketId", status, contact_id as "contactId", imported_at as "importedAt",
@@ -2124,6 +2149,7 @@ const fileStore = (() => {
       data.gatekeeperHooks = data.gatekeeperHooks || {};
       data.lotOwners = data.lotOwners || {};
       data.lotBuilders = data.lotBuilders || {};
+      data.luxuryTracker = data.luxuryTracker || {};
       data.jobCursors = data.jobCursors || {};
       data.replyDrafts = data.replyDrafts || {};
       data.appErrors = data.appErrors || {};
@@ -3198,6 +3224,23 @@ const fileStore = (() => {
       }
       persist();
       return { created, updated };
+    },
+    /* ---- luxury tracker ---- */
+    async listLuxuryTracker(locationId, side = null) {
+      ensure();
+      return Object.values(data.luxuryTracker)
+        .filter((r) => r.locationId === locationId && (!side || r.side === side))
+        .map(({ locationId: _l, ...r }) => ({ ...r }));
+    },
+    async setLuxuryTracker(locationId, { side, key, stage, note = "", label = {} }) {
+      ensure();
+      const k = `${locationId}|${side}|${key}`;
+      const prev = data.luxuryTracker[k];
+      const kept = Object.fromEntries(Object.entries(label || {}).filter(([, v]) => v));
+      data.luxuryTracker[k] = { locationId, side, key, stage, note, label: { ...(prev?.label || {}), ...kept }, updatedAt: nowIso() };
+      persist();
+      const { locationId: _l, ...row } = data.luxuryTracker[k];
+      return { ...row };
     },
     async listLotBuilders(locationId, { pocketId = null, status = null, limit = 5000 } = {}) {
       ensure();

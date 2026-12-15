@@ -764,7 +764,7 @@ export default function Dispositions({ lane = "" }) {
 
   return (
     <div className="space-y-3">
-      {lanePage && <button className={BTN} onClick={()=>setTools(false)}>← Builders by area</button>}
+      {lanePage && <button className={BTN} onClick={()=>setTools(false)}>← Builders</button>}
       {/* ---- header ---- */}
       <div className="flex flex-wrap items-center gap-3">
         <div>

@@ -925,6 +925,10 @@ export const suggestLotPocket = (address, radiusMiles) => post(`/api/lot-finder/
 export const runLotFinder = ({ dryRun = true } = {}) => post(`/api/lot-finder/run`, { dryRun, wait: false });
 export const getLotBuilders = ({ pocketId = "", limit = 500 } = {}) =>
   fetch(`${API_BASE}/api/lot-finder/builders?${locq()}${pocketId ? `&pocketId=${encodeURIComponent(pocketId)}` : ""}&limit=${limit}`).then(j);
+// The Luxury page's hand-picked stages (shared/luxury-tracker.js): a seller's
+// "Talk to them" / "Interested"…, a builder's "Sent a lot" / "Working a deal"….
+export const getLuxuryTracker = (side = "") => fetch(`${API_BASE}/api/luxury/tracker?${locq()}${side ? `&side=${encodeURIComponent(side)}` : ""}`).then(j);
+export const setLuxuryStage = ({ side, key, stage, note = "", label = {} }) => post(`/api/luxury/tracker`, { side, key, stage, note, label });
 
 export const getMessagePreview = (show="",signal,offset=0,lane="all") =>
   fetch(`${API_BASE}/api/offers/automations/conversation?${locq()}&preview=1&show=${encodeURIComponent(show)}&offset=${offset}&lane=${encodeURIComponent(lane)}`,{signal,cache:"no-store"}).then(j);

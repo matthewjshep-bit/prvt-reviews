@@ -206,7 +206,7 @@ export function NeedsElsewhere({ items = [] }) {
 const VIEW_KEYS = new Set(ALL_VIEWS.map((v) => v.key));
 const urlSlice = () => (typeof window !== "undefined" ? readTableParams(window.location.search, VIEW_KEYS) : { tab: null, q: "" });
 
-export default function OffersHistory({ sellerView = false, desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
+export default function OffersHistory({ sellerView = false, owners = [], ownersMore = 0, onBoard = [], onTrack = null, desk = false, onNew = null, onDeal, settings: appSettings = null, only = null,
   needs = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   // `initialOffers`: a book handed in (the tests' static render); the page
   // itself always loads its own.
@@ -965,13 +965,13 @@ export default function OffersHistory({ sellerView = false, desk = false, onNew 
   if (sellerView && !tools) return <>
     <MachineTrouble/>
     {error && <ErrorBar>{error}</ErrorBar>}
-    <SellerDirectory offers={scoped} onOpen={openDetail} opening={opening} onAdvanced={()=>setTools(true)}/>
+    <SellerDirectory offers={scoped} owners={owners} more={ownersMore} onBoard={onBoard} onTrack={onTrack} onOpen={openDetail} opening={opening} onAdvanced={()=>setTools(true)}/>
     {modals}
   </>;
 
   return (
     <>
-      {sellerView && <button className={BTN} onClick={()=>setTools(false)}>← Sellers with offers</button>}
+      {sellerView && <button className={BTN} onClick={()=>setTools(false)}>← Sellers</button>}
       {/* A rejected key or a stopped revenue job (renders nothing when all is well). */}
       <MachineTrouble />
       {/* Runs kicked off by a GHL workflow when an agent texts in. Renders

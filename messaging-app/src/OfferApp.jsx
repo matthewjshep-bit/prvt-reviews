@@ -52,7 +52,7 @@ import CompanionView from "./CompanionView.jsx";
 import { COMPANION_WINDOW } from "./companion.js";
 import { appHref, movedTo } from "./links.js";
 import { ContactDrawerContext } from "./ContactLink.jsx";
-import { getLocationId, getNeedsMatt, getOffer, getSettings } from "./api.js";
+import { getLocationId, getNeedsMatt, getOffer, getSettings, markSeller } from "./api.js";
 import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered } from "./app-nav.js";
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
@@ -396,14 +396,22 @@ export default function OfferApp() {
         )}
         {(view === "history" || view === "deals" || view === "advanced" || view === "buyers" || view === "lots") && <LaneBreakerStrip />}
         {/* Luxury: homeowners who answered a lot text and wait on Matt's call
-            and number, atop Buyers (where the lane opens), Offers and Lots. */}
+            and number. On Lots, the whole thing: the Interested sellers board
+            (InterestedSellers.jsx) and the strip of everyone else who answered.
+            On Sellers (where the lane opens) the board sits atop the seller
+            list, which holds everyone else as rows with a stage
+            (LuxuryDirectory.jsx), so there's no strip there. */}
         {showsOwnersAnswered(route) && <InterestedSellers leads={answered.leads} owners={answered.owners} more={answered.more} reload={answered.reload} />}
-        {/* Luxury → Buyers: the book narrowed to builders and lot buyers, each
-            with their buy box and what they've built, and the builders the
-            finder found who aren't in the book yet (Dispositions lane="luxury"). */}
+        {lane === "luxury" && view === "history" && <InterestedSellers leads={answered.leads} reload={answered.reload} strip={false} />}
+        {/* Luxury → Builders: the book narrowed to builders and lot buyers, by
+            neighborhood, each with a disposition stage (BuilderDirectory.jsx);
+            All tools opens the full book (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
           <OffersHistory desk sellerView={lane==="luxury"} key={lane}
+            owners={lane === "luxury" ? answered.owners : []} ownersMore={lane === "luxury" ? answered.more : 0}
+            onBoard={lane === "luxury" ? answered.leads : []}
+            onTrack={lane === "luxury" ? (o) => markSeller(o.contactId, { stage: "new", street: o.street || "" }).then(answered.reload) : null}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}
