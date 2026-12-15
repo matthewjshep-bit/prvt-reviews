@@ -1120,6 +1120,10 @@ test("an owner who asked for a price is on the seller board with Matt's number, 
     ["s-priced", "", "price", "offered", 1200000],
   ]);
   assert.deepEqual(first.owners.map((o) => [o.contactId, o.said]), [["s-no", { kind: "no" }]], "a lead isn't listed twice, and a no says so");
+  // 2026-12-15: our offer is tied to the seller, off every offer on the contact, with the day it went.
+  const priced = first.leads.find((x) => x.contactId === "s-priced");
+  assert.deepEqual([priced.offer.status, priced.offer.cashAmount, typeof priced.offer.id, Boolean(priced.priceAt)], ["sent", 1200000, "string", true]);
+  assert.equal(first.leads.find((x) => x.contactId === "s-ask").offer, null);
 
   assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "offered", price: "$1,150,000" }, now: T0 })).ok, true);
   assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { followUpOn: "2026-12-18", note: "wants a fast close" }, now: T0 + 1000 })).ok, true);

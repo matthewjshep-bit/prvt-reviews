@@ -196,13 +196,17 @@ const offerState = (o) => o?.status || (o?.deal ? "accepted" : (o?.sends || []).
 
 /**
  * linkedOffer(offers) → the one offer to show for a seller, or null: the
- * newest live one with a price, else their newest draft (to finish). Retired
- * and dead offers are never the link.
+ * newest live one that went out, else their newest live one (a draft to
+ * finish), else the newest one that died. A dead one still links (2026-12-15):
+ * the conversation files a seller's "no" as a pass on the offer for their
+ * house, and the editor keeps one offer a house, so "Write offer" on such a
+ * seller landed on that passed offer anyway. Retired ones are never the link.
  */
 export function linkedOffer(offers = []) {
-  const live = (offers || []).filter((o) => o && !o.retired && !o.supersededBy && !DEAD_OFFER.has(offerState(o)));
+  const mine = (offers || []).filter((o) => o && !o.retired && !o.supersededBy);
+  const live = mine.filter((o) => !DEAD_OFFER.has(offerState(o)));
   const newest = (list) => [...list].sort((a, b) => offerAt(b).localeCompare(offerAt(a)))[0] || null;
-  return newest(live.filter((o) => Number(o.cashAmount) > 0 && offerState(o) !== "draft")) || newest(live);
+  return newest(live.filter((o) => offerState(o) !== "draft" && offerState(o) !== "new")) || newest(live) || newest(mine);
 }
 
 /**
@@ -219,13 +223,14 @@ export function sellerBook({ leads = [], offers = [] } = {}) {
     by.get(o.contactId).push(o);
   }
   const rows = (leads || []).map((l) => {
-    const offer = linkedOffer(by.get(l.contactId));
+    // The page's own rows first (whole offers); else the one the broker linked.
+    const offer = linkedOffer(by.get(l.contactId)) || l.offer || null;
     by.delete(l.contactId);
     return { ...l, offer };
   });
   for (const [contactId, list] of by) {
     const offer = linkedOffer(list);
-    if (!offer || !(Number(offer.cashAmount) > 0) || offerState(offer) === "draft") continue;
+    if (!offer || !(Number(offer.cashAmount) > 0) || ["draft", "new"].includes(offerState(offer)) || DEAD_OFFER.has(offerState(offer))) continue;
     rows.push({ contactId, name: offer.contactName || "", street: String(offer.address || "").split(",")[0].trim(), at: "", replies: 0, read: "",
       stage: offerState(offer) === "accepted" ? "contract" : "offered", price: Number(offer.cashAmount), priceAt: offerAt(offer),
       followUpOn: null, note: "", markedAt: "", offerOnly: true, offer });

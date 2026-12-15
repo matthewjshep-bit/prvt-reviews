@@ -85,7 +85,8 @@ test("a seller's written offer is tied to their row: the live priced one, else t
   const dead = { id: "x", contactId: "c1", status: "we_passed", cashAmount: 1, statusAt: "2026-12-12" };
   assert.equal(linkedOffer([draft, sent, dead]).id, "s");
   assert.equal(linkedOffer([draft, dead]).id, "d");
-  assert.equal(linkedOffer([dead, { ...sent, retired: true }]), null);
+  assert.equal(linkedOffer([dead, { ...sent, retired: true }]).id, "x", "the passed offer on their house still links: the editor would land on it anyway");
+  assert.equal(linkedOffer([{ ...sent, retired: true }]), null);
 });
 
 test("a seller who only has a written offer out is listed as offer out, with the day it went", () => {
@@ -101,4 +102,9 @@ test("a seller who only has a written offer out is listed as offer out, with the
   });
   assert.deepEqual(rows.map((r) => [r.contactId, r.stage, r.offer?.id]), [["c1", "new", "a"], ["c2", "offered", "b"], ["c4", "contract", "d"]]);
   assert.deepEqual([rows[1].street, rows[1].price, rows[1].priceAt], ["9 Fir Ln", 2400000, "2026-12-08"]);
+});
+
+test("an offer the page didn't load still links when the broker sent it with the seller", () => {
+  const [r] = sellerBook({ leads: [{ contactId: "c1", stage: "new", offer: { id: "old", status: "we_passed" } }], offers: [] });
+  assert.equal(r.offer.id, "old");
 });

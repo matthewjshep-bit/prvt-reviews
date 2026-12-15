@@ -51,7 +51,7 @@ import {
   suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
-import { foldSellers, lastMark, sellerMark, SELLER_MARKED, SELLER_READS } from "./shared/seller-leads.js";
+import { foldSellers, lastMark, linkedOffer, sellerMark, SELLER_MARKED, SELLER_READS } from "./shared/seller-leads.js";
 import { heldDraft } from "./shared/lane-breaker.js";
 import { agentNotBuyer } from "./shared/luxury-buyers.js";
 
@@ -385,7 +385,12 @@ async function leadRow({ store, locationId, lead }) {
   if ((outs || []).length) return null;
   const offer = (offers || []).filter((o) => hasLotOffer([o]) && Number(o.cashAmount) > 0)
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
+  // Their offer, off every offer on the contact (the Luxury page's own list
+  // leaves some out), so the row links it instead of offering to write a second.
+  const link = linkedOffer(offers || []);
   return { ...lead, name: String(profile?.name || "").trim(),
+    offer: link ? { id: link.id, contactId: lead.contactId, address: link.address || "", status: link.status || "", cashAmount: Number(link.cashAmount) || 0,
+      statusAt: link.statusAt || "", createdAt: link.createdAt || "" } : null,
     stage: offer && lead.stage === "new" ? "offered" : lead.stage, price: lead.price ?? (offer ? Number(offer.cashAmount) : null),
     // The day our number went to them: the save that carried it, else the written offer's.
     priceAt: lead.priceAt || (lead.price == null && offer ? String(offer.statusAt || offer.createdAt || "") : "") };

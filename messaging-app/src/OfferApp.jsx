@@ -141,6 +141,7 @@ export default function OfferApp() {
   const [route, setRouteState] = useState(initialRoute);
   const { lane, view } = route;
   const [initialContactId, setInitialContactId] = useState(() => readParam("contact_id"));
+  const [initialContactName, setInitialContactName] = useState("");   // known already by the page that started the offer
   const [editing, setEditing] = useState(null); // draft/offer being reopened in the form
   // The deal to open when the Deals view mounts (2026-11-23): a promote lands
   // on the new deal to confirm its fee, dates and kind, not on the list.
@@ -172,6 +173,7 @@ export default function OfferApp() {
   const resetForm = () => {
     setEditing(null);
     setInitialContactId(""); // a deep-linked contact stays only for the first form
+    setInitialContactName("");
     setFormNonce((n) => n + 1);
     try { window.scrollTo({ top: 0 }); } catch { /* noop */ }
   };
@@ -376,6 +378,7 @@ export default function OfferApp() {
             key={editing?.id || `blank-${formNonce}`}
             settings={settings}
             initialContactId={initialContactId}
+            initialContactName={initialContactName}
             restore={editing}
             onReset={resetForm}
             onSettingsSaved={(s) => setSettings(s)}
@@ -401,7 +404,7 @@ export default function OfferApp() {
           <OffersHistory desk sellerView={lane==="luxury"} key={lane}
             leads={lane === "luxury" ? answered.leads : []} owners={lane === "luxury" ? answered.owners : []}
             ownersMore={lane === "luxury" ? answered.more : 0} reloadSellers={answered.reload}
-            onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
+            onNew={(contactId, name = "") => { setEditing(null); setInitialContactId(contactId); setInitialContactName(name); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}
             onNeedsCount={lane === "agents" ? reportNeeds : null}

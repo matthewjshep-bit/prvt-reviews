@@ -853,12 +853,13 @@ export default function NewOffer(props) {
     <OfferEditor key={swap ? `${swap.row.id}:${swap.n}` : "own"} {...props}
       restore={swap ? swap.row : props.restore}
       initialContactId={swap ? undefined : props.initialContactId}
+      initialContactName={swap ? undefined : props.initialContactName}
       initialAddress={swap ? undefined : props.initialAddress}
       openedNote={swap?.note || ""} onSwap={onSwap} />
   );
 }
 
-function OfferEditor({ settings, initialContactId, initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onDeal, openedNote = "", onSwap, startLane = "" }) {
+function OfferEditor({ settings, initialContactId, initialContactName = "", initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onDeal, openedNote = "", onSwap, startLane = "" }) {
   // `restore` reopens a saved draft or an existing offer. Both carry a full
   // form snapshot (drafts in .draft, created offers in .snapshot) so the
   // comps workspace and rehab scope come back exactly as they were; very old
@@ -885,8 +886,14 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     snap?.contact ||
     (restore?.contactId
       ? { id: restore.contactId, name: restore.contactName || "", phone: "", email: "" }
-      : null)
+      // A new offer started for someone the page already names (Luxury →
+      // Sellers, Write offer): their name shows at once. The lookup below took
+      // four seconds and failed silently, leaving the box empty (2026-12-15).
+      : !restore && initialContactId && initialContactName
+        ? { id: initialContactId, name: initialContactName, phone: "", email: "" }
+        : null)
   );
+  const seededContact = useRef(Boolean(!restore && !snap?.contact && initialContactId && initialContactName));
   const [newContact, setNewContact] = useState(snap?.newContact || { name: "", phone: "" });
   // A row with paper reopens at the figures and the price settings that
   // priced its letter (calc.inputs with its override, calc.settings), not the
@@ -1268,10 +1275,11 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Deep link (?contact_id= from the GHL contact panel): preselect the
   // contact and prefill their property address.
   useEffect(() => {
-    if (!initialContactId || contact) return;
+    if (!initialContactId || (contact && !seededContact.current)) return;
     getContactDetail(initialContactId)
       .then((d) => {
-        setContact({ id: d.id, name: d.name, phone: d.phone, email: d.email });
+        // Someone picked by hand while this was on its way stays picked.
+        setContact((cur) => (cur && cur.id !== d.id ? cur : { id: d.id, name: d.name || cur?.name || "", phone: d.phone, email: d.email }));
         // The whole address (street, city, state, ZIP) when the record can
         // finish the shorthand field; the field itself otherwise.
         const addr = d.address || pickContactAddress(d.custom);

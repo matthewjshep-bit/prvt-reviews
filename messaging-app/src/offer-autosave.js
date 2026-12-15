@@ -91,7 +91,15 @@ export function engineOf({ restore = null, snap = null } = {}) {
 }
 
 /** restoredInputs({ restore, snap, initialAddress }) → the form's first inputs. */
-export function restoredInputs({ restore = null, snap = null, initialAddress = "" } = {}) {
+export function restoredInputs(args = {}) {
+  const out = restoredInputsOf(args);
+  // A row with no address in its form copy or its letter figures (a lot offer
+  // the conversation filed, a held underwrite that never priced) still knows
+  // its house: the editor opened on one with an empty address box (2026-12-15).
+  const own = String(args.restore?.address || "").trim();
+  return !String(out.address || "").trim() && own ? { ...out, address: own } : out;
+}
+function restoredInputsOf({ restore = null, snap = null, initialAddress = "" } = {}) {
   const r = pricedRow(restore);
   const figures = r ? {
     askingPrice: fmtN(r.calc.inputs.askingPrice),

@@ -52,7 +52,7 @@ function SellerRow({ row, today, busy, opening, onSave, onOpen, onNew }) {
   const who = row.name || row.street || "Lot owner";
   const due = followUpDue(row, today);
   const o = row.offer;
-  const written = o && Number(o.cashAmount) > 0 && effectiveStatus(o) !== "draft";
+  const unsent = o && ["draft", "new"].includes(effectiveStatus(o));
   return (
     <article className="lx-row" aria-label={who} aria-busy={busy}>
       <div className="lx-who">
@@ -72,10 +72,10 @@ function SellerRow({ row, today, busy, opening, onSave, onOpen, onNew }) {
           {row.price && row.priceAt ? `${shortDay(row.priceAt)} · ` : ""}
           {o ? (
             <button type="button" onClick={() => onOpen?.(o)} aria-busy={opening === o.id}>
-              {written ? `Open offer · ${OFFER_STATUS[effectiveStatus(o)]?.label || "offer"}` : "Finish draft offer"}
+              {unsent ? "Finish draft offer" : `Open offer · ${OFFER_STATUS[effectiveStatus(o)]?.label || "offer"}`}
             </button>
           ) : (
-            <button type="button" onClick={() => onNew?.(row.contactId)}>Write offer</button>
+            <button type="button" onClick={() => onNew?.(row.contactId, row.name || "")}>Write offer</button>
           )}
         </small>
       </div>

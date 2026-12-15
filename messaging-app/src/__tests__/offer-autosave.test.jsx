@@ -336,3 +336,10 @@ test("an engine draft whose ARV is likely high never opens above our own comps A
   const lower = { ...ENGINE_DRAFT, draft: { ...ENGINE_DRAFT.draft, engine: { ...ENGINE_DRAFT.draft.engine, arv: 455000, triage: "over_theirs" } } };
   expect(restoredInputs({ restore: lower, snap: lower.draft }).arv).toBe("455,000");
 });
+
+// 2026-12-15: opening a seller's passed lot offer from Luxury → Sellers showed an empty address box.
+test("a reopened offer with no address in its form copy still opens on its house", () => {
+  expect(restoredInputs({ restore: { id: "x", status: "passed", address: "9 Fir Ln, Medina, WA 98039" } }).address).toBe("9 Fir Ln, Medina, WA 98039");
+  expect(restoredInputs({ restore: { id: "x", status: "draft", address: "9 Fir Ln", draft: { inputs: { address: "12 Typed St" } } }, snap: { inputs: { address: "12 Typed St" } } }).address).toBe("12 Typed St");
+  expect(restoredInputs({}).address).toBe("");
+});
