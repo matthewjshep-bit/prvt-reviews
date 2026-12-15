@@ -1,151 +1,163 @@
-// LuxuryDirectory.jsx — Luxury → Sellers, where the Luxury page opens (Matt,
-// 2026-12-14: "Let's just open up Luxury and default to sellers… keep track of
-// the sellers who have responded to us"). One row per seller: the owners who
-// answered a lot text (GET /api/lot-finder/answered), the sellers with a
-// luxury offer, and anyone Matt gave a stage, each with a stage dropdown
-// ("Talk to them", "Interested"…) and a note. Rules in shared/luxury-tracker.js.
+// LuxuryDirectory.jsx — Luxury → Sellers, where the Luxury page opens.
+//
+// One list (Matt, 2026-12-15: "efficient, effective, and minimal… a great way
+// to keep track of sellers"). Every seller worth tracking is a row, grouped by
+// stage: who they are and what they said, the stage, our offer, the day to go
+// back, and a note. A change saves itself. Rules: shared/seller-leads.js.
+//
+// Our offer is tied to the seller on the row: the number, the day it went,
+// and the written offer when there is one (Open offer), or Write offer to
+// start one for them. A seller who only has a written offer out is listed too.
+//
+// Everyone else who answered (a no, a wrong person, nothing clear) is folded
+// away at the bottom; Track brings one up. Nothing here texts anyone.
 
-import React, { useState } from "react";
-import ContactLink from "./ContactLink.jsx";
+import React, { useEffect, useRef, useState } from "react";
+import { SELLER_READS, SELLER_STAGES, followUpDue, sellerBook, sellersByStage } from "@shared/seller-leads.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { effectiveStatus, OFFER_STATUS } from "@shared/offer-status.js";
-import { sellerRows, filterByStage, orderSellers, stageCounts } from "@shared/luxury-tracker.js";
-import { StageChips, StageNote, StagePicker, useLuxuryTracker } from "./LuxuryTracker.jsx";
+import { markSeller } from "./api.js";
+import ContactLink from "./ContactLink.jsx";
 import { saidLabel } from "./OwnersAnswered.jsx";
 import { ago } from "./ui.jsx";
 import "./lux-directory.css";
 
-const matches = (q, ...fields) => fields.join(" ").toLowerCase().includes(q.trim().toLowerCase());
-const date = (o) => o.statusAt || o.updatedAt || o.createdAt || "";
-const priority = (o) =>
-  o.isCurrent === false || o.retired
-    ? 3
-    : ({ countered: 0, accepted: 0, sent: 1, no_response: 1, draft: 2, new: 2 }[effectiveStatus(o)] ?? 3);
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const shortDay = (iso) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+};
 
-export function sellerGroups(offers, query, status) {
-  const groups = new Map();
-  for (const o of offers) {
-    const id = o.contactId || "unknown-" + o.id;
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(o);
-  }
-  const order = (a, b) => priority(a) - priority(b) || date(b).localeCompare(date(a));
-  return [...groups.values()]
-    .map((rows) =>
-      rows
-        .filter(
-          (o) =>
-            (!status || effectiveStatus(o) === status) &&
-            matches(query, o.address, o.contactName, o.cashAmount),
-        )
-        .sort(order),
-    )
-    .filter((rows) => rows.length)
-    .sort((a, b) => order(a[0], b[0]));
+// A box that saves when Matt leaves it or presses Enter, and follows the saved value otherwise.
+function SaveField({ value, onSave, ...rest }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const save = () => { if (text.trim() !== value) onSave(text.trim()); };
+  return <input {...rest} value={text} onChange={(e) => setText(e.target.value)} onBlur={save}
+    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
-// `onBoard`: the Interested sellers board's leads (InterestedSellers.jsx, atop
-// this list), left out here so nobody shows twice. `onTrack(owner)` puts an
-// owner who answered on that board, like the strip's Track button.
-export function SellerDirectory({ offers = [], owners = [], more = 0, onBoard = [], onTrack = null, onOpen, opening, onAdvanced, tracker = null }) {
-  const [q, search] = useState("");
-  const [stage, setStage] = useState("");
-  const [tracking, setTracking] = useState("");
-  const { entries, save, error } = useLuxuryTracker("seller", tracker);
-  const boarded = new Set(onBoard.map((l) => l.contactId).filter(Boolean));
-  const track = async (r) => {
-    setTracking(r.contactId);
-    try { await onTrack({ contactId: r.contactId, street: r.street, name: r.name }); } finally { setTracking(""); }
-  };
-  const rows = sellerRows({ owners, offers, tracker: [...entries.values()] }).filter((r) => !boarded.has(r.contactId)).filter((r) =>
-    !q.trim() || matches(q, r.name, r.street, ...r.offers.flatMap((o) => [o.address, o.contactName, o.cashAmount])));
-  const counts = stageCounts("seller", rows);
-  const shown = orderSellers(filterByStage("seller", rows, stage));
-  const order = (a, b) => priority(a) - priority(b) || date(b).localeCompare(date(a));
-  const keep = (r, patch) => save(r.key, { stage: r.stage, note: r.note, label: { name: r.name, street: r.street }, ...patch });
+// The day, saved once it is whole: typing a year passes through 0002 and 0020,
+// and a half-typed date reads as empty, so a clear waits until he leaves the box.
+export const dayToSave = (v, { leaving = false } = {}) => (v ? Number(v.slice(0, 4)) >= 2020 : leaving);
+function DayField({ value, onSave, ...rest }) {
+  const [day, setDay] = useState(value);
+  useEffect(() => setDay(value), [value]);
+  const save = (v, opts) => { if (v !== value && dayToSave(v, opts)) onSave(v); };
+  return <input type="date" {...rest} className={day ? "" : "lx-empty"} value={day}
+    onChange={(e) => { setDay(e.target.value); save(e.target.value); }} onBlur={(e) => save(e.target.value, { leaving: true })} />;
+}
+
+function SellerRow({ row, today, busy, opening, onSave, onOpen, onNew }) {
+  const who = row.name || row.street || "Lot owner";
+  const due = followUpDue(row, today);
+  const o = row.offer;
+  const written = o && Number(o.cashAmount) > 0 && effectiveStatus(o) !== "draft";
+  return (
+    <article className="lx-row" aria-label={who} aria-busy={busy}>
+      <div className="lx-who">
+        <ContactLink contactId={row.contactId} name={who} party="owner" className="lx-name" />
+        <small>
+          {[row.name && row.street, SELLER_READS[row.read], row.at && ago(row.at)].filter(Boolean).join(" · ")}
+        </small>
+      </div>
+      <select aria-label={`Stage for ${who}`} value={row.stage} onChange={(e) => onSave({ stage: e.target.value })}>
+        {SELLER_STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+      </select>
+      <div className="lx-offercell">
+        <SaveField inputMode="numeric" placeholder="$" aria-label={`Our offer to ${who}`} value={row.price ? fmtMoney(row.price) : ""}
+          // A number typed on someone still waiting for one means the offer is out.
+          onSave={(v) => onSave({ price: v, ...(v && (row.stage === "new" || row.stage === "talk") ? { stage: "offered" } : {}) })} />
+        <small>
+          {row.price && row.priceAt ? `${shortDay(row.priceAt)} · ` : ""}
+          {o ? (
+            <button type="button" onClick={() => onOpen?.(o)} aria-busy={opening === o.id}>
+              {written ? `Open offer · ${OFFER_STATUS[effectiveStatus(o)]?.label || "offer"}` : "Finish draft offer"}
+            </button>
+          ) : (
+            <button type="button" onClick={() => onNew?.(row.contactId)}>Write offer</button>
+          )}
+        </small>
+      </div>
+      <div className={due ? "lx-due" : ""}>
+        <DayField aria-label={`Follow up with ${who}`} value={row.followUpOn || ""} onSave={(v) => onSave({ followUpOn: v })} />
+        {due && <small>Follow up now</small>}
+      </div>
+      <SaveField aria-label={`Note on ${who}`} placeholder="Note" maxLength={500} value={row.note || ""} onSave={(v) => onSave({ note: v })} />
+    </article>
+  );
+}
+
+/** The page from its rows (exported for the test). */
+export function SellerList({ leads = [], offers = [], owners = [], more = 0, today = localDay(), busyId = "", error = "", opening = "",
+  onSave = () => {}, onTrack = null, onOpen, onNew, onAdvanced }) {
+  const rows = sellerBook({ leads, offers });
+  const groups = sellersByStage(rows, today).filter((g) => g.rows.length);
   return (
     <section className="lx" aria-label="Sellers">
-      {!!boarded.size && <h2 className="lx-listhead">Everyone else</h2>}
-      <div className="lx-tools">
-        <input
-          type="search"
-          placeholder="Search seller, address or amount"
-          aria-label="Search sellers"
-          value={q}
-          onChange={(e) => search(e.target.value)}
-        />
-        <button onClick={onAdvanced}>All offer tools</button>
-      </div>
-      <StageChips side="seller" counts={counts} value={stage} onChange={setStage} />
-      {error && <p role="alert" className="text-amber-800">{error}</p>}
-      <p className="lx-count" aria-live="polite">
-        {shown.length} seller{shown.length === 1 ? "" : "s"}
-        {more > 0 && <span title="The answered list holds the newest 50 from the last 60 days"> · up to {more} more answered earlier</span>}
-      </p>
-      <div className="sf-list">
-        {!shown.length && (
-          <p className="p-5">
-            {rows.length || q ? "No sellers here. Try another stage or search." : "Owners who answer and sellers with a luxury offer will appear here."}
-          </p>
-        )}
-        {shown.map((r) => {
-          const said = saidLabel(r.said);
-          const list = [...r.offers].sort(order);
-          return (
-            <article className="lx-seller lx-tracked" key={r.key}>
-              <div className="lx-who">
-                {r.contactId ? (
-                  <ContactLink contactId={r.contactId} party="owner" name={r.name || r.street || "Unknown seller"} className="lx-name" />
-                ) : (
-                  <strong>{r.name || "Unknown seller"}</strong>
+      {error && <p role="alert" className="lx-error">{error}</p>}
+      {groups.length ? (
+        <div className="lx-table">
+          <div className="lx-head" aria-hidden="true">
+            <span>Seller</span><span>Stage</span><span>Our offer</span><span>Follow up</span><span>Note</span>
+          </div>
+          {groups.map((g) => (
+            <div key={g.key} role="group" aria-label={g.label}>
+              <h2>{g.label} <b>{g.rows.length}</b></h2>
+              {g.rows.map((r) => (
+                <SellerRow key={r.contactId} row={r} today={today} busy={busyId === r.contactId} opening={opening}
+                  onSave={(patch) => onSave(r, patch)} onOpen={onOpen} onNew={onNew} />
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="lx-none">No sellers yet. An owner who answers with interest shows here, and so does anyone you send an offer.</p>
+      )}
+      {!!owners.length && (
+        <details className="lx-rest">
+          <summary>
+            Answered, not a lead <b>{owners.length}{more > 0 ? "+" : ""}</b>
+          </summary>
+          <ul>
+            {owners.map((o) => (
+              <li key={o.contactId}>
+                <ContactLink contactId={o.contactId} name={o.name || o.street || "Lot owner"} party="owner" className="lx-name" />
+                <span>{[o.name && o.street, saidLabel(o.said) || "worth a read", ago(o.at)].filter(Boolean).join(" · ")}</span>
+                {onTrack && (
+                  <button type="button" onClick={() => onTrack(o)} aria-label={`Track ${o.name || o.street || "this owner"} as a seller`}>Track</button>
                 )}
-                <small>
-                  {[r.name && r.street, r.answeredAt && `answered ${ago(r.answeredAt)}${r.replies > 1 ? ` · ${r.replies} texts` : ""}`, said]
-                    .filter(Boolean).join(" · ") || (r.at ? `updated ${ago(r.at)}` : "")}
-                </small>
-              </div>
-              <div className="lx-track">
-                {onTrack && r.answeredAt && r.contactId && (
-                  <button type="button" className="lx-trackbtn" onClick={() => track(r)} aria-busy={tracking === r.contactId}
-                    aria-label={`Track ${r.name || r.street || "this owner"} as an interested seller`}>
-                    {tracking === r.contactId ? "…" : "Track"}
-                  </button>
-                )}
-                <StagePicker side="seller" value={r.stage} label={`Stage for ${r.name || r.street || "seller"}`}
-                  onChange={(v) => keep(r, { stage: v })} />
-                <StageNote value={r.note} label={`Note for ${r.name || r.street || "seller"}`} onSave={(note) => keep(r, { note })} />
-              </div>
-              {!!list.length && (
-                <div className="lx-offers">
-                  {list.map((o) => {
-                    const s = OFFER_STATUS[effectiveStatus(o)];
-                    return (
-                      <button
-                        className="lx-offer sf-item"
-                        key={o.id}
-                        data-offer-row={o.id}
-                        onClick={() => onOpen?.(o)}
-                        aria-busy={opening === o.id}
-                      >
-                        <span>
-                          <strong>{o.address || "Address missing"}</strong>
-                          <small>
-                            {o.retired ? "Retired · " : o.supersededBy ? "Replaced · " : ""}
-                            {date(o).slice(0, 10)}
-                          </small>
-                        </span>
-                        <strong>{Number(o.cashAmount) > 0 ? fmtMoney(o.cashAmount) : "Unpriced"}</strong>
-                        <span className={"lx-badge " + (s?.cls || "")}>{s?.label || effectiveStatus(o)}</span>
-                        <span aria-hidden="true">{opening === o.id ? "…" : "›"}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </article>
-          );
-        })}
-      </div>
+              </li>
+            ))}
+          </ul>
+          {more > 0 && <p>Showing the newest {owners.length}; up to {more} more answered earlier.</p>}
+        </details>
+      )}
+      {onAdvanced && <button type="button" className="lx-quiet" onClick={onAdvanced}>All luxury offers</button>}
     </section>
+  );
+}
+
+/** The page: the list, and its saves (one at a time, each laid over the last). */
+export function SellerDirectory({ leads = [], offers = [], owners = [], more = 0, reload, onOpen, onNew, opening, onAdvanced }) {
+  const [busyId, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const queue = useRef(Promise.resolve());
+  const save = (person, patch) => { queue.current = queue.current.then(() => saveOne(person, patch)); };
+  const saveOne = async (person, patch) => {
+    setBusy(person.contactId);
+    setError("");
+    try {
+      // A seller listed off a written offer alone has no mark yet: the first save keeps their stage.
+      const first = person.offerOnly ? { stage: person.stage } : {};
+      await markSeller(person.contactId, { ...first, ...patch, street: person.street || "" });
+      await reload?.();
+    } catch (e) {
+      setError(`${person.name || person.street || "That seller"} didn't save: ${e?.message || "try again"}`);
+    } finally { setBusy(""); }
+  };
+  return (
+    <SellerList leads={leads} offers={offers} owners={owners} more={more} busyId={busyId} error={error} opening={opening}
+      onSave={save} onTrack={(o) => save(o, { stage: "new" })} onOpen={onOpen} onNew={onNew} onAdvanced={onAdvanced} />
   );
 }

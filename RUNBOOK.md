@@ -665,25 +665,18 @@ like "I'll have a number for you today" is flagged `NUMBER_TIME_FLAG` and
 held; the agent-worded `MATT_PRICES_LINE` stays out of the owner prompt.
 
 **Interested sellers** (Matt, 2026-12-14: "a better way to keep track of these
-people who replied affirmatively in our luxury tab"). A board above Owners who
-answered, on the same Luxury tabs (`InterestedSellers.jsx`, rules in
-`shared/seller-leads.js`). Each answer is read as it arrives into a gist on
-its `lot_owner_replied` row (`data.read`, by plain rules, no model, never the
-words): **asked about price**, **open to talking** or **not yet** puts the
-owner on the board; a no, a wrong person, an auto-reply or anything unclear
-stays in the strip, which now says which (its **Track** button puts a misread
-one on the board). Three groups: **Needs your number**, **Number given**,
-**Follow up later**. Matt sets the stage, his number (typing one moves them to
-Number given), a follow-up day (due ones come first, marked **Follow up now**)
-and a note. `POST /api/lot-finder/sellers/:contactId` writes each save as a
-`lot_owner_stage` event, so the history is kept; there is no table and no
-text is ever sent from here. His stage stands until they answer again: a later
-no takes them off, and a closed owner who writes back with interest returns.
-An owner who opted out drops off; a lot offer of his shows as Number given.
-Answers from before 2026-12-14 carry no gist, so those owners wait in the
-strip for Track. An owner uploaded to GHL by hand (no lot-finder text on
-record) shows the street on their contact. Leads are read over a year; the
-Luxury pill counts the ones still waiting on a number.
+people who replied affirmatively in our luxury tab"). Each answer is read as it
+arrives into a gist on its `lot_owner_replied` row (`data.read`, by plain
+rules in `shared/seller-leads.js`, no model, never the words): **asked about
+price**, **open to talking** or **not yet** makes the owner a lead; a no, a
+wrong person, an auto-reply or anything unclear does not. Matt's stage, number,
+follow-up day and note are `lot_owner_stage` events, so the history is kept;
+there is no table. His stage stands until they answer again: a later no takes
+them off, and a closed owner who writes back with interest returns. An owner
+who opted out drops off; a lot offer of his shows as Offer out. Leads are read
+over a year; the Luxury pill counts the ones still waiting on a number. Where
+it shows: Luxury → Sellers, below (the board and strip it first had were
+folded into that one list 2026-12-15).
 
 A **builder** in front of a luxury-lot deal talks to the investor-side bot with
 the **builder playbook** (lane `builder`, set when a deal in their context is a
@@ -726,48 +719,51 @@ The builder list itself (what each builder wants, where the list comes from)
 is the next piece of work; the method is the next section. Where it shows:
 the Luxury page opens on it (Buyers, below).
 
-### Luxury → Sellers and Builders, each with a stage (2026-12-14)
+### Luxury → Sellers and Builders: one list each (2026-12-15)
 
-Matt, 2026-12-14: "I don't like the current screen, where it actually
-defaults to builders but then shows the sellers within there. Let's just open
-up Luxury and default to sellers… and then have a separate page for
-builders… keep track of the sellers who have responded to us and the
-builders who were working with the disposition." So:
+Matt, 2026-12-14: "open up Luxury and default to sellers… a separate page for
+builders." Then 2026-12-15, after a UI audit: "efficient, effective, and
+minimal… a way to associate offers, like our offer, to a seller." This
+replaces the Interested sellers board, the Owners who answered strip and the
+"Everyone else" list of 12-14, which were three views of the same people with
+two sets of stage names.
 
-- **`/luxury` opens on Sellers** (`LUXURY_TABS`: Sellers, Builders, Lots,
-  Deals; the view keys stay `history` and `buyers`, so old links land). The
-  **Interested sellers** board (above, same day) heads Sellers, and the list
-  below it, **Everyone else**, leaves its leads out so nobody shows twice; an
-  owner who answered there has a **Track** button that puts them on the board,
-  as the strip's does. The board with the Owners who answered strip sits atop
-  **Lots** (`showsOwnersAnswered`); Builders shows neither. The Luxury pill's
-  count opens Sellers.
-- **Sellers** (`LuxuryDirectory.jsx`, rules `shared/luxury-tracker.js
-  sellerRows`) is one row per seller: every owner who answered a lot text
-  (`GET /api/lot-finder/answered`, with the gist: called, named $2.4M, said
-  no), every seller with a luxury offer (the offer rows open the offer as
-  before), and anyone Matt gave a stage, by the name and street saved with it,
-  so a seller stays after falling off the answered list (60 days, newest 50).
-  Each row has a **stage** dropdown: New · Talk to them · Talking · Interested
-  · Offer out · Under contract · Follow up later · Not interested, and a
-  one-line **note**. Until Matt picks one the offers say it (`unstagedSeller`):
-  an accepted offer is Under contract, one out is Offer out, a seller whose
-  every offer died and who hasn't answered is Not interested, else New.
-  Chips filter by stage; **Open** (the default) hides Not interested. New
-  sits on top. **All offer tools** opens the full offers table as before.
+- **The Luxury tabs are the heading** (Sellers, Builders, Lots, Deals;
+  `Workspace` in `Desk.jsx`): no crumb, no title repeating the lit tab.
+  `/luxury` opens on Sellers; the view keys stay `history` and `buyers`.
+- **Sellers** (`LuxuryDirectory.jsx`, rules `shared/seller-leads.js`) is one
+  table, grouped by stage, the column names said once: seller and what they
+  said, **Stage**, **Our offer**, **Follow up**, **Note**. Stages: Talk to
+  them · Needs our offer · Offer out · Under contract · Follow up later · Not
+  a lead (`new` and `offered` keep their keys, so marks saved before still
+  read). Saves are the same `lot_owner_stage` events through
+  `POST /api/lot-finder/sellers/:contactId`; nothing is texted.
+- **Our offer is tied to the seller** on the row: the number (typing one on
+  someone waiting moves them to Offer out), the day it went (`priceAt`: the
+  save that first carried that number, or the written offer's date), and the
+  written offer for the same contact (`linkedOffer`): **Open offer · Sent**,
+  **Finish draft offer**, or **Write offer**, which opens a new luxury offer
+  for that contact. A contact who only has a written, priced offer out is
+  listed as Offer out (Under contract once accepted) by `sellerBook`; the
+  first save on them keeps that stage.
+- **Answered, not a lead** is folded at the bottom: everyone else who answered
+  (a no, a wrong person, nothing clear), with what they said and **Track** to
+  bring one up as Needs our offer. **All luxury offers** under it opens the
+  full offers table.
+- **Lots** is sourcing only: the seller board and strip no longer repeat there.
 - **Builders** (`BuilderDirectory.jsx`) keeps its neighborhoods, map and
-  project records, and gives every builder a **disposition stage**: Not
-  contacted · Reach out · Talking · Wants lots · Sent a lot · Working a deal ·
-  Bought from us · Not a fit, plus a note. **Working with us** is Talking
-  through Bought (`BUILDER_IN_PLAY`); **Open** hides Not a fit. A builder known
-  only from records is keyed `entity:<name>`, like the row. **All buyer tools**
-  opens the Dispositions book as before.
+  project records, with a **disposition stage** per builder: Not contacted ·
+  Reach out · Talking · Wants lots · Sent a lot · Working a deal · Bought from
+  us · Not a fit, and a note. The ones being worked list first
+  (`orderBuilders`). A stage chip shows only when a builder is in that stage,
+  and none show while everyone is Not contacted; **Working with us** is
+  Talking through Bought. The stage and note are quiet until used. Stored in
+  `luxury_tracker` through `GET/POST /api/luxury/tracker` (`routes/luxury.js`,
+  builders only now; sellers have their timeline). **Full buyer book** opens
+  the Dispositions book.
 
-Stored in `luxury_tracker` (location, side, key, stage, note, label, updated
-at), one row per seller or builder, through `GET/POST /api/luxury/tracker`
-(`routes/luxury.js`). A save shows at once and is put back if refused. The
-stage is Matt's bookkeeping only: nothing reads it to send, schedule, price or
-hold anything, and it does not touch the offer's own status.
+Every stage here is Matt's bookkeeping: nothing reads one to send, schedule,
+price or hold anything.
 
 ### Luxury → Buyers — who we can sell a lot to (2026-12-01)
 

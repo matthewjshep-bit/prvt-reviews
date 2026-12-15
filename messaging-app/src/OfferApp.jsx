@@ -42,8 +42,7 @@ import CoachCard from "./CoachCard.jsx";
 import AgentsTab from "./AgentsTab.jsx";
 import GatekeepersTab from "./GatekeepersTab.jsx";
 import LotsTab from "./LotsTab.jsx";
-import { InterestedSellers } from "./InterestedSellers.jsx";
-import { OwnersAnsweredStrip, OwnersChip, useAnsweredOwners } from "./OwnersAnswered.jsx";
+import { OwnersChip, useAnsweredOwners } from "./OwnersAnswered.jsx";
 import { isLuxuryLot } from "@shared/asset-type.js";
 import InvestorsTab from "./InvestorsTab.jsx";
 import LessonsTab from "./LessonsTab.jsx";
@@ -52,8 +51,8 @@ import CompanionView from "./CompanionView.jsx";
 import { COMPANION_WINDOW } from "./companion.js";
 import { appHref, movedTo } from "./links.js";
 import { ContactDrawerContext } from "./ContactLink.jsx";
-import { getLocationId, getNeedsMatt, getOffer, getSettings, markSeller } from "./api.js";
-import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered } from "./app-nav.js";
+import { getLocationId, getNeedsMatt, getOffer, getSettings } from "./api.js";
+import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf } from "./app-nav.js";
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
 import { dealsChipTitle, offersChipTitle, shellNeedCounts } from "./needs-view.js";
@@ -330,7 +329,7 @@ export default function OfferApp() {
                   </button>
                   {p.key === "offers" && <NeedsChip count={chips.offers} page="Offers" title={offersChipTitle(chips)} onClick={() => focusNeeds("offers")} />}
                   {p.key === "deals" && <NeedsChip count={chips.deals} page="Deals" title={dealsChipTitle(chips, heldBuyers)} onClick={() => focusNeeds("deals")} />}
-                  {p.key === "luxury" && <OwnersChip count={answered.total} plus={answered.plus} onClick={() => go({ lane: "luxury", view: showsOwnersAnswered(route) ? view : p.view })} />}
+                  {p.key === "luxury" && <OwnersChip count={answered.total} plus={answered.plus} onClick={() => go({ lane: "luxury", view: p.view })} />}
                 </span>
               ))}
               <Menu label="More pages" align="left" items={moreItems}
@@ -356,21 +355,20 @@ export default function OfferApp() {
         </div>
       </header>
       <div className={`px-4 py-4 sm:px-6 lg:px-8 ${containerWidth}`}>
-        {!LEGACY_NAV && <Workspace lane={lane} view={view} go={go} />}
-        {settingsError && (
-          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
-            Couldn't load saved settings ({settingsError}) — using defaults.
-          </div>
-        )}
-        {lane === "luxury" && view !== "new" && (
-          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Luxury pages">
+        {!LEGACY_NAV && <Workspace lane={lane} view={view} go={go} luxuryTabs={lane === "luxury" && (
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Luxury pages">
             {LUXURY_TABS.map((t) => (
               <button key={t.view} type="button" onClick={() => go({ lane: "luxury", view: t.view })}
                 aria-current={view === t.view ? "page" : undefined}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${view === t.view ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}>
+                className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${view === t.view ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}>
                 {t.label}
               </button>
             ))}
+          </div>
+        )} />}
+        {settingsError && (
+          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+            Couldn't load saved settings ({settingsError}) — using defaults.
           </div>
         )}
         {view === "new" && (
@@ -395,23 +393,14 @@ export default function OfferApp() {
           />
         )}
         {(view === "history" || view === "deals" || view === "advanced" || view === "buyers" || view === "lots") && <LaneBreakerStrip />}
-        {/* Luxury: homeowners who answered a lot text and wait on Matt's call
-            and number. On Lots, the whole thing: the Interested sellers board
-            (InterestedSellers.jsx) and the strip of everyone else who answered.
-            On Sellers (where the lane opens) the board sits atop the seller
-            list, which holds everyone else as rows with a stage
-            (LuxuryDirectory.jsx), so there's no strip there. */}
-        {showsOwnersAnswered(route) && <InterestedSellers leads={answered.leads} owners={answered.owners} more={answered.more} reload={answered.reload} />}
-        {lane === "luxury" && view === "history" && <InterestedSellers leads={answered.leads} reload={answered.reload} strip={false} />}
         {/* Luxury → Builders: the book narrowed to builders and lot buyers, by
             neighborhood, each with a disposition stage (BuilderDirectory.jsx);
             All tools opens the full book (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
         {view === "history" && (
           <OffersHistory desk sellerView={lane==="luxury"} key={lane}
-            owners={lane === "luxury" ? answered.owners : []} ownersMore={lane === "luxury" ? answered.more : 0}
-            onBoard={lane === "luxury" ? answered.leads : []}
-            onTrack={lane === "luxury" ? (o) => markSeller(o.contactId, { stage: "new", street: o.street || "" }).then(answered.reload) : null}
+            leads={lane === "luxury" ? answered.leads : []} owners={lane === "luxury" ? answered.owners : []}
+            ownersMore={lane === "luxury" ? answered.more : 0} reloadSellers={answered.reload}
             onNew={(contactId) => { setEditing(null); setInitialContactId(contactId); setFormNonce((n) => n + 1); go({ view: "new" }); }}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []}

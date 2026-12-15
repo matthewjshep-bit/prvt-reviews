@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { MapContainer, TileLayer, CircleMarker, Tooltip } from "react-leaflet";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { directory, pretty, projectDate, selectBuilders } from "./builder-directory.js";
 import ContactLink from "./ContactLink.jsx";
-import { filterByStage, stageCounts } from "@shared/luxury-tracker.js";
+import { filterByStage, orderBuilders, stageCounts } from "@shared/luxury-tracker.js";
 import { StageChips, StageNote, StagePicker, useLuxuryTracker } from "./LuxuryTracker.jsx";
 import "./lux-directory.css";
 
@@ -84,7 +85,7 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
     return { ...r, stage: e?.stage || "new", note: e?.note || "" };
   });
   const counts = stageCounts("builder", picked);
-  const shown = filterByStage("builder", picked, stage);
+  const shown = orderBuilders(filterByStage("builder", picked, stage));
   const keep = (r, patch) =>
     save(r.id, { stage: r.stage, note: r.note, label: { name: r.name, street: r.labels[0] || r.cities[0] || "" }, ...patch });
   const total = shown.reduce((n, r) => n + r.sites.length, 0);
@@ -117,7 +118,6 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
         <button aria-pressed={map} onClick={() => setMap(!map)}>
           {map ? "Hide map" : "Map"}
         </button>
-        <button onClick={onAdvanced}>All buyer tools</button>
       </div>
       <StageChips side="builder" counts={counts} value={stage} onChange={setStage}
         extra={[{ key: "inplay", label: "Working with us", count: counts.inplay }]} />
@@ -176,7 +176,7 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
                     "No linked projects"
                   )}
                 </span>
-                <span aria-hidden="true">{active ? "−" : "+"}</span>
+                <ChevronDown size={16} aria-hidden="true" className={active ? "lx-open" : ""} />
               </button>
               <div className="lx-track">
                 <StagePicker side="builder" value={r.stage} label={`Stage for ${r.name}`} onChange={(v) => keep(r, { stage: v })} />
@@ -232,6 +232,7 @@ export default function BuilderDirectory({ investors, projects, pockets, issue, 
           );
         })}
       </div>
+      {onAdvanced && <button type="button" className="lx-quiet" onClick={onAdvanced}>Full buyer book</button>}
     </section>
   );
 }

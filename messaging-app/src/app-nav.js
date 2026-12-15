@@ -134,14 +134,6 @@ export function activePill({ lane, view }) {
   return null;
 }
 
-// The Owners who answered strip (OwnersAnswered.jsx) sits atop Luxury → Lots
-// only. Since 2026-12-14 Sellers, where the lane opens, lists those owners as
-// rows with a stage, and Builders is builders only (Matt: "I don't like the
-// current screen, where it actually defaults to builders but then shows the
-// sellers within there").
-const OWNERS_VIEWS = new Set(["lots"]);
-export const showsOwnersAnswered = ({ lane, view } = {}) => lane === "luxury" && OWNERS_VIEWS.has(view);
-
 /** The More menu's label while one of its pages shows. */
 export const moreLabel = (view) => MORE.find((m) => m.view === view)?.label || "";
 

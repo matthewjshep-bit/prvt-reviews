@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, showsOwnersAnswered, urlFor } from "../app-nav.js";
+import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, urlFor } from "../app-nav.js";
 import { NeedsChip } from "../ui.jsx";
 
 test("the header has three pages, and every other page is one More menu away", () => {
@@ -86,15 +86,6 @@ test("the companion window keeps its own address", () => {
   expect(historyUrl({ lane: "agents", view: "flow" }, { pathname: "/", search: "?location_id=L1" })).toBe("/?location_id=L1&view=flow");
 });
 
-// Since 2026-12-14 Sellers lists the owners who answered as rows with a
-// stage, and Builders is builders only, so the strip stays on Lots alone.
-test("the builders page no longer shows the sellers; the Owners who answered strip is on Lots only", () => {
-  expect(showsOwnersAnswered(routeOf("/luxury", ""))).toBe(false);
-  for (const v of ["buyers", "history"]) expect(showsOwnersAnswered({ lane: "luxury", view: v }), v).toBe(false);
-  expect(showsOwnersAnswered({ lane: "luxury", view: "lots" })).toBe(true);
-  expect(showsOwnersAnswered({ lane: "luxury", view: "deals" })).toBe(false);
-  expect(showsOwnersAnswered({ lane: "agents", view: "history" })).toBe(false);
-});
 
 // Review 2026-11-23: switching lanes wiped the Offers tab and search off the
 // page being left, so Back from Luxury came back to a blank table.

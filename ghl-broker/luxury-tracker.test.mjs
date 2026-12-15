@@ -28,25 +28,16 @@ async function call(method, p, { query = {}, body = {} } = {}) {
   return out;
 }
 
-test("a seller marked talk to them is still marked talk to them on the next read", async () => {
-  const set = await call("post", "/tracker", { body: { side: "seller", key: "c1", stage: "talk", label: { name: "Pat Owner", street: "3 Cedar Ct" } } });
+test("a builder marked sent a lot is still marked on the next read, and a later change keeps the saved name", async () => {
+  const set = await call("post", "/tracker", { body: { side: "builder", key: "entity:cedar homes", stage: "sent", label: { name: "Cedar Homes", street: "Medina" } } });
   assert.equal(set.code, 200);
-  assert.equal(set.body.entry.stage, "talk");
-  const read = await call("get", "/tracker", { query: { side: "seller" } });
-  assert.deepEqual(read.body.entries.map((e) => [e.key, e.stage, e.label.name]), [["c1", "talk", "Pat Owner"]]);
+  await call("post", "/tracker", { body: { side: "builder", key: "entity:cedar homes", stage: "working", note: "likes 3 Cedar" } });
+  const [e] = (await call("get", "/tracker", { query: { side: "builder" } })).body.entries;
+  assert.deepEqual([e.key, e.stage, e.note, e.label.name], ["entity:cedar homes", "working", "likes 3 Cedar", "Cedar Homes"]);
 });
 
-test("changing a stage without a name keeps the name saved before", async () => {
-  await call("post", "/tracker", { body: { side: "seller", key: "c1", stage: "interested", note: "wants spring" } });
-  const [e] = (await call("get", "/tracker", { query: { side: "seller" } })).body.entries;
-  assert.deepEqual([e.stage, e.note, e.label.name, e.label.street], ["interested", "wants spring", "Pat Owner", "3 Cedar Ct"]);
-});
-
-test("a builder's disposition stage is kept apart from the sellers", async () => {
-  await call("post", "/tracker", { body: { side: "builder", key: "entity:cedar homes", stage: "sent" } });
-  const all = (await call("get", "/tracker")).body.entries;
-  assert.equal(all.length, 2);
-  assert.deepEqual((await call("get", "/tracker", { query: { side: "builder" } })).body.entries.map((e) => [e.key, e.stage]), [["entity:cedar homes", "sent"]]);
+test("sellers are not kept here: they have their own timeline", async () => {
+  assert.equal((await call("post", "/tracker", { body: { side: "seller", key: "c1", stage: "new" } })).code, 400);
 });
 
 test("an unknown stage is refused and nothing is saved", async () => {
