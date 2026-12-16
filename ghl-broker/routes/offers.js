@@ -82,10 +82,10 @@ import {
   effectiveStatus, statusAfterSend, statusAfterUnpromote,
   INVESTOR_STATUSES, investorStatus, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, priceAgreed, priceLocked, REVIVABLE_STATUSES, weDecline, weWalkAway, dealIsOver,
   numberApproved, termsOnLetter, WE_PASS_REASONS, WE_PASS_REASON, normalizeWePassReason,
-  waitsForPerson, WAITS_FOR_PERSON_LINE,
+  WAITS_FOR_PERSON_LINE,
 } from "../shared/offer-status.js";
-import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, resolveHouse, houseKey, pricedAt, holdNumber, rowOnHouse, lastQuoteOnHouse } from "../shared/current-offer.js";
-import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentAt, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
+import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, resolveHouse, houseKey, pricedAt, holdNumber, rowOnHouse } from "../shared/current-offer.js";
+import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
 import { noFitLine, stanceWaitingFor } from "../shared/number-stance.js";
 import { planRequote } from "../shared/requote.js";
 import { attachOfferListColumns, createOffersListCache } from "../offers-list.js";
@@ -133,7 +133,7 @@ import {
   startReply, startProactive, previewProactive, chooseProactiveKind, leadsWithNumber, floatStanceFor, listJobs as listReplyJobs, publicJob as publicReplyJob,
   sendReplyDraft, dismissReplyDraft, holdReplyDraft, applyDraftAction, previewConversation, conversationConfig, saveConversationConfig,
   stopMachineTextsForOffer, stopDealOutreach, RA_TAGS,
-  recordInbound,
+  recordInbound, numberWaits,
 } from "../reply-agent.js";
 import { attachmentUrls } from "../photo-addresses.js";
 import { normalizeConversationAi, draftStats, normalizePassReason, PASS_REASON_LABEL, writeUpTermsText } from "../shared/conversation-ai.js";
@@ -5558,8 +5558,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const offer = job && !created.autoUnderwrite
         ? { ...created, autoUnderwrite: { passed: !job.held?.length, compsUsedCount: job.compsUsed?.length || 0 } }
         : created;
-      // Automatic pricing went off while this run was going: nothing leaves.
-      if (waitsForPerson(offer, fresh)) { console.log(`nothing sent for ${offer.id}: ${WAITS_FOR_PERSON_LINE}`); return; }
+      // Automatic pricing went off while this run was going: nothing leaves,
+      // unless it is the number they already have.
+      if (await numberWaits({ client, store, locationId, saved: fresh, contactId: offer.contactId, offer })) { console.log(`nothing sent for ${offer.id}: ${WAITS_FOR_PERSON_LINE}`); return; }
 
       const cfg = conversationConfig(fresh);
       const so = cfg.parties.agent.sendOffer;
@@ -5787,8 +5788,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         await store.updateOffer(full.id, { ...full, ...patch });
       };
       // Queued before anyone checked the number (automatic pricing has gone
-      // off since). An agent's own yes ("audit") is exempt and still goes.
-      if (waitsForPerson(offer, fresh)) { await clear({ autoSendGaveUp: { reason: WAITS_FOR_PERSON_LINE, at: new Date(now).toISOString() } }); continue; }
+      // off since). An agent's own yes ("audit") is exempt and still goes, and
+      // so does a number they have. A thread that can't be read is tried again.
+      const unchecked = await numberWaits({ client, store, locationId, saved: fresh, contactId: offer.contactId, offer });
+      if (unchecked === "unread") continue;
+      if (unchecked) { await clear({ autoSendGaveUp: { reason: WAITS_FOR_PERSON_LINE, at: new Date(now).toISOString() } }); continue; }
       // A clean-underwrite send needs its switch; one the nightly audit
       // queued (the agent said the number works and nothing went) rides on
       // the realm-yes rule instead, and goes at the morning's first open minute.
@@ -6600,12 +6604,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       }
       // Nobody pressed it and nobody has checked the number: no paper, unless
       // the agent has already had that number from us.
-      if ((unattended || machine) && waitsForPerson(offer, fresh)) {
-        const drafts = await store.listReplyDrafts(locationId, { contactId, limit: 100 }).catch(() => []);
-        if (!floatSentAt(drafts, offer.id) && !lastQuoteOnHouse(offer, thread, { offers: await store.listOffers(locationId, { contactId, limit: 50, lean: true }).catch(() => null) })) {
-          return { ok: false, held: true, waitsForYou: true, address: offer.address, reason: WAITS_FOR_PERSON_LINE };
-        }
-      }
+      const unchecked = unattended || machine ? await numberWaits({ client, store, locationId, saved: fresh, contactId, offer, transcript: thread }) : "";
+      if (unchecked) return { ok: false, held: true, waitsForYou: true, ...(unchecked === "unread" ? { threadUnread: true } : {}), address: offer.address, reason: WAITS_FOR_PERSON_LINE };
       const check = paperCheck({ offer, transcript: thread });
       if (!check.ok) {
         await markPaperHeld(offer, check, draftId);

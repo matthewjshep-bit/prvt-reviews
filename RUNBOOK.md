@@ -1109,8 +1109,15 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
   person published, approved, pinned or revised it, and the agent hasn't been given it. Asked by the letter and the float at
   the end of a run, the send retry, the four-hour timer, kept promises, the letter after a float, every unattended
   `sendOfferDocs`, `startProactive`, the outbox scheduler as a text leaves, and the bot's own book. The reason reads "waiting for
-  you to approve the number". Approve it, or press Float or Send, and it goes. A number already sent, floated or said in the
-  thread carries on, and so does an agent's yes that is queued.
+  you to approve the number". Approve it, or press Float or Send, and it goes. A number the agent already has carries on, and so
+  does an agent's yes that is queued. Every one of those doors asks `numberWaits` (`ghl-broker/reply-agent.js`), which reads the
+  thread and the timeline too: given means a letter, a float, a text, an email or a call (`numberGiven`, `shared/current-offer.js`).
+- **The bot reads and says what it did before, less one thing:** a number the app made, that nobody approved and the agent was
+  never given, on a house still open (`unsaidNumber`, `ghl-broker/conversation-context.js`). That house reads "NO NUMBER YET (priced by
+  hand)", without our sums; the asking price, terms, counters, warmth, notes and "WE TEXTED" stay. A lower number you typed, a
+  quote, a call or a letter stays in the book and the claims check. A house we passed on, lost or closed reads word for word as before,
+  and such a number on it is just not one a reply may say. When the app re-priced a house after a letter went, the letter is the
+  number. A draft you filled in from scratch is yours and reads as before; one the app started counts as the app's until you publish it.
 - A re-quote on the agent's own numbers is offered on the row with what it comes to; you press it. The offer stays open
   meanwhile, even on a no. The counter band, the walk-away and every ceiling are as they were.
 - The pass note is a plain pass: no number of the engine's, no "couldn't get it to a number".
@@ -1124,7 +1131,7 @@ never written over, deleted, or passed by the three-day clock.
 ignored); anything older, the queue and restarts included, still waits for you. A Settings page opened before the switch, the mode or
 Bricked changed can't put the old value back when it saves.
 
-Tests: `ghl-broker/automatic-pricing.test.mjs`, on the live account's settings.
+Tests: `ghl-broker/automatic-pricing.test.mjs`, on the live account's settings; `ghl-broker/manual-pricing-book.test.mjs`, the bot's book before and after.
 
 ### The offer engine v2 — price once, grade it, walk away at a number (2026-11-04)
 

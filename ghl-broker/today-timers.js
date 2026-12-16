@@ -26,10 +26,10 @@
 // reads no environment switch and sets none.
 
 import { recordEvent } from "./contact-record.js";
-import { conversationConfig } from "./reply-agent.js";
+import { conversationConfig, numberWaits } from "./reply-agent.js";
 import { listJobs as listUnderwriteJobs, publicJob } from "./auto-underwrite.js";
 import { machineMayPrice } from "./shared/offer-calc.js";
-import { waitsForPerson, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
+import { WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { buildPipeline, timerMoves } from "./shared/pipeline.js";
 import { threadHealth } from "./shared/thread-health.js";
 import { blockingDraft, blockingReason } from "./shared/follow-up.js";
@@ -107,9 +107,9 @@ export async function runTodayTimers({ client = null, locationId, saved = {}, st
         const settled = !machineMayPrice(saved, self.createdAt) ? PRICED_BY_HAND : houseSettled(self, offers);
         if (settled) { row.status = "skipped"; row.reason = settled; continue; }
       }
-      // Nobody has checked the number: unclaimed (a claim is once ever), so it
+      // Nobody has checked the number and they don't have it: unclaimed (a claim is once ever), so it
       // floats on the next pass after someone has.
-      if (m.move === "float" && waitsForPerson(offers.find((o) => o.id === m.offerId), saved)) {
+      if (m.move === "float" && await numberWaits({ client, store, locationId, saved, contactId: m.contactId, offer: offers.find((o) => o.id === m.offerId) })) {
         row.status = "waiting"; row.reason = WAITS_FOR_PERSON_LINE; continue;
       }
       if (m.move === "float") {
