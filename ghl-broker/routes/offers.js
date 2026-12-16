@@ -1195,7 +1195,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       const aiApiKey = String(saved?.aiApiKey || "").trim();
-      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
 
       const contact = await getContact(client, req.params.id);
       if (!contact) return res.status(404).json({ error: "contact not found" });
@@ -1444,7 +1444,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       if (!String(saved?.aiApiKey || "").trim()) {
-        return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+        return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
       }
       const sinceMs = new Date(String(req.body?.since || "")).getTime();
       const now = Date.now();
@@ -5406,7 +5406,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!parseUsAddress(address).houseNo) return res.status(400).json({ error: "the address needs its house number — Bricked would price some other house on the street" });
       const saved = await store.getOfferSettings(locationId);
       const apiKey = String(saved?.brickedApiKey || "").trim();
-      if (!apiKey) return res.status(400).json({ error: "no Bricked API key — add it in Settings → Auto-underwrite" });
+      if (!apiKey) return res.status(400).json({ error: "no Bricked API key — add it in Settings → Connections" });
       let read;
       try {
         read = await brickedProperty(address, { apiKey, ...(work ? { repairs: work } : {}) });
@@ -7208,7 +7208,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         if (/daily cap/.test(skipped)) {
           console.log(`conversation webhook skipped ${contactId}: ${skipped}`);
           createContactNote(client, contactId, {
-            body: `Conversation AI did not answer this text — ${skipped}. The message is in the thread above; answer it by hand, or raise the cap on the Conversation AI page and redraft it.`,
+            body: `Conversation AI did not answer this text — ${skipped}. The message is in the thread above; answer it by hand, or raise the cap on Automation → Bot replies → Advanced and redraft it.`,
           }).catch(() => {});
         }
         return res.json({ ok: true, started: false, skipped });
@@ -7968,7 +7968,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client, offer } = ctx;
       const saved = await store.getOfferSettings(locationId);
       const aiApiKey = String(saved?.aiApiKey || "").trim();
-      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
 
       const linkedHere = new Set(offer.deal.investors.map((i) => i.contactId));
       const byId = new Map();

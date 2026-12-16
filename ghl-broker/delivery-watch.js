@@ -277,7 +277,7 @@ export async function queueRetry({ store = defaultStore, locationId, saved = {},
     : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)"
       : kind === "blast_open" && !blastsEnabled ? "blasts are off on the broker (DISPO_BLASTS_ENABLED)"
         : !config.enabled ? "Conversation AI is switched off" : !allowed ? `'${kind}' is not on the investor auto-send list`
-          : !textsAuto ? "texts are not an auto-send channel (Conversation AI → auto-send)" : "";
+          : !textsAuto ? "texts are not an auto-send channel (Automation → Bot replies)" : "";
   const quiet = machineHours(config.autoSend);
   const sendAt = schedule ? nextSendTime({ now: Date.parse(spreadAcrossDay({ now, quietHours: quiet, hours: 0, weekends: config.autoSend.weekends || "all" })), delayMs: 0, quietHours: quiet }) : null;
   const ts = iso(now);

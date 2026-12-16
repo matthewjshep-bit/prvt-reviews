@@ -3123,7 +3123,7 @@ export async function startReply({
     .catch(() => {});
 
   const config = conversationConfig(saved);
-  if (!config.enabled) return { skipped: "Conversation AI is switched off on the Conversation AI page", job: null };
+  if (!config.enabled) return { skipped: "Automatic texts are switched off on Automation", job: null };
 
   // 0 means no cap. The caps exist to bound a runaway loop, not to ration a
   // busy day — an operator who has decided to run without one gets to.
@@ -5549,7 +5549,7 @@ async function runReply(job, ctx) {
     await noteHeld(job.heldReason);
     await note(client, job.contactId,
       `Conversation AI did not answer: this contact carries none of the tags that mark a listing agent or an investor ` +
-      `(see the Conversation AI page → routing). Their message is in the thread above; answer it by hand, or tag them and it will next time.`,
+      `(see Automation → Bot replies → Advanced). Their message is in the thread above; answer it by hand, or tag them and it will next time.`,
       warnings);
     return;
   }

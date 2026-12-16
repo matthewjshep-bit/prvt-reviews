@@ -468,7 +468,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       countyDue.push(p);
       continue;
     }
-    if (!propertyKey) { line.skipped = "no property-data key (Settings → comps API key)"; continue; }
+    if (!propertyKey) { line.skipped = "no property-data key (Settings → Connections)"; continue; }
     try {
       if (dryRun) { line.parcels = (await pullPocket({ pocket: p, apiKey: propertyKey, fetchFn, countOnly: true })).count; continue; }
       if (!due) { line.skipped = `pulled ${Math.floor((now - Date.parse(pulls[p.id])) / 86400000)} days ago`; continue; }

@@ -75,7 +75,7 @@ export async function runShowingSweep({ client, locationId, saved = {}, store = 
       client, locationId, saved, store, contactId: t.contactId, kind: t.kind, offer: t.offer,
       subject: { address: t.offer.address, street: t.street, windowLabel: t.windowLabel, windowStart: t.windowStart },
       sendsEnabled: live,
-      deps: { ...deps, releaseHeld: s.autoSend, releaseReason: "walkthrough texts may send themselves (Settings → Dispositions)" },
+      deps: { ...deps, releaseHeld: s.autoSend, releaseReason: "walkthrough texts may send themselves (Automation → Buyer texts)" },
     }).catch((e) => ({ skipped: String(e?.message || e).slice(0, 160) }));
     if (r?.skipped) skip(t, r.skipped);
     else { out.started++; out.results.push({ kind: t.kind, offerId: t.offer.id, contactId: t.contactId, status: "drafting", jobId: r?.job?.id || null }); }

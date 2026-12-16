@@ -402,7 +402,7 @@ export async function queueBlastDrafts({ store = defaultStore, locationId, offer
           : `Puts ${offer.address} in front of ${name || "a buyer"} at ${facts.price ? `$${facts.price.toLocaleString("en-US")}` : "the buyer price"}.`,
         propertyAddress: offer.address || "", counterAmount: null, autoSendable: !presell, flags, party: "investor", partySource: "deal",
         matchedTags: { agent: [], investor: [] }, contextSummary: { deal: offer.id }, offersInContext: 0,
-        autoSend: { decided: schedule, reason: schedule ? "" : presell ? `needs a person: ${PRESELL_WAITS}` : hold.held ? `${holdText(hold)} — it waits for you` : (willSchedule ? "emailed deals wait for you (Settings → Dispositions)" : reason) }, humanActive: null, actions: [],
+        autoSend: { decided: schedule, reason: schedule ? "" : presell ? `needs a person: ${PRESELL_WAITS}` : hold.held ? `${holdText(hold)} — it waits for you` : (willSchedule ? "emailed deals wait for you (Automation → Buyer texts)" : reason) }, humanActive: null, actions: [],
         supersededIds: replaced.filter((o) => (o.channel === "email" ? "email" : "sms") === channel).map((o) => o.id), warnings: [], noteOnAutoSend: config.notes?.onAutoSend !== false, promptVersion: 3,
         ...(schedule ? { sendAt, scheduledAt: ts } : {}), updatedAt: ts,
       });

@@ -39,7 +39,7 @@ async function stamp(store, offerId, patch) {
  */
 export async function startPassNote({ client, locationId, saved = {}, store = defaultStore, contactId, sendsEnabled = false, startProactive, deps = {}, now = Date.now() }) {
   if (!contactId) return { skipped: "no contact" };
-  if (!switchedOn(saved)) return { skipped: "the pass note is off (Conversation AI → agent playbook)" };
+  if (!switchedOn(saved)) return { skipped: "the pass note is off (Automation → Bot replies → Playbooks)" };
   const offers = await store.listOffers(locationId, { contactId, limit: 100 }).catch(() => []);
   // A quiet pass says "we couldn't get it to a number" only when an
   // underwrite made one: the offer's own, or the engine's on the house's

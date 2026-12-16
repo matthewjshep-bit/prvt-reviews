@@ -730,7 +730,7 @@ export function startAgentPulse({
           ...deps,
           // The thank-you after a close is yours to send unless you said otherwise.
           releaseHeld: plan.settings.autoSend && (p.reason !== "deal_thanks" || plan.settings.thanksAutoSend),
-          releaseReason: "the agent check-in may send itself (Settings → Agent Outreach)",
+          releaseReason: "the agent check-in may send itself (Automation → Agent texts)",
           onSettled: (j) => { if (!j?.draftId) voidClaim(j?.heldReason || j?.error || "nothing was drafted"); },
         },
       }).catch((e) => ({ skipped: String(e?.message || e).slice(0, 160) }));

@@ -187,7 +187,7 @@ export default function createDispoRouter({ resolveLocation }) {
     const key = String(saved?.aiApiKey || "").trim();
     if (!key) {
       throw Object.assign(
-        new Error("Anthropic API key required — add it in Settings → AI features"),
+        new Error("Anthropic API key required — add it in Settings → Connections"),
         { http: 400 }
       );
     }
@@ -486,7 +486,7 @@ export default function createDispoRouter({ resolveLocation }) {
     const warnings = warning ? [warning] : [];
     if (!tags.length) {
       throw Object.assign(
-        new Error(`No investor tags matched. Configured: ${patterns.join(", ")}. Check Settings → Dispositions.`),
+        new Error(`No investor tags matched. Configured: ${patterns.join(", ")}. Check Automation → Buyer texts → Setup → Buyer tags.`),
         { http: 400 }
       );
     }
@@ -718,7 +718,7 @@ export default function createDispoRouter({ resolveLocation }) {
       const contactIds = Array.isArray(req.body?.contactIds) ? req.body.contactIds.map(String).slice(0, 500) : null;
       const limit = Math.max(0, Math.min(1000, Math.round(Number(req.body?.limit) || 0)));
       const dryRun = req.body?.dryRun !== false;
-      if (!dryRun && !String(saved.aiApiKey || "").trim()) throw Object.assign(new Error("Add the Anthropic key in Settings → AI features first"), { http: 400 });
+      if (!dryRun && !String(saved.aiApiKey || "").trim()) throw Object.assign(new Error("Add the Anthropic key in Settings → Connections first"), { http: 400 });
       const job = startInvestorReads({ client, locationId, store, saved, contactIds, limit, dryRun, trigger: "manual" });
       res.json({ ok: true, job: publicReadJob(job) });
     } catch (err) { fail(res, err); }
