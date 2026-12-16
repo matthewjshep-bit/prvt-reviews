@@ -435,7 +435,7 @@ export function actionLabel(a) {
     case "set_field": return `Set ${a.key}`;
     case "add_to_workflow": return `Add to ${a.workflowName || "workflow"}`;
     case "link_deal_evaluating": return "Link to the deal";
-    case "start_underwrite": return "Underwrite it";
+    case "start_underwrite": return "Add to price list";
     case "suggest_dataroom_invite": return "Text a dataroom link";
     case "revise_offer_to_counter": return "Re-issue at their number";
     case "promote_to_deal": return "Promote to a deal";
