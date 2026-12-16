@@ -1,5 +1,5 @@
 // machine-trouble.test.jsx — a rejected key or a stopped revenue job shows
-// on Offers and Deals (2026-11-23 audit, AH-1 and AH-6). The Apify key was
+// on Offers, Deals and Luxury (Notice.jsx) (2026-11-23 audit, AH-1 and AH-6). The Apify key was
 // rejected for a week and the only warnings were on pages Matt doesn't open.
 import { test, expect, vi, afterEach } from "vitest";
 import React from "react";
@@ -20,17 +20,15 @@ test("a rejected key is a red line on the page; all well, the line takes no room
   expect(troubleLines(null)).toEqual([]);
 });
 
-test("the line reads the one light endpoint, and both pages show it", async () => {
+test("the line reads the one light endpoint, and the working pages show it", async () => {
   const urls = [];
   globalThis.fetch = vi.fn(async (url) => { urls.push(String(url)); return { ok: true, json: async () => ({ ok: true, trouble: [] }) }; });
   const { getMachineTrouble } = await import("../api.js");
   await getMachineTrouble();
   expect(urls).toHaveLength(1);
   expect(urls[0]).toMatch(/\/api\/dashboard\/machine\?/);
-  for (const file of ["OffersHistory.jsx"]) {
-    const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
-    expect(src, file).toContain("<MachineTrouble />");
-  }
+  const shell = fs.readFileSync(path.join(__dirname, "..", "OfferApp.jsx"), "utf8");
+  expect(shell).toContain("<Notice page={noticePage(route)}");
 });
 
 // 2026-12-10 audit R3: Bricked refusing every call, underwrites no retry was

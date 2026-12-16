@@ -5,7 +5,8 @@
 // a GHL workflow blasts them the deal. The buy box is edited in place and
 // written back to GHL.
 //
-// Luxury → Buyers (lane="luxury", Matt 2026-12-01: "prioritize the buyers
+// More → Buyers is this page (BuyersPage.jsx; `onImport` opens the import).
+// Luxury → Builders (lane="luxury", Matt 2026-12-01: "prioritize the buyers
 // first… see basically all of our buyers and their buy box"): the same book
 // opened on everyone who builds or buys lots (shared/luxury-buyers.js), each
 // with why they're on the list, the pockets they built in, the buy box as a
@@ -16,7 +17,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle, ChevronDown, ChevronUp, Loader2, Map as MapIcon, Megaphone,
-  Pencil, RefreshCw, Search, X, Eye, Download } from "lucide-react";
+  Pencil, RefreshCw, Search, X, Eye, Download, Upload } from "lucide-react";
 import {
   PROPERTY_TYPES, PROPERTY_TYPE_LABELS, REHAB_APPETITES, REHAB_APPETITE_LABELS,
   buyboxIsEmpty, priceBandText,
@@ -332,7 +333,7 @@ function InvestorDetail({ investor, onSaved, onRefresh }) {
         </div>
         {buyboxIsEmpty(b) ? (
           <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            No buy box on file — this investor will match almost anything and rank last. Ask them what they buy,
+            No buy box on file — this buyer will match almost anything and rank last. Ask them what they buy,
             then fill it in here.
           </div>
         ) : (
@@ -397,7 +398,7 @@ function InvestorDetail({ investor, onSaved, onRefresh }) {
             Full record
           </ContactLink>
           {investor.lastBlastAt && (
-            <span className="text-xs text-slate-500">Last blasted {fmtAgo(investor.lastBlastAt)}</span>
+            <span className="text-xs text-slate-500">Last sent a deal {fmtAgo(investor.lastBlastAt)}</span>
           )}
           {!detail && <Loader2 size={12} className="animate-spin text-slate-300" />}
         </div>
@@ -413,15 +414,16 @@ function InvestorDetail({ investor, onSaved, onRefresh }) {
 // the people worth a text today are the few we've actually talked with.
 //
 // The tabs are the buyer tiers (shared/tiers.js, 2026-10-02 — the app keeps
-// the tiers, not GHL): Tier 1 on a live deal now, Tier 2 talking to us (the
-// buyer check-in keeps them warm), and the rest. It opens on Tier 1 when
-// someone is on a deal, else Tier 2. The older relationship keys still work
+// the tiers, not GHL): tier1 on a live deal now, tier2 talking to us (the
+// buyer check-in keeps them warm), and the rest. The screen doesn't say
+// "Tier": Settings and GHL use that for a house being priced. It opens on
+// tier1 when someone is on a deal, else tier2. The older relationship keys still work
 // as ?who= links (talking, replied, no_reply, never).
 const WHO_TABS = ["tier1", "tier2", "quiet", "all", "opted_out"];
 const WHO_KEYS = [...WHO_TABS, "talking", "replied", "no_reply", "never"];
 const WHO_LABEL = {
-  tier1: { label: "Tier 1 · on a deal", hint: "On a live deal now: evaluating, soft-committed or committed" },
-  tier2: { label: "Tier 2 · talking", hint: "Talking to us or replied: the buyer check-in keeps them warm" },
+  tier1: { label: "On a deal", hint: "On a live deal now: evaluating, soft-committed or committed" },
+  tier2: { label: "Talking to us", hint: "Talking to us or replied: the buyer check-in keeps them warm" },
   quiet: { label: "Not talking yet", hint: "Messaged and never answered, or never messaged" },
   all: { label: "Everyone", hint: "Everyone who hasn't opted out" },
 };
@@ -442,7 +444,7 @@ const setParam = (k, v) => {
 
 const SELECT_CLS = "rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none";
 
-export default function Dispositions({ lane = "" }) {
+export default function Dispositions({ lane = "", onImport = null }) {
   const lanePage = lane === "luxury";
   // Whether the table is the lot buyers or the whole book. Luxury → Buyers
   // opens on the lot buyers; Dispositions can switch to them too (Matt,
@@ -551,7 +553,7 @@ export default function Dispositions({ lane = "" }) {
       const r = await syncInvestors();
       setSyncMsg({
         ok: true,
-        text: `Synced ${r.synced} investor${r.synced === 1 ? "" : "s"} — ${r.created} new, ${r.updated} updated` +
+        text: `Synced ${r.synced} buyer${r.synced === 1 ? "" : "s"} — ${r.created} new, ${r.updated} updated` +
           (r.removed ? `, ${r.removed} no longer tagged` : "") + ".",
         warnings: r.warnings || [],
       });
@@ -715,7 +717,7 @@ export default function Dispositions({ lane = "" }) {
     const n = selected.size;
     const tag = preview?.blastTag || "the blast tag";
     if (!window.confirm(
-      `Tag ${n} investor${n === 1 ? "" : "s"} in GoHighLevel with "${tag}"` +
+      `Tag ${n} buyer${n === 1 ? "" : "s"} in GoHighLevel with "${tag}"` +
       `${applyTag ? ` and the trigger tag (starts the blast)` : " (no trigger tag — start the workflow manually)"}?`
     )) return;
     setBlasting(true);
@@ -750,7 +752,7 @@ export default function Dispositions({ lane = "" }) {
   };
 
   const onBuyboxSaved = async (next, changed) => {
-    setSyncMsg({ ok: true, text: `Updated ${changed.length} field${changed.length === 1 ? "" : "s"} on ${next.name || "this investor"} in GoHighLevel.` });
+    setSyncMsg({ ok: true, text: `Updated ${changed.length} field${changed.length === 1 ? "" : "s"} on ${next.name || "this buyer"} in GoHighLevel.` });
     await refresh();
   };
 
@@ -768,7 +770,7 @@ export default function Dispositions({ lane = "" }) {
       {/* ---- header ---- */}
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">{luxury ? "Buyers for lots" : "Buyers"}</h2>
+          {lanePage && <h2 className="text-base font-bold text-slate-900">Buyers for lots</h2>}
           <p className="text-xs text-slate-500">
             {luxury && <>{luxuryCount.toLocaleString()} build or buy lots · </>}
             {data.counts.active.toLocaleString()} in the book · synced {fmtAgo(data.syncedAt)}
@@ -777,7 +779,7 @@ export default function Dispositions({ lane = "" }) {
         </div>
         {(
           <div role="group" aria-label="Who to show" className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
-            {(lanePage ? [["luxury", "Builders & lot buyers"], ["all", "Whole book"]] : [["all", "Whole book"], ["luxury", "Luxury buyers"]]).map(([k, label]) => (
+            {(lanePage ? [["luxury", "Builders & lot buyers"], ["all", "Whole book"]] : [["all", "All buyers"], ["luxury", "Luxury buyers"]]).map(([k, label]) => (
               <button key={k} type="button" onClick={() => { setScope(k); setSelected(new Set()); setPocket(""); if (k !== "luxury") setView("table"); if (!lanePage) setParam("scope", k === "luxury" ? "luxury" : ""); }} aria-pressed={scope === k}
                 className={`${PILL_CLS} ${scope === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
                 title={k === "luxury" ? "Everyone with evidence they build or buy land: a builder the lot finder found, a builder or new-construction tag, a buy box that says land, or their own words. Agents are left off: developers and builders only." : "Every buyer in the book, lot buyer or not"}>
@@ -802,13 +804,14 @@ export default function Dispositions({ lane = "" }) {
             <MapIcon size={13} /> {showInsights ? "Hide map" : "Map & charts"}
           </button>
           <a href={investorReadsCsvUrl()} className={BTN} download
-            title="Every investor who has told us how they buy: each column, and every quote in their words, dated">
+            title="Every buyer who has told us how they buy: each column, and every quote in their words, dated">
             <Download size={13} /> Export CSV
           </a>
           <button type="button" onClick={doSync} disabled={syncing} className={BTN}
-            title="Re-read every investor-tagged contact from GoHighLevel, with how much each has talked to us. Runs nightly too.">
+            title="Re-read every contact tagged as a buyer in GoHighLevel, with how much each has talked to us. Runs nightly too.">
             {syncing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Sync
           </button>
+          {onImport && <button type="button" onClick={onImport} className={BTN}><Upload size={13} aria-hidden="true" /> Import buyers</button>}
         </div>
       </div>
 
@@ -903,7 +906,7 @@ export default function Dispositions({ lane = "" }) {
           <option value="silent">Nothing from them yet</option>
         </select>
         <label className="flex items-center gap-1.5 text-xs text-slate-600"
-          title="Hides investors already linked to a deal that is still live. Someone who passed on a deal stays in — they're free for the next one.">
+          title="Hides buyers already linked to a deal that is still live. Someone who passed on a deal stays in — they're free for the next one.">
           <input type="checkbox" checked={excludeOnDeal} onChange={(e) => { setExcludeOnDeal(e.target.checked); setSelected(new Set()); }} />
           Not on a live deal
         </label>
@@ -917,7 +920,7 @@ export default function Dispositions({ lane = "" }) {
       {deals.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2">
           <span className="text-xs font-semibold text-slate-600">Rank for a deal</span>
-          <select value={dealId} onChange={(e) => pickDeal(e.target.value)} className={SELECT_CLS + " py-1.5"} aria-label="Rank for a deal">
+          <select value={dealId} onChange={(e) => pickDeal(e.target.value)} className={SELECT_CLS + " min-w-0 max-w-full py-1.5"} aria-label="Rank for a deal">
             <option value="">— pick a live deal —</option>
             {deals.map((o) => (
               <option key={o.id} value={o.id}>{(o.address || "").split(",").slice(0, 2).join(",")} · {String(o.deal?.stage || "").replace(/_/g, " ")}</option>
@@ -956,7 +959,7 @@ export default function Dispositions({ lane = "" }) {
           {insights && !insights.error && (
             <>
               <p className="text-xs text-slate-500">
-                {insights.investors} investors · {insights.purchases} properties financed
+                {insights.investors} buyers · {insights.purchases} properties financed
               </p>
               <div className="grid gap-3 xl:grid-cols-[3fr_2fr]">
                 <BuyerMap points={insights.cityPoints} deal={ranking?.deal} selectedCity={city}
@@ -1003,13 +1006,13 @@ export default function Dispositions({ lane = "" }) {
             <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
               {preview.error ? <span className="text-red-700">{preview.error}</span> : (
                 <>
-                  Will tag {preview.results.filter((r) => r.ok).length} investor
+                  Will tag {preview.results.filter((r) => r.ok).length} buyer
                   {preview.results.filter((r) => r.ok).length === 1 ? "" : "s"} with{" "}
                   <span className="font-mono text-xs">{preview.blastTag}</span>
                   {applyTag && preview.triggerTag ? <> + <span className="font-mono text-xs">{preview.triggerTag}</span></> : ", no trigger tag"}.
                   {!preview.blastsEnabled && (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                      DISPO_BLASTS_ENABLED is off on the server — blasts stay dry-run
+                      Sending deals is switched off on the server, so nothing will be tagged
                     </span>
                   )}
                 </>
@@ -1023,8 +1026,8 @@ export default function Dispositions({ lane = "" }) {
                 <>
                   <span className={blastResult.dryRun ? "text-amber-800" : "text-emerald-800"}>
                     {blastResult.dryRun
-                      ? "Server ran a dry run (blasts disabled) — nothing was tagged."
-                      : `Tagged ${blastResult.blasted} investor${blastResult.blasted === 1 ? "" : "s"} with "${blastResult.blastTag}".`}
+                      ? "Sending deals is switched off on the server, so nothing was tagged."
+                      : `Tagged ${blastResult.blasted} buyer${blastResult.blasted === 1 ? "" : "s"} with "${blastResult.blastTag}".`}
                   </span>
                   {blastResult.results.filter((r) => !r.ok).map((r) => (
                     <div key={r.contactId} className="mt-1 text-xs text-red-700">{r.contactId}: {r.error}</div>
@@ -1045,13 +1048,13 @@ export default function Dispositions({ lane = "" }) {
       {luxury && view === "map" ? null : rows.length === 0 ? (
         <EmptyState action={filtersOn ? <button type="button" className={BTN} onClick={clearFilters}>Clear filters</button> : null}>
           {investors.length === 0
-            ? "No investors yet — Sync to pull in every contact carrying your investor tags."
+            ? "No buyers yet. Sync brings in every contact tagged as a buyer in GoHighLevel."
             : scope === "luxury" && !filtersOn && whoNow === "all"
-              ? "Nobody in the book builds or buys lots yet. Tag a builder, say land in a buy box, or let the lot finder import the builders it found; Whole book shows everyone."
+              ? "Nobody in the book builds or buys lots yet. Tag a builder, say land in a buy box, or let the lot finder import the builders it found; All buyers shows everyone."
             : whoNow === "tier1" && !filtersOn
               ? "Nobody is on a live deal right now."
               : (whoNow === "talking" || whoNow === "tier2") && !filtersOn
-              ? "Nobody here yet. Once the next sync counts replies and calls, everyone you've had a real back-and-forth with lands on this tab."
+              ? "Nobody here yet. After the next sync, everyone you've had a real back-and-forth with shows here."
               : "Nobody matches that."}
         </EmptyState>
       ) : lanePage && view==="list" ? (
@@ -1105,7 +1108,7 @@ export default function Dispositions({ lane = "" }) {
                 {luxury && <SortTh label="Built here" sortKey="built" sort={sort} onSort={onSort} />}
                 <SortTh label="In their words" sortKey="said" sort={sort} onSort={onSort} />
                 <SortTh label="Score" sortKey="score" sort={sort} onSort={onSort} />
-                <SortTh label="Blasted" sortKey="blasted" sort={sort} onSort={onSort} />
+                <SortTh label="Last deal sent" sortKey="blasted" sort={sort} onSort={onSort} />
                 <th className="sticky right-0 bg-white px-4 py-2.5" />
               </tr>
             </thead>

@@ -194,7 +194,7 @@ test("the outbox says how many held drafts are replies and how many the machine 
   const owners = r.held.groups.find((g) => g.kind === "lot_owner_open");
   assert.deepEqual({ n: owners.n, reason: owners.reason, lane: owners.lane }, { n: 12, reason: "reads like a machine: a greeting with no name", lane: false });
   const nudges = r.held.groups.find((g) => g.kind === "outreach_nudge");
-  assert.deepEqual({ n: nudges.n, stale: nudges.stale, lane: nudges.lane, reason: nudges.reason }, { n: 11, stale: 6, lane: true, reason: "the lane breaker stopped agent nudges" });
+  assert.deepEqual({ n: nudges.n, stale: nudges.stale, lane: nudges.lane, reason: nudges.reason }, { n: 11, stale: 6, lane: true, reason: "the lane breaker stopped follow-ups to new agents" });
   assert.ok(!JSON.stringify(r.held).includes("couldn't place"), "a person's reply is a count, never its words");
   // The full outbox carries the same counts beside its list.
   const full = await get("/api/offers/automations/conversation");

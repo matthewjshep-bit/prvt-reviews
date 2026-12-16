@@ -1,13 +1,12 @@
-// MachineTrouble.jsx — one red line at the top of Offers and Deals when the
-// machine has stopped something that brings in business (2026-11-23 audit,
-// AH-1 and AH-6), and an amber one under it when something is degraded but
-// not stopped (2026-12-10 audit R3). The Apify key was rejected for a week
-// before anyone saw it: the warning was on Reports → Line and in #machine,
-// which Matt doesn't open day to day.
+// MachineTrouble.jsx — what the machine says is wrong with itself: red when
+// it has stopped something that brings in business (2026-11-23 audit, AH-1
+// and AH-6), amber when something is degraded but not stopped (2026-12-10
+// audit R3), and the week's job log. The red lines are in the notice on every
+// working page (Notice.jsx); all of it is on Automation.
 //
 // Reads GET /api/dashboard/machine (two small cursors, and the warnings the
 // broker keeps five minutes) on open and every ten minutes while the page is
-// up. Keep the rolling week collapsed until someone asks for detail.
+// up.
 
 import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";

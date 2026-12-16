@@ -2,9 +2,7 @@
 
 The first release should let Matt decide what to do about a specific house without reconstructing the conversation across tabs. Measure success by assignment profit per human hour, with completed deals as the unit of analysis. Track agent wholesale and direct-to-owner luxury separately.
 
-## Open the preview
-
-From messaging-app run `npm run dev` and open /v2.html, or run `node build-desk.mjs` and open dist/ShepFlips.html offline. The five cases are synthetic. Try saving a draft, reviewing it, undoing it and changing lanes. Refresh clears decisions. The selected lane survives where local storage is available. Keep the preview out of production builds.
+The preview this page described (/v2.html) was removed on 2026-12-16: what it tried out is on Offers, Deals and Luxury now.
 
 ## Ownership and sequencing
 

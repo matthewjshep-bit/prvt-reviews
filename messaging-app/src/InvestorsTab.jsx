@@ -1,7 +1,6 @@
-// InvestorsTab.jsx — Autopilot → Investors (2026-10-20): what goes out to
-// buyers when a deal goes under contract, and between deals, in order; the
-// buyer list (what was Dispositions), its import and its setup folded away
-// below.
+// InvestorsTab.jsx — Automation → Buyer texts: what goes out to buyers when a
+// deal goes under contract, and between deals, in order, with its setup
+// folded away below. The buyers themselves are More → Buyers.
 //
 // The deal text is Matt's wording with blanks the deal fills in as each one
 // sends (shared/blast-text.js, dispoAutopilot.dealTexts; none saved is the
@@ -20,11 +19,7 @@ import { getConversationAi, getDashboardAutopilot, getSettings, getWavesPreview,
 import { BTN, BTN_PRIMARY, ErrorBar, SkeletonRows } from "./ui.jsx";
 import DealTextsEditor, { sameTexts } from "./DealTextsEditor.jsx";
 import FlowChart from "./FlowChart.jsx";
-import Dispositions from "./Dispositions.jsx";
-
-// A link straight to the luxury buyers (?scope=luxury) opens the buyer list.
-const LIST_LINKED = (() => { try { return new URLSearchParams(window.location.search).get("scope") === "luxury"; } catch { return false; } })();
-import DispoImport from "./DispoImport.jsx";
+import Fold from "./Fold.jsx";
 import SettingsView from "./SettingsView.jsx";
 
 const NUM = "w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm";
@@ -82,7 +77,7 @@ const DEFAULTS = { autoBlastOnPromote: false };
 const PULSE_DEFAULTS = { enabled: false, everyDays: 90, dailyCap: 10, voice: "" };
 const asNumbers = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "string" && k !== "voice" && v !== "" ? Number(v) : v]));
 
-export default function InvestorsTab({ settings: appSettings, onSettingsSaved }) {
+export default function InvestorsTab({ settings: appSettings, onSettingsSaved, go }) {
   const [settings, setSettings] = useState(null);
   const [config, setConfig] = useState(null);
   const [switches, setSwitches] = useState([]);
@@ -103,7 +98,7 @@ export default function InvestorsTab({ settings: appSettings, onSettingsSaved })
       setDealId((cur) => cur || live[0]?.id || "");
       setError("");
     })
-    .catch((e) => setError(e.message || "Couldn't load the investor flow.")), []);
+    .catch((e) => setError(e.message || "Couldn't load the buyer texts.")), []);
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
@@ -215,13 +210,13 @@ export default function InvestorsTab({ settings: appSettings, onSettingsSaved })
     <div className="space-y-6">
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="mb-4 flex flex-wrap items-end gap-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-72">
             <h2 className="text-base font-bold text-slate-900">What goes out to buyers</h2>
             <p className="text-sm text-slate-500">The deal's numbers are filled in as each text sends. Pick a deal to see it as a buyer named Alex would get it now; Edit on the deal step changes the wording.</p>
           </div>
           <label className="text-sm text-slate-700">
             <span className="mr-2">Deal</span>
-            <select className="max-w-[18rem] rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={dealId} onChange={(e) => setDealId(e.target.value)}>
+            <select className="max-w-[14rem] rounded-lg border sm:max-w-[18rem] border-slate-300 px-2 py-1.5 text-sm" value={dealId} onChange={(e) => setDealId(e.target.value)}>
               {!deals.length && <option value="">No deal under contract</option>}
               {deals.map((d) => <option key={d.id} value={d.id}>{String(d.address || "").split(",")[0]}</option>)}
             </select>
@@ -250,31 +245,13 @@ export default function InvestorsTab({ settings: appSettings, onSettingsSaved })
         )}
       </section>
 
-      <details className="rounded-xl border border-slate-200 bg-white" open={LIST_LINKED}>
-        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-          Buyer list
-          <span className="ml-2 font-normal text-slate-500">every buyer in the book, who we're talking to, ranking buyers for a deal; luxury buyers by area, on a map</span>
-        </summary>
-        <div className="border-t border-slate-200 p-4"><Dispositions /></div>
-      </details>
+      <p className="text-sm text-slate-600">
+        Who these go to: <button type="button" className="font-semibold text-teal-800 underline underline-offset-2" onClick={() => go({ lane: "agents", view: "book" })}>Buyers</button>
+      </p>
 
-      <details className="rounded-xl border border-slate-200 bg-white">
-        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-          Import buyers
-          <span className="ml-2 font-normal text-slate-500">a borrower list or a CSV, previewed before anything is written</span>
-        </summary>
-        <div className="border-t border-slate-200 p-4"><DispoImport /></div>
-      </details>
-
-      <details className="rounded-xl border border-slate-200 bg-white">
-        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-          Setup
-          <span className="ml-2 font-normal text-slate-500">how deals are sent, the package link, email, walkthroughs, the weekly limit</span>
-        </summary>
-        <div className="border-t border-slate-200 p-4">
-          <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="dispo" />
-        </div>
-      </details>
+      <Fold title="Setup" hint="how deals are sent, the package link, email, walkthroughs, the weekly limit">
+        <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="dispo" />
+      </Fold>
     </div>
   );
 }

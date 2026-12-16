@@ -20,6 +20,7 @@ import { ContactDrawerContext } from "./ContactLink.jsx";
 import ContactDrawer from "./ContactDrawer.jsx";
 import { usePane } from "./PaneParts.jsx";
 import ContactPane from "./ContactPane.jsx";
+import ContactSearch from "./ContactSearch.jsx";
 import CompanionDeals from "./CompanionDeals.jsx";
 import { draftsKey, loadDrafts } from "./OfferPane.jsx";
 import { forget, useLoad } from "./work-data.js";
@@ -63,9 +64,20 @@ function CompanionPane({ contactId, name, party, rec, settings }) {
 
 export const profileKey = (contactId) => (contactId ? `profile:${contactId}` : null);
 
+/** Without the extension the window can't follow anyone: say so, and let him look people up. */
+export function NotLinked({ onPick }) {
+  return (
+    <div className="mx-2 mt-2 space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700">
+      <p>Not changing when you open someone? This needs the Shep Flips Companion extension in Chrome. Ask Matt to install it.</p>
+      <ContactSearch onPick={(c) => onPick(c.id)} placeholder="Or find someone by name, phone or email" />
+    </div>
+  );
+}
+
 export default function CompanionView({ settings = null }) {
   const [contactId, setContactId] = useState(readContact);
   const [linked, setLinked] = useState(false);     // the extension said hello
+  const [waited, setWaited] = useState(false);     // …or had a moment to, and didn't
   const [finding, setFinding] = useState(false);   // a conversation id → its person
   const [error, setError] = useState("");
   const [record, setRecord] = useState(null);      // the record open over the window: { id, party }
@@ -98,7 +110,7 @@ export default function CompanionView({ settings = null }) {
         const id = await getContactByConversation(m.conversationId);
         if (mine === lookup) show(id);
       } catch (e) {
-        if (mine === lookup) setError(e.status === 404 ? "GHL didn't say whose conversation that is." : e.message);
+        if (mine === lookup) setError(e.status === 404 ? "GoHighLevel didn't say whose conversation that is." : e.message);
       } finally {
         if (mine === lookup) setFinding(false);
       }
@@ -107,11 +119,12 @@ export default function CompanionView({ settings = null }) {
     // The extension's content script may have said hello before this page
     // was listening; ask again.
     window.postMessage({ type: PING }, window.location.origin);
-    return () => window.removeEventListener("message", onMessage);
+    const t = setTimeout(() => setWaited(true), 1500);
+    return () => { clearTimeout(t); window.removeEventListener("message", onMessage); };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    try { document.title = rec?.profile?.name ? `${rec.profile.name} · Companion` : "Companion"; } catch { /* noop */ }
+    try { document.title = rec?.profile?.name ? `${rec.profile.name} · Shep Flips` : "Shep Flips side window"; } catch { /* noop */ }
   }, [rec]);
 
   // A name opens their record over the window, the slide-over every page has.
@@ -130,22 +143,23 @@ export default function CompanionView({ settings = null }) {
         {record && <ContactDrawer contactId={record.id} party={record.party} onClose={drawer.close} />}
         <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 py-2 text-xs backdrop-blur">
           <span className={`h-2 w-2 shrink-0 rounded-full ${linked ? "bg-emerald-500" : "bg-slate-300"}`} aria-hidden="true" />
-          <span className="text-slate-500" title={linked ? "Opening a contact or a conversation in GHL shows them here" : "The Shep Flips Companion extension isn't talking to this window. See companion-extension/README.md"}>
-            {linked ? "Following GoHighLevel" : "Not following GHL yet"}
+          <span className="text-slate-500" title={linked ? "Opening a contact or a conversation in GoHighLevel shows them here" : undefined}>
+            {linked ? "Following GoHighLevel" : "Not following GoHighLevel"}
           </span>
           {finding && <span className="inline-flex items-center gap-1 text-slate-500"><Loader2 size={12} className="animate-spin" /> Finding who that is…</span>}
           {contactId && (
             <a href={ghlContactUrl(contactId)} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700">
-              Open in GHL <ExternalLink size={11} />
+              Open in GoHighLevel <ExternalLink size={11} />
             </a>
           )}
         </div>
         {error && <div className="mx-4 mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">{error}</div>}
+        {!linked && waited && <NotLinked onPick={show} />}
 
         {!contactId ? (
-          <div className="flex min-h-[60vh] items-center justify-center p-6 text-center text-slate-600">
+          <div className="flex min-h-[40vh] items-center justify-center p-6 text-center text-slate-600">
             <div>
-              <div className="text-base font-semibold text-slate-900">Open a contact in GoHighLevel</div>
+              <div className="text-base font-semibold text-slate-900">{linked || !waited ? "Open a contact in GoHighLevel" : "Nobody open"}</div>
               <p className="mt-1 text-sm">Their offers, conversation and record show up here.</p>
             </div>
           </div>

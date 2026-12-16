@@ -16,7 +16,7 @@ import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings,
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import AskFirst from "./AskFirst.jsx";
-import Fold from "./Fold.jsx";
+import Fold from "./GroupFold.jsx";
 import SaveBar from "./SaveBar.jsx";
 import { applyEdits } from "./settings-changes.js";
 import { BTN, BTN_PRIMARY, ErrorBar, FilterChips, KpiRow, Pill, SkeletonRows, TableCard } from "./ui.jsx";
@@ -118,7 +118,7 @@ function DraftsWaiting({ refreshKey }) {
   );
 }
 
-export default function ConversationAi({ settings }) {
+export default function ConversationAi({ settings, onDirty = null }) {
   const [config, setConfig] = useState(null);
   const [form, setForm] = useState(null);
   const [version, setVersion] = useState(0);
@@ -165,6 +165,7 @@ export default function ConversationAi({ settings }) {
   }, [days, refreshKey]);
 
   const dirty = useMemo(() => form && config && JSON.stringify(normalizeConversationAi(form)) !== JSON.stringify(config), [form, config]);
+  useEffect(() => { onDirty?.(Boolean(dirty)); }, [dirty, onDirty]);   // the shell asks before a tab switch drops them
   const patch = (partial) => { setSaved(false); setForm((f) => ({ ...f, ...partial })); };
 
   // On and off take effect the moment they're clicked — no Save, because the

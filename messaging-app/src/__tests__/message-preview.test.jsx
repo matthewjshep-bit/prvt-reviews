@@ -11,7 +11,9 @@ const render=(props={})=>renderToStaticMarkup(<Preview data={data} {...props}/>)
 it("shows the next real message in Pacific time without opening the list",()=>{
   const html=render();
   expect(html).toContain("Dec 12, 5:10 PM PT");
-  expect(html).toContain("118");
+  // One count on the page: the held drafts are inside.
+  expect(html).not.toContain("118");
+  expect(html.match(/<button/g)).toHaveLength(1);
   expect(html).not.toContain("Avery");
   expect(when(now,at)).toContain("Due");
 });
@@ -19,28 +21,33 @@ it("separates plans and held messages from scheduled sends",()=>{
   const html=render({show:"scheduled"});
   expect(html).toContain("Earliest 1 of 23");
   expect(html).toContain("How did the listing go?");
+  expect(html).toContain("Held drafts <b>118</b>");
   expect(render({show:"draft"})).not.toContain("Avery");
-  expect(render({show:"draft",data:{...data,show:"draft",rows:[],counts:{draft:0,scheduled:23}}})).toContain("No open message drafts");
+  expect(render({show:"draft",data:{...data,show:"draft",rows:[],counts:{draft:0,scheduled:23}}})).toContain("Nothing is held");
   expect(defaultSortFor("automatic").key).toBe("next");
 });
 it("shows a pause or failed read instead of a false promise",()=>{
   expect(render({data:{...data,enabled:false}})).toContain("Paused");
-  expect(render({show:"scheduled",error:true})).toContain("Queue unavailable");
+  expect(render({show:"scheduled",error:true})).toContain("Couldn&#x27;t read the messages");
   expect(render({error:true})).not.toContain("5:10 PM");
 });
-it("keeps both queue controls on the working pages",()=>{
-  for(const view of ["buyers","lots","history","deals"]){
-    const html=renderToStaticMarkup(<Workspace lane="luxury" view={view}/>);
-    expect(html).toContain("Scheduled");
-    expect(html).toContain("Message drafts");
-    expect(html).not.toContain("Reports");
-  }
+it("shows what is about to send on Offers and Luxury, and nowhere else",()=>{
+  for(const view of ["buyers","lots","history"]) expect(renderToStaticMarkup(<Workspace lane="luxury" view={view}/>)).toContain("sf-messages");
+  expect(renderToStaticMarkup(<Workspace lane="agents" view="history"/>)).toContain("sf-messages");
+  for(const view of ["book","advanced","flow","settings"]) expect(renderToStaticMarkup(<Workspace lane="agents" view={view}/>)).not.toContain("sf-messages");
+  expect(renderToStaticMarkup(<Workspace lane="all" view="deals"/>)).not.toContain("sf-messages");
+});
+it("says owner texts are paused instead of promising a next send",()=>{
+  const html=render({lane:"luxury",data:{...data,ownersPaused:true}});
+  expect(html).toContain("Owner texts paused");
+  expect(html).not.toContain("5:10 PM");
+  expect(render({lane:"luxury",show:"scheduled",data:{...data,ownersPaused:true}})).toContain("None go out until Matt turns them back on");
+  expect(render({lane:"agents",data:{...data,ownersPaused:true}})).toContain("Scheduled <b>23</b>");
 });
 it("counts only replies in the filtered draft list",()=>{
   const html=render({show:"replies",data:{...data,show:"replies",held:{replies:4,machine:114}}});
-  expect(html).toContain("Replies only 4");
+  expect(html).toContain("Replies to people 4");
   expect(html).toContain("Latest 1 of 4");
-  expect(html).toContain("All drafts 118");
 });
 
 it("keeps current failed and pending letters visible without duplicating replaced offers",async()=>{
@@ -68,7 +75,6 @@ it("shows queue navigation for older drafts",()=>{
 
 it("distinguishes the luxury and regular acquisition queues",()=>{
   const luxury=render({lane:"luxury",show:"scheduled"});
-  expect(luxury).toContain("Luxury · Owners");
-  expect(luxury).not.toContain("All lanes");
-  expect(render({lane:"agents",show:"scheduled"})).toContain("Agent acquisitions");
+  expect(luxury).toContain("Luxury messages");
+  expect(render({lane:"agents",show:"scheduled"})).toContain("Agent messages");
 });

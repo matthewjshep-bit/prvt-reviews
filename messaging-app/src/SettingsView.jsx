@@ -28,7 +28,7 @@ import FieldsManager from "./FieldsManager.jsx";
 import EnrichSweep from "./EnrichSweep.jsx";
 import ContactBackfill from "./ContactBackfill.jsx";
 import AskFirst from "./AskFirst.jsx";
-import Fold from "./Fold.jsx";
+import Fold from "./GroupFold.jsx";
 import SaveBar from "./SaveBar.jsx";
 import { appHref } from "./links.js";
 import { applyEdits, same } from "./settings-changes.js";

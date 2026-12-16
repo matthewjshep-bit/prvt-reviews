@@ -1,15 +1,20 @@
-// Fold.jsx — one closed group on a long settings page. Folded parts stay
-// mounted, so a box half typed in survives folding it away.
-import React from "react";
+import React, { useState } from "react";
 
-export default function Fold({ id, title, hint, open, onOpen, children }) {
+/**
+ * <Fold title hint open>children</Fold> — a closed section that reads nothing
+ * until it is first opened. A plain <details> mounts its children shut, so
+ * every visit paid for lists nobody looked at. Once opened they stay mounted:
+ * closing the fold keeps what was typed in it.
+ */
+export default function Fold({ title, hint = "", open = false, children }) {
+  const [opened, setOpened] = useState(open);
   return (
-    <details id={id} open={open} onToggle={(e) => { if (e.target === e.currentTarget) onOpen(e.currentTarget.open); }}
-      className="scroll-mt-28 rounded-xl border border-slate-200 bg-white sm:scroll-mt-16">
-      <summary className="cursor-pointer select-none px-4 py-3 text-sm font-bold text-slate-900 hover:bg-slate-50">
-        {title}<span className="ml-2 font-normal text-slate-600">{hint}</span>
+    <details className="rounded-xl border border-slate-200 bg-white" open={open} onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
+      <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+        {title}
+        {hint && <span className="ml-2 font-normal text-slate-500">{hint}</span>}
       </summary>
-      <div className="space-y-5 border-t border-slate-200 p-3 sm:p-4">{children}</div>
+      {opened && <div className="border-t border-slate-200 p-4">{children}</div>}
     </details>
   );
 }

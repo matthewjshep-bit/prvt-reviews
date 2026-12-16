@@ -1189,7 +1189,7 @@ export function evaluateReplyGates({
     // get there". Not the clarification the rule above asks for when they
     // handed the write-up back to us.
     if (!writeUpOk && asksWriteUp(draft.reply) && !(handsWriteUpBack(inboundMessage) && NOT_AGENTS_RX.test(draft.reply))) {
-      flags.push("the draft asks them to write it up (NWMLS, represent us) at a number you haven't approved — approve it on the offer first (Offers → Hot)");
+      flags.push("the draft asks them to write it up (NWMLS, represent us) at a number you haven't approved — approve it on the offer first (Offers → Needs you)");
     }
     // 10917 48th St E, 2026-09-27: "cash means no lender". We use hard money.
     // "With cash" by a close window, or a close faster than our soonest, says the same (2026-11-09).
@@ -1466,8 +1466,8 @@ export function humanActiveLine(h) {
  */
 export function decideAutoSend({ gate, party = "agent", intent = "other", channel = "sms", config, sendsEnabled = false, humanActive = null, hold = null, lane = "", laneBot = "draft" }) {
   // A homeowner on a luxury lot (shared/lot-finder.js): the bot writes the
-  // reply, and it waits for Matt unless Autopilot → Lots says the bot may send.
-  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Autopilot → Lots: the bot drafts, you send)` };
+  // reply, and it waits for Matt unless Luxury → Lot finder says the bot may send.
+  if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Luxury → Lot finder: the bot drafts, you send)` };
   // You stopped the bot on them (shared/bot-hold.js): their text gets a
   // draft, and the draft waits for you. First, so nothing below — the gates
   // passing, a guard, the audit — reads as "it could have gone".
@@ -2488,7 +2488,7 @@ export function handsOffReason(a) {
   if (a?.gatekeeper) return "a gatekeeper (estate attorney, title or escrow) — yours to answer";
   // A homeowner the lot finder texted (shared/lot-finder.js): the method's
   // next step is a call, and the bot has no owner playbook. Yours.
-  if (a?.lotOwner && a?.laneBotOff) return "a homeowner on a luxury lot — the bot is off for owners (Autopilot → Lots); yours to call";
+  if (a?.lotOwner && a?.laneBotOff) return "a homeowner on a luxury lot — the bot is off for owners (Luxury → Lot finder); yours to call";
   if (a?.dealHold) {
     return a.dealHold.role === "buyer"
       ? `they are a buyer on your live deal at ${a.dealHold.address} — you are working them yourself`

@@ -183,7 +183,7 @@ test("what only Matt can do posts to #needs-matt once, with an @-mention", async
   const r = await runSlackPings({ store, locationId: LOC, saved: ON, deps, now: min(0) });
   const need = s.of("chat.postMessage").filter((c) => c.body.channel === CH.needsMatt);
   assert.equal(need.length, 1, "a house to price isn't a ping");
-  assert.match(said(need[0]), /<@U012MATT34> 1010 Bellevue Way: paperwork to sign — in Offers → Hot/);
+  assert.match(said(need[0]), /<@U012MATT34> 1010 Bellevue Way: paperwork to sign — in Offers → Needs you/);
   assert.equal(r.failed.length, 0);
   await runSlackPings({ store, locationId: LOC, saved: ON, deps, now: min(15) });
   assert.equal(s.of("chat.postMessage").filter((c) => c.body.channel === CH.needsMatt).length, 1);
@@ -203,7 +203,7 @@ test("with the stage rule on, #needs-matt posts what landed in Needs Matt, once 
   const LOC = "loc-needs";
   const s = slack();
   await store.setJobCursor(LOC, "needsMatt", { at: at(0), doc: { needs: {
-    ann: { kind: "yes", rowKind: "approve_number", why: "They agreed on 1010 Bellevue Way at 410k: approve the number in Offers → Hot, then the machine asks for the write-up", key: "needs_matt_noted:approve_number:o1", offerId: "o1" },
+    ann: { kind: "yes", rowKind: "approve_number", why: "They agreed on 1010 Bellevue Way at 410k: approve the number in Offers → Needs you, then the machine asks for the write-up", key: "needs_matt_noted:approve_number:o1", offerId: "o1" },
     cy: { kind: "price", rowKind: "price_it", why: "Price it on 609 168th Ave NE: the agent has waited 26 hours for our number", key: "needs_matt_noted:price_it:o3" },
   } } });
   const saved = { ...ON, ghlStages: { mode: "on" } };

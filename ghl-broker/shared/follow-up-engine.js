@@ -311,7 +311,7 @@ export const MECHANISM_BY_KEY = Object.fromEntries(FOLLOW_UP_MECHANISMS.map((m) 
 //   partner_answer  a person pressed the button
 //   showing_ask     the ask to the listing agent for access, sent on promote
 //   blast_nudge, dataroom_nudge  retired 2026-10-05 (shared/follow-up.js)
-//   gatekeeper_*    the gatekeeper line's own notes, on Autopilot → Gatekeepers
+//   gatekeeper_*    the gatekeeper line's own notes, on Automation → Agent texts
 //                   (ghl-broker/gatekeeper-sweep.js), not an agent or buyer clock
 export const EXCLUDED_KINDS = new Set(["check_in", "partner_answer", "showing_ask", "blast_nudge", "dataroom_nudge",
   "gatekeeper_email", "gatekeeper_text", "gatekeeper_checkin", "lot_owner_open", "lot_owner_follow"]);

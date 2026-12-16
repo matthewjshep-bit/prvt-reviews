@@ -906,7 +906,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       summary: `Lot owner · ${next.step === "open" ? "first text" : "follow-up"} · ${pocket.name}`,
       propertyAddress: d.house?.street || "", counterAmount: null, autoSendable: !hard.length, flags: hard.map((k) => `reads like a machine: ${k}`),
       party: LOT_OWNER_PARTY, partySource: "lot-finder", matchedTags: { agent: [], investor: [] }, contextSummary: {}, offersInContext: 0,
-      autoSend: { decided: goes, reason: goes ? "" : hard.length ? "it waits for you: it reads like a machine" : !f.autoSend ? "owner texts wait for you (Autopilot → Lots)" : !OWNER_SMS_ENABLED() ? "owner texts are off on the broker (OWNER_SMS_ENABLED)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
+      autoSend: { decided: goes, reason: goes ? "" : hard.length ? "it waits for you: it reads like a machine" : !f.autoSend ? "owner texts wait for you (Luxury → Lot finder)" : !OWNER_SMS_ENABLED() ? "owner texts are off on the broker (OWNER_SMS_ENABLED)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
       humanActive: null, actions: [], supersededIds: [], warnings: [], noteOnAutoSend: false, promptVersion: 1,
       ...(goes ? { sendAt, scheduledAt: ts } : {}), updatedAt: ts,
     });
