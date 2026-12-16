@@ -413,6 +413,76 @@ test("a number the agent already has still gets its letter a day later", async (
   assert.equal(r.sent, 1, JSON.stringify(r));
 });
 
+// A number typed by hand or said on a call is only in the thread: the doors
+// above asked the offer alone and held it back (2026-12-16).
+const weTexted = (body, ago = 5 * HOUR) => thread.push({ id: `t${thread.length}`, direction: "outbound", messageType: "TYPE_SMS", body, dateAdded: new Date(START - ago).toISOString() });
+const weCalled = (summary) => recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "call_summary", at: new Date(START - 5 * HOUR).toISOString(), address: ADDRESS, source: "call", dedupeKey: "call:c1", data: { summary } });
+
+test("a number the agent already had from Matt, by text or on a call, was held back from the timer and from a promise", async () => {
+  for (const tell of [async () => weTexted("On 2210 Quarry we can do 250k"), async () => weCalled("We offered $250,000 and Dana is taking it to the seller.")]) {
+    const t = (did) => ({ floatOffer: async (a) => { did.push(a.offerId); return { job: { id: "x" } }; }, sendOfferDocs: async (a) => { did.push(a.offerId); return { ok: true }; },
+      listUnderwriteJobs: () => [], getContact: async () => ({ tags: [] }), searchOpportunities: async () => [] });
+    for (const what of ["number", "paper"]) {
+      await fresh();
+      const o = await enginePriced({ createdAt: new Date(START - 2 * HOUR).toISOString() });
+      await tell();
+      await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "promise_made", at: new Date(START - 5 * HOUR).toISOString(), address: ADDRESS, source: "conversation",
+        dedupeKey: "promise_made:d1", data: { what, draftId: "d1", dueAt: new Date(START - HOUR).toISOString(), text: "I'll get back to you with a number." } });
+      const did = [];
+      const r = await driveOpenPromises({ client, locationId: LOC, saved: await saved(), store, sendsEnabled: true, now: Date.now(), deps: t(did) });
+      assert.deepEqual(did, [o.id], `${what}: ${JSON.stringify(r.results)}`);
+    }
+    await fresh();
+    await enginePriced();
+    await tell();
+    const timer = await runTodayTimers({ client, locationId: LOC, saved: await saved(), store, now: Date.now(), deps: t([]) });
+    assert.notEqual(timer.results.find((x) => x.move === "float")?.reason, WAITS_FOR_PERSON_LINE, JSON.stringify(timer.results));
+  }
+});
+
+test("a letter waiting to go was dropped although the agent had its number; a thread we can't read leaves it waiting", async () => {
+  const pending = { reason: "outside the auto-send hours", at: new Date(START - HOUR).toISOString(), by: "underwrite" };
+  await fresh();
+  await said("Can you put that in writing?");
+  const had = await enginePriced({ autoSendPending: pending });
+  weTexted("On 2210 Quarry we can do 250k");
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  assert.notEqual((await store.getOffer(had.id)).autoSendGaveUp?.reason, WAITS_FOR_PERSON_LINE);
+  assert.ok(left.length >= 1, "it goes");
+
+  await fresh();
+  await said("Can you put that in writing?");
+  const o = await enginePriced({ autoSendPending: pending });
+  const broken = { call: async (p, x) => { if (p.startsWith("/conversations/search")) throw new Error("GHL had a bad moment"); return client.call(p, x); } };
+  await router.retryPendingOfferSends({ client: broken, locationId: LOC, now: Date.now() });
+  assert.deepEqual(left, []);
+  assert.deepEqual((await store.getOffer(o.id)).autoSendPending, pending);
+});
+
+test("a follow-up was held on a house where Matt had typed a lower number; the app's own number still isn't floated there", async () => {
+  const agent = PROD.conversationAi.parties.agent;
+  await fresh({ ...PROD, conversationAi: { ...PROD.conversationAi, parties: { agent: { ...agent, followUp: { enabled: true, ladders: { offer_nudge: { enabled: true, steps: [2] } } } } } } });
+  // createOffer stamps its own createdAt, so the day each was priced is set after.
+  const pricedAgo = async (ago, over) => { const row = await enginePriced(over); await store.updateOffer(row.id, { ...row, createdAt: new Date(START - ago).toISOString() }); return store.getOffer(row.id); };
+  const o = await pricedAgo(6 * HOUR);
+  // Another house of theirs in play, and the text names neither.
+  await pricedAgo(DAY, { address: "418 Fern Hollow Rd, Kent, WA 98030", cashAmount: null, status: "draft" });
+  weTexted("Best we can do is 200k on that one");
+  const go = async (kind, subject) => startProactive({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", kind, offer: o, subject, sendsEnabled: true, deps: await deps() });
+  for (const kind of ["realm_check", "take_check"]) assert.equal((await go(kind)).waitsForYou, true, kind);
+  const r = await go("offer_nudge", { step: 0, steps: [2] });
+  assert.ok(r.job, JSON.stringify(r));
+});
+
+test("paper still waits when the price we texted isn't the one the app would put on it", async () => {
+  await fresh();
+  const o = await enginePriced();
+  weTexted("We can do 225k", 10 * DAY);
+  const r = await (await deps()).sendOfferDocs({ contactId: "a1", offerId: o.id, unattended: true });
+  assert.equal(r.reason, WAITS_FOR_PERSON_LINE);
+  assert.deepEqual(left, []);
+});
+
 test("their own numbers on our offer come back as a re-quote for you to press, and the offer is as it was", async () => {
   await fresh();
   const o = await enginePriced({ status: "sent", floatSentAt: new Date(START - DAY).toISOString(), cashAmount: 250000 });

@@ -731,10 +731,19 @@ const numberReachedThem = (o) =>
  *
  * Reads lean rows. It says nothing about whether the offer is still open, and
  * a number given on a call or typed by hand is only in the thread: a caller
- * that has the thread asks lastQuoteOnHouse too.
+ * that has the thread asks numberGiven (shared/current-offer.js) too.
  */
-export function waitsForPerson(offer, saved) {
-  if (!offer || offer.deal || offer.status === "draft") return false;
+export const waitsForPerson = (offer, saved) => offer?.status !== "draft" && appNumberUnchecked(offer, saved);
+
+/**
+ * appNumberUnchecked(offer, saved) → boolean
+ *
+ * waitsForPerson, and the same of a draft the app started: the number on it
+ * is one a person hasn't finished. What the bot's own book asks (2026-12-16).
+ * An offer form someone filled in by hand is theirs, not the app's.
+ */
+export function appNumberUnchecked(offer, saved) {
+  if (!offer || offer.deal) return false;
   const amount = Math.round(Number(offer.cashAmount) || 0);
   if (!(amount > 0)) return false;
   const machines = Boolean(offer.autoUnderwrite) || (offer.requotes || []).length > 0
