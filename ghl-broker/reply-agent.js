@@ -1744,7 +1744,7 @@ export async function evaluateInvestorBandFor({ store, locationId, draft, config
  * Returns null when the band is off or the intent isn't guardable, so nothing
  * is computed (and no store reads happen) on the ordinary path.
  */
-export async function evaluateBandFor({ store, locationId, party, draft, config, saved, job, now = Date.now(), transcript = "" }) {
+export async function evaluateBandFor({ client = null, store, locationId, party, draft, config, saved, job, now = Date.now(), transcript = "" }) {
   if (party === "investor" && draft?.intent === "price_pushback") return evaluateInvestorBandFor({ store, locationId, draft, config, saved, job, now });
   const band = config?.parties?.[party]?.counterBand;
   if (!band?.enabled) return null;
@@ -1781,7 +1781,12 @@ export async function evaluateBandFor({ store, locationId, party, draft, config,
     const theirOwnWords = theirAmount > 0 && saidMoney(job.message || "").map((n) => Math.round(n)).includes(theirAmount);
     // No number of theirs, but "too low" / "can you come up": we step up on our own (Matt, 2026-11-04).
     const pushback = !(theirAmount > 0) && job.inboundKind !== "call" && Boolean(draft.pushback || pushesOnPrice(job.originalMessage || job.message || ""));
-    return { ...evaluateWalkaway({ offer: full, theirAmount, theirOwnWords, pushback, comeDown: ourComeDown(full, transcript) || ourMoveUp(full, transcript) }), at: new Date(now).toISOString() };
+    const verdict = { ...evaluateWalkaway({ offer: full, theirAmount, theirOwnWords, pushback, comeDown: ourComeDown(full, transcript) || ourMoveUp(full, transcript) }), at: new Date(now).toISOString() };
+    // Nobody checked our number and they never had it (manual pricing): there is nothing of ours to
+    // move from, and "310k works for us" would be a price nobody here agreed to.
+    if (!await numberWaits({ client, store, locationId, saved, contactId: job.contactId, offer: full, transcript })) return verdict;
+    return { ...verdict, passed: false, releaseAmount: 0, counterBack: false, final: false, reason: [verdict.reason, WAITS_FOR_PERSON_LINE].filter(Boolean).join("; "),
+      checks: [...verdict.checks, { name: "number_checked", ok: false, detail: WAITS_FOR_PERSON_LINE }] };
   }
   const args = { offer: full, draft, inboundMessage: job.message || "", settings: saved || {},
                  band, openOffers: open, releasedToday, now, moneyIn: saidMoney,
@@ -5844,6 +5849,11 @@ async function runReply(job, ctx) {
   // pass are counter-hold.js's. A counter with no number that asks nothing
   // of us ("I could ask what they'd take") is a status reply, not a counter.
   let counterHold = null;
+  // Our number as the app wrote it down, unchecked, and never given to them
+  // (manual pricing): "we're going to hold at 300,000" would be the first
+  // they heard of it. A number of ours in the thread is held as before.
+  const neverTheirs = async (hold, offer) => hold?.from === "book"
+    && Boolean(await numberWaits({ client, store, locationId, saved, contactId: job.contactId, offer, transcript: a.transcript || "" }));
   // Texts only, never a call: a call's transcript carries Matt's own words
   // ("we can't go higher") and he has just had the conversation. And only
   // with the follow-up clock on, which the check-ins after the hold ride.
@@ -5870,6 +5880,11 @@ async function runReply(job, ctx) {
       const where = String(full.address || "").split(",")[0].trim() || "the house";
       draft = { ...draft, needsHuman: true, callCounter: { offerId: full.id, ours: hold.amount, theirs, pct: close.pct },
         humanReason: `their ${fmtMoney(theirs)} on ${where} is ${close.pct}% over our ${fmtMoney(hold.amount)} — call them; a held number by text loses these` };
+    } else if (hold && (theirs > hold.amount || (!theirs && comeUp)) && await neverTheirs(hold, full)) {
+      const where = String(full.address || "").split(",")[0].trim() || "the house";
+      const ours = Math.round(Number(full.cashAmount) || 0);
+      draft = { ...draft, needsHuman: true, ...(theirs > 0 ? { unsentCounter: { offerId: full.id, theirs, ours } } : {}),
+        humanReason: theirs > 0 ? `their ${kText(theirs)} vs our unsent ${kText(ours)} on ${where}: float ours or pass` : `they want us higher on ${where}, and our ${kText(ours)} never went out: float ours or pass` };
     } else if (hold && (theirs > hold.amount || (!theirs && comeUp))) {
       const where = String(full.address || "").split(",")[0].trim() || "the house";
       // Said once; a second ask that didn't move gets the short version.
@@ -5923,8 +5938,11 @@ async function runReply(job, ctx) {
       const saidAs = [hold.amount, hold.raw].filter((v) => v > 0).map((v) => v.toLocaleString("en-US"))
         .find((said) => new RegExp(`still at \\$?${said}\\b`, "i").test(a.transcript || ""));
       const saidIt = Boolean(saidAs);
-      const closedHold = { offerId: closed.id, ours: hold.amount, theirs, ...(saidIt ? { quiet: true } : {}) };
-      draft = saidIt
+      const unsaid = !saidIt && await neverTheirs(hold, closed);
+      const closedHold = { offerId: closed.id, ours: hold.amount, theirs, ...(saidIt || unsaid ? { quiet: true } : {}) };
+      draft = unsaid
+        ? { ...draft, needsHuman: true, closedHold, humanReason: `our number on ${where} never went out, so there's nothing to hold them to: yours to answer` }
+        : saidIt
         ? { ...draft, needsHuman: false, closedHold, humanReason: `we already told them we're still at ${saidAs} on ${where}; nothing more to say` }
         : { ...draft, needsHuman: false, closedHold, humanReason: "",
           reply: closedHoldReply({ amount: n, where }) };
@@ -6487,7 +6505,7 @@ async function runReply(job, ctx) {
   // intent read as) goes to the calendar.
   const bookingApplies = Boolean(booking) && ((BOOKING_INTENTS[party] || []).includes(draft.intent) || (draft.chosenSlot && booking.previouslyOffered.length));
   const bookingFor = (d) => evaluateBookingGuard({ draft: d, offered: booking.offered, previouslyOffered: booking.previouslyOffered, freeSlots: booking.freeSlots, config: config.booking, now });
-  let guard = bookingApplies ? bookingFor(draft) : await evaluateBandFor({ store, locationId, party, draft, config, saved, job, now, transcript: a.transcript });
+  let guard = bookingApplies ? bookingFor(draft) : await evaluateBandFor({ client, store, locationId, party, draft, config, saved, job, now, transcript: a.transcript });
   // The slot they picked, said in our words: one rewrite if that's all that held it.
   if (bookingApplies && replyArgs && !a.hold?.held) {
     const c = await confirmBookedSlot({ draft, guard, evaluate: bookingFor, redraft: (fix) => deps.draft({ ...replyArgs, fix }) });

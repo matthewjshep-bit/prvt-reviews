@@ -41,7 +41,7 @@ const { driveOpenPromises } = await import("./promise-driver.js");
 const { sweepHeldUnderwrites } = await import("./held-underwrites.js");
 const { startPassNote } = await import("./pass-note.js");
 const { recordEvent } = await import("./contact-record.js");
-const { waitsForPerson, WAITS_FOR_PERSON_LINE, PRICE_IT_HOLD, isDraftOnly } = await import("./shared/offer-status.js");
+const { waitsForPerson, appNumberUnchecked, WAITS_FOR_PERSON_LINE, PRICE_IT_HOLD, isDraftOnly } = await import("./shared/offer-status.js");
 await store.init();
 
 const realFetch = globalThis.fetch;
@@ -474,6 +474,20 @@ test("a follow-up was held on a house where Matt had typed a lower number; the a
   assert.ok(r.job, JSON.stringify(r));
 });
 
+test("a text about a price drop can't carry the app's newer number to an agent who has an older one of ours", async () => {
+  await fresh();
+  const o = await enginePriced();
+  weTexted("On 2210 Quarry we could do 225k");
+  modelSays = "Saw the price move on 2210 Quarry. Would the seller look at something closer to our 250k now?";
+  const r = await startProactive({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", kind: "price_drop", offer: o, subject: { from: 300000, to: 280000 }, sendsEnabled: true, deps: await deps() });
+  assert.ok(r.job, JSON.stringify(r));
+  await until(() => r.job.status !== "running");
+  const d = (await store.listReplyDrafts(LOC, { limit: 50 })).find((x) => x.outbound?.kind === "price_drop");
+  assert.equal(d?.status, "draft", r.job.error || "");
+  assert.match((d.flags || []).join(" "), /\$250,000, which is not in the offer book/);
+  assert.deepEqual(left, []);
+});
+
 test("paper still waits when the price we texted isn't the one the app would put on it", async () => {
   await fresh();
   const o = await enginePriced();
@@ -494,6 +508,20 @@ test("their own numbers on our offer come back as a re-quote for you to press, a
   const now = await store.getOffer(o.id);
   assert.equal(now.cashAmount, 250000);
   assert.equal((now.requotes || []).length, 0);
+});
+
+test("a re-quote you pressed was forgotten when its text couldn't go at once: the bot said there was no number, and nothing floated it", async () => {
+  await fresh();
+  const o = await enginePriced();
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "agent_estimate", at: new Date(START + HOUR).toISOString(), address: ADDRESS, source: "conversation", data: { arv: 530000, rehab: 55000 } });
+  mock.timers.setTime(START + 2 * HOUR);
+  const r = await (await deps()).requoteFromAgentNumbers({ contactId: "a1", addressHint: ADDRESS, byPerson: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const now = await store.getOffer(o.id);
+  assert.equal(now.cashAmount, r.to);
+  assert.equal(waitsForPerson(now, await saved()), false, "you chose this number");
+  const book = await loadAgentContext({ store, locationId: LOC, contactId: "a1", mattPrices: true, waits: (x) => appNumberUnchecked(x, PROD) });
+  assert.match(book.text, new RegExp(r.to.toLocaleString("en-US")));
 });
 
 /* ---------- the switch itself ---------- */

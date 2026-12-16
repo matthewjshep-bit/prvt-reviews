@@ -6129,7 +6129,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const revised = out?.offer || (await store.getOffer(full.id));
       revised.requotes = [...(revised.requotes || []),
         { ts: new Date().toISOString(), from: plan.from, to: plan.to, arv: plan.arv, repairs: plan.repairs,
-          clamped: plan.clamped, basis: plan.basis, draftId }];
+          clamped: plan.clamped, basis: plan.basis, draftId, ...(byPerson ? { by: "you" } : {}) }];
       // Clear the realm mark so the new number is allowed to go out: the last
       // one is no longer the number we are standing behind.
       revised.proactive = { ...(revised.proactive || {}), realmCheckAt: null };

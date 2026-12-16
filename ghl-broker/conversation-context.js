@@ -173,12 +173,12 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
     for (const s of superseded) if (Number(s.cashAmount) > 0) older.add(Math.round(Number(s.cashAmount)));
     const status = effectiveStatus(o);
     const lastQuote = Number(o.cashAmount) > 0 ? lastQuoteOnHouse(o, transcript, { offers }) : null;
-    const stalePrice = engineMode && awaitingReprice(o) && !lastQuote;
+    const stalePrice = heldBackAlready(o, { engineMode, transcript, offers });
     // What the book says is ours here, and `amount`: that, unless it is a
     // number of the app's they were never given (the line reads as a house
     // priced by hand, and everything else on it stays).
     const booked = stalePrice ? 0 : Number(o.cashAmount) || 0;
-    const nobodys = unsaid(o);
+    const nobodys = !stalePrice && unsaid(o);
     const repricing = stalePrice || nobodys;
     const amount = nobodys ? 0 : booked;
     const down = amount && !["passed", "expired", "withdrawn", "accepted", "agreed"].includes(status) ? ourComeDown(o, transcript) : null;
@@ -261,7 +261,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
       : o.realm?.answer === "yes" ? "agent said the number is in the realm" : "";
     const parts = [
       `${o.address}:`,
-      stalePrice && !nobodys
+      stalePrice
         ? "not sent: being re-priced (no number yet) — we never sent or texted a number on it, so never give one, never say \"the number we sent\", and never promise a time for it"
         : down
         ? `our cash offer was ${fmtMoney(amount)}, then WE CAME DOWN TO ${fmtMoney(down.amount)} ${dateWord(down.ts)} ("${down.text}") and the seller is deciding on that — ` +
@@ -342,6 +342,11 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
   for (const n of hidden) if ([...amounts].some((a) => Math.abs(a - n) < 1000)) hidden.delete(n);
   return { text: lines.join("\n"), amounts: [...amounts], stale: [...stale], hidden: [...hidden], ranges, count: rows.length, numbers };
 }
+
+// Engine mode (2026-11-09) already keeps this row's number from the bot, with
+// its own line. Manual pricing has nothing to take out of it, so the line and
+// the claims check stay as they were.
+const heldBackAlready = (o, { engineMode, transcript, offers }) => engineMode && awaitingReprice(o) && !lastQuoteOnHouse(o, transcript, { offers });
 
 /**
  * unsaidNumber(offer, { waits, transcript, offers, events }) → boolean
@@ -581,7 +586,7 @@ export async function loadAgentContext({ store, locationId, contactId, custom = 
   return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode, waits }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
     // What went out and which calls happened, for the reply gates (shared/reply-claims.js).
     // A house whose number is left out of the book has no number here either.
-    claims: claimFacts({ offers: rows.map((o) => (unsaidNumber(o, { waits, transcript, offers: rows, events }) ? { ...o, cashAmount: null } : o)), events, mattPrices: numberByHand, now }) };
+    claims: claimFacts({ offers: rows.map((o) => (!heldBackAlready(o, { engineMode, transcript, offers: rows }) && unsaidNumber(o, { waits, transcript, offers: rows, events }) ? { ...o, cashAmount: null } : o)), events, mattPrices: numberByHand, now }) };
 }
 
 // Zillow's word for the house: the kind a person set on the offer first, then

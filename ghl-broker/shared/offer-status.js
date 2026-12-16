@@ -703,11 +703,13 @@ function personBehindNumber(offer, amount) {
   if (Math.round(Number(offer.approved?.amount) || 0) >= amount) return true;
   const byMachine = (r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway";
   const machineAt = Math.max(0,
-    ...(offer.requotes || []).map((r) => tsOf(r?.ts)),
+    ...(offer.requotes || []).filter((r) => r?.by !== "you").map((r) => tsOf(r?.ts)),
     ...(offer.revisions || []).filter(byMachine).map((r) => tsOf(r?.ts)));
   const personAt = Math.max(0,
     tsOf(offer.autoUnderwrite?.publishedAt),
     offer.pin?.off ? 0 : tsOf(offer.pin?.at),
+    // A re-quote you pressed: the app did the sum, you chose the number.
+    ...(offer.requotes || []).filter((r) => r?.by === "you").map((r) => tsOf(r?.ts)),
     ...(offer.revisions || []).filter((r) => !byMachine(r)).map((r) => tsOf(r?.ts)));
   return personAt > 0 && personAt >= machineAt;
 }

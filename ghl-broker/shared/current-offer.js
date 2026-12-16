@@ -794,6 +794,21 @@ const nearly = (n, amount) => Math.abs(n - amount) <= Math.max(1000, amount * 0.
 // The number said back, or said the rough way the bot says it: down to a
 // round figure ("around 365" on 367,500), never up past it.
 const restates = (n, amount) => nearly(n, amount) || [5000, 10000, 25000].some((step) => Math.floor(amount / step) * step === n);
+// Our number written the ways the price reader passes over: "1.195M", "$1.2
+// million", "the 1.01 we were at", "an offer at $275", "367500", "the 360s".
+// Only numberGiven reads a thread this way; the reply gates read as before.
+const NOT_MONEY_AFTER = "(?![\\d,]|\\.\\d| ?(?:k|%|percent|x|acres?|ac|miles?|mi|baths?|ba|beds?|br|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|yrs?|sq|sf|ft|feet)\\b| ?%)";
+const DECIMAL_RX = new RegExp(`(?<![\\w.,$])\\$?(\\d{1,2}\\.\\d{1,3}|\\d{3}\\.\\d)${NOT_MONEY_AFTER}`, "g");
+const BARE_RX = new RegExp(`(?<![\\w.,$#-])(\\$\\d{3}|\\d{6,7})${NOT_MONEY_AFTER}(?!-)`, "g");
+function writtenOut(transcript, amount) {
+  const full = (n) => Math.round(n).toLocaleString("en-US");
+  const ifOurs = (whole, n) => (nearly(n, amount) ? full(n) : whole);
+  return String(transcript || "")
+    .replace(/(?<![\w.,$])\$?(\d{1,2}(?:\.\d{1,4})?) ?(?:mm?|mill?|million)\b/gi, (_, n) => full(Number(n) * 1e6))
+    .replace(DECIMAL_RX, (w, n) => ifOurs(w, Number(n) * (Number(n) < 100 ? 1e6 : 1000)))
+    .replace(BARE_RX, (w) => ifOurs(w, w[0] === "$" ? Number(w.slice(1)) * 1000 : Number(w)))
+    .replace(/(?<![\w.,])(\d{2,3})0['’]?s\b/g, (w, n) => (Math.floor(amount / 10000) === Number(n) ? full(amount) : w));
+}
 // A call's own line on the timeline says who said what: "we offered $250,000".
 const WE_SAID_RX = /\b(?:we|we'd|we're|our|us|matt)\b/i;
 
@@ -810,6 +825,7 @@ const WE_SAID_RX = /\b(?:we|we'd|we're|our|us|matt)\b/i;
 export function numberGiven(o, transcript = "", { offers = null, events = [], exact = false } = {}) {
   const amount = Math.round(Number(o?.cashAmount) || 0);
   if (!amount || !o?.address) return false;
+  transcript = writtenOut(transcript, amount);
   const last = lastQuoteOnHouse(o, transcript, { offers });
   if (last && (!exact || restates(last.amount, amount))) return true;
   const onThis = (address) => houseKey(address) === houseKey(o.address) || oneAgentsHouse(address, o.address);
@@ -821,13 +837,13 @@ export function numberGiven(o, transcript = "", { offers = null, events = [], ex
   const says = (text) => pricesWeName(text, amount).some((n) => nearly(n, amount));
   if (ourWords(transcript).some((w) => says(w.text) && !elsewhere(w.about, w.call))) return true;
   return (events || []).some((e) => e?.type === "call_summary" && (!e.address || onThis(e.address))
-    && String(e.data?.summary || "").split(/(?<=[.!?;])\s+/).some((s) => WE_SAID_RX.test(s) && says(s)) && !elsewhere(String(e.data?.summary || ""), true));
+    && writtenOut(e.data?.summary, amount).split(/(?<=[.!?;])\s+/).some((s) => WE_SAID_RX.test(s) && says(s)) && !elsewhere(String(e.data?.summary || ""), true));
 }
 
 /** weSaidFigure(figure, transcript) → we have put this figure (a value, the work) to them, in a text, an email or a call. */
 export function weSaidFigure(figure, transcript = "") {
   const n = Math.round(Number(figure) || 0);
-  return n > 0 && ourWords(transcript).some((w) => lineMoney(w.text).some((x) => nearly(x, n)));
+  return n > 0 && ourWords(writtenOut(transcript, n)).some((w) => lineMoney(w.text).some((x) => nearly(x, n)));
 }
 
 /**
