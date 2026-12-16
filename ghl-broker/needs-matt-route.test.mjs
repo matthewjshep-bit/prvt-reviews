@@ -129,7 +129,7 @@ test("a deal with a Needs Matt item and a buyer's held reply is one deal on the 
   assert.deepEqual(r.heldBuyerDeals, ["w-deal"]);
 });
 
-test("a reply held for you is on the list with their words and why, newest first, and each need names its house, without reading the book", async () => {
+test("an agent's reply held for you is on the list, a buyer's and a lot owner's are not, with their words and why, newest first, and each need names its house, without reading the book", async () => {
   await store.setJobCursor(LOC, NEEDS_MATT_CURSOR, { doc: { readAt: "2026-12-16T18:00:00Z", needs: {
     "agent-ask": { kind: "answer", rowKind: "draft_waiting", offerId: null, address: "77 Birch Ln, Kent, WA 98030", reason: "call", why: "Call them back about 77 Birch Ln", at: "2026-12-16T18:00:00Z", landedAt: "2026-12-16T18:00:00Z", placed: true },
     "agent-old": { kind: "answer", rowKind: "draft_waiting", offerId: null, why: "Landed before the list kept the house", at: "2026-12-16T18:00:00Z", landedAt: "2026-12-16T18:00:00Z", placed: true },
@@ -140,6 +140,7 @@ test("a reply held for you is on the list with their words and why, newest first
   await held("agent-second", { autoSend: { decided: false, reason: "needs a person: a counter" } });
   await held("agent-machine", { inbound: "", outbound: { kind: "realm_check" } });
   await held("owner-1", { party: "owner", lane: "owner" });
+  await held("agent-buyer", { party: "investor" });   // a buyer's reply is the Deals page's
   await held("agent-gone", { status: "sent" });
   const real = store.listOffers;
   const asked = [];
@@ -157,6 +158,7 @@ test("a reply held for you is on the list with their words and why, newest first
   const need = Object.fromEntries(r.needs.map((x) => [x.contactId, x]));
   assert.equal(need["agent-ask"].address, "77 Birch Ln, Kent, WA 98030");
   assert.equal(need["agent-ask"].reason, "call");
+  assert.equal(need["agent-ask"].readAt, "2026-12-16T18:00:00Z", "when the list was read, so a row answered since can leave it");
   assert.equal(need["agent-ask"].offerId, null, "a house is never turned into an offer by its street");
   assert.deepEqual([need["agent-old"].address, need["agent-old"].reason], [null, null]);
   assert.ok(asked.every((o) => o.contactId), "one person's rows at a time, never the book");

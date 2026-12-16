@@ -1180,10 +1180,12 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   }
   // Replies to agents that wait for a person, newest first: what they texted
   // and why ours didn't go by itself. The drafts only, never the offer book.
+  // Agents only: a buyer's is on its deal (dealsWaitingFor) and in the buyer
+  // book, a lot owner's is Luxury's.
   const HELD_REPLIES_MAX = 200;
   async function heldRepliesFor(locationId) {
     const rows = await store.listReplyDrafts(locationId, { status: "draft", messageLane: "agents", answersOnly: true, limit: HELD_REPLIES_MAX }).catch(() => []);
-    return rows.map((d) => ({ draftId: d.id, contactId: d.contactId || null, party: d.party || "agent", name: d.contactName || "", address: d.propertyAddress || "", at: d.createdAt || null,
+    return rows.filter((d) => d.party !== "investor").map((d) => ({ draftId: d.id, contactId: d.contactId || null, party: d.party || "agent", name: d.contactName || "", address: d.propertyAddress || "", at: d.createdAt || null,
       text: String(d.inbound || "").replace(/\s+/g, " ").trim().slice(0, 200), reason: String(d.humanReason || d.autoSend?.reason || "").slice(0, 180) }));
   }
   // GET /needs-matt is the shell's light poll (every three minutes a tab),
@@ -1210,7 +1212,10 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const needs = entries.map(([contactId, v]) => ({ contactId, kind: v.kind, rowKind: v.rowKind, offerId: v.offerId || null, why: v.why || "", at: v.at,
         landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed,
         // The house their text is about, and why it needs a person.
-        address: v.address || null, reason: v.reason || null }));
+        address: v.address || null, reason: v.reason || null,
+        // When this list was read: what you did after that isn't in it yet
+        // (messaging-app offer-place.js doneSince).
+        readAt: cursor?.doc?.readAt || null }));
       // Where each one lands (2026-12-10 audit, UX10-F1), so the header counts
       // them whichever page is open: `where` { offers, deals } by the pages'
       // own rules (shared/needs-where.js), and a `name` for the drawer link.
