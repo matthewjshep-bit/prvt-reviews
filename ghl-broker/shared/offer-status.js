@@ -164,6 +164,9 @@ export const DRAFT_ONLY_RX = /^ready for your comps\b/i;
 export const SKELETON_HOLD = "ready for your comps — the app made a skeleton from the address, nothing looked up";
 // Engine mode (2026-11-04): our comps and photo scope are on the draft; the offer engine priced it
 // in the shadow (or it didn't clear grade A live). Same "Price it" row (DRAFT_ONLY_RX).
+// Automatic pricing off (2026-12-16): the agent, the address and what they
+// said. Nothing was bought and nothing was priced.
+export const PRICE_IT_HOLD = "ready for your comps — you price it";
 export const ENGINE_HOLD = "ready for your comps — our comps and photo scope are on it, the offer engine priced it in the background";
 export const isSkeleton = (offer) => Boolean(offer?.autoUnderwrite?.skeleton);
 export const isDraftOnly = (offer) => Boolean(offer?.autoUnderwrite?.draftOnly)

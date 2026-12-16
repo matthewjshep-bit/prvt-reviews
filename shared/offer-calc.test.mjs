@@ -317,6 +317,7 @@ test("automatic pricing is off until someone saves it on, whatever the other pri
   const saved = { autoUnderwriteMode: "engine", pricingV2: { liveA: true, liveB: "live" }, brickedOnDrafts: true, brickedSendsConfident: true };
   for (const s of [undefined, null, {}, saved, { ...saved, autoPricing: {} }, { ...saved, autoPricing: { enabled: "true" } }, { ...saved, autoPricing: { enabled: false } }]) {
     assert.equal(autoPricingOn(s), false);
+    assert.equal(underwriteMode(s ?? undefined), "manual");
     assert.equal(machineMayPrice(s), false);
   }
   assert.equal(savedUnderwriteMode(saved), "engine", "Lessons still knows how it was set");

@@ -535,7 +535,7 @@ export function needsMattByContact(rows = [], { drafts = [], offers = null, offe
       const prev = out.get(contactId);
       if (prev && ranks.get(contactId) <= rankOf(kind, item.reason)) continue;
       ranks.set(contactId, rankOf(kind, item.reason));
-      out.set(contactId, { kind, ...(STRANDED_REASONS.includes(item.reason) ? { reason: item.reason } : {}), rowKind: r.kind, offerId: item.offerId, address: item.address, at: since,
+      out.set(contactId, { kind, ...(item.reason ? { reason: item.reason } : {}), rowKind: r.kind, offerId: item.offerId, address: item.address, at: since,
         why: needsMattWhy(item), key: `${NEEDS_MATT_EVENT}:${r.id || `${r.kind}:${contactId}`}`, ...(engine ? { engine } : {}) });
     }
   }
@@ -605,9 +605,12 @@ const clockStart = (need) => {
  * (`need.waitsRetry`, shared/underwrite-retry.js waitsOnRetry) is never
  * passed before its one retry; after it, the clock counts from the retry
  * (`need.retriedAt`).
+ *
+ * 2026-12-16: never one someone has started pricing (`need.started`,
+ * shared/offer-status.js startedByPerson).
  */
 export function needsMattPassDue(need, now = Date.now(), { offDays = null } = {}) {
-  if (need?.kind !== "price" || !need.offerId || engineKeeps(need.engine) || need.waitsRetry) return false;
+  if (need?.kind !== "price" || !need.offerId || engineKeeps(need.engine) || need.waitsRetry || need.started) return false;
   const landed = clockStart(need);
   return landed != null && workingHoursBetween(landed, now, WORK_TZ, { offDays }) >= PASS_AFTER_HOURS;
 }
@@ -618,7 +621,7 @@ export function needsMattPassDue(need, now = Date.now(), { offDays = null } = {}
  * mark, or the engine priced it at grade A or B).
  */
 export function needsMattPassAt(need, { offDays = null } = {}) {
-  if (need?.kind !== "price" || !need.offerId || engineKeeps(need.engine) || need.waitsRetry) return null;
+  if (need?.kind !== "price" || !need.offerId || engineKeeps(need.engine) || need.waitsRetry || need.started) return null;
   const landed = clockStart(need);
   return landed == null ? null : new Date(addWorkingHours(landed, PASS_AFTER_HOURS, WORK_TZ, { offDays })).toISOString();
 }

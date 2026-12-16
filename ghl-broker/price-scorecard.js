@@ -19,6 +19,7 @@ import { fetchZillowListings } from "./rehab-scan.js";
 import { streetKey } from "./comps-zillow.js";
 import { slackApi } from "./slack-notify.js";
 import { normalizeSlack, streamOn } from "./shared/slack-notify.js";
+import { autoPricingOn } from "./shared/offer-calc.js";
 import { outcomeOf, scorecard, scorecardLine, theirReadOf } from "./shared/price-scorecard.js";
 import { normalizePricingV2 } from "./shared/price-engine.js";
 import { houseKey } from "./shared/current-offer.js";
@@ -136,7 +137,7 @@ export async function storedScorecard({ store, locationId }) {
 
 /** maybeRunPriceScorecard({ store, locationId, saved, now, deps }) → the day's run, or null. */
 export async function maybeRunPriceScorecard({ store, locationId, saved = {}, now = Date.now(), deps = {} } = {}) {
-  if (!normalizePricingV2(saved?.pricingV2).shadow) return null;
+  if (!autoPricingOn(saved) || !normalizePricingV2(saved?.pricingV2).shadow) return null;
   const gate = await claimDailyRun({ store, locationId, cursorName: CURSOR_NAME, now, hourNow: localHour(now), startHour: SCORECARD_HOUR,
     windowHours: 3, running: inFlight.has(locationId) });
   if (!gate.go) return null;

@@ -16,7 +16,7 @@ test("with nothing saved, the switched-off jobs read off and can never be called
 
 test("each switch follows its job's own setting", () => {
   const s = jobSwitches({
-    aiApiKey: "sk-test", ghlStages: { mode: "on" }, pricingV2: { shadow: true, reads: true },
+    aiApiKey: "sk-test", ghlStages: { mode: "on" }, autoPricing: { enabled: true }, pricingV2: { shadow: true, reads: true },
     desk: { ghlCalls: { enabled: true, workflowId: "wf-calls-1" } },
     slack: { enabled: true }, slackBotToken: "xoxb-test",
     conversationAi: { enabled: false, coach: { enabled: true }, nightlyAudit: { enabled: false } },
@@ -24,7 +24,10 @@ test("each switch follows its job's own setting", () => {
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
   assert.deepEqual(pick(s, ["needsMatt", "cardSync", "ghlCalls", "priceScorecard", "threadReads", "handReplies", "slack", "conversationAudit", "coach", "laneBreaker"]),
     { needsMatt: true, cardSync: true, ghlCalls: true, priceScorecard: true, threadReads: true, handReplies: false, slack: true, conversationAudit: false, coach: true, laneBreaker: true });
-  assert.equal(jobSwitches({ pricingV2: { reads: true } }).threadReads, false, "no key, the reads don't run");
+  assert.equal(jobSwitches({ autoPricing: { enabled: true }, pricingV2: { reads: true } }).threadReads, false, "no key, the reads don't run");
+  const off = jobSwitches({ aiApiKey: "sk-test", pricingV2: { shadow: true, reads: true }, keyHealth: { enabled: true } });
+  assert.deepEqual(pick(off, ["priceScorecard", "threadReads", "priceWatch", "keyHealth"]), { priceScorecard: false, threadReads: false, priceWatch: true, keyHealth: true },
+    "with automatic pricing off the two pricing jobs are off, never late; the others run");
   assert.equal(jobSwitches({ desk: { ghlCalls: { enabled: true } } }).ghlCalls, false, "no workflow, no calls");
 });
 

@@ -107,7 +107,7 @@ async function run({ saved = {}, near, price, status, sqft, scan = scanPhotos, m
       return { offer, warnings: [] };
     };
     const { job } = await startUnderwrite({ client: { call: async () => ({}) }, locationId, store, contactId, address, message, ...(origin ? { origin } : {}),
-      saved: { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, autoUnderwriteMode: "engine", ...saved },
+      saved: { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, autoUnderwriteMode: "engine", ...saved },
       deps: { scanPhotos: scan, createOffer, onOfferCreated: async () => {} } });
     assert.ok(await until(() => ["held", "done", "error"].includes(job.status)), `still ${job.status}/${job.phase}`);
     assert.notEqual(job.status, "error", job.error || "");

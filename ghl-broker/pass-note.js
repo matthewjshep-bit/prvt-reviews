@@ -1,4 +1,5 @@
 import { flipMargin } from "./shared/flip-margin.js";
+import { machineMayPrice } from "./shared/offer-calc.js";
 // pass-note.js — the runner for shared/pass-note.js.
 //
 // Matt, 2026-10-19: mark a house an agent sent "We passed: <reason>" and the
@@ -52,6 +53,9 @@ export async function startPassNote({ client, locationId, saved = {}, store = de
   for (const o of passNoteHouses(offers, { now })) {
     const full = offers.find((x) => x.id === o.offerId);
     if (!WE_PASS_REASON[o.code]?.unpriced || Number(full?.cashAmount) > 0 || typeof store.getHousePricing !== "function") continue;
+    // A number nobody approved is never said, nor hinted at ("couldn't get it
+    // to a number"): with automatic pricing off it's a plain pass.
+    if (!machineMayPrice(saved, full?.createdAt)) continue;
     const rec = await store.getHousePricing(locationId, houseKey(o.address)).catch(() => null);
     const v2 = rec?.doc?.v2 || null;
     const w = Math.round(Number(v2?.walkAway) || 0);

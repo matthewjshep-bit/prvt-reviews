@@ -115,7 +115,7 @@ async function run({ listPrice = 330000, before = null, during = null, origin, f
   const contactId = `agent-${n}`;
   const made = [];
   const floated = [];
-  const saved = { aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
+  const saved = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
   try {
     if (before) await before({ locationId, contactId });
     // The photo scan is the slow middle of a real run: where the bot's pass

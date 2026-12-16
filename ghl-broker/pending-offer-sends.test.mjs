@@ -147,7 +147,7 @@ test("new qualified Grade A letters use only the PDF, image and matching page", 
   const { directLetter } = await import("./direct-letter.js");
   const contactId = "agent-direct";
   const so = {onClearUnderwrite:true,directGradeAFrom:iso(NOW-DAY)};
-  const saved = {conversationAi:{enabled:true,parties:{agent:{sendOffer:so}}}};
+  const saved = {autoPricing:{enabled:true},conversationAi:{enabled:true,parties:{agent:{sendOffer:so}}}};
   await store.saveOfferSettings(LOC,saved);
   const pricing = {live:true,grade:"A",triage:"workable",moves:0,arv:500000,rehab:70000,investorPrice:280000,
     open:250000,walkAway:265000,listPrice:310000,sellerNumber:300000};
@@ -223,7 +223,7 @@ test("new Grade B agent letters require comparable completed renovations, includ
   const { nearbyComps } = await import("./auto-underwrite.js");
   const contactId = "agent-b-direct", address="1218 Avery St, Kent, WA";
   const so = {onClearUnderwrite:true,directGradeAFrom:iso(NOW-DAY),directGradeBFrom:iso(NOW-DAY)};
-  const saved = {pricingV2:{liveA:true,liveB:"live",maoPct:75,minFee:15000,targetFee:15000,gradeBOpenPct:10},
+  const saved = {autoPricing:{enabled:true},pricingV2:{liveA:true,liveB:"live",maoPct:75,minFee:15000,targetFee:15000,gradeBOpenPct:10},
     conversationAi:{enabled:true,parties:{agent:{sendOffer:so}}}};
   await store.saveOfferSettings(LOC,saved);
   const subjectInfo={homeType:"SINGLE_FAMILY",sqft:1600,beds:3,baths:2,yearBuilt:1975};

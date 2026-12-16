@@ -1,0 +1,497 @@
+// automatic-pricing.test.mjs — the one switch over every price the machine
+// makes (shared/offer-calc.js autoPricingOn, 2026-12-16). Off, which is how it
+// ships, a house an agent names is a bare row for a person to price: nothing
+// is bought for it, and no number nobody checked reaches an agent by any of
+// the ways one can leave.
+//
+// The settings are the ones production runs: the offer engine live at grades A
+// and B, Bricked on and sending. The router, the underwriter, the outbox
+// scheduler and the JSON store are the real ones; GHL is a recorder and every
+// web request is counted. Invented people and houses.
+//
+//   node --test automatic-pricing.test.mjs
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "automatic-pricing-test-"));
+delete process.env.DATABASE_URL;
+process.env.AUTO_UNDERWRITE_ENABLED = "true";
+process.env.CARD_SENDS_ENABLED = "true";
+process.env.CARD_SERVICE_URL = "http://cardgen.test";
+
+// A Tuesday, 11am Pacific: inside the machine's hours whatever day this runs.
+const START = Date.parse("2026-10-06T18:00:00Z");
+const HOUR = 3600000, DAY = 24 * HOUR;
+mock.timers.enable({ apis: ["Date"], now: START });
+
+const { store } = await import("./store.js");
+const { default: createOffersRouter } = await import("./routes/offers.js");
+const { startUnderwrite, noteTheirNumbers, QUEUE_CURSOR, ALREADY_LISTED, _resetJobs } = await import("./auto-underwrite.js");
+const { sendReplyDraft, startProactive } = await import("./reply-agent.js");
+const { sendDueDrafts } = await import("./conversation-scheduler.js");
+const { loadAgentContext } = await import("./conversation-context.js");
+const { runTodayTimers } = await import("./today-timers.js");
+const { driveOpenPromises } = await import("./promise-driver.js");
+const { sweepHeldUnderwrites } = await import("./held-underwrites.js");
+const { startPassNote } = await import("./pass-note.js");
+const { recordEvent } = await import("./contact-record.js");
+const { waitsForPerson, WAITS_FOR_PERSON_LINE, PRICE_IT_HOLD, isDraftOnly } = await import("./shared/offer-status.js");
+await store.init();
+
+const realFetch = globalThis.fetch;
+test.after(() => { globalThis.fetch = realFetch; mock.timers.reset(); server.closeAllConnections(); server.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const bought = [];          // every paid request: Apify, the model, Bricked, RentCast
+let modelSays = "Sounds good.";
+globalThis.fetch = async (input, init = {}) => {
+  const u = String(input?.url || input);
+  if (u.startsWith("http://127.0.0.1:")) return realFetch(input, init);
+  if (u.includes("geocoding.geo.census.gov")) return json({ result: { addressMatches: [] } });
+  if (u.startsWith("http://cardgen.test")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-image-width": "1080", "x-image-height": "1400" } });
+  if (/anthropic|apify|bricked|rentcast|realestateapi/i.test(u)) bought.push(new URL(u).host);
+  if (u.includes("anthropic")) return json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0 }) }] });
+  return json({ features: [], elements: [] });
+};
+
+let LOC = "";
+let who = { tags: ["agent"] };
+const left = [];            // everything that reached the agent
+const thread = [];
+const client = {
+  call: async (p, o = {}) => {
+    const method = o.method || "GET";
+    const body = typeof o.body === "string" ? JSON.parse(o.body || "{}") : o.body || {};
+    if (method === "POST" && p.startsWith("/conversations/messages")) { left.push(body); return { messageId: `m${left.length}` }; }
+    if (method === "GET" && /^\/contacts\/[^/?]+$/.test(p)) return { contact: { id: p.split("/").pop(), firstName: "Dana", phone: "+12065550100", email: "dana@example.com", ...who } };
+    if (p.startsWith("/conversations/search")) return { conversations: [{ id: "v1", lastMessageDate: Date.now() }] };
+    if (/^\/conversations\/[^/]+\/messages/.test(p)) return { messages: { messages: thread } };
+    if (p.endsWith("/customFields")) return { customFields: [] };
+    return {};
+  },
+};
+const router = createOffersRouter({ resolveLocation: () => ({ locationId: LOC, client }), uploadDir: process.env.DATA_DIR, publicBaseUrl: "http://broker.test" });
+const app = express();
+app.use(express.json());
+app.use("/offers", router);
+const server = app.listen(0);
+const api = async (method, p, body) => {
+  const r = await realFetch(`http://127.0.0.1:${server.address().port}/offers${p}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, body: await r.json() };
+};
+
+// Production, 2026-12-16: the engine live, Bricked on and sending, every
+// follow-through on, and no autoPricing key at all.
+const PROD = {
+  aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", autoUnderwriteMode: "engine",
+  pricingV2: { liveA: true, liveB: "live" }, brickedOnDrafts: true, brickedSendsConfident: true,
+  conversationAi: {
+    enabled: true, ai: { batchMachineDrafts: false }, autoSend: { channels: ["sms"], minConfidence: "medium", quietHours: { start: "08:00", end: "21:00", timeZone: "America/Los_Angeles" } },
+    driver: { timers: { enabled: true }, promises: { enabled: true } },
+    parties: { agent: {
+      autoSend: { enabled: true, intents: ["realm_check", "take_check"] }, takeCheck: { enabled: true }, realmCheck: { enabled: true, leadWhenConfident: true },
+      followUp: { enabled: true }, passNote: { enabled: true },
+      requote: { enabled: true, maxPerOffer: 1, maxArvLiftPct: 10, maxRepairCutPct: 25 },
+      sendOffer: { onClearUnderwrite: true, channels: ["sms"], docs: ["image", "pdf"], afterFloat: { enabled: true, silenceHours: 24 } },
+    } },
+  },
+};
+const ON = { ...PROD, autoPricing: { enabled: true } };
+
+let n = 0;
+async function fresh(settings = PROD) {
+  LOC = `loc-ap-${++n}`; who = { tags: ["agent"] };
+  left.length = 0; thread.length = 0; bought.length = 0;
+  mock.timers.setTime(START);
+  _resetJobs();
+  await store.saveOfferSettings(LOC, settings);
+  return LOC;
+}
+const until = async (fn, ms = 6000) => { const t0 = performance.now(); for (;;) { const v = await fn(); if (v || performance.now() - t0 > ms) return v; await new Promise((r) => setTimeout(r, 10)); } };
+const saved = () => store.getOfferSettings(LOC);
+const deps = async () => router.conversationDepsFor({ locationId: LOC, client, saved: await saved() });
+const rows = () => store.listOffers(LOC, { limit: 50 });
+const floats = async () => (await store.listReplyDrafts(LOC, { limit: 50 })).filter((d) => d.outbound);
+const tick = () => sendDueDrafts({ store, locations: [{ locationId: LOC, client }], live: true, send: sendReplyDraft, paceMs: 0, now: Date.now() });
+const said = (inbound, over = {}) => store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "sent", channel: "sms", inbound, reply: "Thanks, let me look.",
+  createdAt: new Date(START - 2 * HOUR).toISOString(), sentAt: new Date(START - 2 * HOUR).toISOString(), ...over });
+const ADDRESS = "2210 Quarry Ave N, Shoreline, WA 98133";
+// The engine's own number, priced and never sent: grade A, live.
+const enginePriced = async (over = {}) => store.createOffer({
+  id: crypto.randomUUID(), locationId: LOC, contactId: "a1", contactName: "Dana Invented", address: ADDRESS, cashAmount: 250000, arv: 500000, repairs: 70000,
+  status: "new", statusHistory: [], sends: [], imageUrl: "https://example.org/a.jpg", pdfUrl: "https://example.org/a.pdf",
+  calc: { settings: {}, inputs: { arv: 500000, repairs: 70000 }, offers: { cash: { amount: 250000 } } },
+  pricing: { live: true, grade: "A", triage: "workable", moves: 0, arv: 500000, rehab: 70000, investorPrice: 280000, open: 250000, walkAway: 265000 },
+  autoUnderwrite: { jobId: `j-${n}`, basis: "engine", passed: true, grade: "A", held: [], startedAt: new Date(START - 6 * HOUR).toISOString(), finishedAt: new Date(START - 6 * HOUR).toISOString() },
+  ...over,
+});
+const approve = async (o) => store.updateOffer(o.id, { ...(await store.getOffer(o.id)), approved: { amount: 250000, at: new Date(START).toISOString(), by: "today" } });
+const named = async (over = {}) => (await deps()).startUnderwrite({ contactId: "a1", message: "2210 Quarry Ave N needs a roof", address: ADDRESS, askingPrice: 290000, ...over });
+
+/* ---------- a house an agent names ---------- */
+
+test("with production's settings, a house an agent names becomes a row to price: nothing is bought and nothing leaves", async () => {
+  await fresh();
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "agent_estimate", at: new Date(START - HOUR).toISOString(), address: ADDRESS, source: "conversation",
+    data: { arv: 520000, rehab: 60000 } });
+  const r = await named();
+  assert.equal(r.skipped, null);
+  assert.equal(r.job.manual, true);
+  assert.ok(await until(() => r.job.finishedAt), "the run never finished");
+  const [row, ...more] = await rows();
+  assert.equal(more.length, 0);
+  assert.equal(row.status, "draft");
+  assert.equal(row.cashAmount, null);
+  assert.ok(row.autoUnderwrite.held.includes(PRICE_IT_HOLD));
+  assert.equal(isDraftOnly(row), true, "Today reads it as a house to price");
+  assert.equal(row.autoUnderwrite.theirArv, 520000, "what the agent said rides beside it");
+  assert.equal(row.autoUnderwrite.theirRepairs, 60000);
+  assert.equal(row.autoUnderwrite.message, "2210 Quarry Ave N needs a roof");
+  assert.equal(row.draft.inputs.askingPrice, 290000);
+  assert.ok(!(Number(row.draft.inputs.arv) > 0), "and never in the form's own ARV");
+  assert.deepEqual(bought, [], "no comps, no photo scan, no Bricked, no model");
+  mock.timers.setTime(START + 26 * HOUR);
+  await tick();
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  await router.sendPaperAfterSilence({ client, locationId: LOC, now: Date.now() });
+  assert.deepEqual(left, [], "nothing went to the agent");
+  assert.deepEqual(await floats(), [], "and nothing is waiting to");
+});
+
+test("a house named with no keys saved is still a row to price", async () => {
+  await fresh({ conversationAi: PROD.conversationAi });
+  const { job } = await named();
+  assert.ok(await until(() => job.finishedAt));
+  assert.equal((await rows())[0]?.status, "draft");
+});
+
+test("the same house named again keeps its one row, and their new numbers are added to it", async () => {
+  await fresh();
+  const { job } = await named();
+  await until(() => job.finishedAt);
+  const again = await named({ message: "any word on Quarry?" });
+  assert.equal(again.skipped, ALREADY_LISTED);
+  assert.equal((await rows()).length, 1);
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "agent_estimate", at: new Date(START).toISOString(), address: ADDRESS, source: "conversation", data: { arv: 505000 } });
+  await noteTheirNumbers({ store, locationId: LOC, offerId: job.offerId });
+  assert.equal((await store.getOffer(job.offerId)).autoUnderwrite.theirArv, 505000);
+});
+
+test("a homeowner's house named while pricing is by hand stays on the Luxury page", async () => {
+  await fresh();
+  who = { tags: ["lot-owner"] };
+  const { job } = await named();
+  await until(() => job.finishedAt);
+  assert.equal((await store.getOffer(job.offerId)).asset?.lane, "luxury");
+});
+
+test("a run a deploy killed and a house still waiting in line both come back as rows to price", async () => {
+  await fresh();
+  await store.createReplyDraft({ locationId: LOC, contactId: "a2", contactName: "Robin Invented", party: "agent", status: "sent", channel: "sms", inbound: "14 Fern Ct needs everything", reply: "Running it.",
+    propertyAddress: "14 Fern Ct, Kent, WA 98031", createdAt: new Date(START - 2 * HOUR).toISOString(), actions: [{ type: "start_underwrite", status: "done", detail: "underwrite started" }] });
+  await store.setJobCursor(LOC, QUEUE_CURSOR, { at: new Date(START).toISOString(), doc: { items: [{ contactId: "a1", address: ADDRESS, message: "needs a roof", at: new Date(START - DAY).toISOString() }] } });
+  mock.timers.setTime(START + 2 * HOUR);
+  const back = await router.restartVanishedUnderwrites({ client, locationId: LOC, now: Date.now() });
+  const line = await router.drainUnderwriteQueue({ client, locationId: LOC, now: Date.now() });
+  assert.equal(back.restarted, 1, JSON.stringify(back));
+  assert.equal(line.started, 1, JSON.stringify(line));
+  assert.ok(await until(async () => (await rows()).length === 2));
+  for (const o of await rows()) { assert.equal(o.status, "draft"); assert.equal(o.cashAmount, null); assert.ok(o.autoUnderwrite.held.includes(PRICE_IT_HOLD)); }
+  assert.deepEqual(bought, []);
+  assert.deepEqual(left, []);
+});
+
+test("pressing Retry on a held house puts it back on the list, and the nightly sweep keeps it there", async () => {
+  await fresh();
+  const { job } = await named();
+  await until(() => job.finishedAt);
+  const r = await api("POST", "/automations/underwrite/retry", { contactId: "a1", address: ADDRESS, replaceOfferId: job.offerId });
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  await until(async () => (await api("GET", `/automations/underwrite?jobId=${r.body.jobId}`)).body.job.finishedAt);
+  const all = await rows();
+  assert.equal(all.length, 1);
+  assert.equal(all[0].id, job.offerId, "the same row");
+  assert.ok(all[0].autoUnderwrite.held.includes(PRICE_IT_HOLD));
+  assert.deepEqual(bought, []);
+  // The sweep may still ask what the seller would take; it passes and re-runs nothing.
+  await sweepHeldUnderwrites({ client, locationId: LOC, saved: await saved(), store, sendsEnabled: true, deps: await deps(), now: START + 10 * HOUR });
+  assert.equal((await store.getOffer(job.offerId))?.status, "draft");
+  assert.deepEqual(left, []);
+});
+
+/* ---------- work a person has started ---------- */
+
+const halfPriced = () => store.createOffer({ locationId: LOC, status: "draft", contactId: "a1", address: ADDRESS, cashAmount: 310000,
+  autoUnderwrite: { held: ["fewer than 3 renovated comps"], startedAt: new Date(START - 3 * DAY).toISOString() },
+  draft: { inputs: { address: ADDRESS, arv: 600000, rehab: 80000 }, letterTerms: {}, cashPreview: 310000, comps: { selected: [1, 2], result: { comps: [1, 2, 3] } } } });
+
+for (const [what, settings] of [["off", PROD], ["on", { ...ON, autoUnderwriteMode: "skeleton", brickedOnDrafts: false }]]) {
+  test(`an agent giving us their numbers never wipes a house you have started pricing, with automatic pricing ${what}`, async () => {
+    for (const replace of [false, true]) {
+      await fresh(settings);
+      const d = await halfPriced();
+      await store.updateOffer(d.id, { ...(await store.getOffer(d.id)), createdAt: new Date(START - 3 * DAY).toISOString(), updatedAt: new Date(START - 3 * DAY).toISOString() });
+      const { job } = await startUnderwrite({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", address: ADDRESS, message: "I'd say 610 done", deps: {}, ...(replace ? { replaceOfferId: d.id } : {}) });
+      if (job) await until(() => job.finishedAt);
+      const all = await rows();
+      assert.equal(all.length, 1, "no second row either");
+      const now = await store.getOffer(d.id);
+      assert.equal(now?.cashAmount, 310000);
+      assert.deepEqual([now.draft.inputs.arv, now.draft.inputs.rehab, now.draft.cashPreview], [600000, 80000, 310000]);
+      assert.deepEqual(now.draft.comps.selected, [1, 2]);
+    }
+  });
+}
+
+/* ---------- every way a number can leave ---------- */
+
+test("a run that finishes after automatic pricing went off sends neither its letter nor its float", async () => {
+  await fresh();
+  const o = await enginePriced();
+  const d = router.underwriteDepsFor({ client, locationId: LOC, saved: ON });
+  await d.onOfferCreated({ offer: await store.getOffer(o.id), job: { compsUsed: [1, 2, 3, 4], held: [] } });
+  await d.onOfferCreated({ offer: await store.getOffer(o.id), job: null });
+  assert.deepEqual(left, []);
+  assert.deepEqual(await floats(), []);
+  const now = await store.getOffer(o.id);
+  assert.equal(now.autoSendPending, undefined, "and it isn't queued to try again");
+});
+
+test("a letter queued before anyone checked the number is dropped with the reason; an agent's own yes still goes", async () => {
+  await fresh();
+  await said("Interested, send it");
+  const pending = { reason: "outside the auto-send hours", at: new Date(START - HOUR).toISOString(), by: "grade_a" };
+  const o = await enginePriced({ autoSendPending: pending });
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  assert.deepEqual(left, []);
+  const now = await store.getOffer(o.id);
+  assert.equal(now.autoSendPending, undefined);
+  assert.equal(now.autoSendGaveUp.reason, WAITS_FOR_PERSON_LINE);
+
+  await fresh();
+  await said("That number works, send it");
+  await enginePriced({ autoSendPending: { ...pending, by: "audit" } });
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  assert.ok(left.length >= 1, "their yes is answered");
+});
+
+test("the four-hour timer doesn't float a number nobody checked, and floats it once someone has", async () => {
+  await fresh();
+  const o = await enginePriced();
+  await store.updateOffer(o.id, { ...(await store.getOffer(o.id)), createdAt: new Date(START - 6 * HOUR).toISOString() });
+  const asked = [];
+  const run = async () => runTodayTimers({ client, locationId: LOC, saved: await saved(), store, now: Date.now(), deps: { floatOffer: async (a) => { asked.push(a); return { job: { id: "x" } }; }, listUnderwriteJobs: () => [] } });
+  const r = await run();
+  assert.deepEqual(asked, []);
+  assert.equal(r.results.find((x) => x.move === "float")?.reason, WAITS_FOR_PERSON_LINE, JSON.stringify(r.results));
+  await approve(o);
+  await run();
+  assert.deepEqual(asked, [{ offerId: o.id }], "its one try wasn't spent while it waited");
+});
+
+test("a number we promised isn't sent while nobody has checked it, as a text or on paper", async () => {
+  for (const what of ["number", "paper"]) {
+    await fresh();
+    await enginePriced({ createdAt: new Date(START - 2 * HOUR).toISOString() });
+    await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "promise_made", at: new Date(START - 5 * HOUR).toISOString(), address: ADDRESS, source: "conversation",
+      dedupeKey: "promise_made:d1", data: { what, draftId: "d1", dueAt: new Date(START - HOUR).toISOString(), text: "I'll get back to you with a number." } });
+    const did = [];
+    const r = await driveOpenPromises({ client, locationId: LOC, saved: await saved(), store, sendsEnabled: true, now: Date.now(), deps: {
+      floatOffer: async (a) => { did.push(a); return { job: { id: "x" } }; }, sendOfferDocs: async (a) => { did.push(a); return { ok: true }; }, listUnderwriteJobs: () => [],
+      getContact: async () => ({ tags: [] }), searchOpportunities: async () => [] } });
+    assert.deepEqual(did, [], what);
+    assert.equal(r.results[0]?.reason, WAITS_FOR_PERSON_LINE, `${what}: ${JSON.stringify(r)}`);
+  }
+});
+
+test("a float that was queued and never left gets no letter after it, and no letter goes by any machine door", async () => {
+  await fresh();
+  const o = await enginePriced({ proactive: { realmCheckAt: new Date(START - 2 * DAY).toISOString() } });
+  await store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "draft", channel: "sms", inbound: "", reply: "We can likely do around 250k.", outbound: { kind: "realm_check", offerId: o.id, address: ADDRESS } });
+  await router.sendPaperAfterSilence({ client, locationId: LOC, now: Date.now() });
+  const d = await deps();
+  for (const door of [{ unattended: true }, { machine: true }, { unattended: true, forRecord: true }]) {
+    const r = await d.sendOfferDocs({ contactId: "a1", offerId: o.id, transcript: "AGENT: let me know", ...door });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, WAITS_FOR_PERSON_LINE);
+  }
+  assert.deepEqual(left, []);
+  assert.equal((await d.sendOfferDocs({ contactId: "a1", offerId: o.id, transcript: "AGENT: let me know" })).ok, true, "you pressing Send sends it");
+});
+
+test("a float or a take check already counting down is held when its number is one nobody checked; one you pressed goes", async () => {
+  await fresh();
+  const o = await enginePriced();
+  const queue = (kind, over = {}) => store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "scheduled", channel: "sms", inbound: "", intent: kind,
+    reply: kind === "realm_check" ? "On Quarry we can likely do around 250k. In the realm?" : "I'm seeing Quarry around 500k done. What's the seller hoping to get?",
+    sendAt: new Date(START - 60000).toISOString(), outbound: { kind, offerId: o.id, address: ADDRESS, ...over } });
+  const held = [await queue("realm_check"), await queue("take_check")];
+  await tick(); await tick();
+  assert.deepEqual(left, []);
+  for (const d of held) {
+    const now = await store.getReplyDraft(d.id);
+    assert.equal(now.status, "draft");
+    assert.equal(now.autoSend.reason, WAITS_FOR_PERSON_LINE);
+  }
+  await queue("realm_check", { checked: true });
+  await tick();
+  assert.equal(left.length, 1);
+});
+
+test("the bot's own book lists no number nobody checked, so a reply can't quote it", async () => {
+  await fresh();
+  await enginePriced();
+  const s = await saved();
+  const read = (waits) => loadAgentContext({ store, locationId: LOC, contactId: "a1", mattPrices: true, waits });
+  const now = await read((o) => waitsForPerson(o, s));
+  assert.match(now.text, /NO NUMBER YET/);
+  assert.doesNotMatch(now.text, /250,?000|500,?000|70,?000/);
+  assert.ok(![...now.amounts].includes(250000), "nor may the model say it");
+  const [o] = await rows();
+  await approve(o);
+  assert.match((await read((x) => waitsForPerson(x, s))).text, /250,?000/, "checked, it can be quoted");
+});
+
+test("the machine asks nothing that leans on a number nobody checked", async () => {
+  await fresh();
+  const o = await store.getOffer((await enginePriced()).id);
+  for (const kind of ["realm_check", "take_check"]) {
+    const r = await startProactive({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", kind, offer: o, sendsEnabled: true, deps: await deps() });
+    assert.equal(r.waitsForYou, true, kind);
+  }
+  const float = await (await deps()).floatOffer({ offerId: o.id });
+  assert.match(float.skipped, /waiting for you to approve the number/);
+  assert.equal((await store.getOffer(o.id)).proactive, undefined, "not filed as a float that was refused");
+  assert.deepEqual(bought, []);
+});
+
+test("a goodbye on a house nobody priced carries no number of the engine's, and doesn't hint at one", async () => {
+  await fresh({ ...PROD, pricingV2: { ...PROD.pricingV2, passSaysNumber: true } });
+  const at = new Date(START - 5 * 60000).toISOString();
+  const o = await store.createOffer({ locationId: LOC, contactId: "a1", contactName: "Dana Invented", address: ADDRESS, cashAmount: null, status: "we_passed", statusAt: at, passReason: { code: "quiet", at, by: "needs-matt" },
+    passNote: { status: "due", markedAt: at } });
+  const { houseKey } = await import("./shared/current-offer.js");
+  await store.upsertHousePricing(LOC, houseKey(ADDRESS), { houseKey: houseKey(ADDRESS), address: ADDRESS, reads: {}, history: [], evidence: [], outcome: null, v2: { grade: "A", open: 250000, walkAway: 265000 } });
+  let wrote = null;
+  await startPassNote({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", sendsEnabled: true, startProactive, now: Date.now(),
+    deps: { draft: async (a) => { wrote = a.outbound; return { intent: "pass_note", confidence: "high", needsHuman: false, humanReason: "", reply: "Going to pass on Quarry. Got anything else that needs work?", summary: "", propertyAddress: "", counterAmount: 0 }; } } });
+  assert.ok(await until(() => wrote), "the note was written");
+  const [house] = wrote.houses;
+  assert.equal(house.offerId, o.id);
+  assert.equal(house.number, undefined);
+  assert.doesNotMatch(house.words, /number|\d{3}/);
+});
+
+/* ---------- what carries on ---------- */
+
+test("a number you approved floats by itself as it always did", async () => {
+  await fresh();
+  const o = await enginePriced();
+  await approve(o);
+  modelSays = "Hi Dana, on 2210 Quarry Ave N we can likely do around 250k. Is that in the realm for the seller?";
+  const r = await (await deps()).floatOffer({ offerId: o.id });
+  assert.equal(r.skipped, null);
+  assert.ok(await until(async () => (await floats()).length));
+  assert.ok((await store.getOffer(o.id)).proactive.realmCheckAt);
+});
+
+test("a number the agent already has still gets its letter a day later", async () => {
+  await fresh();
+  const sentAt = new Date(START - 26 * HOUR).toISOString();
+  const o = await enginePriced({ floatSentAt: sentAt, proactive: { realmCheckAt: sentAt } });
+  await store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "sent", channel: "sms", inbound: "", reply: "We can likely do around 250k on Quarry.", sentAt, createdAt: sentAt,
+    outbound: { kind: "realm_check", offerId: o.id, address: ADDRESS } });
+  thread.push({ id: "o1", direction: "outbound", messageType: "TYPE_SMS", body: "We can likely do around 250k on 2210 Quarry Ave N.", dateAdded: sentAt });
+  const r = await router.sendPaperAfterSilence({ client, locationId: LOC, now: Date.now() });
+  assert.equal(r.sent, 1, JSON.stringify(r));
+});
+
+test("their own numbers on our offer come back as a re-quote for you to press, and the offer is as it was", async () => {
+  await fresh();
+  const o = await enginePriced({ status: "sent", floatSentAt: new Date(START - DAY).toISOString(), cashAmount: 250000 });
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "agent_estimate", at: new Date(START + HOUR).toISOString(), address: ADDRESS, source: "conversation", data: { arv: 530000, rehab: 55000 } });
+  mock.timers.setTime(START + 2 * HOUR);
+  const r = await (await deps()).requoteFromAgentNumbers({ contactId: "a1", addressHint: ADDRESS });
+  assert.equal(r.waitsForYou, true, JSON.stringify(r));
+  assert.ok(r.to > 250000);
+  const now = await store.getOffer(o.id);
+  assert.equal(now.cashAmount, 250000);
+  assert.equal((now.requotes || []).length, 0);
+});
+
+/* ---------- the switch itself ---------- */
+
+test("turning automatic pricing on prices only houses that come in after, whatever the page sends as the date", async () => {
+  await fresh({ ...PROD, autoUnderwriteMode: "skeleton", brickedOnDrafts: false });
+  const { job } = await named();
+  await until(() => job.finishedAt);
+  mock.timers.setTime(START + HOUR);
+  const on = await api("PATCH", "/settings", { autoPricing: { enabled: true, since: "2020-01-01T00:00:00Z" } });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.deepEqual((await saved()).autoPricing, { enabled: true, since: new Date(START + HOUR).toISOString() });
+  bought.length = 0;
+  const { job: again, skipped } = await named({ replaceOfferId: job.offerId });
+  assert.ok(skipped === ALREADY_LISTED || again.manual, "the older row still waits for you");
+  const queued = await startUnderwrite({ client, locationId: LOC, saved: await saved(), store, contactId: "a7", address: "14 Fern Ct, Kent, WA 98031", message: "", namedAt: new Date(START).toISOString(), deps: {} });
+  assert.equal(queued.job.manual, true, "so does one that was waiting in line");
+  const fresher = await startUnderwrite({ client, locationId: LOC, saved: await saved(), store, contactId: "a8", address: "15 Fern Ct, Kent, WA 98031", message: "", deps: {} });
+  assert.equal(fresher.job.manual, false, "a new one is the machine's");
+  await until(() => fresher.job.finishedAt);
+
+  mock.timers.setTime(START + 2 * HOUR);
+  await api("PATCH", "/settings", { autoPricing: { enabled: false } });
+  assert.equal((await saved()).autoPricing.enabled, false);
+});
+
+test("a page opened before the switch moved can't put it, the mode or Bricked back when it saves", async () => {
+  await fresh();
+  const loaded = (await api("GET", "/settings")).body.settings;
+  await api("PATCH", "/settings", { autoPricing: { enabled: true } });
+  const since = (await saved()).autoPricing.since;
+  await store.saveOfferSettings(LOC, { ...(await saved()), autoUnderwriteMode: "skeleton", brickedOnDrafts: false, pricingV2: { liveA: false } });
+
+  // The whole form, from the stale page, with one unrelated field changed.
+  await api("PUT", "/settings", { settings: { ...loaded, maoPctOfArv: 71 }, loaded });
+  let s = await saved();
+  assert.equal(s.maoPctOfArv, 71);
+  assert.deepEqual(s.autoPricing, { enabled: true, since });
+  assert.equal(s.autoUnderwriteMode, "skeleton");
+  assert.equal(s.brickedOnDrafts, false);
+  assert.equal(s.pricingV2.liveA, false);
+
+  // A save that names only its own field.
+  await api("PUT", "/settings", { settings: { maoPctOfArv: 72 } });
+  s = await saved();
+  assert.deepEqual(s.autoPricing, { enabled: true, since });
+  assert.equal(s.autoUnderwriteMode, "skeleton");
+  assert.equal(s.pricingV2.liveA, false);
+  assert.equal(s.brickedSendsConfident, true);
+});
+
+/* ---------- stopping the bot, and what's held ---------- */
+
+test("switching the Conversation AI off holds every text counting down, not the first two hundred", async () => {
+  await fresh();
+  for (let i = 0; i < 450; i++) await store.createReplyDraft({ locationId: LOC, contactId: `c${i}`, party: "agent", status: "scheduled", channel: "sms", inbound: "", reply: "Hi", sendAt: new Date(START + DAY).toISOString(), outbound: { kind: "agent_pulse" } });
+  const r = await api("POST", "/automations/conversation/enabled", { enabled: false });
+  assert.equal(r.body.held, 450);
+  assert.equal(await store.countReplyDrafts(LOC, { status: "scheduled" }), 0);
+});
+
+test("the outbox preview always says how many replies wait for you and whether owner texts are paused", async () => {
+  await fresh({ ...PROD, lotFinder: { focus: "builders" } });
+  await said("What would you pay?", { status: "draft" });
+  const plain = (await api("GET", "/automations/conversation?preview=1")).body;
+  assert.equal(plain.replies, 1);
+  assert.equal(plain.ownersPaused, true);
+  assert.equal(plain.held, null, "the groups still come only when asked for");
+  await store.saveOfferSettings(LOC, PROD);
+  assert.equal((await api("GET", "/automations/conversation?preview=1")).body.ownersPaused, false);
+});

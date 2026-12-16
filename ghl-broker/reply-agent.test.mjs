@@ -1280,6 +1280,8 @@ test("the classifier is wired through the same API shape as the drafter", () => 
 import { mergeFacts, lastOutbound, humanHasThread, applyProfileUpdates, countTodayForContact } from "./reply-agent.js";
 
 const STARTER_NOW = STARTER_SAVED;
+// Automatic pricing on (it is off until a person turns it on).
+const PRICING_ON = { ...STARTER_SAVED, autoPricing: { enabled: true } };
 
 test("a contact carrying the bot-off tag is left alone: no draft, no note", async () => {
   _resetJobs();
@@ -1518,7 +1520,7 @@ test("a run files the profile and the note says what it learned", async () => {
   const { client, notes } = ghlStubFor(["agent"]);
   const store = fakeStore();
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1", message: "back from surgery, still got 7 Pine if you want it",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", message: "back from surgery, still got 7 Pine if you want it",
     deps: { draft: async () => ({ ...DRAFT, intent: "deal_available", reply: "Hope the recovery's going well. Yes on 7 Pine, let me run it by underwriting today.", propertyAddress: "7 Pine Ct",
       profile: { personalDetails: "recovering from surgery", marketAreas: "", dealHistoryLine: "7 Pine Ct | sent us the listing", nextAction: "", priceMin: 0, priceMax: 0, propertyTypes: "", rehabAppetite: "", exclusions: "" } }) },
   });
@@ -1901,7 +1903,7 @@ test("an agent's own ARV and rehab are kept as theirs, recorded on the property,
   const { client } = ghlStubFor(["agent"]);
   const store = fakeStore();
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1",
     message: "12703 Vernon Ave SW — I'd say 715 done, maybe 40k of work, mostly cosmetic",
     deps: { draft: async () => ({ ...DRAFT, intent: "new_property", propertyAddress: "12703 Vernon Ave SW, Lakewood, WA",
       reply: "715 done and about 40k of work. Running it by underwriting today.", agentArv: 715000, agentRehab: 40000, agentTakeNote: "715 done, ~40k mostly cosmetic" }) },
@@ -2197,7 +2199,7 @@ test("a new Subject Property fires the tier-1 rule and the underwrite, whatever 
   const store = fakeStore();
   const calls = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1", sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", sendsEnabled: true,
     message: "Ok sounds good. Here is the Auburn home. Address is 311 R st NE Auburn. Seller is a flipper, needs finishes, ADU not started.",
     deps: {
       // A burst like this often reads as a check-in, at medium confidence.
@@ -2620,7 +2622,7 @@ test("switching re-quoting on is enough — it does not also need a rule wired b
   const { client } = ghlStubFor(["agent"]);
   const store = fakeStore();
   store.listOffers = async () => [{ id: "o1", ...OFFERS[0] }];   // a counter on a house we offered on
-  const saved = { ...SAVED, conversationAi: normalizeConversationAi({
+  const saved = { ...SAVED, autoPricing: { enabled: true }, conversationAi: normalizeConversationAi({
     enabled: true, parties: { agent: { requote: { enabled: true } } },
   }) };
   let ran = null;
@@ -3109,13 +3111,34 @@ test("a no that brings a new number of ours holds the offer open: re-quote first
     requoteFromAgentNumbers: async () => { order.push("requote"); return { ok: true, address: offer.address, from: 300000, to: 320000, floated: true }; },
     setOfferStatus: async ({ status }) => { order.push(`status:${status}`); return { ok: true, address: offer.address, status }; },
   };
-  const { job } = await startReply({ client, locationId: "LOC", saved: requoteSaved(), store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
+  const { job } = await startReply({ client, locationId: "LOC", saved: { ...requoteSaved(), autoPricing: { enabled: true } }, store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
   await settle();
   const d = await store.getReplyDraft(job.draftId);
   assert.equal(order[0], "requote", `the re-quote runs before anything that closes the offer: ${order}`);
   assert.ok(!order.includes("status:passed"), `not filed dead while our new number is out: ${order}`);
   assert.equal(d.actions.find((a) => a.type === "mark_offer_passed")?.status, "skipped");
   assert.ok(!d.actions.some((a) => a.status === "done" && (a.tags || []).includes("tier-3")), "not tagged Tier 3");
+});
+
+test("with automatic pricing off, a no with their numbers in it leaves the offer open and the re-quote for you to press", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const offer = { ...NEGOTIATION_OFFER, declinedOnce: { at: "2026-09-14T19:00:00Z" } };
+  const store = negotiationStore(offer);
+  const order = [];
+  const deps = {
+    draft: async () => ({ ...DRAFT, intent: "rejection", confidence: "high", propertyAddress: "12 Elm St", reply: "Understood, thanks.", agentRehab: 30000 }),
+    requoteFromAgentNumbers: async ({ byPerson }) => { order.push(byPerson ? "requote" : "asked"); return { ok: false, waitsForYou: true, reason: "on their numbers it comes to $320,000 (ours is $300,000): re-quote it if you agree" }; },
+    setOfferStatus: async ({ status }) => { order.push(`status:${status}`); return { ok: true, address: offer.address, status }; },
+  };
+  const { job } = await startReply({ client, locationId: "LOC", saved: requoteSaved(), store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
+  await settle();
+  const d = await store.getReplyDraft(job.draftId);
+  assert.deepEqual(order, ["asked"], "nothing re-priced, nothing closed");
+  const requote = d.actions.find((a) => a.type === "requote_from_agent_numbers");
+  assert.equal(requote.mode, "ask");
+  assert.match(requote.why, /\$320,000/);
+  assert.equal(d.actions.find((a) => a.type === "mark_offer_passed")?.status, "skipped");
 });
 
 test("a no with nothing to re-quote on still closes the offer", async () => {
@@ -3588,7 +3611,7 @@ test("an invitation to make an appointment on a project we haven't priced gets '
   const store = fakeStore();
   const uw = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", sendsEnabled: true,
     message: "Feel free to make an appointment to see it.",
     deps: {
       draft: async () => ({ ...DRAFT, intent: "scheduling", confidence: "high", needsHuman: true, propertyAddress: "450 Overlake Dr E, Medina, WA 98039",
@@ -3769,7 +3792,7 @@ test("new details after a held underwrite run it again, replacing the held draft
   const store = heldDraftStore();
   const uw = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1",
     message: "Closer to 1.6-1.8. Depends if you tore the garage down",
     deps: {
       draft: async () => ({ ...DRAFT, intent: "deal_available", confidence: "high", propertyAddress: "5016 7th Ave NE, Seattle, WA 98105",
@@ -3974,7 +3997,7 @@ test("a confident underwrite floats our number without waiting for their read, i
   store.listOffers = async () => [offer];
   let seen;
   const { job, skipped } = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
     deps: { draft: async (args) => { seen = args; return { ...DRAFT, intent: "realm_check", reply: "Based on our analysis we can likely do around 445ish on 12 Elm St. Would that work for the seller?", summary: "Floats 445k." }; } },
   });
   assert.ok(job, `started (skipped: ${skipped})`);
@@ -5618,7 +5641,7 @@ test("no number floats by itself on a house the agent said is not a project", as
     data: { condition: "great home, large sq ft, waterfront with dock", workNeeded: "none, not a project" } }]);
   let drafted = false;
   const r = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer: walker, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer: walker, sendsEnabled: true,
     deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "We'd land in the 760s to 810." }; } },
   });
   assert.equal(r.job, null);
@@ -8805,7 +8828,7 @@ test("a float that was queued but never sent is not a number we mentioned", () =
 // "skeleton" the conversation starts one for every house they name with a
 // full address — not only the one the rule would have underwritten — and
 // the underwriter makes it a skeleton (auto-underwrite-draft-only.test.mjs).
-const SKELETON_SAVED = { ...QUALIFY_SAVED, autoUnderwriteMode: "skeleton" };
+const SKELETON_SAVED = { ...QUALIFY_SAVED, autoPricing: { enabled: true }, autoUnderwriteMode: "skeleton" };
 const ASKED = "Give me a call about 1412 Pine St in Kent and 88 Alder St over there too, both rentals the owner is tired of";
 const KENT = [{ address: "1412 Pine St, Kent, WA 98031" }, { address: "88 Alder St, Kent, WA 98031" }];
 
@@ -8816,11 +8839,23 @@ test("with skeleton on, every house they name is started as a skeleton for you t
     reply: "We do buy in Kent. Let me take a look at both." });
   assert.deepEqual(uw.map((u) => u.address).sort(), ["1412 Pine St, Kent, WA 98031", "88 Alder St, Kent, WA 98031"], "the call is yours; the houses are still skeletons");
   // Without skeleton on, a call ask starts nothing (the rule underwrites a house only on a lead).
-  const off = await replyTo(ASKED, { intent: "wants_call", address: "", houses: KENT,
+  const off = await replyTo(ASKED, { saved: { ...QUALIFY_SAVED, autoPricing: { enabled: true } }, intent: "wants_call", address: "", houses: KENT,
     lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
     sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
     reply: "We do buy in Kent. Let me take a look at both." });
   assert.equal(off.uw.length, 0);
+});
+
+test("with automatic pricing off, every house they name goes on your list to price, and the bot still asks its one question first", async () => {
+  // The live account's settings, with no autoPricing key saved.
+  const LIVE = { ...QUALIFY_SAVED, autoUnderwriteMode: "engine", pricingV2: { liveA: true, liveB: "live" }, brickedOnDrafts: true, brickedSendsConfident: true };
+  const { uw, d } = await replyTo(ASKED.replace("Give me a call about", "I have"), { saved: LIVE, intent: "investor_open", address: "", houses: KENT,
+    lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
+    sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
+    reply: "We do buy in Kent. What would the seller take?" });
+  assert.deepEqual(uw.map((u) => u.address).sort(), ["1412 Pine St, Kent, WA 98031", "88 Alder St, Kent, WA 98031"]);
+  assert.ok(d.actions.filter((a) => a.type === "start_underwrite").some((a) => /yours to price/.test(a.why || "")), JSON.stringify(d.actions.map((a) => a.why)));
+  assert.equal((await replyTo("Cosmetic fixer", { saved: LIVE })).uw.length, 0);
 });
 
 test("with skeleton on, the first-text house we're still asking our one question about gets no skeleton", async () => {
@@ -8840,7 +8875,7 @@ test("with skeleton on, houses named on a lead the rule underwrites one of are a
 // mode prices every house they name on our own comps and photo scope, the same houses skeleton
 // mode would have drafted (engine-mode.test.mjs has the run itself).
 test("with our own underwrite on, every house they name is priced, the same houses a skeleton would have been", async () => {
-  const ENGINE_SAVED = { ...QUALIFY_SAVED, autoUnderwriteMode: "engine" };
+  const ENGINE_SAVED = { ...QUALIFY_SAVED, autoPricing: { enabled: true }, autoUnderwriteMode: "engine" };
   const opts = { intent: "wants_call", address: "", houses: KENT,
     lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
     sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
@@ -9196,7 +9231,7 @@ test("a second agent on the same house isn't floated a different number than the
     const store = withTheirTake(fakeStore());
     store.listOffers = async () => [offer, matts];
     let drafted = false;
-    const r = await startProactive({ client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true, ...extra,
+    const r = await startProactive({ client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true, ...extra,
       deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: `We'd likely land around ${Math.round(offer.cashAmount / 1000)}k on 310 Quarry Ave.` }; } } });
     await settle();
     return { r, drafted };
@@ -9230,12 +9265,12 @@ test("an unsent pre-engine row with rehab under the age floor isn't floated", as
     await settle();
     return { r, drafted, priced };
   };
-  const engine = await float({ ...STARTER_SAVED, autoUnderwriteMode: "engine" });
+  const engine = await float({ ...PRICING_ON, autoUnderwriteMode: "engine" });
   assert.equal(engine.r.job, null);
   assert.match(engine.r.skipped, /342 Wren St: a number the old machine priced before engine mode, never sent — it's being re-priced; nothing floats on it/);
   assert.equal(engine.drafted, false);
   assert.equal(engine.priced.length, 1, "the touch re-prices the house in the engine");
-  const legacy = await float(STARTER_SAVED);
+  const legacy = await float(PRICING_ON);
   assert.ok(legacy.r.job, legacy.r.skipped);
 });
 
@@ -9274,7 +9309,7 @@ test("an engine number the agent put more work on after we priced it isn't float
     const store = withTheirTake(fakeStore());
     store.listOffers = async () => [ENGINE];
     let drafted = false;
-    const r = await startProactive({ client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer: ENGINE, sendsEnabled: true, ...extra,
+    const r = await startProactive({ client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer: ENGINE, sendsEnabled: true, ...extra,
       deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "Ran 12 Elm. We'd likely land around 410k cash, as-is. Is that in the realm for your seller?" }; } } });
     await settle();
     return { r, drafted };
@@ -10004,7 +10039,7 @@ const tryFloat = async (drafts) => {
   store.listOffers = async () => [offer];
   let drafted = false;
   const r = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
     deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "We'd likely land around 265k as-is." }; } },
   });
   return { r, drafted };

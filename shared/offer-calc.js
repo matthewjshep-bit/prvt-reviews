@@ -389,7 +389,8 @@ export function savedUnderwriteMode(saved = {}) {
   return m === "skeleton" || m === "draft" || m === "engine" ? m : "full";
 }
 
-export const underwriteMode = savedUnderwriteMode;
+/** underwriteMode(saved) → "manual" while automatic pricing is off, else savedUnderwriteMode. */
+export const underwriteMode = (saved = {}) => (autoPricingOn(saved) ? savedUnderwriteMode(saved) : "manual");
 
 // Merge partial settings over the defaults (one level deep + company).
 export function effectiveSettings(overrides = {}) {

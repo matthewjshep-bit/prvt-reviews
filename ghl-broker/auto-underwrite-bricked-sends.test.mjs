@@ -59,7 +59,7 @@ function stubFetch({ bricked = BRICKED, homeType = "SINGLE_FAMILY", price = 5250
 }
 const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
 const client = { call: async () => ({}) };
-const base = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, maoPctOfArv: 75, wholesaleFee: 30000 };
+const base = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, maoPctOfArv: 75, wholesaleFee: 30000 };
 
 async function run({ saved, contactId, mode = "skeleton", fetchOpts = {}, message = "needs a roof", replaceOfferId = null }) {
   _resetJobs();

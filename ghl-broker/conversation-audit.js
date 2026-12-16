@@ -359,7 +359,8 @@ export async function runConversationAudit({ client, locationId, saved = {}, sto
       } else if (a.type === "requote") {
         if (typeof deps.requoteFromAgentNumbers !== "function") { row.status = "skipped"; row.reason = "re-quoting is not wired"; continue; }
         const r = await deps.requoteFromAgentNumbers({ contactId: f.contactId, addressHint: f.address });
-        if (r?.ok === false) {
+        if (r?.waitsForYou) handToMatt(f, row, r.reason);
+        else if (r?.ok === false) {
           // Nothing to re-run on after all (their take predates our last
           // price — Mike Renard, 2026-09-16): keep it alive the other way.
           row.reason = r.reason || "re-quote declined";

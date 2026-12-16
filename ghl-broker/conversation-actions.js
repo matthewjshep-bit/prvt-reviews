@@ -18,6 +18,7 @@ import { fmtMoney } from "./shared/offer-calc.js";
 import { parseUsAddress } from "./shared/us-address.js";
 import { recordEvent, learnFacts } from "./contact-record.js";
 import { recordOptOut } from "./opt-out.js";
+import { ALREADY_LISTED } from "./auto-underwrite.js";
 import { FACT_KEYS } from "./shared/contact-record.js";
 
 let seq = 0;
@@ -276,7 +277,9 @@ const EXECUTORS = {
       // run replaces that draft instead of standing down behind it.
       ...(action?.replaceOfferId ? { replaceOfferId: action.replaceOfferId } : {}),
     });
+    if (r?.skipped === ALREADY_LISTED) return r.skipped;
     if (r?.skipped) throw new Error(r.skipped);
+    if (r?.job?.manual) return "added to your list to price";
     if (r?.deduped) return "underwrite already running on it";
     if (r?.queued) return `underwrite queued (#${r.position}) — ${r.reason}; it starts when the cap resets`;
     return `underwrite started${r?.job?.dryRun ? " (dry run)" : ""}`;
@@ -290,6 +293,7 @@ const EXECUTORS = {
     if (typeof deps?.requoteFromAgentNumbers !== "function") throw new Error("re-quoting is not wired on this broker");
     const r = await deps.requoteFromAgentNumbers({
       contactId, addressHint: draft?.propertyAddress || "", draftId: draft?.id || null,
+      ...(deps?.byPerson ? { byPerson: true } : {}),
     });
     if (!r?.ok) return r?.reason || "nothing to re-quote";
     return `re-ran ${r.address} on their numbers: ${fmtMoney(r.from)} → ${fmtMoney(r.to)}` +

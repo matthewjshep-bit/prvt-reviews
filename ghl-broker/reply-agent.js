@@ -91,9 +91,9 @@ import { offerMath, compactMath, mathAllowedAmounts, mathFigures } from "./share
 import { usageOf } from "./shared/ai-cost.js";
 import { batcherFor } from "./draft-batch.js";
 // Aliased: this module already has its own OPEN_STATUSES for DRAFT rows.
-import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX } from "./shared/offer-status.js";
+import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX, waitsForPerson, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { signedContractIn, themLines, paperworkSignal } from "./shared/contract-signed.js";
-import { sameStreet, sameHouse } from "./shared/us-address.js";
+import { sameStreet, sameHouse, oneAgentsHouse } from "./shared/us-address.js";
 import { releasableHeld, OWNER_LANE_WAITS } from "./shared/conversation-audit.js";
 import { addressKey as propertyKey } from "./shared/us-address.js";
 import { findOrCreateCustomFieldByKey, updateContact } from "./ghl.js";
@@ -105,7 +105,7 @@ import { LOT_OWNER_TAG_PATTERNS, LOT_OWNER_OUT_KINDS, LOT_OWNER_EVENTS, LOT_OWNE
 import { anthropicErrorToHttp } from "./rehab-scan.js";
 import { expandListingLinks } from "./listing-links.js";
 import { inboundPhotoUrls, readPhotoAddresses, expandPhotoAddresses, bodyImageUrls } from "./photo-addresses.js";
-import { fmtMoney, underwriteMode } from "./shared/offer-calc.js";
+import { fmtMoney, autoPricingOn, machineMayPrice, underwriteMode } from "./shared/offer-calc.js";
 import { parseUsAddress, addressKey, lastMention, offerForms, normalizeUsAddress } from "./shared/us-address.js";
 import {
   normalizeConversationAi, shadowModelFor, INTENTS, NEVER_AUTO, GUARDED_AUTO, autoEligible, PARTY_LABEL, CONFIDENCES,
@@ -119,7 +119,7 @@ import {
 } from "./ghl.js";
 import { optedOutLine, optOutTagsOf, promisesToStop, OPT_OUT_ACTION, noToTakingYouOff, LAST_WORD_TEXT_RX, saysWrongPerson, wrongPersonMaybe } from "./shared/opt-out.js";
 import { optedOutFor, recordOptOut, machineStarted, OPT_OUT_UNREAD_LINE } from "./opt-out.js";
-import { listJobs as listUnderwriteJobs } from "./auto-underwrite.js";
+import { listJobs as listUnderwriteJobs, noteTheirNumbers } from "./auto-underwrite.js";
 import { endsWithQuestionToThem } from "./shared/promise-resolver.js";
 import { keepsOurWord } from "./shared/promise-owed.js";
 import { detectPromise, isConditionalPromise, PROMISE_DUE_HOURS, checkInRequested, offersToSendDeals, addressPending, takingItToSeller, unansweredCheckIn, detectLeadTiming, leadIsTheNet, detectLead, dealSourceWords } from "./shared/follow-up.js";
@@ -165,7 +165,8 @@ import { buyBoxRule } from "./shared/conversation-ai.js";
 import { createHash } from "node:crypto";
 
 // Skeleton and engine modes both take every house an agent names, not only the one the rule picks.
-const everyNamedHouse = (saved) => ["skeleton", "engine"].includes(underwriteMode(saved));
+// So does automatic pricing off ("manual"): each is a row for a person to price.
+const everyNamedHouse = (saved) => ["manual", "skeleton", "engine"].includes(underwriteMode(saved));
 
 // What the machine STARTS is spread across the day and skips weekends
 // (unless the page says otherwise); what it ANSWERS goes in human minutes.
@@ -2897,7 +2898,7 @@ export async function assembleConversation({
       // prices it" line stays out: OWNER_PLAYBOOK says it to the owner.
       highStakes: lotOwner ? null : config.parties.agent?.realmCheck?.highStakes, mattPrices: lotOwner ? false : underwriteMode(saved) !== "full",
       numberByHand: lotOwner ? true : underwriteMode(saved) !== "full",
-      engineMode: underwriteMode(saved) === "engine" });
+      engineMode: underwriteMode(saved) === "engine", waits: (o) => waitsForPerson(o, saved) });
     if (lotOwner) context = { ...context, lane: "owner" };
     // The write-up terms' earnest money is a number the bot may say.
     if (config.writeUp?.earnestMoney) context = { ...context, amounts: [...new Set([...context.amounts, Math.round(config.writeUp.earnestMoney)])] };
@@ -3644,9 +3645,28 @@ export async function machineMayStartFor({ store, locationId, contactId, kind, w
   return machineMayStart({ kind, why, drafts: drafts || [], events: events || [], offers: offers || [], address, passes, now });
 }
 
+// The texts that say our number, our ARV or our repairs, or lean on "our
+// offer". A take check says our ARV even when its question is the seller's number.
+const SAYS_OUR_NUMBER = new Set(["realm_check", "take_check", "hot_push", "price_drop", "offer_nudge", "second_look"]);
+/**
+ * uncheckedNumber(...) → true when this text would be the first the agent
+ * hears of a number only the machine stands behind (waitsForPerson). One
+ * already said in the thread, on a call or typed by hand, carries on.
+ */
+async function uncheckedNumber({ client, store, locationId, saved, contactId, kind, offer }) {
+  if (!SAYS_OUR_NUMBER.has(kind) || !waitsForPerson(offer, saved)) return false;
+  try {
+    const { text } = await buildTranscript(client, locationId, contactId, { maxConversations: 2, maxPagesPerConvo: 1, maxMessages: 60, maxChars: 16000, maxCallTranscripts: 0 });
+    const book = await store.listOffers(locationId, { contactId, limit: 50, lean: true }).catch(() => null);
+    return !lastQuoteOnHouse(offer, text || "", { offers: book });
+  } catch { return true; }
+}
+
 export async function startProactive({
   client, locationId, saved, store, contactId, kind = "realm_check",
   offer = null, subject = null, sendsEnabled = false, deps = {}, personAsked = false, continues = null,
+  // A person chose this number (they pressed Float, or applied the re-quote).
+  checked = personAsked,
 }) {
   const aiApiKey = String(saved?.aiApiKey || "").trim();
   if (!aiApiKey) throw Object.assign(new Error("Anthropic API key required (Settings)"), { http: 400 });
@@ -3659,6 +3679,11 @@ export async function startProactive({
   const asksSeller = kind === "take_check" && subject?.askSeller && playbook?.listedFirst?.enabled;
   if (!spec.enabled(playbook) && !asksSeller) return { skipped: `${outboundLabel(kind)} is off for ${PARTY_LABEL[spec.party].toLowerCase()}s`, job: null };
   if (!contactId) return { skipped: "there is nobody to send it to", job: null };
+  // Our number or our read of the house, and nobody here has checked it: it
+  // isn't said until someone does. A person pressing Float has.
+  if (!checked && await uncheckedNumber({ client, store, locationId, saved, contactId, kind, offer })) {
+    return { skipped: `${String(offer.address || "this house").split(",")[0].trim()}: ${WAITS_FOR_PERSON_LINE}`, waitsForYou: true, job: null };
+  }
 
   // A listed house (shared/number-stance.js listedFit, 2026-10-15): what the
   // seller is hoping to get comes before any number of ours, and a number far
@@ -3689,7 +3714,7 @@ export async function startProactive({
     if (fit.move === "hold") return { skipped: fit.line, sellerCap: fit, job: null };
     if (fit.move === "ask_number") {
       return startProactive({ client, locationId, saved, store, contactId, kind: "take_check", offer,
-        subject: { ...(subject || {}), address: offer.address, askSeller: true }, sendsEnabled, deps, personAsked, continues });
+        subject: { ...(subject || {}), address: offer.address, askSeller: true }, sendsEnabled, deps, personAsked, continues, checked });
     }
   }
 
@@ -3857,7 +3882,7 @@ export async function startProactive({
   // person on the location's lane.
   const batched = Boolean(config.ai?.batchMachineDrafts && BATCHABLE_KINDS.has(kind));
   runOnLane(batched ? `${locationId}:machine` : locationId, () =>
-    runProactive(job, { client, locationId, saved, store, aiApiKey, sendsEnabled, offer, subject, spec, config, dossier, stance, machine, continues, deps: { ...deps, draft: deps.draft || draftReply } })
+    runProactive(job, { client, locationId, saved, store, aiApiKey, sendsEnabled, offer, subject, spec, config, dossier, stance, machine, continues, checked, deps: { ...deps, draft: deps.draft || draftReply } })
       .catch(async (e) => {
         job.status = "error";
         job.error = String(e?.message || e).slice(0, 300);
@@ -5182,6 +5207,8 @@ async function runProactive(job, ctx) {
     // their rung so a person approving one can see how far in we are.
     outbound: {
       kind, offerId: offer?.id || null, address: outbound.address,
+      // The send-time check (sendReplyDraft) reads it: their number, so it goes.
+      ...(ctx.checked ? { checked: true } : {}),
       ...(kind === "take_check" ? { arv: outbound.arv, rehab: outbound.rehab } : {}),
       ...(kind === "realm_check" ? { amount: offer.cashAmount, requote: outbound.requote, ...(outbound.range ? { range: { low: outbound.range.low, high: outbound.range.high, step: outbound.range.step } } : {}) } : {}),
       ...(outbound.step != null ? { step: outbound.step, steps: subject?.steps || [], stepLabel: outbound.stepLabel } : {}),
@@ -6614,10 +6641,11 @@ async function runReply(job, ctx) {
   // already in the book. Their own words only, as above. Engine mode
   // (2026-11-04) prices every one of them the same way, on our own comps.
   if (party === "agent" && everyNamedHouse(saved) && !notOurKind && !bankSale && !replyPassed && !qualifyHeld) {
-    const planned = new Set(plan.auto.filter((x) => x.type === "start_underwrite").map((x) => addressKey(x.address || draft.propertyAddress || "")).filter(Boolean));
-    for (const h of (await skeletonHouses()).filter((x) => !planned.has(addressKey(x.address)))) {
+    const planned = plan.auto.filter((x) => x.type === "start_underwrite").map((x) => x.address || draft.propertyAddress || "").filter(Boolean);
+    for (const h of (await skeletonHouses()).filter((x) => !planned.some((p) => addressKey(p) === addressKey(x.address) || oneAgentsHouse(p, x.address)))) {
       plan.auto.push({ id: `a-sk-${job.id}-${addressKey(h.address).slice(0, 24)}`, type: "start_underwrite", mode: "auto", status: "pending", party,
-        address: h.address, askingPrice: h.sellerAsk || 0, why: underwriteMode(saved) === "engine" ? `they named ${h.address} — priced on our own comps and photo scope` : `they named ${h.address} — a skeleton for you to look at` });
+        address: h.address, askingPrice: h.sellerAsk || 0, why: underwriteMode(saved) === "engine" ? `they named ${h.address} — priced on our own comps and photo scope`
+          : underwriteMode(saved) === "manual" ? `they named ${h.address} — yours to price` : `they named ${h.address} — a skeleton for you to look at` });
     }
   }
   if (numberFirst) {
@@ -6643,7 +6671,7 @@ async function runReply(job, ctx) {
       ![...plan.auto, ...plan.suggested].some((a) => a.type === "requote_from_agent_numbers")) {
     const action = { id: `a-rq-${job.id}`, type: "requote_from_agent_numbers", status: "pending", party,
       why: "they pushed back on the number — re-run it on theirs" };
-    if (draft.confidence === "high") plan.auto.push({ ...action, mode: "auto" });
+    if (draft.confidence === "high" && autoPricingOn(saved)) plan.auto.push({ ...action, mode: "auto" });
     else plan.suggested.push({ ...action, mode: "ask" });
   }
   // A counter the band released is a yes: re-issue the paper at their number
@@ -7626,7 +7654,7 @@ async function runReply(job, ctx) {
     const told = evs.some((e) => ["agent_estimate", "property_details"].includes(e?.type)
       && e.address && propertyKey(e.address) === propertyKey(namedKnown.address || "")
       && (Date.parse(e.at || "") || 0) > heldAt);
-    if (told) {
+    if (told && machineMayPrice(saved, namedKnown.createdAt)) {
       rerunHeld = namedKnown;
       plan.auto = plan.auto.map((x) => (x.type === "start_underwrite" ? { ...x, replaceOfferId: namedKnown.id, why: "they told us more since it held — run it again" } : x));
       record = { ...record, actions: (record.actions || []).map((x) => (x.type === "start_underwrite" && x.status === "pending" ? { ...x, replaceOfferId: namedKnown.id } : x)), updatedAt: new Date().toISOString() };
@@ -7647,7 +7675,7 @@ async function runReply(job, ctx) {
       && (Date.parse(e.at || "") || 0) > since);
     if (told) {
       rerunHeld = namedKnown;
-      const why = "they gave us their numbers on a house we passed on before pricing it — run it again";
+      const why = `they gave us their numbers on a house we passed on before pricing it — ${machineMayPrice(saved, namedKnown.createdAt) ? "run it again" : "back on your list to price"}`;
       if (plan.auto.some((x) => x.type === "start_underwrite")) {
         plan.auto = plan.auto.map((x) => (x.type === "start_underwrite" ? { ...x, replaceOfferId: namedKnown.id, why } : x));
         record = { ...record, actions: (record.actions || []).map((x) => (x.type === "start_underwrite" && x.status === "pending" ? { ...x, replaceOfferId: namedKnown.id } : x)), updatedAt: new Date().toISOString() };
@@ -7668,7 +7696,7 @@ async function runReply(job, ctx) {
   if (!rerunHeld && namedKnown && party === "agent" && !notOurKind && !bankSale && !qualifyHeld && !replyPassed
       && ![...plan.auto, ...plan.suggested].some((x) => x.type === "requote_from_agent_numbers")) {
     const evs = (await store.listContactEvents?.(locationId, job.contactId, { limit: 200 }).catch(() => [])) || [];
-    if (rerunsRoughOffer({ known: namedKnown, book: bookRows, events: evs })) {
+    if (machineMayPrice(saved, namedKnown.createdAt) && rerunsRoughOffer({ known: namedKnown, book: bookRows, events: evs })) {
       rerunHeld = namedKnown;
       const why = "they gave us their read on our rough number — run it again";
       if (plan.auto.some((x) => x.type === "start_underwrite")) {
@@ -7682,6 +7710,11 @@ async function runReply(job, ctx) {
       }
       await store.updateReplyDraft(record.id, record).catch(() => {});
     }
+  }
+  // A house waiting for a person to price: what they just told us goes on its
+  // row, beside the form and never in it.
+  if (namedKnown?.status === "draft" && !rerunHeld) {
+    await noteTheirNumbers({ store, locationId, offerId: namedKnown.id }).catch((e) => warnings.push(`their numbers: ${String(e?.message || e).slice(0, 120)}`));
   }
   // Nothing to re-run: we already have numbers (or a draft a person is
   // reviewing) on this house. The rule's own underwrite stands down.
@@ -7839,6 +7872,20 @@ async function runReply(job, ctx) {
     }
     record = { ...record, actions: (record.actions || []).map((x) => touched.get(x.id) || x), updatedAt: new Date().toISOString() };
     await store.updateReplyDraft(record.id, record).catch(() => {});
+  }
+
+  // Automatic pricing off: the re-quote waits for a person, so the offer stays
+  // open for them to press it on. Reads only; the dep writes nothing here.
+  const requoteAsk = autoPricingOn(saved) ? null : plan.suggested.find((x) => x.type === "requote_from_agent_numbers");
+  if (party === "agent" && requoteAsk && draft.confidence === "high" && plan.auto.some(isCloser) && typeof deps.requoteFromAgentNumbers === "function") {
+    const could = await deps.requoteFromAgentNumbers({ contactId: job.contactId, addressHint: record.propertyAddress || "", draftId: record.id }).catch(() => null);
+    if (could?.waitsForYou) {
+      plan.auto = plan.auto.filter((x) => !isCloser(x));
+      record = { ...record, updatedAt: new Date().toISOString(),
+        actions: (record.actions || []).map((x) => (x.id === requoteAsk.id ? { ...x, why: could.reason }
+          : isCloser(x) && x.status === "pending" ? { ...x, status: "skipped", detail: "they gave us their numbers — re-quote it or pass" } : x)) };
+      await store.updateReplyDraft(record.id, record).catch(() => {});
+    }
   }
 
   /* --- 5. the automatic actions --- */
@@ -8617,6 +8664,23 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
       });
       await removeContactTags(client, d.contactId, [RA_TAGS.draft]).catch(() => {});
       return { ok: true, skipped: "answered by you", at: theirs.at };
+    }
+  }
+
+  // Our number, queued while the machine could price by itself and not yet
+  // checked by anyone: it waits for your Send, like every other exit it has
+  // (waitsForPerson). One a person floated, or one already said, goes.
+  if (auto && SAYS_OUR_NUMBER.has(d.outbound?.kind) && d.outbound.offerId && !d.outbound.checked) {
+    const offer = await store.getOffer?.(d.outbound.offerId).catch(() => null);
+    const saved = (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
+    if (offer && await uncheckedNumber({ client, store, locationId, saved, contactId: d.contactId, kind: d.outbound.kind, offer })) {
+      const ts = new Date(now).toISOString();
+      await store.updateReplyDraft(d.id, {
+        ...d, status: "draft", sendAt: null, sendingAt: null, heldAt: ts, updatedAt: ts,
+        flags: [...(d.flags || []), `held: ${WAITS_FOR_PERSON_LINE}`],
+        autoSend: { ...(d.autoSend || {}), decided: false, reason: WAITS_FOR_PERSON_LINE },
+      });
+      return { ok: true, skipped: WAITS_FOR_PERSON_LINE, held: true };
     }
   }
 

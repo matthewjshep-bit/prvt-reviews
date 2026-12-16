@@ -129,7 +129,8 @@ test("one provider refusal is not a line, and a street map timing out is never o
 test("underwrites a provider stopped, that nothing will retry, show on the machine strip", async () => {
   const loc = fresh();
   // The Today timers on, the key check off (production on 12-10).
-  await store.saveOfferSettings(loc, { conversationAi: { enabled: true, driver: { timers: { enabled: true } } } });
+  const retried = { conversationAi: { enabled: true, driver: { timers: { enabled: true } } } };
+  await store.saveOfferSettings(loc, { ...retried, autoPricing: { enabled: true } });
   for (const [i, street] of ["10 Fir St", "12 Fir St"].entries()) {
     await store.createOffer({ id: crypto.randomUUID(), locationId: loc, contactId: `c-${i}`, address: `${street}, Kent, WA 98031`, status: "draft", createdAt: ago(2 * DAY),
       statusHistory: [], autoUnderwrite: { jobId: `uw-${i}`, held: ["stopped early — comps search failed (Apify 403)"] } });
@@ -138,6 +139,9 @@ test("underwrites a provider stopped, that nothing will retry, show on the machi
   assert.ok(line);
   assert.match(line.text, /^2 underwrites stopped early on a provider's error and have no number: the daily key check is off/);
   assert.doesNotMatch(line.text, /Fir St/);
+  // Automatic pricing off: they are houses to price, not a machine to fix.
+  await store.saveOfferSettings(loc, retried);
+  assert.equal((await trouble()).find((l) => l.id === "stopped-early"), undefined);
 });
 
 test("a buyer pulse that started thirty and drafted none shows on the machine strip", async () => {

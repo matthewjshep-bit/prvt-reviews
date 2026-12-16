@@ -128,8 +128,12 @@ const theirs = (note) => note.replace(/^countered at\b/i, "they countered at");
 // machine priced that nobody stood behind and nothing of ours carried
 // (awaitingReprice, and no quote of it in the thread) is being re-priced —
 // the bot is told there is no number yet, and its number is not one it may say.
+// `waits(offer)` (2026-12-16): the machine's number on it has nobody behind it
+// and the agent was never given it (shared/offer-status.js waitsForPerson).
+// The bot is told the house has no number yet, as for one priced by hand. A
+// number still being typed on a draft is the same: nobody has sent it.
 // `sellerOf(offer)`: the seller's own number on the house, for the gate.
-export function summarizeOffers(offers = [], { now = Date.now(), showMath = false, transcript = "", stanceOf = null, engineMode = false, sellerOf = null } = {}) {
+export function summarizeOffers(offers = [], { now = Date.now(), showMath = false, transcript = "", stanceOf = null, engineMode = false, waits = null, sellerOf = null } = {}) {
   const stale = new Set();
   // One line per house: its current offer (shared/current-offer.js), or its
   // newest draft when nothing on it is priced yet. The rows it superseded are
@@ -159,7 +163,9 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
     for (const s of superseded) if (Number(s.cashAmount) > 0) older.add(Math.round(Number(s.cashAmount)));
     const status = effectiveStatus(o);
     const lastQuote = Number(o.cashAmount) > 0 ? lastQuoteOnHouse(o, transcript, { offers }) : null;
-    const repricing = engineMode && awaitingReprice(o) && !lastQuote;
+    const unchecked = !lastQuote && (status === "draft" || (typeof waits === "function" && waits(o)));
+    const repricing = !lastQuote && Number(o.cashAmount) > 0 && (unchecked || (engineMode && awaitingReprice(o)));
+    const byHand = status === "draft" ? isDraftOnly(o) || repricing : unchecked;
     const amount = repricing ? 0 : Number(o.cashAmount) || 0;
     const down = amount && !["passed", "expired", "withdrawn", "accepted", "agreed"].includes(status) ? ourComeDown(o, transcript) : null;
     if (down) {
@@ -235,7 +241,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
       : o.realm?.answer === "yes" ? "agent said the number is in the realm" : "";
     const parts = [
       `${o.address}:`,
-      repricing
+      repricing && !unchecked
         ? "not sent: being re-priced (no number yet) — we never sent or texted a number on it, so never give one, never say \"the number we sent\", and never promise a time for it"
         : down
         ? `our cash offer was ${fmtMoney(amount)}, then WE CAME DOWN TO ${fmtMoney(down.amount)} ${dateWord(down.ts)} ("${down.text}") and the seller is deciding on that — ` +
@@ -249,7 +255,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
         // said "today"); the bot is Matt, so it's "you", and no team.
         // And no "you are looking at it yourself" (2026-12-10 audit, BOT-3):
         // nobody is, while the price card waits, so the bot said it was.
-        : status === "draft" && isDraftOnly(o) ? "NO NUMBER YET (priced by hand): never a figure, a range, a time or a day, and never say you're working on it, looking at it, running numbers or getting back to them. Say there's no number on it yet only if they ask. If the seller's number is unknown, ask it once; otherwise ask about their timing"
+        : byHand ? "NO NUMBER YET (priced by hand): never a figure, a range, a time or a day, and never say you're working on it, looking at it, running numbers or getting back to them. Say there's no number on it yet only if they ask. If the seller's number is unknown, ask it once; otherwise ask about their timing"
         : status === "draft" ? `${o.autoUnderwrite?.held?.length ? "numbers held for a second look on our side" : "still being underwritten"} (no number yet): never a figure, a range, a time or a day for it, and never say you'll get back to them with it`
         : "no amount recorded",
       range ? `— we floated "${rangeWords(range)}" by text ${dateWord(range.at)}: our number is ${fmtMoney(amount)}, the top of it; the bottom was never an offer on its own (never say ${Math.round(range.low / 1000)} by itself), and if they name a number inside it, a person decides` : "",
@@ -364,11 +370,11 @@ function offMarketLines({ offers = [], events = [], now = Date.now() }) {
 export const MATT_PRICES_LINE = "PRICING A NEW HOUSE: a house with no number in OUR OFFERS yet is priced by hand. When they name one, never say you'll run the numbers or text them where we'd land, and never give a figure, a range or a time for it. Don't say what you'll do with it. Ask what the seller would take and how soon they need to move. A house already in OUR OFFERS is not new: follow the book for it.";
 
 export function buildAgentContext({ offers, custom: rawCustom = {}, now = Date.now(), showMath = false, events = [], facts = null, transcript = "", highStakes = null, mattPrices = false,
-  engineMode = false }) {
+  engineMode = false, waits = null }) {
   const custom = recordOverCustom(rawCustom, facts);
   const stanceOf = highStakes?.enabled ? (o) => numberStance({ offer: o, dossier: propertyDossier(events, o.address), highStakes }) : null;
   const sellerOf = (o) => sellerOwnNumber({ offer: o, dossier: propertyDossier(events, o.address), events })?.amount || 0;
-  const book = summarizeOffers(offers, { now, showMath, transcript, stanceOf, engineMode, sellerOf });
+  const book = summarizeOffers(offers, { now, showMath, transcript, stanceOf, engineMode, waits, sellerOf });
   const amounts = new Set(book.amounts);
 
   // The listing that made us reach out in the first place. Its list price
@@ -524,12 +530,13 @@ export function lessonsContextText(digest = "") {
 // yet" check, so a lane with its own prompt (a lot owner) can be priced by hand
 // without the agent-worded MATT_PRICES_LINE landing in that prompt.
 export async function loadAgentContext({ store, locationId, contactId, custom = {}, now = Date.now(), showMath = false, transcript = "", focusKinds = undefined, highStakes = null, mattPrices = false,
-  engineMode = false, numberByHand = mattPrices }) {
+  engineMode = false, waits = null, numberByHand = mattPrices }) {
   const rows = await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => []);
   const { facts, events } = await loadRecord(store, locationId, contactId);
-  return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
+  return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode, waits }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
     // What went out and which calls happened, for the reply gates (shared/reply-claims.js).
-    claims: claimFacts({ offers: rows, events, mattPrices: numberByHand, now }) };
+    // A number nobody has checked is no number here either.
+    claims: claimFacts({ offers: rows.map((o) => (waits?.(o) && !lastQuoteOnHouse(o, transcript, { offers: rows }) ? { ...o, cashAmount: null } : o)), events, mattPrices: numberByHand, now }) };
 }
 
 // Zillow's word for the house: the kind a person set on the offer first, then

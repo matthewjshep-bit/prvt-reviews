@@ -21,6 +21,7 @@
 import { AUTH_FAILURE, statusCodeIn, providerHealthy, normalizeKeyHealth } from "./machine-health.js";
 import { normalizeConversationAi } from "./conversation-ai.js";
 import { effectiveStatus, isAiGenerated } from "./offer-status.js";
+import { autoPricingOn } from "./offer-calc.js";
 import { lastSentAt } from "./current-offer.js";
 import { pricedByHand } from "./underwrite-model.js";
 import { sameHouse, oneAgentsHouse } from "./us-address.js";
@@ -109,11 +110,13 @@ export function retryEligible(offer = null, { now = Date.now() } = {}) {
 }
 
 /**
- * retryHoldFrom(saved) → { timersOn, keyCheckOn } — what a retry needs switched on:
+ * retryHoldFrom(saved) → { timersOn, keyCheckOn, pricingOff? } — what a retry needs switched on:
  * the Today timers (today-timers.js runs every retry) and, for a rejected
- * key, the daily key check (key-health.js says when it's good again).
+ * key, the daily key check (key-health.js says when it's good again). With
+ * automatic pricing off nothing is run again: no retry is coming.
  */
 export function retryHoldFrom(saved = {}) {
+  if (!autoPricingOn(saved)) return { timersOn: false, keyCheckOn: false, pricingOff: true };
   const ai = normalizeConversationAi(saved?.conversationAi || {});
   return { timersOn: Boolean(ai.enabled && ai.driver?.timers?.enabled), keyCheckOn: normalizeKeyHealth(saved?.keyHealth).enabled };
 }
@@ -191,9 +194,12 @@ export function storedRetries(offers = [], { keyHealth = {}, now = Date.now(), m
  * number for, and not retryable now: a rejected key the key check hasn't
  * read good again, or the Today timers off. On 12-10 seven sat unpriced with
  * the key check off, so a rejected key could never read good again. The
- * line says why nothing retries them; it retries nothing itself.
+ * line says why nothing retries them; it retries nothing itself. Null with
+ * automatic pricing off (`pricingOff`).
  */
-export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = false, keyCheckOn = false, now = Date.now() } = {}) {
+export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = false, keyCheckOn = false, pricingOff = false, now = Date.now() } = {}) {
+  // A person prices every house: an old run that died is one more on their list.
+  if (pricingOff) return null;
   const stuck = [];
   for (const o of offers || []) {
     if (!o?.id) continue;

@@ -260,6 +260,46 @@ test("their number on a house we passed on keeps the card out of Needs Matt", as
   assert.equal((await store.getOffer("o-ek")).status, "we_passed", "our pass stands");
 });
 
+test("the clock never passes a house you have started pricing, and nothing is told to its agent", async () => {
+  const loc = "loc-started";
+  const ghl = ghlWith(STAGES);
+  const old = 24 + 72 + 1;
+  await store.createOffer({ id: "o-val", locationId: loc, contactId: "val", address: "41 Alder St, Kent, WA 98031", status: "draft", cashAmount: null,
+    autoUnderwrite: { held: ["ready for your comps"] }, draft: { inputs: { arv: 600000 }, letterTerms: {}, comps: { selected: ["c1"] } } });
+  await store.createOffer({ id: "o-wes", locationId: loc, contactId: "wes", address: "42 Alder St, Kent, WA 98031", status: "draft", cashAmount: null,
+    autoUnderwrite: { held: ["ready for your comps"] }, draft: { inputs: { arv: 590000 } } });
+  const row = (who, readyAt) => ({ id: `price_it:o-${who}`, kind: "price_it", contactId: who, offerId: `o-${who}`, address: `x ${who}`, readyAt });
+  const run = (now, readyAt) => runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: ON, now,
+    deps: { pipelineFor: pipelineFor(["val", "wes"].map((w) => row(w, readyAt))), syncAgentCard: syncStub().fn } });
+  await run(NOW - 73 * 3600000, hoursAgo(old + 73));
+  const r = await run(NOW, hoursAgo(old));
+  assert.deepEqual(r.passed.map((x) => x.offerId), ["o-wes"], "the machine's own ARV on a draft isn't your work");
+  const val = await store.getOffer("o-val");
+  assert.equal(val.status, "draft");
+  assert.equal(val.draft.inputs.arv, 600000);
+  assert.equal(val.passNote, undefined);
+  const kept = (await store.getJobCursor(loc, NEEDS_MATT_CURSOR)).doc.needs.val;
+  assert.equal(kept.started, true);
+  assert.equal(kept.address, "x val", "the house, for the list");
+});
+
+test("turning automatic pricing off doesn't pass every house that was waiting on a retry at once", async () => {
+  const loc = "loc-retry-off";
+  const ghl = ghlWith(STAGES);
+  const APIFY = "stopped early — Zillow comps lookup failed (Apify 401)";
+  await store.createOffer({ id: "o-xan", locationId: loc, contactId: "xan", address: "43 Alder St, Kent, WA 98031", status: "draft", cashAmount: 0, autoUnderwrite: { held: [APIFY] } });
+  await store.updateOffer("o-xan", { ...(await store.getOffer("o-xan")), createdAt: new Date(NOW - 9 * 86400000).toISOString() });
+  const on = { ...ON, autoPricing: { enabled: true }, conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } };
+  const run = (saved, now) => runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved, now,
+    deps: { pipelineFor: pipelineFor([{ id: "price_it:o-xan", kind: "price_it", contactId: "xan", offerId: "o-xan", address: "x", readyAt: hoursAgo(200) }]), syncAgentCard: syncStub().fn } });
+  await run(on, NOW - 120 * 3600000);
+  await run(on, NOW - 900000);
+  const off = { ...on, autoPricing: { enabled: false } };
+  assert.deepEqual((await run(off, NOW)).passed, [], "its days start now");
+  assert.equal((await store.getOffer("o-xan")).status, "draft");
+  assert.deepEqual((await run(off, NOW + 900000)).passed, [], "and the next tick doesn't start them over or pass it");
+});
+
 // 2026-11-23 review of the retry hold (AH-2): the pass clock held every
 // stopped-early draft until its retry, but some never get one — too old for
 // the timer, a rejected key nobody can name, the timers or the key check
@@ -280,7 +320,7 @@ test("a stopped-early draft no retry will ever reach goes back on the pass clock
   await make("uma", "34 Alder St, Kent, WA", "stopped early — 403 Alder St not found", 5); // a street number, not a key
   const row = (who) => ({ id: `price_it:o-${who}`, kind: "price_it", contactId: who, offerId: `o-${who}`, address: `x ${who}`, readyAt: hoursAgo(old) });
   const rows = ["ru", "sy", "ty", "uma"].map(row);
-  const retryOn = { ...ON, conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } };
+  const retryOn = { ...ON, autoPricing: { enabled: true }, conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } };
   await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: retryOn, now: NOW - 73 * 3600000,
     deps: { pipelineFor: pipelineFor(rows.map((x) => ({ ...x, readyAt: new Date(Date.parse(x.readyAt) - 73 * 3600000).toISOString() }))), syncAgentCard: syncStub().fn } });
   const r = await runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved: retryOn, now: NOW, deps: { pipelineFor: pipelineFor(rows), syncAgentCard: syncStub().fn } });

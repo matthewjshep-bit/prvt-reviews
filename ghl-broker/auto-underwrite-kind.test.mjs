@@ -46,7 +46,7 @@ function stubFetch(homeType, more = {}) {
 }
 const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
 const client = { call: async () => ({}) };
-const saved = { aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
+const saved = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
 
 test("a mobile home an agent texts is held as not our kind, before any comp search is bought", async () => {
   _resetJobs();

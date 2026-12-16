@@ -125,7 +125,7 @@ const router = createOffersRouter({ resolveLocation: () => ({ locationId: LOC, c
 
 // The switches as they are on the live account, for this path.
 const SETTINGS = {
-  aiApiKey: "sk-ant-x", apifyToken: "apify-x", autoUnderwriteMode: "engine", brickedOnDrafts: false, pricingV2: { liveA: true },
+  autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", autoUnderwriteMode: "engine", brickedOnDrafts: false, pricingV2: { liveA: true },
   conversationAi: {
     enabled: true, autoSend: { channels: ["sms"], minConfidence: "medium", quietHours: { start: "08:00", end: "21:00", timeZone: "America/Los_Angeles" } },
     parties: { agent: {

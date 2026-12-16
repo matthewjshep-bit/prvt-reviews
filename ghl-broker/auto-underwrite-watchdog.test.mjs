@@ -26,7 +26,7 @@ test("a run that started and left nothing behind is started again from the draft
   const calls = [];
   const r = await restartVanishedUnderwrites({ store, locationId: "L", now: NOW, start: async (a) => { calls.push(a); return { job: { id: "u1" } }; } });
   assert.equal(r.restarted, 1);
-  assert.deepEqual(calls, [{ contactId: "c1", message: "This definitely has room for improvement", address: "3925 Sw 317th St, Federal Way, WA 98023" }]);
+  assert.deepEqual(calls, [{ contactId: "c1", message: "This definitely has room for improvement", address: "3925 Sw 317th St, Federal Way, WA 98023", at: ago(60) }], "with when the house came in: automatic pricing never reaches back past its own start");
   assert.ok(store.events.some((e) => e.type === "uw_restart" && e.dedupeKey === "uw_restart:d1"));
   const again = await restartVanishedUnderwrites({ store, locationId: "L", now: NOW + 900000, start: async () => { throw new Error("should not start"); } });
   assert.equal(again.restarted, 0);

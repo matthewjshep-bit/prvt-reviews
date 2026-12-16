@@ -20,6 +20,7 @@ import { readInvestorThread as defaultReadThread } from "./investor-thread.js";
 import { searchConversations as ghlSearch } from "./ghl.js";
 import { resolveParty } from "./conversation-party.js";
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
+import { autoPricingOn } from "./shared/offer-calc.js";
 import { hasTheirWords, readIsStale } from "./shared/investor-read.js";
 import { AGENT_READ_SCHEMA, INVESTOR_READ_SCHEMA, AGENT_READ_SYSTEM, INVESTOR_READ_SYSTEM, threadReadPrompt, normalizeThreadRead, evidenceRows, mergeEvidence } from "./shared/thread-read.js";
 import { normalizePricingV2 } from "./shared/price-engine.js";
@@ -182,7 +183,7 @@ export function startThreadReads({ client, locationId, store = defaultStore, sav
  * the last night's run (or the last 26 hours).
  */
 export async function maybeRunThreadReads({ client, locationId, saved = {}, store = defaultStore, deps = {}, now = Date.now() }) {
-  if (!normalizePricingV2(saved?.pricingV2).reads) return null;
+  if (!autoPricingOn(saved) || !normalizePricingV2(saved?.pricingV2).reads) return null;
   if (!deps.read && !String(saved.aiApiKey || "").trim()) return null;
   const cursor = await store.getJobCursor?.(locationId, CURSOR_NAME).catch(() => null);
   const gate = await claimDailyRun({ store, locationId, cursorName: CURSOR_NAME, now, hourNow: localHour(now), startHour: READ_HOUR, windowHours: 4,

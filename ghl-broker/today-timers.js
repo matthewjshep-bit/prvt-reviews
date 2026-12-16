@@ -28,6 +28,8 @@
 import { recordEvent } from "./contact-record.js";
 import { conversationConfig } from "./reply-agent.js";
 import { listJobs as listUnderwriteJobs, publicJob } from "./auto-underwrite.js";
+import { machineMayPrice } from "./shared/offer-calc.js";
+import { waitsForPerson, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { buildPipeline, timerMoves } from "./shared/pipeline.js";
 import { threadHealth } from "./shared/thread-health.js";
 import { blockingDraft, blockingReason } from "./shared/follow-up.js";
@@ -38,6 +40,7 @@ import { KEY_HEALTH_CURSOR } from "./shared/machine-health.js";
 
 const iso = (ms) => new Date(ms).toISOString();
 const SPOKE_DAYS = 7;
+const PRICED_BY_HAND = "automatic pricing is off: yours to price";
 const CLAIM_KEY = {
   float: (m) => `audit:timer_float:${m.offerId}`,
   mark_no_response: (m) => `audit:timer_quiet:${m.offerId}`,
@@ -101,8 +104,13 @@ export async function runTodayTimers({ client = null, locationId, saved = {}, st
       // a second engine number could quote above what they were sent.
       if (m.move === "retry_underwrite") {
         const self = offers.find((o) => o.id === m.offerId) || { id: m.offerId || null, contactId: m.contactId, address: m.address, createdAt: iso(now) };
-        const settled = houseSettled(self, offers);
+        const settled = !machineMayPrice(saved, self.createdAt) ? PRICED_BY_HAND : houseSettled(self, offers);
         if (settled) { row.status = "skipped"; row.reason = settled; continue; }
+      }
+      // Nobody has checked the number: unclaimed (a claim is once ever), so it
+      // floats on the next pass after someone has.
+      if (m.move === "float" && waitsForPerson(offers.find((o) => o.id === m.offerId), saved)) {
+        row.status = "waiting"; row.reason = WAITS_FOR_PERSON_LINE; continue;
       }
       if (m.move === "float") {
         const [theirs, timeline] = await Promise.all([
@@ -144,7 +152,7 @@ export async function runTodayTimers({ client = null, locationId, saved = {}, st
 
   // The book's stopped-early drafts (2026-11-23 audit, AH-2): the runs above
   // are only the ones still in memory, and a redeploy forgets them.
-  for (const m of storedRetries(offers, { keyHealth, now })) {
+  for (const m of storedRetries(offers.filter((o) => machineMayPrice(saved, o?.createdAt)), { keyHealth, now })) {
     if (retried.has(m.offerId)) continue;
     out.considered++;
     const row = { kind: "underwrite_stopped_early", move: "retry_underwrite", offerId: m.offerId, jobId: null, contactId: m.contactId, status: "", reason: "" };
