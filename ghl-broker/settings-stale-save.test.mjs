@@ -120,3 +120,33 @@ test("the copy the form loaded is never saved into the settings, whichever way t
   await send("PUT", { ...old, loaded: old });
   assert.equal("loaded" in (await store.getOfferSettings(LOC)), false);
 });
+
+test("a lot finder tab left open since before the pause can't turn owner texts back on", async () => {
+  await start();
+  await send("PATCH", { settings: { lotFinder: { focus: "builders", autoSend: false } } });
+  // The old page saves everything it loaded, to fix one neighborhood.
+  const old = { enabled: true, focus: "both", autoSend: true, pockets: [{ id: "pocket-a", lat: 47.1, lng: -122.1, radiusMi: 2 }] };
+  const r = await send("PATCH", { settings: { lotFinder: old } });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /owner texts are paused/i);
+  let saved = await store.getOfferSettings(LOC);
+  assert.equal(saved.lotFinder.focus, "builders");
+  assert.equal(saved.lotFinder.autoSend, false);
+  // Only the page's own Turn on, confirmed, says so in as many words.
+  assert.equal((await send("PATCH", { settings: { lotFinder: { focus: "both" } }, ownersOn: true })).status, 200);
+  saved = await store.getOfferSettings(LOC);
+  assert.equal(saved.lotFinder.focus, "both");
+  // Pausing needs no such word, and neither does a save while owners are on.
+  assert.equal((await send("PATCH", { settings: { lotFinder: { focus: "both", dailyNew: 3 } } })).status, 200);
+  assert.equal((await send("PATCH", { settings: { lotFinder: { focus: "builders" } } })).status, 200);
+});
+
+test("a Settings page on an old build, sending no copy of what it loaded, can't turn owner texts back on", async () => {
+  await start();
+  const old = await read();
+  await send("PATCH", { settings: { lotFinder: { focus: "builders" } } });
+  assert.equal((await send("PUT", { settings: { ...old, wholesaleFee: 21000 } })).status, 200);
+  const saved = await store.getOfferSettings(LOC);
+  assert.equal(saved.lotFinder.focus, "builders");
+  assert.equal(saved.wholesaleFee, 21000, "the rest of the old page's save still lands");
+});

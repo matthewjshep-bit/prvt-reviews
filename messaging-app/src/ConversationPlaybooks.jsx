@@ -16,11 +16,15 @@ import { isVcard } from "@shared/contact-card.js";
 import { contactCardUrl, sampleComposedCheckIns, getCheckInReport } from "./api.js";
 import VoiceNote from "./VoiceNote.jsx";
 
+// What the pages call each kind of person. PARTY_LABEL stays "Investor": the
+// bot's prompts and the broker's reasons use it.
+export const WHO = { ...PARTY_LABEL, investor: "Buyer" };
+
 export const INPUT_CLS =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
-const LABEL_CLS = "mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500";
+const LABEL_CLS = "mb-1 block text-xs font-semibold text-slate-600";
 const CARD = "rounded-xl border border-slate-200 bg-white p-4";
-const HINT = "mt-1 text-xs text-slate-400";
+const HINT = "mt-1 text-xs text-slate-500";
 
 export function Section({ title, intro, children }) {
   return (
@@ -98,8 +102,8 @@ function DayChips({ steps = [], onChange }) {
     <div className="flex flex-wrap items-center gap-1.5">
       {steps.map((d, i) => (
         <span key={d} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-          <span className="text-slate-400">{i + 1}.</span> day {d}
-          <button type="button" aria-label={`Remove day ${d}`} className="text-slate-400 hover:text-slate-700"
+          <span className="text-slate-500">{i + 1}.</span> day {d}
+          <button type="button" aria-label={`Remove day ${d}`} className="text-slate-500 hover:text-slate-700"
             onClick={() => onChange(steps.filter((x) => x !== d))}>
             <X size={11} />
           </button>
@@ -130,13 +134,13 @@ export function FollowUpCard({ config, patch }) {
         {["agent", "investor"].map((p) => (
           <button key={p} type="button" onClick={() => setParty(p)} aria-pressed={party === p}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${party === p ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-            {PARTY_LABEL[p]}s
+            {WHO[p]}s
           </button>
         ))}
       </div>
 
       <Toggle checked={fu.enabled} onChange={(v) => setFu({ enabled: v })}>
-        Follow up with {PARTY_LABEL[party].toLowerCase()}s who go quiet
+        Follow up with {WHO[party].toLowerCase()}s who go quiet
       </Toggle>
 
       {fu.enabled && (
@@ -155,7 +159,7 @@ export function FollowUpCard({ config, patch }) {
                       are drafted and never send. That is the
                       shakedown mode, and it is worth saying so here. */}
                   {l.enabled && (
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${sending ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${sending ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
                       {sending ? "sends itself" : "drafts only"}
                     </span>
                   )}
@@ -172,8 +176,8 @@ export function FollowUpCard({ config, patch }) {
                     )}
                     {!sending && (
                       <p className="text-xs text-amber-700">
-                        These will wait for your Send in the offer pane or the Companion window. To let them go on their own, tick
-                        {" "}<span className="font-medium">{INTENT_LABEL[party]?.[kind] || kind}</span> in the auto-send list under Playbooks.
+                        These will wait for your Send in the offer pane or the side window for GoHighLevel. To let them go on their own, tick
+                        {" "}<span className="font-medium">{INTENT_LABEL[party]?.[kind] || kind}</span> under Playbooks, in what it may send on its own.
                       </p>
                     )}
                     {kind === "offer_nudge" && (
@@ -207,25 +211,6 @@ export function FollowUpCard({ config, patch }) {
           </Toggle>
         </div>
       )}
-    </Section>
-  );
-}
-
-/* ---------- the calendar (retired) ---------- */
-
-// Retired (Matt, 2026-11-10: "It's up to me to really call the agent so
-// let's not have those scheduled calls."). No switch here: the settings keep
-// booking and the call ask off whatever is saved (shared/call-words.js), and
-// the calendar fields are kept as they were.
-export function BookingCard() {
-  return (
-    <Section title="Booking calls (retired)"
-      intro="Retired on Nov 10. The bot never offers a time, books a call, asks for one or promises one, whatever this page used to say. Where a call would help it says &quot;Call me whenever, or text here.&quot;">
-      <ul className="space-y-1 text-xs text-slate-500">
-        <li>· When someone asks for a call or a walkthrough, or names a time, you get one Slack ping in Needs Matt: their first name, the house and the time they named. Whether and when to call is yours.</li>
-        <li>· A text of the bot's that promises a call or offers a time is held and written once more without it.</li>
-        <li>· The call ask on an agent's first answer is retired too. Appointments already on your calendar are left as they are.</li>
-      </ul>
     </Section>
   );
 }
@@ -407,7 +392,7 @@ export function PersonaCard({ config, patch }) {
         </Field>
       </div>
       <div className="mt-3">
-        <Field label="If they ask whether it's a bot" hint="The bot never answers this itself: a text asking whether it's a bot or AI waits for you in their reply box (the offer pane or the Companion window), and no machine check-in goes to them for 30 days. Anything saved here is for you to send by hand.">
+        <Field label="If they ask whether it's a bot" hint="The bot never answers this itself: a text asking whether it's a bot or AI waits for you in their reply box (the offer pane or the side window for GoHighLevel), and no automatic check-in goes to them for 30 days. Anything saved here is for you to send by hand.">
           <Text value={p.ifAskedIfBot} onChange={set("ifAskedIfBot")} placeholder="Your own answer, sent by you" />
         </Field>
       </div>
@@ -423,7 +408,7 @@ export function PersonaCard({ config, patch }) {
         </div>
       </div>
       <div className="mt-3">
-        <Field label="Personality" hint="Light lets a short, dry line into a reply now and then. More lets a dry or warm touch into any easy reply. Either way: never about a price or an offer, never two in a row. Texts the machine starts keep their own tone.">
+        <Field label="Personality" hint="Light lets a short, dry line into a reply now and then. More lets a dry or warm touch into any easy reply. Either way: never about a price or an offer, never two in a row. Automatic texts keep their own tone.">
           <Select value={p.personality || "off"} onChange={set("personality")} options={[["off", "Off (plain)"], ["light", "Light (a dry line now and then)"], ["more", "More (a touch in any easy reply)"]]} />
         </Field>
       </div>
@@ -468,7 +453,7 @@ export function ExamplesEditor({ config, patch }) {
               <select className="rounded-lg border border-slate-300 px-2 py-1 text-xs" value={e.party} onChange={(ev) => update(i, "party", ev.target.value)}>
                 <option value="any">Either party</option>
                 <option value="agent">Agents</option>
-                <option value="investor">Investors</option>
+                <option value="investor">Buyers</option>
               </select>
               <button type="button" className={`${BTN} ml-auto`} aria-label="Remove example" onClick={() => patch({ examples: ex.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
             </div>
@@ -526,7 +511,7 @@ export function AnswersEditor({ config, patch }) {
               <select className="rounded-lg border border-slate-300 px-2 py-1 text-xs" value={a.party} onChange={(ev) => update(i, "party", ev.target.value)}>
                 <option value="any">Either party</option>
                 <option value="agent">Agents</option>
-                <option value="investor">Investors</option>
+                <option value="investor">Buyers</option>
               </select>
               <button type="button" className={`${BTN} ml-auto`} aria-label="Remove answer" onClick={() => patch({ answers: list.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
             </div>
@@ -550,16 +535,16 @@ export function RoutingCard({ config, patch, version }) {
   const r = config.routing;
   const set = (k) => (v) => patch({ routing: { ...r, [k]: v } });
   return (
-    <Section title="Who is who"
-      intro="An inbound text is routed by the contact's GHL tags. Comma-separated; * matches anything, so agent-* covers agent-hot, agent-warm and agent-cold.">
+    <Section title="Who is an agent, who is a buyer"
+      intro="An inbound text is sorted by the contact's GoHighLevel tags. Comma-separated; * matches anything, so agent-* covers agent-hot, agent-warm and agent-cold.">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Listing-agent tags">
           <TagList value={r.agentTags} onChange={set("agentTags")} placeholder="agent, agent-*" version={version} />
         </Field>
-        <Field label="Investor tags">
+        <Field label="Buyer tags">
           <TagList value={r.investorTags} onChange={set("investorTags")} placeholder="investor, investor-*, on-deal" version={version} />
         </Field>
-        <Field label="Hands-off tags" hint="A contact carrying one is yours: no draft, no send, nothing. Tag them in GHL when you take a thread over.">
+        <Field label="Hands-off tags" hint="A contact carrying one is yours: no draft, no send, nothing. Tag them in GoHighLevel when you take a thread over.">
           <TagList value={r.botOffTags} onChange={set("botOffTags")} placeholder="stop bot, bot-off" version={version} />
         </Field>
         <Field label="People you're already working" hint="The bot stands down for the agent or seller on a property under contract, and for the one buyer marked committed. Buyers who are evaluating stay its job — working them toward a walkthrough is the point.">
@@ -570,7 +555,7 @@ export function RoutingCard({ config, patch, version }) {
           ]} />
         </Field>
         <Field label="If a contact carries both" hint="A buyer who is also an agent gets the playbook you pick here.">
-          <Select value={r.priority} onChange={set("priority")} options={[["agent", "Treat as a listing agent"], ["investor", "Treat as an investor"]]} />
+          <Select value={r.priority} onChange={set("priority")} options={[["agent", "Treat as a listing agent"], ["investor", "Treat as a buyer"]]} />
         </Field>
         <Field label="If a contact carries neither" hint="Hold leaves a note and writes no draft. Classify reads the message the way your old master bot did, then answers from that playbook; when the words don't settle it, it drafts the generic reply below. Generic skips the read.">
           <Select value={r.unknown} onChange={set("unknown")} options={[["classify", "Work it out from the message"], ["hold", "Hold — a person answers"], ["generic", "Draft a generic reply"]]} />
@@ -648,7 +633,7 @@ export function AutoSendCard({ config, patch, version }) {
         <Field label="Delay, at most (seconds)"><Text type="number" value={a.delayMaxSec} onChange={(v) => set("delayMaxSec")(Number(v))} /></Field>
         <Field label="Sends from"><Text type="time" value={a.quietHours.start} onChange={setQh("start")} /></Field>
         <Field label="Until"><Text type="time" value={a.quietHours.end} onChange={setQh("end")} /></Field>
-        <Field label="Texts the machine starts stop at" hint="First texts, check-ins, nudges, blasts and written offers go out before this. Replies to their texts keep the whole window.">
+        <Field label="Automatic texts stop at" hint="First texts, check-ins, follow-ups, deal texts and written offers go out before this. Replies to their texts keep the whole window.">
           <Text type="time" value={a.machineUntil || "17:00"} onChange={set("machineUntil")} />
         </Field>
         <Field label="Time zone" hint="An IANA name. Outside the window a reply waits for the next opening.">
@@ -666,35 +651,35 @@ export function AutoSendCard({ config, patch, version }) {
             <Text type="number" value={a.slow?.maxSec ?? 2400} onChange={(v) => set("slow")({ ...(a.slow || {}), maxSec: Number(v) })} />
           </div>
         </Field>
-        <Field label="Weekends" hint="What the machine starts (nudges, cold opens, blasts) waits for Monday unless you allow it — or for Sunday, on Sunday to Friday.">
+        <Field label="Weekends" hint="Automatic texts (follow-ups, first texts, deal texts) wait for Monday unless you allow it — or for Sunday, on Sunday to Friday.">
           <Select value={a.weekends || "replies_only"} onChange={set("weekends")}
             options={[["replies_only", "answer what comes in, start nothing"], ["sun_to_fri", "Sunday like a weekday, Saturday answers only"], ["all", "like a weekday"], ["none", "send nothing until Monday"]]} />
         </Field>
-        <Field label="Days off (no machine texts; replies still go)" hint="One date per line, like 2026-11-26, Pacific time. Nothing the machine starts goes out that day (first texts, check-ins, nudges, pass notes, deal texts); it waits for the next working morning, and the check-ins don't run. Replies to their texts and a buyer's showing texts still go. Saved with the page.">
+        <Field label="Days off (no automatic texts; replies still go)" hint="One date per line, like 2026-11-26, Pacific time. No automatic text goes out that day (first texts, check-ins, nudges, pass notes, deal texts); it waits for the next working morning, and the check-ins don't run. Replies to their texts and a buyer's showing texts still go. Saved with the page.">
           <OffDaysBox value={a.offDays || []} onChange={set("offDays")} version={version} />
         </Field>
-        <Field label="Spread nudges over (hours)" hint="Follow-ups, cold opens and blasts land somewhere in the first N hours of the day, not all at the opening bell.">
+        <Field label="Spread automatic texts over (hours)" hint="Follow-ups, first texts and deal texts land somewhere in the first N hours of the day, not all at the opening bell.">
           <Text type="number" value={a.nudgeSpreadHours ?? 8} onChange={(v) => set("nudgeSpreadHours")(Number(v))} />
         </Field>
-        <Field label="Machine texts a day (0 = no limit)" hint="At most this many texts the machine starts on its own leave in one working day: first texts, check-ins, nudges, pass notes, deal texts. What today has no room for moves to the following working days, this many a day, spread over the hours above. Replies to their texts never count or wait.">
-          <Text type="number" value={a.machineDailyMax ?? 0} onChange={(v) => set("machineDailyMax")(Number(v))} />
+        <Field label="Automatic texts a day (0 = no limit)" hint="At most this many automatic texts leave in one working day: first texts, check-ins, nudges, pass notes, deal texts. What today has no room for moves to the following working days, this many a day, spread over the hours above. Replies to their texts never count or wait.">
+          <input id="daily-limit" type="number" min="0" className={INPUT_CLS} value={a.machineDailyMax ?? 0} onChange={(e) => set("machineDailyMax")(Number(e.target.value))} />
         </Field>
         <Field label="Wait for follow-up texts (seconds)" hint="Three texts in a row get one reply to all three. 0 drafts at once.">
           <Text type="number" value={a.debounceSec} onChange={(v) => set("debounceSec")(Number(v))} />
         </Field>
-        <Field label="Send when the model is" hint="Every draft still passes the money guard and the never-auto list. 'Fairly sure' lets a medium-confidence draft go; 'certain' holds anything short of high.">
-          <Select value={a.minConfidence} onChange={set("minConfidence")} options={[["medium", "fairly sure (medium confidence)"], ["high", "certain (high confidence only)"]]} />
+        <Field label="Send when the bot is" hint="Every draft still goes through the money check and the list of replies that never send themselves.">
+          <Select value={a.minConfidence} onChange={set("minConfidence")} options={[["medium", "fairly sure"], ["high", "certain"]]} />
         </Field>
-        <Field label="If the model says a person is needed" hint="It usually means an action beside the reply — 'someone has to send the package' — not the reply itself. The note stays on the row either way.">
+        <Field label="If the bot says a person is needed" hint="It usually means an action beside the reply — 'someone has to send the package' — not the reply itself. The note stays on the row either way.">
           <Select value={a.holdOnNeedsHuman ? "hold" : "send"} onChange={(v) => set("holdOnNeedsHuman")(v === "hold")} options={[["send", "send the reply anyway; show the note"], ["hold", "hold the reply for a person"]]} />
         </Field>
-        <Field label="Agent replies the bot couldn't place" hint="An agent's text that fits no intent — pitching their own buyer, a side question. With every check clean (no number, no link, the model sure enough, nothing for a person), the reply goes at once like any other. Otherwise it waits for the daytime pass or for you. Buyers' never do.">
+        <Field label="Agent replies the bot couldn't place" hint="An agent's text that fits nothing on the list — pitching their own buyer, a side question. With every check clean (no number, no link, the bot sure enough, nothing for a person), the reply goes at once like any other. Otherwise it waits for the daytime pass or for you. Buyers' never do.">
           <Select value={a.otherNow ? "now" : "wait"} onChange={(v) => set("otherNow")(v === "now")} options={[["wait", "hold for the daytime pass or a person"], ["now", "send right away when every check passes"]]} />
         </Field>
-        <Field label="Stand down after you reply (minutes)" hint="If you replied to them this recently, the bot writes nothing at all — no draft and no model call. The thread is yours. Never less than 30: once you've jumped in, the bot stays out for at least half an hour.">
+        <Field label="Stand down after you reply (minutes)" hint="If you replied to them this recently, the bot writes nothing at all. The thread is yours. Never less than 30: once you've jumped in, the bot stays out for at least half an hour.">
           <Text type="number" value={a.humanActiveMin} onChange={(v) => set("humanActiveMin")(Number(v))} />
         </Field>
-        <Field label="Notify instead of drafting" hint="These can never auto-send, so a draft for one is a text nobody will send. Ticked, you get the fact — 'the agent wants to walk 12 Elm' — and no draft to read and bin. Wire a calendar and times get answered for real instead.">
+        <Field label="Tell me instead of drafting" hint="These never send themselves. Ticked, you get the fact — 'the agent wants to walk 12 Elm' — and no draft to read and bin.">
           <div className="flex flex-wrap gap-3 pt-1">
             {["wants_walkthrough", "wants_call", "scheduling"].map((intent) => (
               <label key={intent} className="flex items-center gap-1 text-sm">
@@ -708,8 +693,8 @@ export function AutoSendCard({ config, patch, version }) {
           </div>
         </Field>
         <div className="flex flex-col justify-end gap-1 pb-1">
-          <Toggle checked={a.channels.includes("sms")} onChange={toggleChannel("sms")}>Texts may auto-send</Toggle>
-          <Toggle checked={a.channels.includes("email")} onChange={toggleChannel("email")}>Emails may auto-send</Toggle>
+          <Toggle checked={a.channels.includes("sms")} onChange={toggleChannel("sms")}>Texts may send themselves</Toggle>
+          <Toggle checked={a.channels.includes("email")} onChange={toggleChannel("email")}>Emails may send themselves</Toggle>
         </div>
       </div>
     </Section>
@@ -735,8 +720,8 @@ export function StyleCard({ config, patch }) {
       <VoiceCheckFields config={config} patch={patch} />
       <CheckInComposerFields config={config} patch={patch} />
       <div className="mt-3 grid gap-2 sm:grid-cols-2 border-t border-slate-100 pt-3">
-        <Toggle checked={config.notes.onDraft} onChange={(v) => patch({ notes: { ...config.notes, onDraft: v } })}>Leave a GHL note on every draft</Toggle>
-        <Toggle checked={config.notes.onAutoSend} onChange={(v) => patch({ notes: { ...config.notes, onAutoSend: v } })}>Leave a GHL note when it sends itself</Toggle>
+        <Toggle checked={config.notes.onDraft} onChange={(v) => patch({ notes: { ...config.notes, onDraft: v } })}>Leave a GoHighLevel note on every draft</Toggle>
+        <Toggle checked={config.notes.onAutoSend} onChange={(v) => patch({ notes: { ...config.notes, onAutoSend: v } })}>Leave a GoHighLevel note when it sends itself</Toggle>
       </div>
     </Section>
   );
@@ -753,7 +738,7 @@ function VoiceCheckFields({ config, patch }) {
   return (
     <div className="mt-3 grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2">
       <div className="flex items-end pb-2">
-        <Toggle checked={ci.lint} onChange={set("lint")}>Hold a machine text that reads like a machine</Toggle>
+        <Toggle checked={ci.lint} onChange={set("lint")}>Hold an automatic text that sounds automated</Toggle>
       </div>
       <Field label="Fixed check-ins, follow-ups and emails" hint="The Nov 9 rewrite, or the Oct 17 texts back in one switch.">
         <Select value={ci.pools} onChange={set("pools")} options={[["v2", "Rewritten (Nov 9)"], ["v1", "The Oct 17 texts"]]} />
@@ -786,7 +771,7 @@ export function CheckInComposerFields({ config, patch }) {
   };
   return (
     <div className="mt-3 border-t border-slate-100 pt-3">
-      <h3 className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Check-ins: one real thing</h3>
+      <h3 className="mb-1 text-xs font-bold text-slate-600">Check-ins: one real thing</h3>
       <p className={HINT}>
         A check-in written around one thing they gave us: their words about their market, a detail they shared, a question they asked, a call, a lead they said was coming. Never a past house, street or address. With nothing real to say, it waits.
       </p>
@@ -820,11 +805,11 @@ export function CheckInComposerFields({ config, patch }) {
             <div key={p.contactId} className="grid gap-2 rounded-lg border border-slate-200 p-2 text-sm sm:grid-cols-2">
               <div>
                 <div className={LABEL_CLS}>Today's text</div>
-                <p>{p.skipped ? <span className="text-slate-400">{p.skipped}</span> : p.reply}</p>
+                <p>{p.skipped ? <span className="text-slate-500">{p.skipped}</span> : p.reply}</p>
               </div>
               <div>
                 <div className={LABEL_CLS}>The composer's{p.composed?.hook ? ` (${p.composed.hook.replace(/_/g, " ")})` : ""}</div>
-                <p>{p.composed ? (p.composed.reply || <span className="text-slate-400">{p.composed.skipped || "nothing"}</span>) : <span className="text-slate-400">not one it writes</span>}</p>
+                <p>{p.composed ? (p.composed.reply || <span className="text-slate-500">{p.composed.skipped || "nothing"}</span>) : <span className="text-slate-500">not one it writes</span>}</p>
                 {p.composed?.held && <p className="mt-1 text-xs text-amber-700">Would wait: {(p.composed.flags || []).slice(0, 2).join("; ")}</p>}
               </div>
             </div>
@@ -863,10 +848,10 @@ export function ProfileCard({ config, patch }) {
   const set = (k) => (v) => patch({ profile: { ...pr, [k]: v } });
   return (
     <Section title="Memory"
-      intro="It reads the texts and the recent call transcripts, files what is new about the person into their CRM fields (personal details, areas, the properties they've sent, an investor's buy box) through the same merge rules the nightly sweep uses, and leans on it in the reply — once, lightly, the way a colleague who remembers would.">
+      intro="It reads the texts and the recent call transcripts, files what is new about the person into their CRM fields (personal details, areas, the properties they've sent, a buyer's buy box) through the same merge rules the nightly sweep uses, and leans on it in the reply — once, lightly, the way a colleague who remembers would.">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex items-end pb-2"><Toggle checked={pr.enabled} onChange={set("enabled")}>Build their profile as we talk</Toggle></div>
-        <Field label="Call transcripts to read" hint="The most recent recorded calls, when GHL has transcribed them.">
+        <Field label="Call transcripts to read" hint="The most recent recorded calls, when GoHighLevel has transcribed them.">
           <Text type="number" value={pr.callTranscripts} onChange={(v) => set("callTranscripts")(Number(v))} />
         </Field>
         <div className="flex items-end pb-2"><Toggle checked={pr.writeSummary} onChange={set("writeSummary")}>Keep "last conversation" current</Toggle></div>
@@ -881,7 +866,7 @@ export function CoachSettingsCard({ config, patch }) {
   const set = (k) => (v) => patch({ coach: { ...c, [k]: v } });
   return (
     <Section title="Nightly coach"
-      intro="Each evening it reads the drafts you edited, dismissed or answered yourself, and suggests what the bot should learn: a voice example in your words, a house rule, a line of standing instruction, or a bug to file. Suggestions wait on More → Autopilot settings. Nothing changes until you press Apply, and it never touches amounts, fees, what the bot may commit to, or auto-send.">
+      intro="Each evening it reads the drafts you edited, dismissed or answered yourself, and suggests what the bot should learn: a voice example in your words, a house rule, a line of standing instruction, or a bug to file. Suggestions wait on Automation → On & off. Nothing changes until you press Apply, and it never touches amounts, fees, what the bot may commit to, or what sends itself.">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex items-end pb-2"><Toggle checked={c.enabled} onChange={set("enabled")}>Run it every night</Toggle></div>
         <Field label="Hour (Pacific)" hint="After the 7pm audit. One model call a night, none on a quiet day.">
@@ -898,7 +883,7 @@ export function LearnFromReviewsCard({ config, patch }) {
   const l = config.learnFromReviews || { enabled: false };
   return (
     <Section title="Learn from your corrections"
-      intro="When someone writes the same kind of text as one you've already corrected, the bot sees up to three of those corrections before it drafts: how you rewrote its reply, or the note you left on one. Agents, buyers, luxury homeowners and lot builders are kept apart. Anything naming a price, a fee, a house or a contact is left out, and every reply still goes through the same checks. Texts you type in GHL aren't used here; the nightly coach reads those and suggests.">
+      intro="When someone writes the same kind of text as one you've already corrected, the bot sees up to three of those corrections before it drafts: how you rewrote its reply, or the note you left on one. Agents, buyers, luxury homeowners and lot builders are kept apart. Anything naming a price, a fee, a house or a contact is left out, and every reply still goes through the same checks. Texts you type in GoHighLevel aren't used here; the nightly coach reads those and suggests.">
       <Toggle checked={l.enabled === true} onChange={(v) => patch({ learnFromReviews: { enabled: v } })}>Show the bot my corrections on similar texts</Toggle>
     </Section>
   );
@@ -910,7 +895,7 @@ export function GmailCard({ config, patch }) {
   const set = (k) => (v) => patch({ gmail: { ...g, [k]: v } });
   return (
     <Section title="Gmail"
-      intro="Before the bot drafts a reply, it searches the Gmail inbox for email from or to that person and puts it on their timeline, so it knows what already went by email (the Form 21, the disclosures) and doesn't ask for it again. Only that person's email is searched, never the rest of the inbox. The Check Gmail button in a contact's drawer does the same by hand. It only reads: it never sends, labels or deletes. It needs GMAIL_REFRESH_TOKEN, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the broker.">
+      intro="Before the bot drafts a reply, it searches the Gmail inbox for email from or to that person and puts it on their timeline, so it knows what already went by email (the Form 21, the disclosures) and doesn't ask for it again. Only that person's email is searched, never the rest of the inbox. The Check Gmail button in a contact's drawer does the same by hand. It only reads: it never sends, labels or deletes. Gmail has to be connected on the server first.">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex items-end pb-2"><Toggle checked={g.enabled} onChange={set("enabled")}>Check their email before a draft</Toggle></div>
         <Field label="Days of email to look at" hint="1 to 365.">
@@ -927,7 +912,7 @@ export function DeliveryWatchCard({ config, patch }) {
   const w = config.deliveryWatch || { enabled: false };
   return (
     <Section title="Delivery check"
-      intro="Every two hours it asks GHL whether the texts the app sent in the last day arrived. An answer to someone's text that the carrier blocked goes on Needs Matt and Slack #machine for a call or an email; it is never resent by itself. A number that came back dead or a landline (or unreachable twice) gets no more texts the machine starts; email and answers to their own texts still go. A buyer's dead number is tagged phone-dead in GHL. About one GHL read per text sent.">
+      intro="Every two hours it asks GoHighLevel whether the texts the app sent in the last day arrived. An answer to someone's text that the carrier blocked goes on Needs Matt and Slack #machine for a call or an email; it is never resent by itself. A number that came back dead or a landline (or unreachable twice) gets no more automatic texts; email and answers to their own texts still go. A buyer's dead number is tagged phone-dead in GoHighLevel.">
       <Toggle checked={w.enabled} onChange={(v) => patch({ deliveryWatch: { ...w, enabled: v } })}>Check that our texts arrived</Toggle>
     </Section>
   );
@@ -939,12 +924,12 @@ export function HeldToNeedsMattCard({ config, patch }) {
   const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false, stranded: false };
   return (
     <Section title="Held replies to Needs Matt"
-      intro="A reply to an agent's text that the bot held for a person (the model asked for one, or a gate said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays on the Desk. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
+      intro="A reply to an agent's text that the bot held for a person (the bot asked for one, or a check said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays in their reply box. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
       <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on Needs Matt</Toggle>
       {h.enabled === true && (
         <div className="mt-2 pl-6">
           <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent flagged for you on Needs Matt</Toggle>
-          <p className="mt-1 text-xs text-slate-500">A reply that went out while the model asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
+          <p className="mt-1 text-xs text-slate-500">A reply that went out while the bot asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
           <div className="mt-2">
             <Toggle checked={h.stranded === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, stranded: v } })}>Also put asks nobody is told about on Needs Matt</Toggle>
           </div>
@@ -960,9 +945,9 @@ export function HeldToNeedsMattCard({ config, patch }) {
 export function LaneBreakerCard({ config, patch }) {
   const b = config.laneBreaker || { enabled: true };
   return (
-    <Section title="Lane breaker"
-      intro="Every 15 minutes it reads how each kind of machine text went: lot owner texts, agent first texts and nudges, agent and buyer check-ins, deal texts, gatekeeper texts. It counts only texts sent since it started watching. If 4 of the first 20 of a kind today come back blocked by the carrier (30007) or get a STOP, or 10% of the last 50 are blocked, or 8% of the last 50 sent at least 3 hours ago get a STOP within 3 days, that kind stops. Its queued texts go back to drafts, you get one Slack line, and it stays stopped until you clear it on the Offers page. Let it send again puts texts held in the last 4 days back on their clock, and Keep them as drafts leaves them for you. It never sends anything by itself. Answers to people's own texts are never held. About one GHL read per young send. Switched off, a lane it already stopped still shows on the Offers page for you to clear.">
-      <Toggle checked={b.enabled !== false} onChange={(v) => patch({ laneBreaker: { ...b, enabled: v } })}>Stop a lane whose texts get blocked or STOPped</Toggle>
+    <Section title="Stop texts that get blocked"
+      intro="Every 15 minutes it reads how each kind of automatic text went: lot owner texts, agent first texts and nudges, agent and buyer check-ins, deal texts, gatekeeper texts. It counts only texts sent since it started watching. If 4 of the first 20 of a kind today come back blocked by the carrier (30007) or get a STOP, or 10% of the last 50 are blocked, or 8% of the last 50 sent at least 3 hours ago get a STOP within 3 days, that kind stops. Its queued texts go back to drafts, you get one Slack line, and it stays stopped until you clear it on Automation. Let it send again puts texts held in the last 4 days back on their clock, and Keep them as drafts leaves them for you. It never sends anything by itself. Answers to people's own texts are never held. Switched off, a kind it already stopped still shows on Automation for you to clear.">
+      <Toggle checked={b.enabled !== false} onChange={(v) => patch({ laneBreaker: { ...b, enabled: v } })}>Stop a kind of text that gets blocked or STOPped</Toggle>
     </Section>
   );
 }
@@ -974,7 +959,7 @@ export function BootPassCard({ config, patch }) {
   const a = config.nightlyAudit || {};
   return (
     <Section title="After a restart"
-      intro="About five minutes after the broker starts, a text from the last hour that a restart left with no reply goes back through the normal reply, with every gate, cap and the dial in force. At most 30 a day. Off, a reply lost to a restart waits for the daytime pass or the 7pm audit.">
+      intro="About five minutes after the server starts, a text from the last hour that a restart left with no reply goes back through the normal reply, with every check and limit in force. At most 30 a day. Off, a reply lost to a restart waits for the daytime pass or the 7pm audit.">
       <Toggle checked={a.bootPass === true} onChange={(v) => patch({ nightlyAudit: { ...a, bootPass: v } })}>After a restart, answer texts from the last hour that got no reply</Toggle>
     </Section>
   );
@@ -986,7 +971,7 @@ export function ReplyOutcomesCard({ config, patch }) {
   const o = config.outcomes || { enabled: false };
   return (
     <Section title="What happened next"
-      intro="Once a night at 5am it reads what came of each text the bot sent in the last four weeks, each given 72 hours: a useful answer (a house, a number, a call, the answer to the question), a no, an agent chasing us for an update, a STOP, you texting them yourself first, or nothing. History shows it per intent beside the as-written counts, with a line for the last four weeks. It keeps 90 days. It reads the outbox and the timeline only: it sends nothing, costs nothing, and changes no switch or allowlist.">
+      intro="Once a night at 5am it reads what came of each text the bot sent in the last four weeks, each given 72 hours: a useful answer (a house, a number, a call, the answer to the question), a no, an agent chasing us for an update, a STOP, you texting them yourself first, or nothing. History, below, shows it for each kind of reply, with a line for the last four weeks. It keeps 90 days. It reads the outbox and the timeline only: it sends nothing, costs nothing, and changes no switch.">
       <Toggle checked={o.enabled === true} onChange={(v) => patch({ outcomes: { ...o, enabled: v } })}>Read what came of each text the bot sent</Toggle>
     </Section>
   );
@@ -1003,7 +988,7 @@ export function OptOutCard({ config, patch, version, workflows }) {
         <Field label="Words and phrases" hint="Comma-separated. A single word must start the message; a phrase may appear anywhere.">
           <TagList value={o.keywords} onChange={set("keywords")} version={version} placeholder="stop, unsubscribe, wrong number" />
         </Field>
-        <Field label="Tags to add" hint="Point a GHL workflow at one of these to set DND.">
+        <Field label="Tags to add" hint="Point a GoHighLevel workflow at one of these to set DND.">
           <TagList value={o.tags} onChange={set("tags")} version={version} placeholder="stop bot, dnc" />
         </Field>
         <Field label="Tags to remove">
@@ -1098,12 +1083,12 @@ export function PartyPlaybooks({ config, patch, workflows }) {
   const eligible = autoEligible(party);
   return (
     <Section title="Playbooks"
-      intro="What it knows to do for each kind of contact. An agent is answered about your offers; an investor about your deals and their buy box.">
+      intro="What it knows to do for each kind of contact. An agent is answered about your offers; a buyer about your deals and their buy box.">
       <div className="mb-3 inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
         {["agent", "investor"].map((p) => (
           <button key={p} type="button" onClick={() => setParty(p)} aria-pressed={party === p}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${party === p ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-            {PARTY_LABEL[p]}s
+            {WHO[p]}s
           </button>
         ))}
       </div>
@@ -1119,7 +1104,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="It may, on its own" hint="Things it can say yes to without asking you.">
             <Area rows={2} value={pb.mayCommit} onChange={(v) => setPb({ mayCommit: v })}
-              placeholder={party === "agent" ? "Confirm an offer is still open. Say we close in roughly 10–21 days." : "Say a deal is still available. Offer to send the dataroom link."} />
+              placeholder={party === "agent" ? "Confirm an offer is still open. Say we close in roughly 10–21 days." : "Say a deal is still available. Offer to send the buyer page link."} />
           </Field>
           <Field label="It may not, ever" hint="On top of the built-in rule that it never commits to a number, a time or a document.">
             <Area rows={2} value={pb.mayNotCommit} onChange={(v) => setPb({ mayNotCommit: v })}
@@ -1133,7 +1118,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.outreach?.enabled} onChange={(v) => setPb({ outreach: { enabled: v } })}>
                 <span className="font-semibold">First text to new agents</span>
               </Toggle>
-              <p className={HINT}>When the outreach page (or its daily sweep) imports an agent, draft the first text from their hook listing: saw it, we buy as-is for cash, got anything that needs work? Replaces the GHL workflow template. Tick "first text about their listing" on the auto-send list to let it go by itself.</p>
+              <p className={HINT}>When the outreach page (or its daily sweep) imports an agent, draft the first text from their hook listing: saw it, we buy as-is for cash, got anything that needs work? Replaces the GoHighLevel workflow template. Tick "first text about their listing" below to let it go by itself.</p>
             </div>
             <div>
               <Toggle checked={pb.realmCheck?.enabled} onChange={(v) => setPb({ realmCheck: { ...(pb.realmCheck || {}), enabled: v } })}>
@@ -1189,7 +1174,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                             , off-market, or a house the agent brought us
                           </label>
                         )}
-                        <p className={HINT}>Floats a range topped by our number and asks for their read (then for photos or a walkthrough video), and the machine sends no written offer, until we have their read and 8+ photos, a video, or someone has been. Your Approve on the offer, or a number you send or pin yourself, lifts it.</p>
+                        <p className={HINT}>Floats a range topped by our number and asks for their read (then for photos or a walkthrough video), and no written offer sends itself, until we have their read and 8+ photos, a video, or someone has been. Your Approve on the offer, or a number you send or pin yourself, lifts it.</p>
                       </>
                     )}
                   </div>
@@ -1224,7 +1209,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                 <Toggle checked={pb.passNote?.enabled} onChange={(v) => setPb({ passNote: { enabled: v } })}>
                   <span className="font-semibold">Tell them when you pass on a house they sent</span>
                 </Toggle>
-                <p className={HINT}>Mark a draft "We passed: &lt;reason&gt;" and the bot thanks them, says we're passing and why, and asks for rougher ones. It sends 10 minutes after your last mark, so several of their houses go in one text, and a text of your own in those minutes stops it. Machine hours: marked after 5pm, it goes at 8am. Sends by itself; it needs no box on the auto-send list.</p>
+                <p className={HINT}>Mark a draft "We passed: &lt;reason&gt;" and the bot thanks them, says we're passing and why, and asks for rougher ones. It sends 10 minutes after your last mark, so several of their houses go in one text, and a text of your own in those minutes stops it. Automatic-text hours apply: marked after 5pm, it goes at 8am. Sends by itself; it needs no box ticked below.</p>
               </div>
             )}
             <div>
@@ -1312,9 +1297,9 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               ...pb.autoSend, enabled: v,
               intents: v && !pb.autoSend.intents.length ? eligible : pb.autoSend.intents,
             } })}>
-            <span className="font-semibold">Let it send on its own to {PARTY_LABEL[party].toLowerCase()}s</span>
+            <span className="font-semibold">Let it send on its own to {WHO[party].toLowerCase()}s</span>
           </Toggle>
-          <p className={HINT}>Only for the intents ticked below, only when every gate passes, and only after the delay above. Everything else still waits for you.</p>
+          <p className={HINT}>Only the kinds ticked below, only when every check passes, and only after the delay under "When it sends on its own". Everything else still waits for you.</p>
           {pb.autoSend.enabled && (
             <div className="mt-1.5 flex items-center gap-2 text-xs">
               <button type="button" className="font-semibold text-blue-700 hover:underline"
@@ -1322,7 +1307,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <span className="text-slate-300">·</span>
               <button type="button" className="font-semibold text-slate-500 hover:underline"
                 onClick={() => setPb({ autoSend: { ...pb.autoSend, intents: [] } })}>Untick all</button>
-              <span className="text-slate-400">{pb.autoSend.intents.length} of {eligible.length} on</span>
+              <span className="text-slate-500">{pb.autoSend.intents.length} of {eligible.length} on</span>
             </div>
           )}
           <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
@@ -1330,7 +1315,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               const locked = NEVER_AUTO[party].includes(intent);
               const on = pb.autoSend.intents.includes(intent);
               return (
-                <label key={intent} className={`flex items-start gap-2 text-sm ${locked ? "text-slate-400" : "text-slate-700"}`}
+                <label key={intent} className={`flex items-start gap-2 text-sm ${locked ? "text-slate-500" : "text-slate-700"}`}
                   title={locked ? "Never on its own — this commits you to something" : INTENT_GLOSS[party][intent]}>
                   {locked
                     ? <Lock size={13} className="mt-1 shrink-0" />
@@ -1338,13 +1323,13 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                         onChange={(e) => setPb({ autoSend: { ...pb.autoSend, intents: e.target.checked ? [...pb.autoSend.intents, intent] : pb.autoSend.intents.filter((x) => x !== intent) } })} />}
                   <span>
                     <span className="font-medium">{INTENT_LABEL[party][intent] || intent}</span>
-                    <span className="block text-xs text-slate-400">{INTENT_GLOSS[party][intent] || (intent === "realm_check" ? "the text it starts when an underwrite lands: floats our number, asks if it's in the realm" : "")}</span>
+                    <span className="block text-xs text-slate-500">{INTENT_GLOSS[party][intent] || (intent === "realm_check" ? "the text it starts when an underwrite lands: floats our number, asks if it's in the realm" : "")}</span>
                   </span>
                 </label>
               );
             })}
           </div>
-          {eligible.length > 0 && <p className={HINT}>Locked intents can never auto-send, whatever you tick.</p>}
+          {eligible.length > 0 && <p className={HINT}>The locked ones never send themselves.</p>}
         </div>
 
         <IntentRulesTable party={party} pb={pb} setPb={setPb} workflows={workflows} />
@@ -1368,7 +1353,7 @@ function FallbackEditor({ party, pb, setPb, workflows }) {
           <option value="auto">automatically</option>
           <option value="ask">ask me first</option>
         </select>
-        <span className="text-xs text-slate-400">unless they already carry</span>
+        <span className="text-xs text-slate-500">unless they already carry</span>
         <input className="w-56 rounded-lg border border-slate-300 px-2 py-1 text-xs" placeholder="tier-1, tier-2, tier-3"
           defaultValue={(fb.unlessTags || []).join(", ")}
           onChange={(e) => set({ unlessTags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} />
@@ -1403,8 +1388,8 @@ function IntentRulesTable({ party, pb, setPb, workflows }) {
     <div>
       <div className={LABEL_CLS}>When it hears… do…</div>
       <p className="mb-2 text-xs text-slate-500">
-        Each intent can add or remove tags, set a field, drop the contact into a GHL workflow, or run one of the broker's own moves.
-        <strong> Automatically</strong> fires the moment the model is sure; <strong>ask me first</strong> shows it on the draft row for one click.
+        Each kind of message can add or remove tags, set a field, put the contact in a GoHighLevel workflow, or run one of the app's own steps.
+        <strong> Automatically</strong> fires the moment the bot is sure; <strong>ask me first</strong> shows it on the draft row for one click.
         A dataroom link is always ask-first.
       </p>
       {workflows?.scopeMissing && (
@@ -1484,7 +1469,7 @@ function ActionEditor({ action: a, allowedTypes, workflows, onChange, onRemove }
           </select>
         ) : (
           <input className="min-w-[14rem] flex-1 rounded-lg border border-slate-300 px-2 py-1 text-xs"
-            placeholder={workflows?.loading ? "loading workflows…" : "workflow id (the list needs the workflows.readonly scope)"}
+            placeholder={workflows?.loading ? "loading workflows…" : "workflow id (GoHighLevel won't list them)"}
             value={a.workflowId || ""} onChange={(e) => onChange({ ...a, workflowId: e.target.value })} />
         )
       )}
@@ -1511,7 +1496,7 @@ function ActionEditor({ action: a, allowedTypes, workflows, onChange, onRemove }
           </select>
         </>
       )}
-      {INTERNAL_ACTIONS.has(a.type) && <span className="text-xs text-slate-400">runs on the broker</span>}
+      {INTERNAL_ACTIONS.has(a.type) && <span className="text-xs text-slate-500">done by the app</span>}
       <button type="button" className={BTN} aria-label="Remove action" onClick={onRemove}><Trash2 size={13} /></button>
     </div>
   );

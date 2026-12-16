@@ -219,6 +219,7 @@ import { sentDeal, pickDealForReply } from "../shared/deal-reply-match.js";
 import { agentRuledOut, reopensOnTheirNumbers } from "../shared/held-underwrites.js";
 import { startPassNote } from "../pass-note.js";
 import { wantsPassNote } from "../shared/pass-note.js";
+import { ownersPaused } from "../shared/lot-finder.js";
 
 const CARD_SERVICE_URL = (process.env.CARD_SERVICE_URL || "").replace(/\/$/, "");
 const CARD_SENDS_ENABLED = process.env.CARD_SENDS_ENABLED === "true";
@@ -965,6 +966,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A save that doesn't name one of these leaves it as it is.
       for (const k of PRICING_KEYS) if (!(k in incoming) && current?.[k] !== undefined) incoming[k] = current[k];
       incoming.autoPricing = stampAutoPricing(incoming.autoPricing, current?.autoPricing);
+      // No page turns owner texts on through here (the lot finder's own switch is
+      // the PATCH below), so a pause outlives any whole-blob save.
+      if (incoming.lotFinder?.focus === "both" && current && ownersPaused(current.lotFinder)) incoming.lotFinder = { ...incoming.lotFinder, focus: "builders" };
       const settings = effectiveSettings({ ...incoming, conversationAi: current?.conversationAi || null });
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -1009,6 +1013,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const unknown = Object.keys(body).filter((k) => k !== "location_id" && k !== "location_key" && !PATCHABLE.includes(k));
       if (unknown.length) return res.status(400).json({ error: `only ${PATCHABLE.join(" and ")} can be patched (got ${unknown.join(", ")})` });
       const current = (await store.getOfferSettings(locationId)) || {};
+      // Owner texts come back on only by the lot finder page's own confirmed Turn
+      // on (`ownersOn`). A tab opened before the pause still sends its whole old
+      // copy, `focus: "both"` included, to save one neighborhood.
+      if (body.lotFinder?.focus === "both" && ownersPaused(current.lotFinder) && req.body?.ownersOn !== true) {
+        return res.status(409).json({ error: "Not saved: owner texts are paused, and this page is from before that. Reload it and save again." });
+      }
       const next = { ...current };
       for (const k of PATCHABLE) if (isPlain(body[k])) next[k] = mergeInto(current[k], body[k]);
       if (isPlain(body.autoPricing)) next.autoPricing = stampAutoPricing(next.autoPricing, current.autoPricing);

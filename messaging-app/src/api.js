@@ -85,8 +85,10 @@ export const saveSettings = ({ __secrets, ...settings }, { loaded } = {}) => {
 };
 // One part of outreachAutopilot or dispoAutopilot, merged in on the broker
 // (the Autopilot charts): never a stale copy of the rest of Settings.
-export const patchSettings = (part) =>
-  post(`/api/offers/settings`, { settings: part }, "PATCH").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
+// `ownersOn` is the lot finder page's confirmed "Turn on" for owner texts; the
+// broker refuses to unpause them without it.
+export const patchSettings = (part, { ownersOn = false } = {}) =>
+  post(`/api/offers/settings`, { settings: part, ...(ownersOn ? { ownersOn } : {}) }, "PATCH").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
 // Store a standing PSA exhibit (earnest money check copy / proof of funds
 // letter) and get back the URL to save into settings.psa. `kind` is
 // "emdCheck" or "proofOfFunds".
@@ -349,9 +351,6 @@ export const getConversationAi = () =>
 // counting-down replies it held.
 export const setConversationEnabled = (enabled) =>
   post(`/api/offers/automations/conversation/enabled`, { enabled });
-// Take the hands-off tags off one contact so the bot may answer them again.
-export const resumeConversationBot = (contactId) =>
-  post(`/api/offers/automations/conversation/resume`, { contactId });
 export const saveConversationAi = (config) =>
   post(`/api/offers/automations/conversation/config`, { config }, "PUT").then((r) => r.config);
 // The autonomy dial: Off / Cautious / Normal / Fully autonomous. One PUT

@@ -25,7 +25,7 @@ test("the strip shows nothing until the broker says a lane is stopped", () => {
 
 test("the settings card says the breaker is on and only ever stops sends", () => {
   const html = renderToStaticMarkup(<LaneBreakerCard config={{ laneBreaker: { enabled: true } }} patch={() => {}} />);
-  expect(html).toContain("Lane breaker");
+  expect(html).toContain("Stop texts that get blocked");
   expect(html).toContain("never sends");
   expect(html).toMatch(/checked=""/);
 });
