@@ -428,7 +428,7 @@ big and old enough (`pocketFor` in `shared/lot-finder.js`; `luxuryLaneFor` in
 
 ## The lot finder — parcels → skip trace → owner texts, and the builders who buy there (2026-11-23)
 
-Autopilot → **Lots**. The luxury teardown lane's front end, on the Gatekeepers
+Luxury → **Lot finder** (titled Lots before 2026-12-16). The luxury teardown lane's front end, on the Gatekeepers
 pattern: its own tables, its own tags, a daily job gated like the conversation
 audit, drafts that wait for Matt, and a reply the bot never answers. Matt:
 "automate this entire thing from finding properties to skiptrace to sending
@@ -436,6 +436,12 @@ text", on the acquisition side and the disposition side. Rules in
 `shared/lot-finder.js`; the day in `ghl-broker/lot-finder.js`; API
 `/api/lot-finder` (`routes/lot-finder.js`); settings in `settings.lotFinder`
 (saved through PATCH `/api/offers/settings`).
+
+**The page** (2026-12-16) opens with one status card (builder search, owner
+texts, Test run, Run now, and a line only for what is off), then one line per
+neighborhood (the code says pocket) with Edit, then closed Advanced and Owners
+found. Save sends only what changed on the page (`lotFinderChanges`), never
+`focus`.
 
 **A pocket** is a circle around an address: lots at least `lotSqftMin` (10,000 sqft to
 start; Suggest sets the real band off the builders' lots), built before `yearBuiltMax` (1980), owned `yearsOwnedMin` years (5),
@@ -532,7 +538,7 @@ the numbers before switching a pocket on.
    imported or texted as a buyer. The agents imported on the first pass are
    retired on the next run: builder tags off, `lot-listing-agent` on.
    **Builders from county deeds** (`lotFinder.countyBuilders`, off by
-   default; Lots tab checkbox; 2026-12-03): the same weekly pass also reads
+   default; Lot finder → Advanced checkbox; 2026-12-03): the same weekly pass also reads
    every sale in the pocket's circle off the county's sales layer, joined to
    the parcels (`ghl-broker/county-builders.js` `scanPocketCounty`, free),
    and keeps the builders (`shared/county-builders.js` `countyBuilderRows`).
@@ -561,7 +567,7 @@ the numbers before switching a pocket on.
    entity by the address. Kept: cells only, not on a do-not-call list, from
    someone who isn't a litigator (`reachable`). Everything else is
    `no_phone` with the reason. **Cells on the do-not-call list**
-   (`lotFinder.textDncCells`, off by default; Luxury → Lots checkbox; Matt,
+   (`lotFinder.textDncCells`, off by default; Luxury → Lot finder → Advanced checkbox; Matt,
    2026-12-09: "we're soliciting to buy the property"): on, an owner whose own
    top cell is on the list is textable too, in the batch scrub and the instant
    lookup alike, and the phone row carries `dnc: true`. Owners already
@@ -599,7 +605,7 @@ the numbers before switching a pocket on.
    `OWNER_SMS_ENABLED` is set; otherwise it waits in the outbox with the
    reason on the row.
    **Zillow's number in the follow-up** (`lotFinder.quoteZestimate`, off by
-   default; Luxury → Lots checkbox; Matt, 2026-12-10): on, before the texts the
+   default; Luxury → Lot finder → Advanced checkbox; Matt, 2026-12-10): on, before the texts the
    run asks Zillow (the Apify detail actor, `fetchZestimates`, runs of 40, four
    at once, 20 minutes at most) for the Zestimate of each owner whose
    follow-up is due and who has a county land value, and keeps it on the row
@@ -616,7 +622,7 @@ the numbers before switching a pocket on.
 A contact tagged `lot-owner` / `lot-pocket-*` talks to the agent-side bot
 wearing the **owner playbook** (party `agent`, `partySource lot_owner`, lane
 `owner`; `OWNER_PLAYBOOK` in `shared/lot-finder.js`, Matt's own words added
-from Autopilot → Lots): a homeowner, not an agent; we work with builders and
+from Luxury → Lot finder): a homeowner, not an agent; we work with builders and
 say so; only the lot and what they need, never the roof or the kitchen; the
 price is Matt's (never a number, a range or a band; Matt prices every lot), the
 eight percent a listing would cost them, the Zestimate line, a number from
@@ -698,8 +704,12 @@ package?"
 to learn what the builders who buy in a pocket want (lot size, pocket, price
 band, view, zoning) and then go find the owners who match, so owner outreach
 is paused: `lotFinder.focus` is `builders` by default, and only `both` brings
-the owners back (Luxury → Lots → Focus; `normalizeLotFinder` drops anything
-else to `builders`). While builders-only:
+the owners back (Luxury → Lot finder → Owner texts → Turn on…, which asks
+first with "Keep paused" as the default; `normalizeLotFinder` drops anything
+else to `builders`). Resuming is refused from anywhere else (2026-12-16): the
+PATCH answers 409 to `focus: "both"` over a pause unless the body also says
+`ownersOn: true`, which only that button sends, and the Settings PUT keeps the
+pause. An old tab that loaded before the pause can't undo it. While builders-only:
 - the daily run reads the new builds, finds the builders (`builderContact`)
   and imports them as before; every pocket's parcel line reads `owners
   paused: builders first`, no parcel is pulled (county or paid), nobody is
@@ -709,7 +719,7 @@ else to `builders`). While builders-only:
   its own words, not the lane breaker's) — on the run (`texts.paused` counts
   them; a dry run only counts) and at send time between runs (`broker.js
   heldKindsFor` merges `ownerHoldsFor` with the breaker's holds). Such a
-  draft carries a flag, so when Focus goes back to `both` it does **not**
+  draft carries a flag, so when owner texts are turned back on it does **not**
   schedule itself again: Matt sends it by hand or lets it age out;
 - the carrier retry of a blocked first text is skipped
   (`queueLotOwnerRetry` → `owner texts are paused: builders first`);
