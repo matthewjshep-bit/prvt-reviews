@@ -26,10 +26,10 @@ test("a stopped blast never counts as sent: sent comes from the broker's count o
   assert.ok(!dispoPulse(d, { now: NOW }).line.includes("151"));
   const sentDeal = deal({ blasts: [{ count: 151 }], sends: { sent: 12, lastAt: daysAgo(1) } });
   assert.equal(dispoPulse(sentDeal, { now: NOW }).sent, 12);
-  assert.match(dispoPulse(sentDeal, { now: NOW }).line, /^sent 12 · on it 0$/);
+  assert.match(dispoPulse(sentDeal, { now: NOW }).line, /^sent to 12 · no buyers yet$/);
 });
 
-test("the pulse counts who is on it, interested, passed and walking it", () => {
+test("the pulse counts who is still on it, who passed and who is walking it", () => {
   const d = deal({
     sends: { sent: 40 },
     investors: [
@@ -47,7 +47,7 @@ test("the pulse counts who is on it, interested, passed and walking it", () => {
   assert.equal(p.walked, 1);
   assert.equal(p.lastBuyerDays, 1);
   assert.equal(p.stalled, false);
-  assert.equal(p.line, "sent 40 · on it 3 · 2 interested · 1 passed · 1 walking · 1 walked it");
+  assert.equal(p.line, "sent to 40 · 2 on it · 1 passed · 1 coming to see it · 1 walked it");
 });
 
 test("a live deal where no buyer has moved in three days reads as stalled", () => {
@@ -68,7 +68,7 @@ test("the best number trusts an agreed price first, then what Matt typed, then t
   const fb = deal({ feedbackPackage: { generatedAt: daysAgo(2), askedFor: [{ amount: 380000, name: "Oak" }, { amount: 395000, name: "Elm" }] } });
   const b = bestBuyerNumber(fb, { now: NOW });
   assert.equal(b.amount, 395000);
-  assert.equal(bestWords(b), "best $395K, named on the feedback page 2d old");
+  assert.equal(bestWords(b), "best $395K, named in what buyers said 2d old");
   assert.equal(bestBuyerNumber(deal(), { now: NOW }), null);
 });
 
@@ -79,14 +79,14 @@ test("a passed buyer's old agreed price is never the best number", () => {
 
 test("contract, buyer price and fee read as one cell, measured against the ceiling at promote", () => {
   const m = moneyLine(deal({ ceilingAtPromote: { computable: true, noFee: 410000 } }));
-  assert.equal(m.line, "$400K → $430K · fee $30K");
+  assert.equal(m.line, "$400K → $430K · our fee $30K");
   assert.equal(m.over, 20000);
   assert.equal(moneyLine(deal({ ceilingAtPromote: { computable: true, noFee: 450000 } })).over, 0);
   assert.equal(moneyLine(deal()).over, null);
   assert.equal(moneyLine(deal({ contractPrice: null, assignmentFee: null })), null);
 });
 
-test("days before the inspection ends the deal shows the go, re-trade or cancel call with what buyers said", () => {
+test("days before the inspection ends the deal asks for the decision, with what buyers said", () => {
   const d = deal({
     inspectionDate: "2026-11-25",
     sends: { sent: 30 },
@@ -102,12 +102,12 @@ test("days before the inspection ends the deal shows the go, re-trade or cancel 
   assert.ok(c);
   assert.equal(c.dueDays, 2);
   assert.equal(c.tone, "urgent");
-  assert.equal(c.headline, "Inspection ends Nov 25, in 2 days: go, re-trade or cancel");
+  assert.equal(c.headline, "Inspection ends Nov 25, in 2 days: extend, ask for a lower price, go ahead or cancel");
   assert.deepEqual(c.lines, [
-    "No committed buyer.",
-    "Sent to 30, 3 on it, 1 still interested.",
+    "No buyer has said yes.",
+    "Sent to 30, 1 on it.",
     "2 passed: Price too high, Too much rehab.",
-    "Buyers named $380K to $395K (feedback page, 1d old).",
+    "Buyers named $380K to $395K (read 1d ago).",
   ]);
 });
 
@@ -117,7 +117,7 @@ test("the inspection call stays away until the window, and once the inspection i
   assert.equal(inspectionCall(ticked, { now: NOW }), null);
   const lapsed = inspectionCall(deal({ inspectionDate: "2026-11-22" }), { now: NOW });
   assert.equal(lapsed.tone, "lapsed");
-  assert.match(lapsed.headline, /^Inspection ended Nov 22, 1 day ago/);
+  assert.match(lapsed.headline, /^Inspection ended Nov 22, 1 day ago\. Extended, going ahead, or did it fall through\?$/);
 });
 
 // 2026-12-05 audit (F1): 16 days past the date with the item open, the strip
@@ -126,17 +126,17 @@ test("on Deals, a live deal past its inspection date keeps asking for a decision
   const c = inspectionCall(deal({ inspectionDate: "2026-11-07" }), { now: NOW });
   assert.ok(c);
   assert.equal(c.tone, "lapsed");
-  assert.equal(c.headline, "Inspection date passed Nov 7, 16 days ago: extension on paper, or fell through?");
-  assert.equal(c.lines[0], "No committed buyer.");
+  assert.equal(c.headline, "Inspection ended Nov 7, 16 days ago. Extended, going ahead, or did it fall through?");
+  assert.equal(c.lines[0], "No buyer has said yes.");
   // A deal that moved on has made the call.
   assert.equal(inspectionCall(deal({ stage: "buyer_found", inspectionDate: "2026-11-07" }), { now: NOW }), null);
 });
 
-test("each buyer on the Buyers tab says when they last moved, their walkthrough answer, a price and package opens", async () => {
+test("each buyer on the Buyers tab says when they last moved, their walkthrough answer, a price and whether they opened the buyer page", async () => {
   const { buyerFacts } = await import("./deal-pulse.js");
   const inv = { contactId: "a", name: "Oak", status: "evaluating", addedAt: daysAgo(4), updatedAt: daysAgo(2), agreedPrice: { amount: 415000 } };
-  assert.deepEqual(buyerFacts(inv, { rsvps: [{ contactId: "a", status: "coming" }], invite: { viewCount: 2 }, now: NOW }),
-    ["last moved 2d ago", "coming to the walkthrough", "agreed $415K", "opened the package 2×"]);
-  assert.deepEqual(buyerFacts({ contactId: "b" }, { invite: { viewCount: 0, sentAt: daysAgo(1) }, now: NOW }), ["package not opened"]);
-  assert.deepEqual(buyerFacts({ contactId: "b", addedAt: new Date(NOW).toISOString() }, { now: NOW }), ["moved today"]);
+  assert.deepEqual(buyerFacts(inv, { invite: { viewCount: 2 }, now: NOW }),
+    ["updated 2d ago", "agreed $415K", "opened the buyer page 2×"]);
+  assert.deepEqual(buyerFacts({ contactId: "b" }, { invite: { viewCount: 0, sentAt: daysAgo(1) }, now: NOW }), ["hasn't opened the buyer page"]);
+  assert.deepEqual(buyerFacts({ contactId: "b", addedAt: new Date(NOW).toISOString() }, { now: NOW }), ["updated today"]);
 });

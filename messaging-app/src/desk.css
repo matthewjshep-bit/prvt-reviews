@@ -2,14 +2,14 @@
 .sf-workspace>header{box-shadow:0 1px 5px #18324108;background:white;border-color:#dbe4e5}
 .sf-workspace>header nav button[aria-current=page],.sf-workspace>header button.bg-blue-600{background:var(--accent);color:white}
 .sf-workspace>header nav button:hover{background-color:#eaf4f2;color:var(--ink)}
-.sf-heading,.sf-kicker,.sf-tabs,.sf-tabs button,.sf-queues span,.sf-stats,.sf-deadline{display:flex;align-items:center;gap:8px}
+.sf-heading,.sf-kicker,.sf-tabs,.sf-tabs button,.sf-queues span,.sf-stats{display:flex;align-items:center;gap:8px}
 .sf-heading{justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
 .sf-heading h1{color:var(--ink);font-size:clamp(24px,3vw,32px);line-height:1.18;letter-spacing:-.04em;font-weight:730}
 .sf-kicker{font-size:10px;letter-spacing:.13em;color:#526b70;text-transform:uppercase;font-weight:700;margin-bottom:5px}
 .sf-tabs{flex-wrap:wrap;gap:6px}
-.sf-tabs button,.sf-deadline{font-size:13px;font-weight:600;background:white;border:1px solid #d7e1e2;border-radius:9px;padding:8px 13px}
+.sf-tabs button{font-size:13px;font-weight:600;background:white;border:1px solid #d7e1e2;border-radius:9px;padding:8px 13px}
 .sf-tabs button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
-.sf-tabs button:hover,.sf-deadline:hover{border-color:var(--accent)}
+.sf-tabs button:hover{border-color:var(--accent)}
 .sf-queues{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .sf-queues button{text-align:left;border:1px solid #d7e1e2;background:white;padding:14px 16px;border-radius:14px;color:#24434a;box-shadow:0 2px 3px #0e303708}
 .sf-queues button:hover{border-color:#007664}
@@ -26,10 +26,6 @@
 .sf-stats button[aria-pressed=true]{background:#123e40;color:#fff;border-radius:6px;padding:3px 8px}
 .sf-workspace summary{cursor:pointer}
 .sf-note{font-size:13px;border-left:3px solid #378477;padding:8px 12px;background:#e5f1ee;margin:8px 0 12px}
-.sf-deadlines{display:flex;gap:8px;overflow-x:auto;margin-bottom:14px;padding:3px}
-.sf-deadline{flex-shrink:0;text-align:left;max-width:320px}
-.sf-deadline span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.sf-deadline small{display:block;color:#486067}
 .sf-workspace table thead{background:#edf3f3;color:#456168}
 .sf-workspace table tbody tr:hover{background:#f1f9f7}
 @media(max-width:920px){.sf-queues{gap:6px}.sf-queues button{padding:11px 9px}.sf-queues span{font-size:12px;gap:4px}.sf-queues small{display:block}}

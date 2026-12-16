@@ -40,7 +40,7 @@ import { startInvestorReads, getReadJob, publicReadJob, planReads, investorReadS
 import { store } from "../store.js";
 import { createMemo, heavyGate, settingsSig } from "../read-memo.js";
 import { mapPool } from "../map-pool.js";
-import { queueBlastDrafts, normalizeDispoAutopilot, catchUpDue, blastChannel, blastChannels, resumePulledBack, sampleBlastTexts } from "../dispo-autopilot.js";
+import { queueBlastDrafts, dealTextMode, normalizeDispoAutopilot, catchUpDue, blastChannel, blastChannels, resumePulledBack, sampleBlastTexts } from "../dispo-autopilot.js";
 import { planBuyerPulse, startBuyerPulse, previewBuyerPulse, getBuyerPulseJob, CURSOR_NAME as PULSE_CURSOR } from "../buyer-pulse.js";
 import { runShowingSweep } from "../showing-sweep.js";
 import { startLedgerBackfill, getLedgerJob } from "../deal-ledger.js";
@@ -993,6 +993,10 @@ export default function createDispoRouter({ resolveLocation }) {
         sends: (offer.deal.blasts || []).map((b, i) => ({ send: b.wave || i + 1, at: b.at, ...(b.resumedAt ? { resumedAt: b.resumedAt } : {}), count: b.count ?? (b.contactIds || []).length, via: b.via || "app" })),
         ghlTags: offer.deal.blastTags || [],
         alreadySent: ranked.filter((i) => i.alreadyBlasted).length,
+        // Who those are, and whether a text queued now goes by itself: what
+        // Find buyers marks and says before the press (2026-12-16).
+        alreadyIds: ranked.filter((i) => i.alreadyBlasted).map((i) => i.contactId),
+        texts: dealTextMode(saved, { sendsEnabled: CARD_SENDS_ENABLED, blastsEnabled: DISPO_BLASTS_ENABLED }),
         catchUp, wouldGet, leftOff,
         // The deal text as it would read now, each phrasing, and what it was
         // built from (Autopilot → Investors).

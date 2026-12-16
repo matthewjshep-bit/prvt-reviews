@@ -76,7 +76,7 @@ import { normalizeSlack, slackOn, SLACK_STREAMS } from "../shared/slack-notify.j
 import { runSlackEventsNow, reconcileSlackNow, runSlackPings, postMorning, postEvening, testSlack, CURSOR_NAME as SLACK_CURSOR, PINGS_CURSOR as SLACK_PINGS_CURSOR, MORNING_CURSOR as SLACK_MORNING_CURSOR, EVENING_CURSOR as SLACK_EVENING_CURSOR } from "../slack-notify.js";
 import { runNeedsMatt } from "../needs-matt.js";
 import { NEEDS_MATT_CURSOR, needsMattPassAt } from "../shared/needs-matt.js";
-import { needWhere, needDealIds, heldOnAgentDeals } from "../shared/needs-where.js";
+import { needWhere, needDealIds, heldBuyerCount, heldBuyerDrafts, dealsWaiting } from "../shared/needs-where.js";
 import { foldDesk, heldVerdicts, nameRows, deskKpis, TODAY_SECTIONS, urgentReasons, pacificStart, machineDrives, withoutQueuedCalls, GHL_CALLS_EMPTY } from "../shared/desk.js";
 import { ghlCallsOn, liveGhlQueues, GHL_CALL_EVENT_TYPES, ghlCallWindow } from "../shared/ghl-calls.js";
 import { runGhlCalls, startGhlCalls, getGhlCallsJob, summarizeRun, patchCursor as patchGhlCallsCursor, pacificDay, CURSOR_NAME as GHL_CALLS_CURSOR } from "../ghl-calls.js";
@@ -1125,14 +1125,16 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     for (const id of nameless) out[id].name = names[id] || "";
     return out;
   }
-  // The buyers' replies held on one of the agents' live deals (a luxury lot
-  // is the Luxury lane's: shared/needs-where.js heldOnAgentDeals). The deals
-  // are read only when a reply is held.
-  async function heldBuyersFor(locationId) {
-    const held = await store.listReplyDrafts(locationId, { status: "draft", party: "investor", answersOnly: true, limit: 200 }).catch(() => []);
-    if (!held.length) return { buyers: 0, dealIds: [] };
-    const deals = await store.listDeals(locationId, { limit: 200 }).catch(() => []);
-    return heldOnAgentDeals(deals, held);
+  // The live deals that wait on a person, by the Deals page's own rule
+  // (shared/needs-where.js dealsWaiting), and the buyers' replies held on
+  // them. One read of the deals, never the offer book.
+  async function dealsWaitingFor(locationId, needs, places) {
+    const [held, deals] = await Promise.all([
+      store.listReplyDrafts(locationId, { status: "draft", party: "investor", answersOnly: true, limit: 200 }).catch(() => []),
+      store.listDeals(locationId, { limit: 200 }).catch(() => []),
+    ]);
+    const placed = needs.map((n) => ({ ...n, ...places[n.contactId] }));
+    return { buyers: heldBuyerCount(deals, held), dealIds: [...heldBuyerDrafts(deals, held).keys()], waiting: dealsWaiting(deals, { needs: placed, drafts: held }) };
   }
   // Replies to agents that wait for a person, newest first: what they texted
   // and why ours didn't go by itself. The drafts only, never the offer book.
@@ -1173,15 +1175,17 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // Each agent's own rows, one indexed read apiece; never the whole book.
       // `dealIds` are the live deals an item marks and `heldBuyerDeals` the
       // deals a buyer's reply is held on, so the Deals chip counts deals as
-      // its filter does; `heldBuyers` counts the buyers. Kept a minute.
+      // its filter does; `heldBuyers` counts the buyers. `dealsWaiting` is the
+      // deals whose next step is a person's, those two and a date that came or
+      // went (2026-12-16). Kept a minute.
       const sig = settingsSig(needs.map((n) => [n.contactId, n.kind, n.offerId]));
       const { places, held, replies } = await needsPlaceMemo.get(locationId, async () => {
-        const [p, h, r] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId), heldRepliesFor(locationId)]);
-        return { places: p, held: h, replies: r };
+        const [p, r] = await Promise.all([needsWhereFor(locationId, needs), heldRepliesFor(locationId)]);
+        return { places: p, held: await dealsWaitingFor(locationId, needs, p), replies: r };
       }, { sig, fresh: req.query?.fresh === "1" });
       const placed = needs.map((n) => (places[n.contactId] ? { ...n, ...places[n.contactId] } : n));
       res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed,
-        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds, heldReplies: replies });
+        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds, dealsWaiting: held.waiting, heldReplies: replies });
     } catch (err) { fail(res, err); }
   });
   router.post("/needs-matt/run", async (req, res) => {
