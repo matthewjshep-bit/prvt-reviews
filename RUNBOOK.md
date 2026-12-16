@@ -428,7 +428,7 @@ big and old enough (`pocketFor` in `shared/lot-finder.js`; `luxuryLaneFor` in
 
 ## The lot finder — parcels → skip trace → owner texts, and the builders who buy there (2026-11-23)
 
-Autopilot → **Lots**. The luxury teardown lane's front end, on the Gatekeepers
+Luxury → **Lot finder**. The luxury teardown lane's front end, on the Gatekeepers
 pattern: its own tables, its own tags, a daily job gated like the conversation
 audit, drafts that wait for Matt, and a reply the bot never answers. Matt:
 "automate this entire thing from finding properties to skiptrace to sending
@@ -561,7 +561,7 @@ the numbers before switching a pocket on.
    entity by the address. Kept: cells only, not on a do-not-call list, from
    someone who isn't a litigator (`reachable`). Everything else is
    `no_phone` with the reason. **Cells on the do-not-call list**
-   (`lotFinder.textDncCells`, off by default; Luxury → Lots checkbox; Matt,
+   (`lotFinder.textDncCells`, off by default; Luxury → Lot finder checkbox; Matt,
    2026-12-09: "we're soliciting to buy the property"): on, an owner whose own
    top cell is on the list is textable too, in the batch scrub and the instant
    lookup alike, and the phone row carries `dnc: true`. Owners already
@@ -616,7 +616,7 @@ the numbers before switching a pocket on.
 A contact tagged `lot-owner` / `lot-pocket-*` talks to the agent-side bot
 wearing the **owner playbook** (party `agent`, `partySource lot_owner`, lane
 `owner`; `OWNER_PLAYBOOK` in `shared/lot-finder.js`, Matt's own words added
-from Autopilot → Lots): a homeowner, not an agent; we work with builders and
+from Luxury → Lot finder): a homeowner, not an agent; we work with builders and
 say so; only the lot and what they need, never the roof or the kitchen; the
 price is Matt's (never a number, a range or a band; Matt prices every lot), the
 eight percent a listing would cost them, the Zestimate line, a number from
@@ -634,7 +634,8 @@ words), which ends the finder's texts. Since the Desk is retired, Matt hears
 it in **Slack `#needs-matt`** (`owner_answered`, an @-mention: first name, the
 street, "answered — call"; one ping a person a Pacific day however many texts
 they send; a `gatekeeper_replied` is the same post, `gatekeeper_answered`), and
-the Luxury page lists them under **Owners who answered** until Matt has made
+Luxury → Sellers lists them (the leads by stage, the rest under **Answered,
+not a lead**) until Matt has made
 them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
 he made himself; 2026-12-05). The bot filing their own number as "countered",
 or their "no" as "passed", leaves them on the list. Since 2026-12-10 the
@@ -714,10 +715,10 @@ else to `builders`). While builders-only:
 - the carrier retry of a blocked first text is skipped
   (`queueLotOwnerRetry` → `owner texts are paused: builders first`);
 - an owner who already answered is untouched: the reply still drafts for Matt
-  under `lotFinder.bot`, the Slack ping and **Owners who answered** still work.
+  under `lotFinder.bot`, the Slack ping and the Sellers list still work.
 The builder list itself (what each builder wants, where the list comes from)
 is the next piece of work; the method is the next section. Where it shows:
-the Luxury page opens on it (Buyers, below).
+Luxury → Builders, below.
 
 ### Luxury → Sellers and Builders: one list each (2026-12-15)
 
@@ -728,8 +729,9 @@ replaces the Interested sellers board, the Owners who answered strip and the
 "Everyone else" list of 12-14, which were three views of the same people with
 two sets of stage names.
 
-- **The Luxury tabs are the heading** (Sellers, Builders, Lots, Deals;
-  `Workspace` in `Desk.jsx`): no crumb, no title repeating the lit tab.
+- **The Luxury tabs are the heading** (Sellers, Builders; the Lot finder is a
+  quiet link beside them, and luxury deals are on Deals with the rest since
+  2026-12-16; `Workspace` in `Desk.jsx`): no title repeating the lit tab.
   `/luxury` opens on Sellers; the view keys stay `history` and `buyers`.
 - **Sellers** (`LuxuryDirectory.jsx`, rules `shared/seller-leads.js`) is one
   table, grouped by stage, the column names said once: seller and what they
@@ -769,10 +771,9 @@ price or hold anything.
 
 Matt, 2026-12-01: "prioritize the buyers first, like the buyers and builders.
 I want to be able to go into luxury and see basically all of our buyers and
-their buy box for dispositions." So `/luxury` opens on **Buyers**, ahead of
-Offers, Lots and Deals (`LUXURY_TABS` in `messaging-app/src/app-nav.js`; an
-unknown view under Luxury falls to Buyers, and `?view=buyers` anywhere opens
-it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
+their buy box for dispositions." So Luxury has this list as its own tab,
+**Builders** since 2026-12-14 (`LUXURY_TABS` in `messaging-app/src/app-nav.js`;
+`?view=buyers` anywhere opens it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
 no second copy of anything: the same rows off `GET /api/dispo/investors`, the
 same tier tabs, filters, search, inline buy-box editor, In their words,
 Sync and export. No Tag & blast bar: the lane is called, one buyer at a time
@@ -836,8 +837,8 @@ its own.
 **The same list on Dispositions, by area, on a map (2026-12-03).** Matt: "go
 into the dispositions list and filter for luxury buyers and be able to
 filter by area… a map view… so that I can easily click and see where their
-focus is." The buyer list (More → Investor texts → Buyer list, which opens
-itself from a `?scope=luxury` link) has a **Whole book / Luxury buyers**
+focus is." The buyer list (More → **Buyers**, `?view=book`; a
+`?scope=luxury` link opens it filtered) has an **All buyers / Luxury buyers**
 toggle (`scope`, kept in the URL); Luxury buyers is the Luxury page's own
 list, read the same way (`luxuryBuyerFit`, what each built, the builders
 not in the book yet). In that view:
@@ -938,38 +939,63 @@ name, a phone or an address.
 
 **Its own page in GHL** (Matt, 2026-11-23: "keep track of Luxury separately"):
 add a Custom Menu Link to `https://<site>/luxury?location_id={{location.id}}`.
-It opens on **Buyers** (since 2026-12-01: the book narrowed to who builds
-or buys lots, below), then Offers and Deals narrowed to luxury lots
-(`isLuxuryLot`) and Lots (the finder), and its New Offer starts on the lot
-analyzer. Since 2026-11-23 Luxury is also a pill in the console's one
-header, and Lots and Buyers live only there (`/autopilot?view=lots` opens
-`/luxury?view=lots`; `?view=buyers` anywhere opens `/luxury?view=buyers`). In GHL itself the tags segment the lane — `lot-owner`,
+It opens on **Sellers**, with Builders and the Lot finder beside it, and its
+New offer starts on the lot analyzer. The Lot finder and Builders live only
+there (`?view=lots` and `?view=buyers` open them from any path). In GHL itself the tags segment the lane — `lot-owner`,
 `lot-pocket-*`, `builder`, `dispo-source-builder-exits` — for smart lists; a
 separate GHL pipeline waits until Matt creates one there, as with gatekeepers.
 
 ## Step 3 — messaging-app (frontend)
 
-### One header: Offers · Deals · Luxury, the rest under More (2026-11-23)
+### One header: Offers · Deals · Luxury, the rest under More (2026-11-23, simplified 2026-12-16)
 
-Matt works the Offers and Deals pages; the rest runs in the background. The
-console is one shell (`messaging-app/src/app-nav.js`): three pills up top,
-Offers · Deals · Luxury, and one **More** menu holding the machine's pages
-(Agent texts, Investor texts, Gatekeepers, Autopilot settings, Settings), the
-reports (Flow, Line, Follow-up, Lessons) and the Companion window.
+The console is one shell (`OfferApp.jsx`), and `messaging-app/src/app-nav.js`
+is its one list of pages: the menu, each page's heading and the browser tab
+all read a page's name from it.
 
-- The path is the lane: `/` the agent book (luxury lots left out), `/luxury`
-  the teardown lane (Buyers · Offers · Lots · Deals; Buyers first since
-  2026-12-01), `/deals` every kind of deal. `?view=` is the page.
-- Old GHL menu links still land (`links.js movedTo`): `/autopilot?view=X`
-  and `/reports?view=X` open `/?view=X`; `/agents`, `/dispo` and
-  `/dashboard` as before.
-- Retired: Autopilot → Overview (a summary of Reports → Follow-up) and
-  Reports → Activity (counts Slack #daily already posts). Their links open
-  Agent texts and Flow. Last night's audit (with Run now) and the coach's
-  proposals moved to More → Autopilot settings. The #daily morning and
-  evening posts' "Open in app" opens Offers.
-- After this deploys, Matt can delete the Autopilot and Reports Custom Menu
-  Links in GHL; keep Luxury's if he wants it in the GHL sidebar too.
+| Where | Page | `?view=` |
+|---|---|---|
+| Offers | houses through listing agents, luxury lots left out | `history` |
+| Deals | every deal, both kinds (`/deals`) | `deals` |
+| Luxury | Sellers · Builders, and a quiet link to the Lot finder (`/luxury`) | `history` · `buyers` · `lots` |
+| More → Buyers | the buyer list, and Import buyers | `book` |
+| More → Automation | On & off · Scheduled & sent · Agent texts · Buyer texts · Bot replies | `advanced` · `followup` · `agents` · `investors` · `bot` |
+| More → Reports | Activity · Results | `flow` · `line` |
+| More → Settings | | `settings` |
+| More → Side window for GoHighLevel | the companion window, below | `/contact` |
+
+**New offer** is the header's button (`?view=new`). Attorneys, title & escrow
+(`gatekeepers`) has no menu item: Agent texts links to it at the bottom.
+
+- **A view key never changes, only its name**, and every old one still lands:
+  `overview` and `outreach` open Agent texts, `controls` On & off,
+  `conversation` Bot replies, `activity` Activity, `lessons` Results,
+  `import`, `dispo` and `investors&scope=` Buyers. So do the old GHL menu
+  links (`links.js movedTo`): `/autopilot`, `/reports`, `/agents`, `/dispo`,
+  `/dashboard`. Each has a landing test in `app-nav.test.jsx`.
+- **What a link opens** (`startOf`): `?contact=` or `?contact_id=` on its own
+  (the app link saved on a GHL contact) opens that person's record;
+  `?offer_id=` (the note on a GHL contact) opens that offer in the editor;
+  `?offer=` opens it in the Offers list. The editor keeps `?offer_id=` in its
+  address, so a reload or Back returns to the same offer. A page's own
+  parameters stay behind when you leave it (`historyUrl`).
+- **One notice** at the top of Offers, Deals and Luxury (`Notice.jsx`), there
+  only when something is wrong: red for anything that costs business on any
+  page (a rejected key, a stopped revenue job), and one amber line when that
+  page's own automatic texts stopped themselves, with a link to Automation,
+  where **Let it send again** is. While homeowners' texts are paused Luxury
+  says nothing about a stopped owner text, and Automation shows no button for it.
+- **Scheduled** on Offers and Luxury (`MessagePreview.jsx`) is the next
+  automatic messages; the drafts the app is holding are a tab inside it.
+- Older sections here say Autopilot → Agents, Investors, Advanced and Lots,
+  and Reports → Flow, Line and Follow-up. Those are Automation → Agent texts,
+  Buyer texts and On & off, Luxury → Lot finder, Reports → Activity and
+  Results, and Automation → Scheduled & sent.
+- **Bot replies** asks before a page change drops edits nobody saved.
+- The Luxury chip counts the sellers who need something from us today
+  (`sellersWaiting`, `shared/seller-leads.js`): talk to them, make an offer,
+  or a follow-up that is due. Owners whose answer nobody could place are in
+  the fold under Sellers, first, as "N worth a read".
 - Needs Matt on the rows: the Offers and Deals pages read
   `GET /api/dashboard/needs-matt` once on load (a cursor read, no GHL call)
   and put the reason on the row it is about ("Needs you: price it · passes
@@ -7304,7 +7330,7 @@ on that number at risk, agents' answers included.
     (`heldDraft`: no `sendAt`, `laneHold { kind, at, rule }`, the reason in
     `autoSend.reason`, and the flag "held: the lane breaker stopped lot owner
     first texts — 4 of the first 8 … were blocked by the carrier (30007).
-    Nothing sent; clear it on the Offers page…"). The write only lands while
+    Nothing sent; let it go again on the Automation page…"). The write only lands while
     the row is still scheduled (`store.updateReplyDraftIf`, both backends),
     so a text the send loop already claimed is never touched. Nothing is
     deleted;
@@ -7313,13 +7339,13 @@ on that number at risk, agents' answers included.
     a draft instead of sending it. New texts of that kind may still be
     drafted by their lane; none goes by itself;
   - one Slack line @Matt to #needs-matt (or #machine if that's the only
-    stream on), claimed on the cursor so it posts once: "Lane breaker: lot
-    owner first texts are stopped. 4 of the first 8 … were blocked by the
+    stream on), claimed on the cursor so it posts once: "Automatic texts
+    stopped themselves: lot owner first texts. 4 of the first 8 … were blocked by the
     carrier (30007). 212 queued texts went back to drafts and nothing more
     of that kind sends by itself. Nothing was sent." Counts only, no one's
     name or number.
-- **Clearing it:** the Offers and Deals pages show a strip for each stopped
-  lane with **Let it send again** (`POST /api/lane-breaker/clear { kind,
+- **Clearing it:** Automation → On & off lists each stopped kind (the page it
+  holds up links there, 2026-12-16) with **Let it send again** (`POST /api/lane-breaker/clear { kind,
   backOnClock }`, status at `GET /api/lane-breaker`). The kind may go by
   itself again and is judged afresh from that moment: the sends that tripped
   it no longer count. The strip's button passes `backOnClock: true`: each text
@@ -7339,11 +7365,11 @@ on that number at risk, agents' answers included.
   same strip reads `GET /automations/conversation?counts=1` (counts, no rows;
   `store.heldDraftGroups` on both backends). Ten or more drafts the machine
   started (an `outbound` kind), held for one reason, are one "Held" line:
-  "12 lot owner first texts held: reads like a machine: a greeting with no
+  "12 lot owner first texts held: sounds automated: a greeting with no
   name. 5 are over 4 days old." A stopped lane's line adds how many of its
   held texts are over 4 days old and stay drafts when it's let go; its own
   hold is not repeated as a Held line. At most three. Nothing to click:
-  nothing is sent, closed or deleted. Autopilot → Advanced's line now splits
+  nothing is sent, closed or deleted. Automation → On & off's line now splits
   held replies (to something they wrote) from held texts the machine started
   and names the biggest reason, and says what happens to each kind: the
   nightly check closes held replies with nothing to answer and may send a
@@ -7946,7 +7972,7 @@ offers put it) once it's done or dismissed:
 
 | Kind | What | Do it in |
 |---|---|---|
-| yes | an agreed number above any he approved; an acceptance (or a yes after we passed) the bot held | Offers → Hot / the held reply |
+| yes | an agreed number above any he approved; an acceptance (or a yes after we passed) the bot held | Offers → Needs you / the held reply |
 | paper | paper to sign, a pre-contract warning, a hand-off, an answer only he has | the offer |
 | price | a house an agent surfaced, waiting 24 hours for his number; their number on a house we never priced | the offer editor |
 
@@ -8150,11 +8176,11 @@ sent it, so it still comes back at once.
 
 | Menu link | URL | Tabs |
 |---|---|---|
-| Autopilot | `https://<site>/autopilot?location_id={{location.id}}` | Overview · Agents · Investors · Advanced settings |
-| Reports | `https://<site>/reports?location_id={{location.id}}` | Flow · Line · Follow-up · Activity · Lessons |
-| Luxury | `https://<site>/luxury?location_id={{location.id}}` | Lots · Offers (luxury lots only) · Deals (luxury lots only); New Offer starts as a luxury lot |
+| Automation | `https://<site>/autopilot?location_id={{location.id}}` | On & off · Scheduled & sent · Agent texts · Buyer texts · Bot replies |
+| Reports | `https://<site>/reports?location_id={{location.id}}` | Activity · Results |
+| Luxury | `https://<site>/luxury?location_id={{location.id}}` | Sellers · Builders, and the Lot finder; New offer starts as a luxury lot |
 
-The Offer Generator's own Offers and Deals tabs leave luxury lots out: that page is the agent-outreach book, the Luxury page is the lane's. `/deals` on its own shows every kind.
+The Offer Generator's own Offers and Deals tabs leave luxury lots out: that page is the agent-outreach book. Deals shows every kind.
 
 Cross-app links go through `messaging-app/src/links.js`.
 
@@ -8855,7 +8881,7 @@ Without it the Status line still moves, and the run's `statusError` says
   already in the channel to the current format. They're edited in place, once
   per house, and nothing is posted again.
 
-## Companion window (2026-10-16)
+## Companion window — "Side window for GoHighLevel" (2026-10-16)
 
 The companion is a narrow app window that sits beside GoHighLevel and shows whoever is open there. When Matt opens a contact, or that contact's conversation, in GHL, the companion switches to that person. Nothing has to be clicked in the app.
 
@@ -8863,7 +8889,8 @@ The companion is a narrow app window that sits beside GoHighLevel and shows whoe
   - Top: the person's contact pane, the same as in the Offers split (the Desk it came from was retired 2026-10-20). It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
   - Below that: their whole record (`ContactRecordBody` from `ContactDrawer.jsx`).
   - `?contact=` keeps the person across a reload.
-- **How to open it:** **More → Companion window** (the header's More menu, since 2026-11-23) opens it as a popup window.
+- **How to open it:** **More → Side window for GoHighLevel** (called Companion window until 2026-12-16) opens it as a popup window.
+- **Without the extension** it can't follow anyone: it says so, names the extension, and shows a search box to look people up by hand (2026-12-16).
 - **Following GHL:** the Chrome extension in `companion-extension/` does this.
   - It reads the GHL tab's **address only** (`shared/ghl-url.js`, synced into `companion-extension/shared/`). It never reads GHL page content.
   - Its host permissions limit it to GHL and `app.shepflips.com`.
