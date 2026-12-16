@@ -89,19 +89,17 @@ export function historyKpis({ totals, days, graduation, span } = {}) {
  * clean); the rest wait for a Send.
  */
 export function heldWords(n = {}) {
-  const later = n.scheduled ? ` · ${n.scheduled} set to send themselves` : "";
   const pl = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-  const nightly = "the nightly check closes ones with nothing to answer and may send a holding reply; the rest wait for you";
-  const ownRun = (k) => (k === 1 ? "it waits for your Send unless its own run rewrites or reschedules it"
-    : "they wait for your Send unless their own run rewrites or reschedules them");
-  if (!n.held) return `No held drafts: every inbound text has been answered or is being drafted${later}.`;
+  const later = n.scheduled ? ` ${pl(n.scheduled, "is", "are")} set to send ${n.scheduled === 1 ? "itself" : "themselves"}.` : "";
+  const nightly = "The nightly check may close one with nothing to answer, or send a safe one. The rest wait for you.";
+  if (!n.held) return `No held drafts: every text to us has been answered or is being drafted.${later}`;
   if (!Number.isFinite(n.replies) || !Number.isFinite(n.machine)) {
-    return `${pl(n.held, "held draft", "held drafts")}: the nightly check closes held replies with nothing to answer and may send a holding reply, and an automatic text's own run may reschedule it; the rest wait for you${later}.`;
+    return `${pl(n.held, "draft is", "drafts are")} held. The nightly check may close or send a held reply, and the app may reschedule a text of its own. The rest wait for you.${later}`;
   }
   const parts = [];
-  if (n.replies) parts.push(`${pl(n.replies, "held reply", "held replies")} to something they wrote: ${nightly}`);
-  if (n.machine) parts.push(`${pl(n.machine, "held text", "held texts")} the app started${n.top ? ` (${n.top.n} ${n.top.label}: ${n.top.reason})` : ""}: ${ownRun(n.machine)}`);
-  return `${parts.join(" · ")}${later}.`;
+  if (n.replies) parts.push(`${pl(n.replies, "reply is", "replies are")} held. ${nightly}`);
+  if (n.machine) parts.push(`${pl(n.machine, "text", "texts")} the app started ${n.machine === 1 ? "is" : "are"} held${n.top ? ` (${n.top.n} ${n.top.label}: ${n.top.reason})` : ""}. ${n.machine === 1 ? "It waits for your Send, unless the app rewrites and schedules it." : "They wait for your Send, unless the app rewrites and schedules one."}`);
+  return `${parts.join(" ")}${later}`;
 }
 
 // How many drafts are held, and whose. There is no Today to open (2026-10-20).
@@ -179,8 +177,8 @@ export default function ConversationAi({ settings, onDirty = null }) {
       setForm((f) => applyEdits(config, f, r.config));
       setConfig(r.config);
       setNotice(next
-        ? "The bot is back on."
-        : `The bot is off.${r.held ? ` ${r.held} repl${r.held === 1 ? "y that was" : "ies that were"} counting down ${r.held === 1 ? "was" : "were"} held.` : ""}`);
+        ? "Automatic texts are back on."
+        : `Automatic texts are paused.${r.held ? ` ${r.held} scheduled text${r.held === 1 ? "" : "s"} went back to ${r.held === 1 ? "a draft" : "drafts"}.` : ""}`);
     } catch (e) { setError(e.message); }
     setToggling(false);
   }
@@ -244,19 +242,19 @@ export default function ConversationAi({ settings, onDirty = null }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <span className="inline-flex items-center gap-2 font-semibold text-slate-900">
             <span className={`h-2 w-2 rounded-full ${form.enabled ? "bg-emerald-500" : "bg-red-500"}`} aria-hidden="true" />
-            {form.enabled ? "The bot is on" : "The bot is off"}
+            {form.enabled ? "Automatic texts are on" : "Automatic texts are paused"}
           </span>
           {form.enabled
             ? <button type="button" className="text-slate-700 underline hover:text-slate-900" onClick={showDailyLimit}>{dailyLimitWords(form)}</button>
             : <span className="text-red-800">Nobody's texts are being answered, and nothing sends itself.</span>}
           <button type="button" className={`${form.enabled ? BTN : BTN_PRIMARY} ml-auto`} disabled={toggling} onClick={() => (form.enabled ? setAskingOff(true) : setEnabled(true))}>
-            {toggling ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />} {form.enabled ? "Turn off" : "Turn it back on"}
+            {toggling ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />} {form.enabled ? "Pause all automatic texts" : "Turn automatic texts back on"}
           </button>
         </div>
         {askingOff && form.enabled && (
           <div className="mt-3">
-            <AskFirst title="Turn the bot off?" no="Keep it on" yes="Turn it off" busy={toggling} onNo={() => setAskingOff(false)} onYes={() => setEnabled(false)}>
-              It stops writing replies, and every text set to send itself goes back to a draft. Turning it back on doesn't schedule those again: they wait for your Send, except that the nightly check may send a safe reply to someone who wrote to us in the last 3 days. This is the same switch as Pause on Automation → On &amp; off.
+            <AskFirst title="Pause all automatic texts?" no="Keep them on" yes="Pause them" busy={toggling} onNo={() => setAskingOff(false)} onYes={() => setEnabled(false)}>
+              It stops writing replies, and every text set to send itself goes back to a draft. Turning it back on doesn't schedule those again: they wait for your Send, except that the nightly check may send a safe reply to someone who wrote to us in the last 3 days. It is the same switch as on the On &amp; off tab.
             </AskFirst>
           </div>
         )}
