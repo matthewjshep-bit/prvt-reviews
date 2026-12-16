@@ -335,6 +335,8 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // is about the numbers a person prices with.
       const autoPricing = settings.autoPricing?.enabled === true;
       const out = lessons({ postMortems: all, controls, settings: autoPricing ? settings : { ...settings, autoUnderwriteMode: "full" } });
+      // The digest goes to the bot once it's saved, so its words don't follow this switch.
+      if (!autoPricing) out.digest = lessons({ postMortems: all, controls, settings }).digest;
       // Matt's own revisions of the machine's numbers (shared/calibration.js):
       // two more settings recommendations, or a note that there's not enough yet.
       const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);

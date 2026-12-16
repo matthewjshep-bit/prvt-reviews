@@ -213,6 +213,9 @@ test("with automatic pricing off, the lessons speak about your own numbers and n
   const on = (await req("GET", `/api/dashboard/lessons`)).json;
   assert.equal(on.autoPricing, true);
   assert.match(on.engineLine.text, /engine prices at/);
+  // The digest is what the bot is taught. A page setting never rewrites it.
+  assert.ok(on.digest);
+  assert.equal(off.digest, on.digest);
   await store.saveOfferSettings(LOC, saved);
 });
 
