@@ -33,7 +33,7 @@ mock.timers.enable({ apis: ["Date"], now: START });
 const { store } = await import("./store.js");
 const { default: createOffersRouter } = await import("./routes/offers.js");
 const { startUnderwrite, noteTheirNumbers, QUEUE_CURSOR, ALREADY_LISTED, _resetJobs } = await import("./auto-underwrite.js");
-const { sendReplyDraft, startProactive } = await import("./reply-agent.js");
+const { sendReplyDraft, startProactive, startReply } = await import("./reply-agent.js");
 const { sendDueDrafts } = await import("./conversation-scheduler.js");
 const { loadAgentContext } = await import("./conversation-context.js");
 const { runTodayTimers } = await import("./today-timers.js");
@@ -50,6 +50,7 @@ test.after(() => { globalThis.fetch = realFetch; mock.timers.reset(); server.clo
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const bought = [];          // every paid request: Apify, the model, Bricked, RentCast
 let modelSays = "Sounds good.";
+let modelReads = {};        // what the model made of their text, over the plain answer
 globalThis.fetch = async (input, init = {}) => {
   const u = String(input?.url || input);
   if (u.startsWith("http://127.0.0.1:")) return realFetch(input, init);
@@ -57,7 +58,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (u.startsWith("http://cardgen.test")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-image-width": "1080", "x-image-height": "1400" } });
   if (/anthropic|apify|bricked|rentcast|realestateapi/i.test(u)) bought.push(new URL(u).host);
   if (u.includes("anthropic")) return json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
-    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0 }) }] });
+    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, ...modelReads }) }] });
   return json({ features: [], elements: [] });
 };
 
@@ -108,7 +109,7 @@ const ON = { ...PROD, autoPricing: { enabled: true } };
 let n = 0;
 async function fresh(settings = PROD) {
   LOC = `loc-ap-${++n}`; who = { tags: ["agent"] };
-  left.length = 0; thread.length = 0; bought.length = 0;
+  left.length = 0; thread.length = 0; bought.length = 0; modelReads = {};
   mock.timers.setTime(START);
   _resetJobs();
   await store.saveOfferSettings(LOC, settings);
@@ -370,6 +371,39 @@ test("the machine asks nothing that leans on a number nobody checked", async () 
   assert.match(float.skipped, /waiting for you to approve the number/);
   assert.equal((await store.getOffer(o.id)).proactive, undefined, "not filed as a float that was refused");
   assert.deepEqual(bought, []);
+});
+
+// The yes put its own mark on the offer (in the realm, or agreed at our
+// number), and the marks read as "they have it": the letter left in the same
+// breath, at a number nobody had checked or said.
+test("an agent's yes to something else sent them our offer at a number nobody had checked or given them", async () => {
+  const agent = PROD.conversationAi.parties.agent;
+  const live = { ...PROD, conversationAi: { ...PROD.conversationAi, autoSend: { ...PROD.conversationAi.autoSend, debounceSec: 0 }, parties: { agent: { ...agent,
+    autoSend: { enabled: true, intents: ["realm_yes", "acceptance"] }, counterBand: { enabled: true, acceptance: true },
+    intentRules: { realm_yes: { mode: "auto", actions: [{ type: "mark_offer_realm_yes" }, { type: "send_offer", mode: "auto", channels: ["sms"], docs: ["image", "pdf"] }] } } } } } };
+  const reply = async (intent, message, set = async () => {}) => {
+    await fresh(live);
+    const o = await enginePriced();
+    await set(o);
+    thread.push({ id: "i1", direction: "inbound", messageType: "TYPE_SMS", body: message, dateAdded: new Date(START - 60000).toISOString() });
+    modelSays = "What does their timing look like on 2210 Quarry?"; modelReads = { intent, propertyAddress: ADDRESS };
+    const { job } = await startReply({ client, locationId: LOC, saved: await saved(), store, contactId: "a1", message, sendsEnabled: true, deps: await deps() });
+    await until(() => job.status !== "running");
+    return { d: await store.getReplyDraft(job.draftId), o: await store.getOffer(o.id) };
+  };
+  for (const [intent, message] of [["realm_yes", "Yes 2210 Quarry is in the realm for the seller"], ["acceptance", "Yes that works for the seller on 2210 Quarry, send it over"]]) {
+    const { d, o } = await reply(intent, message);
+    assert.deepEqual(left, [], `${intent}: nothing left`);
+    assert.equal(o.agreed, undefined, `${intent}: not agreed at a number they never saw`);
+    assert.equal(o.realm, undefined, intent);
+    assert.equal(waitsForPerson(o, live), true, intent);
+    assert.equal(d.status, "draft", d.autoSend?.reason);
+    assert.match(d.autoSend.reason, /waiting for you to approve the number/);
+    // The same yes to a number they have goes on as it always did.
+    const had = await reply(intent, message, async () => weTexted("On 2210 Quarry we can do 250k"));
+    assert.equal(had.o.agreed?.amount, 250000, intent);
+    if (intent === "realm_yes") assert.ok(left.length >= 1, "the letter goes");
+  }
 });
 
 test("a goodbye on a house nobody priced carries no number of the engine's, and doesn't hint at one", async () => {

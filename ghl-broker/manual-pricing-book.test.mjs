@@ -101,6 +101,9 @@ test("a house whose number the bot already wasn't told read differently once you
     for (const n of [367500, 602000, 100000]) assert.ok(!ctx.amounts.includes(n), String(n));
     assert.equal(ctx.claims.houses.find((h) => h.address === QUARRY).unpriced, false);
   }
+  // With an older row of ours behind it too.
+  const letter = app({ id: "o0", cashAmount: 340000, status: "sent", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-20T19:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }] });
+  await same([app(), letter], { engineMode: true }, "an older letter behind it");
   // The engine's own number was one to say on main, so that one is taken out.
   hides(await read([app({ autoUnderwrite: { basis: "engine", startedAt: "2026-12-01T17:50:00Z" } }), other()], { engineMode: true }), "the engine's own");
 });

@@ -1066,6 +1066,9 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
 - **An agent names their number before they ever had ours.** The walk-away doesn't take it or step up to it, and the counter hold
   doesn't hold at ours: both would put the app's unchecked number to them. The counter waits for you as "their 335k vs our
   unsent 300k: float ours or pass" (`numberWaits` in `evaluateBandFor` and the counter hold, `ghl-broker/reply-agent.js`).
+- **Their yes on a house whose number they never had.** "In the realm" and "the seller accepted" no longer mark the offer agreed or
+  send the letter there: the marks made the number read as theirs, and the letter left with it. The yes waits for you with both
+  actions on the row (`paperHold`, `ghl-broker/reply-agent.js`). A yes to a number they have goes on as before.
 - A row the old machine priced before engine mode keeps its own line, "not sent: being re-priced": its number was already kept
   from the bot, so manual pricing changes nothing on it (`heldBackAlready`, `ghl-broker/conversation-context.js`).
 - The pass note is a plain pass: no number of the engine's, no "couldn't get it to a number".

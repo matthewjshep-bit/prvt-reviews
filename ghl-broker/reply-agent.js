@@ -7048,7 +7048,12 @@ async function runReply(job, ctx) {
     const rows = await store.listOffers(locationId, { contactId: job.contactId, limit: 50 }).catch(() => []);
     const cur = currentOfferFor(rows, { address: draft.propertyAddress || "" }) || (draft.propertyAddress ? null : currentOfferFor(rows, {}));
     if (cur) {
-      const check = paperCheck({ offer: cur, transcript: a.transcript });
+      let check = paperCheck({ offer: cur, transcript: a.transcript });
+      // Their yes isn't to our number when nobody checked it and they never
+      // had it (manual pricing). Marking it agreed would make it theirs, and
+      // the letter would go in the same breath.
+      const unsaid = check.ok && Boolean(await numberWaits({ client, store, locationId, saved, contactId: job.contactId, offer: cur, transcript: a.transcript }));
+      if (unsaid) check = { ok: false, reason: `our number on ${String(cur.address || "").split(",")[0].trim()} never went out to them: ${WAITS_FOR_PERSON_LINE}` };
       if (!check.ok) {
         paperHold = { offerId: cur.id, ...check };
         // A stop stays the reason it waits: stale_number is a person's call,
@@ -7057,7 +7062,7 @@ async function runReply(job, ctx) {
         const moved = plan.auto.filter((x) => PAPER_ACTIONS.has(x.type)).map((x) => ({ ...x, mode: "ask", why: `${x.why ? `${x.why} — ` : ""}held: ${check.reason}` }));
         plan.auto = plan.auto.filter((x) => !PAPER_ACTIONS.has(x.type));
         plan.suggested.push(...moved);
-        if (typeof deps.markPaperHeld === "function") await deps.markPaperHeld({ offerId: cur.id, check, draftId: job.id }).catch(() => {});
+        if (!unsaid && typeof deps.markPaperHeld === "function") await deps.markPaperHeld({ offerId: cur.id, check, draftId: job.id }).catch(() => {});
         warnings.push(`paper held: ${check.reason}`);
       }
     }

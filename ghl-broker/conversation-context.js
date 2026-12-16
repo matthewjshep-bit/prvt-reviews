@@ -146,7 +146,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
     let { current, superseded } = resolveHouse(list);
     // A number the app made since, that they were never given, doesn't stand
     // in front of one they were.
-    if (current && unsaid(current)) {
+    if (current && !heldBackAlready(current, { engineMode, transcript, offers }) && unsaid(current)) {
       const theirs = resolveHouse(list.filter((o) => !unsaid(o))).current;
       if (theirs && OPEN_STATUSES.has(effectiveStatus(theirs))) {
         superseded = [current, ...superseded].filter((o) => o !== theirs);
