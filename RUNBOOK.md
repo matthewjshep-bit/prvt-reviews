@@ -106,10 +106,10 @@ cutover, the standalone Agent Outreach site) after it.
 Token scopes: `contacts.readonly`, `contacts.write`,
 `locations/customFields.readonly`, `locations/customFields.write`,
 `conversations.write`, `conversations/message.write`, plus
-`conversations.readonly` — required for the Dashboard's calls/texts panel
-(`/dashboard`) and for the Conversation AI to read a thread before replying
+`conversations.readonly` — required for Reports → Activity's calls and texts
+and for the bot to read a thread before replying
 — and `workflows.readonly`, which only fills the "add to a GHL workflow"
-picker on the Conversation AI tab (the action itself needs just
+picker on Automation → Bot replies (the action itself needs just
 `contacts.write`; without the scope you can paste a workflow id).
 
 Sanity: `GET /` → `offer broker ok @ <commit> db=pg schema=ok` (`db=file` or
@@ -438,8 +438,9 @@ big and old enough (`pocketFor` in `shared/lot-finder.js`; `luxuryLaneFor` in
   until 2026-12-10 (audit LX-5) the 14-day "held and nothing since" check ran
   first and passed a warm owner's lot draft;
 - any save of an offer on such a house (the editor, a re-quote) stamps
-  `asset.lane = "luxury"` whoever made it, so the Luxury page's Offers and
-  Deals list every one and the lot analyzer opens it. The editor reads the
+  `asset.lane = "luxury"` whoever made it, so Luxury → Sellers lists it (under
+  **All luxury offers**), its deal sits on Deals under the Luxury switch, and the
+  lot analyzer opens it. The editor reads the
   lane off the row whoever stamped it (a held draft is stamped by
   `underwrite`), so a held lot opens in the lot analyzer, not on comps; comps
   only once the lane is turned off on it (2026-11-24). A held lot's draft also
@@ -671,9 +672,9 @@ Luxury → Sellers lists them (the leads by stage, the rest under **Answered,
 not a lead**) until Matt has made
 them a lot offer (`hasLotOffer`: a number of his, an offer he sent, or a pass
 he made himself; 2026-12-05). The bot filing their own number as "countered",
-or their "no" as "passed", leaves them on the list. Since 2026-12-10 the
-strip sits atop Luxury → **Buyers** (where the lane opens) as well as Offers
-and Lots, and the **Luxury pill** carries its count (amber, beside the pill).
+or their "no" as "passed", leaves them on the list. The strip this was first
+drawn as is gone (2026-12-16): the list is Sellers itself, and the **Luxury
+chip** in the header counts the sellers who need something from us today.
 The broker keeps the list a few minutes per location (`cachedAnsweredOwners`,
 3 min): opening the app takes that copy for the pill, coming into Luxury
 reads it fresh (`?fresh=1`), and it reads six owners at a time. Each owner says what
@@ -723,7 +724,7 @@ earnest and dates are a person's. The investor auto-send rules apply as usual.
 **Disposition.** A builder imported here is a buyer who builds in that city,
 so a luxury-lot deal promoted in the pocket reaches them through the normal
 blast (`goesToBuilders`, `buyerTypeFit`, `pickDealBuyers`). Every builder
-the scan finds, imported or not, is listed on Luxury → Buyers (above). The method's
+the scan finds, imported or not, is listed on Luxury → Builders (below). The method's
 opener for a hand text is `builderOpener`: "saw you sold X for Y, looks like
 the lot ran Z, off-market lot of similar size a few blocks away at W, want the
 package?"
@@ -804,13 +805,13 @@ two sets of stage names.
 Every stage here is Matt's bookkeeping: nothing reads one to send, schedule,
 price or hold anything.
 
-### Luxury → Buyers — who we can sell a lot to (2026-12-01)
+### Luxury → Builders — who we can sell a lot to (2026-12-01, called Buyers until 2026-12-14)
 
 Matt, 2026-12-01: "prioritize the buyers first, like the buyers and builders.
 I want to be able to go into luxury and see basically all of our buyers and
 their buy box for dispositions." So Luxury has this list as its own tab,
 **Builders** since 2026-12-14 (`LUXURY_TABS` in `messaging-app/src/app-nav.js`;
-`?view=buyers` anywhere opens it). It is the Dispositions book (`Dispositions.jsx`, `lane="luxury"`) with
+`?view=buyers` anywhere opens it). It is the buyer list (`Dispositions.jsx`, `lane="luxury"`) with
 no second copy of anything: the same rows off `GET /api/dispo/investors`, the
 same tier tabs, filters, search, inline buy-box editor, In their words,
 Sync and export. No Tag & blast bar: the lane is called, one buyer at a time
@@ -862,7 +863,7 @@ builders with a sale here come first, newest sale first, then whoever we
 heard from last (`luxuryOrder`).
 
 **Under the table: builders found, not in the book yet** (`LuxuryBuyers.jsx`,
-moved off the Lots tab, which is now the pockets and the owners): every
+moved off the Lot finder, which is now the pockets and the owner texts): every
 `lot_builders` row that isn't `imported`, newest sale first, with the build,
 the exit, the lot, what the builder paid for it, the company and principal
 where the lookup found them, and where it stands ("Found the company, no
@@ -871,13 +872,13 @@ number yet", "Listing agent retired; builder's own number still to find",
 above with what they built. Nothing on the page imports, texts or tags on
 its own.
 
-**The same list on Dispositions, by area, on a map (2026-12-03).** Matt: "go
+**The same list on Buyers, by area, on a map (2026-12-03).** Matt: "go
 into the dispositions list and filter for luxury buyers and be able to
 filter by area… a map view… so that I can easily click and see where their
 focus is." The buyer list (More → **Buyers**, `?view=book`; a
 `?scope=luxury` link opens it filtered) has an **All buyers / Luxury buyers**
-toggle (`scope`, kept in the URL); Luxury buyers is the Luxury page's own
-list, read the same way (`luxuryBuyerFit`, what each built, the builders
+toggle (`scope`, kept in the URL); Luxury buyers is the same list as
+Luxury → Builders, read the same way (`luxuryBuyerFit`, what each built, the builders
 not in the book yet). In that view:
 - **Any pocket** filters to the buyers tagged `lot-pocket-<id>`, beside
   region and city.
@@ -1024,8 +1025,12 @@ all read a page's name from it.
   says nothing about a stopped owner text, and Automation shows no button for it.
 - **Scheduled** on Offers and Luxury (`MessagePreview.jsx`) is the next
   automatic messages; the drafts the app is holding are a tab inside it.
-- Older sections here say Autopilot → Agents, Investors, Advanced and Lots,
-  and Reports → Flow, Line and Follow-up. Those are Automation → Agent texts,
+- Older sections here say **Today** or **the Desk** for a row that needs a
+  person: that screen went on 2026-10-20, and such a row is on Offers → Needs
+  you, on its deal, or in GHL's Manual Actions ("No Today: who owns what").
+- They also say Conversation AI, Dispositions, Autopilot → Agents, Investors,
+  Advanced and Lots, and Reports → Flow, Line and Follow-up. Those are
+  Automation → Bot replies, Buyers, Automation → Agent texts,
   Buyer texts and On & off, Luxury → Lot finder, Reports → Activity and
   Results, and Automation → Scheduled & sent.
 - **Bot replies** asks before a page change drops edits nobody saved.
@@ -1087,7 +1092,7 @@ should load and contact search should return results.
 
 ### Automatic pricing: off, and you price every house (2026-12-16)
 
-`settings.autoPricing: { enabled }`, Settings → Auto-underwrite, top row. **No key saved means off.** It is the one
+`settings.autoPricing: { enabled }`, Settings → Advanced → Automatic pricing, top row. **No key saved means off.** It is the one
 switch over every price the machine makes; the mode, the engine, Bricked and the grade switches below matter only
 while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved, houseCameInAt)` / `underwriteMode(saved)`
 (`"manual"` while off) in `shared/offer-calc.js`, never `autoUnderwriteMode` by itself.
@@ -1454,7 +1459,7 @@ production that day), low numbers out down to 50%, and a pass that says our numb
   price, under the 50% floor". The offer carries `pricing.low` and `pricing.floorPct`. Every other
   hold (grade C, unknown, turnkey, over list or over theirs, the data holds) stands.
 - **The float follows the same floor.** The listed house's float checks `listedFirst.minPctOfTheirs`
-  (Conversation AI → agent playbook), set from 75 to 50 in production the same day, so a low number
+  (Automation → Bot replies → What it may send → Playbooks), set from 75 to 50 in production the same day, so a low number
   the engine sent isn't turned back into "a polite no-fit, no number".
 - **`pricingV2.passSaysNumber`** (default off; Settings checkbox). A quiet pass (the sweep, the Needs
   Matt clock) on a house the engine priced A or B, with nothing of ours sent or floated, carries the
@@ -1687,7 +1692,7 @@ reason."
 **The status menu on drafts.** Offers and the work pane show the status menu**The status menu on drafts.** Offers and the work pane show the status menu
 on a draft row too ("accepted" is left off a draft).
 
-**The pass note** (Conversation AI → agent playbook → "Tell them when you pass
+**The pass note** (Automation → Bot replies → What it may send → Playbooks → "Tell them when you pass
 on a house they sent", `parties.agent.passNote.enabled`, off by default):
 - A house nothing went out on (a draft, or a priced row never sent or floated)
   marked "We passed: <reason>" gets `offer.passNote = { status: "due",
@@ -1712,7 +1717,7 @@ on a house they sent", `parties.agent.passNote.enabled`, off by default):
 - The 15-minute tick (`pass-notes`, sweepPassNotes): `due` ones are started,
   a superseded or lost draft is written again, a dismissed one is `yours`, a
   mark a day old with nothing sent is `off`.
-- Reports → Follow-up has a "Pass note on a house you marked" row.
+- Automation → Scheduled & sent has a "Pass note on a house you marked" row.
 
 **A reply about a house we passed on** (1921 Lopez Way, 2026-10-20). When the
 contact's `subject_property` is a house we walked away from (`walkedAwayFrom`,
@@ -2393,10 +2398,10 @@ An agent texts "still interested in 12 Elm?"; an investor texts "what's the
 price on 54th?". A GHL workflow hands each text to the broker, which works out
 **who is texting** from their tags, reads **the right record book** — the
 offer book for a listing agent, the deal book and buy box for an investor —
-and drafts what we would say in the voice set on the **Conversation AI** tab
-of the Autopilot app (`/autopilot?view=conversation`, `VITE_APP_MODE=autopilot`;
-its outbox is Today's Needs-you queue at `/dashboard`) — deliberately
-not in the offers console, where the outbox banner buried the offer table. A draft waits in the outbox for a person, or, for the
+and drafts what we would say in the voice set on **Automation → Bot replies** (`/?view=bot`;
+called Conversation AI until 2026-12-16, and still called that below and in
+the code). A draft waits for a person in that contact's reply box (Offers →
+Needs you lists the agents', Deals the buyers'), or, for the
 intents that tab has cleared, counts down a few human minutes and sends
 itself. It can also **trigger things in GHL** on what it hears.
 
@@ -2734,8 +2739,8 @@ for an agent's new property, text an investor a dataroom link. A rule runs
 click. A dataroom link is always ask-first. Every outcome is recorded on the
 draft and in the contact note.
 
-**Try it.** A chat window, on the tab and inside the offers console's
-Settings → Conversation AI,
+**Try it.** The app has no window for this now; the route still answers
+(`POST /api/offers/automations/conversation/test`). It was a chat window
 in the shape of GHL's own "Test your agent": pick a real contact (every reply
 then has their real thread, offers, deals and buy box behind it) or talk to
 it cold as an agent or an investor, text as the lead would, and read the
@@ -3964,7 +3969,7 @@ send a due text twice, and dropped any reply job still in memory.
   restart by hand: the cursor's `last.status` is `error` with "restarted
   without a deploy (manual or crash)", and Slack's existing job-failed line
   posts it to #machine once ("Broker start failed its last run"). It shows on
-  Reports → Line as "Broker start" too. A crash loop posts once an hour; the
+  Automation → On & off → Background jobs as "Broker start" too. A crash loop posts once an hour; the
   line counts the restarts. The next deploy clears it and says nothing. The
   broker's memory is sampled onto the same cursor every 5 minutes, so the
   line also says what memory was just before it went down (an out-of-memory
@@ -4002,7 +4007,7 @@ send a due text twice, and dropped any reply job still in memory.
   "The same text" is GHL's message id when the webhook carries one
   (`message.id`, `messageId` or `customData.message_id`), otherwise the same
   words from the same contact inside the same or the next minute.
-  Reports → Follow-up counts a reply from it, so a text the bot skipped
+  Automation → Scheduled & sent counts a reply from it, so a text the bot skipped
   (switched off, a cap, a hold) still counts as an answer. An auto-reply or
   our own words echoed back don't.
 - **The boot pass (off by default).** `conversationAi.nightlyAudit.bootPass`:
@@ -4362,7 +4367,7 @@ on the auto-send grid.
 
 **The switch.** `parties.investor.priceBand = { enabled: false, dailyCap: 1,
 minFee: 10000, maxDropPct: 5 }`. Off by default; **Full** on the dial and no
-lower; a card on the Conversation AI tab ("Buyers who push back on price").
+lower; a card on Automation → Bot replies → What it may send ("Buyers who push back on price").
 The normaliser holds `minFee` at 5,000 or more, `maxDropPct` between 1 and 15,
 and never lets an agent playbook carry the switch on.
 
@@ -4488,6 +4493,9 @@ only tightens.
   the hot push's skip reason is "the agreed number isn't approved yet".
 
 ### Timers on Today's rows (2026-09-17)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 `driver.timers` (off by default; Normal on the dial): `{ enabled,
 floatAfterHours: 4, goneQuietDays: 14 }`. `timerMoves` in shared/pipeline.js is
@@ -4921,8 +4929,8 @@ contract ran 11.3% with a call and 0.9% without.
   the listing agent. The brief is the street, their number and its date
   ("40 Juniper Ct: their 285K (Oct 1), nothing back from us"), never their
   words. Score 98, urgent for GHL. **Off by default**:
-  `saved.desk.buyerCalls` (normalised by `normalizeDesk`), Settings →
-  Today's calls in GHL → "Buyers on a live deal are calls too".
+  `saved.desk.buyerCalls` (normalised by `normalizeDesk`), Settings → Alerts →
+  Today's calls in GoHighLevel → "Buyers on a live deal are calls too".
 
 **Check:** a booking whose time passed with no call shows on
 `GET /api/dashboard/pipeline` as a `call_owed` row with `why: "booked call
@@ -4956,7 +4964,7 @@ is the same read as a predicate, for anything that wants to count them.
    OWNER HAS ALREADY GIVEN** — facts, answer it yourself, don't say you'll check
    with a partner — filtered by party, the newest 20. An answer carrying a
    phone number, an email or a street address still goes to them but is never
-   kept. The box offers Undo; the Conversation AI tab has the full list
+   kept. The box offers Undo; Automation → Bot replies → How the bot writes has the full list
    ("Answers you've given") to edit, add to, or prune.
 3. Settles the promise (`promise_kept`, `by: "answered"`) and writes
    `partner_answered`, so the row leaves Today. If the draft can't start
@@ -4973,6 +4981,9 @@ amounts, which is exactly what these answers contain.
 
 ### Today — only what needs you (2026-10-13)
 
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
+
 Matt: "get rid of the call section … Today should ONLY be for urgent, crucial
 tasks only I should do." Today is one list, **Needs you** (`TODAY_SECTIONS`,
 `urgentReasons` in shared/desk.js, applied before the fold so a person whose
@@ -4983,7 +4994,7 @@ CallCard's Hold / Meet / Walk away), paper to sign, a hand-off, a buyer's
 agreed price, a held deal blast, a closing that's due. Off it: the call list
 (first replies, gaps, houses they brought, hot offers, missed calls), the
 machine's own work, held underwrites and priced-not-sent offers (Offers →
-Draft), texts the machine started (check-ins, first texts, buyer pulses,
+Not sent yet), texts the machine started (check-ins, first texts, buyer pulses,
 floats — the Conversation outbox), deal housekeeping not yet due. The call
 list only ever fed this screen, so nothing about who gets texted changed. The
 Settings section for the call list is gone. Live snapshot: 85 rows → 18.
@@ -5015,6 +5026,9 @@ card — "GHL: Tier 2", "GHL: Offer Out", "GHL: no card" — from
 the page). Buyers don't get one.
 
 ### The Desk — one row per person, Call · Decide · Machine (2026-10-02)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 Matt's day ran across three places (Today, GHL's Tier 1 stage, the Offers
 tab) and Today listed the same agent up to three times for one house. The
@@ -5052,6 +5066,9 @@ Desk is Today's "Desk" tab (it was "Needs you"): the same rows, folded.
 
 ### The call list — who to call today, and why (2026-10-02)
 
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
+
 The phone is Matt's job; everything else is the machine's. `callList`
 (`shared/call-list.js`) builds the Desk's Call rows from the book — before it,
 a hot offer reached Today only after two failed pushes, and GHL's Tier 1 stage
@@ -5084,8 +5101,8 @@ transcript, or one logged by hand). A `call_attempt` lowers it for the day;
 `call_back` with a date hides it until then; after `triesBeforeMachine` calls
 with no answer it goes to the machine ("back to texting") and the person's
 other Call reasons become decisions. Rows past `callCap` wait behind "N more
-to call". Settings → The Desk's call list holds the five numbers
-(`saved.desk`, `normalizeDesk`). Nothing on the list sends anything.
+to call". The five numbers behind it are `saved.desk`
+(`normalizeDesk`); they have no boxes in Settings since the Desk went. Nothing on the list sends anything.
 
 **Answering a counter from the Desk.** A `call_counter` row carries
 `counter: { ours, theirs, gap, ceiling, overCeiling, basis, draftId }` (the
@@ -5195,7 +5212,7 @@ there and puts every call back on Today.
 - GHL → Contacts → Manual Actions → the phone calls are there with the why
   and the words; Today's calls is empty; a counter row says "In GHL Manual
   Actions".
-- Errors: app_errors area `ghl-calls` (Reports → Line's errors).
+- Errors: app_errors area `ghl-calls` (Automation → On & off → Background jobs lists the week's errors).
 
 **Known limits.** Completing or skipping a Manual Action in GHL without a
 call isn't seen by the app: the row stays off Today the rest of the day, and
@@ -5336,7 +5353,7 @@ out. Rules: `shared/ghl-stages.js` (`targetStage`, `planCard`, `planStageMoves`)
   "no fixers right now, I'll call when I have one". There was nothing to
   price, so no offer and no card, and since the bot's TIER 2 enrollment stood
   down (10-14) nothing else made one. Matt: "should have an opp in tier 2 so
-  we know to follow up with her". With Settings → "Give every agent we've
+  we know to follow up with her". With Settings → Alerts → "Give every agent we've
   talked with a Tier 2 card" (`ghlStages.tier2Repliers`, **off**), an agent
   whose last word to us is on record (a call, or a text of theirs) and who
   has nothing live and no open card gets one in Tier 2 (`repliedCard` in
@@ -5502,6 +5519,9 @@ is on the `pipelineMigrate` cursor. Order:
 4. Switch "GHL pipeline follows the offers" on.
 
 ### Tier 1 — GHL's stage, screened (2026-10-07)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 Matt: "where does the tier 1 come from in our today? It doesn't match up with
 the tier 1 in our opportunities pipeline, and that's my source of truth."
@@ -5720,6 +5740,9 @@ workflows wrote, and they drifted; these are derived on every read
 
 ### Only what needs you — the machine's rows, and hold then pass (2026-10-04)
 
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
+
 Matt, 2026-10-04: "today should only be for urgent things only a human should
 do and i expect the app to do everything else". The live Desk had 15 Call and
 25 Decide rows; about 35 needed nothing from him. What changed:
@@ -5871,6 +5894,9 @@ card to Offer Out, and Tier 1's Pass / Kick out / Add move cards on your
 press — see **Tier 1 — GHL's stage, screened**.
 
 ### Today's three groups, and the brake (2026-09-17)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 > Since 2026-10-02 the Desk (above) shows these rows folded by person in
 > Call · Decide · Machine; the pipeline still tags every row with the group
@@ -6159,12 +6185,12 @@ The bot used to get better only when Matt noticed a bad reply and said so in a c
 - **Did it help**: each applied proposal carries a scorecard, as-written % for its party and intent over the 14 days before and since. It reports "worth a look"; it never reverts on its own.
 - **Code gaps** are filed, not applied: "File for a fix" opens a GitHub issue labelled `coach` (Settings → Connections → GitHub: `githubRepo`, `githubToken`, fine-grained, Issues read/write on this repo only). `issueFor` cuts names to first names and removes phones, emails and street addresses; the issue carries draft ids, not thread text. The scheduled coding agent (`.claude/coach-agent.md`) takes one issue a run, writes a failing test, fixes it and opens a PR. It never merges. It has repo access and no app secrets.
 
-Switch: Conversation AI tab → Nightly coach (`conversationAi.coach { enabled, hour }`). **Off by default.** The autonomy dial does not touch it, since it sends nothing. Routes: `GET /api/dashboard/coach`, `POST /api/dashboard/coach/run { dryRun }`, `POST /api/dashboard/coach/:id/{apply,reject,revert,file,preview}`. State: table `coach_proposals`; run state on `job_cursors` name `coach` (the audit's gate: cursor written before the run, stale run retried, 3 tries a night). `coachedThrough` on the cursor is the bookmark, so a missed night is read the next one (72h at most).
+Switch: Automation → Bot replies → Advanced → Nightly coach (`conversationAi.coach { enabled, hour }`). **Off by default.** The autonomy dial does not touch it, since it sends nothing. Routes: `GET /api/dashboard/coach`, `POST /api/dashboard/coach/run { dryRun }`, `POST /api/dashboard/coach/:id/{apply,reject,revert,file,preview}`. State: table `coach_proposals`; run state on `job_cursors` name `coach` (the audit's gate: cursor written before the run, stale run retried, 3 tries a night). `coachedThrough` on the cursor is the bookmark, so a missed night is read the next one (72h at most).
 
 ### Reviewed lessons in the next draft (2026-12-12)
 
 The coach was the only way a correction reached a later reply, and it was
-never run. Conversation AI → **Learn from your corrections**
+never run. Automation → Bot replies → Advanced → **Learn from your corrections**
 (`conversationAi.learnFromReviews.enabled`, **off** by default) puts up to 3
 past corrections in the prompt when someone writes the same kind of text. It
 makes no model call of its own.
@@ -6185,6 +6211,9 @@ makes no model call of its own.
   did can be counted.
 
 ### Teaching the bot from Today (2026-09-22)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 Every row on Today is a place the bot stopped and a person had to act. Matt
 asked to say, on each one, what the bot should have done instead, and to
@@ -6224,6 +6253,9 @@ reads "noted · <category>"; a second save is a newer verdict.
   and not shown to the model.
 
 ### Today's work pane (2026-09-23)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 > The pane is the same on the Desk (2026-10-02), with two additions: a Call
 > row's **call card** under the heading (goal, ours vs theirs, the opener,
@@ -6389,6 +6421,9 @@ drafts). It used to fall back to "An agent", because the name lookup only
 knew buyers.
 
 ### Dismiss on any Today row (2026-09-28)
+
+> **The screen is gone** (2026-10-20, "No Today: who owns what" below). The rules still run: they decide
+> what reaches Offers → Needs you, GHL's calls and Slack. Read the screen parts as history.
 
 Matt, on the 1415 2nd St closing row: some panes had nowhere to dismiss. Every
 row's header now has **Dismiss** (key **D**), except drafts (the composer's
@@ -6794,7 +6829,7 @@ same nightly pass now closes them (`retireStaleUnsent`,
 
 ### Sounding like a person (the send layer)
 
-Conversation AI page → "When it sends on its own". Three things beyond the
+Automation → Bot replies → What it may send → "When it sends on its own". Three things beyond the
 delay band and the hours:
 
 - **Intent-aware delay.** Quick intents (a question, a check-in, "send me
@@ -6858,14 +6893,14 @@ one check, and the later check-in branches import its words (`VOICE_RULE`,
   a repeat. (d) The agent emails at queue (`ghl-broker/outreach-email.js`):
   one that repeats an email we sent them walks to the next; what still trips
   waits as a draft; the draft carries `voiceFlags`. (e) The nightly coach
-  rejects an example or a rule that teaches a tell. (f) Autopilot → Agents and
-  the Conversation AI page show what it sees beside Matt's saved first
+  rejects an example or a rule that teaches a tell. (f) Automation → Agent texts and
+  Bot replies show what it sees beside Matt's saved first
   texts, follow-ups, check-ins, emails, examples, rules and instructions.
 - **Never blocking a person.** Matt pressing Send is Matt deciding. Matt's
   own saved texts (anything not equal to a shipped default, and the v1 texts
   a rollback restores) are flagged, never held or rewritten.
 - **Settings.** `conversationAi.checkIns = { lint: true, pools: "v2" }`
-  (Conversation AI → Texting rules). `lint` off stops the check everywhere.
+  (Automation → Bot replies → How the bot writes → Texting rules). `lint` off stops the check everywhere.
   `pools` `"v1"` puts the Oct 17 check-ins, follow-ups and emails back in one
   field (`LEGACY_*` in `shared/standard-texts.js`, `shared/outreach-opener.js`,
   `shared/outreach-email.js`). Both only hold or reword, so they ship on.
@@ -6889,7 +6924,7 @@ one check, and the later check-in branches import its words (`VOICE_RULE`,
 - **The emails.** Intro (8 bodies) and check-in (8 bodies, lowercase
   subjects), 50 to 85 characters, picked per agent, never "a couple of days
   ago". Both end "If you'd rather I didn't email, just reply and say so." and,
-  when `outreachAutopilot.postalAddress` is set (Autopilot → Agents → the
+  when `outreachAutopilot.postalAddress` is set (it was beside the
   intro email; default empty), the address on its own line under it. Matt
   took the opt-out line off the check-ins on 10-20; this puts it back on
   both (CAN-SPAM), one line to drop if he says so. A stored copy of the 10-20
@@ -7070,9 +7105,9 @@ draft promises, asks for or sets a time for a call".
 
 ### Booking calls (the calendar as a guard) — retired 2026-11-10
 
-Retired: see above. What follows is how it worked.
+Retired: see above, and its card is gone from the page. What follows is how it worked.
 
-Conversation AI page → "Booking calls". Pick a calendar (needs
+The "Booking calls" card. Pick a calendar (needs
 `calendars.readonly` and `calendars/events.write` on the Private
 Integration; a calendar id can be pasted without the list). When a message
 sounds like scheduling — or we recently offered times — the broker reads the
@@ -7106,8 +7141,12 @@ ask rule. Behind it is the same function the Send button uses, so the
 lifecycle, the `sends` record and the status advance are identical; an offer
 that already went out is reported, not re-sent.
 
-**After a clean underwrite.** Agent playbook → "Send the offer after a clean
-underwrite". When an auto-underwrite finishes with status `new` (every gate
+**Right away.** Automation → Bot replies → What it may send → Playbooks → Listing
+agents → "Send the written offer right away" ("Send the offer after a clean
+underwrite" until 2026-12-16; `sendOffer.onClearUnderwrite`). With automatic
+pricing off it only applies to a house you priced and handed over with **Let the
+bot send it**; the grade A and B letters wait for automatic pricing, and the page
+says so. With it on: when an auto-underwrite finishes with status `new` (every gate
 passed — a gate-held DRAFT never qualifies), the agent has replied to us at
 least once, and the clock is inside the auto-send hours, the documents go by
 the playbook's channels with no realm check. Otherwise the usual float
@@ -7321,7 +7360,7 @@ come back dead. `ghl-broker/delivery-watch.js` reads it back. Pure rules:
   of yours) writes `phone_ok`: the strikes before it stop counting and the
   tag comes off.
 - **One retry of a blocked deal text** (`dispoAutopilot.retryBlocked`,
-  Autopilot → Investors; ships off, and does nothing while the delivery check
+  Automation → Buyer texts → Setup; ships off, and does nothing while the delivery check
   is off): a `blast_open` or `blast_nudge` the
   carrier blocked (30007) is drafted once more, per buyer per deal (claim
   `send_retried`, dedupe `retry:<offerId>:<contactId>`), as the same text
@@ -7516,7 +7555,7 @@ fails to send is logged and leaves the reply's own send alone.
 
 **Where the card lives:** `settings.conversationAi.contactCard` (`vcard`,
 `fileName`, `onAsk`, `onPass`, `askText`, `passText`, `askRepeatDays`), set under
-Conversation AI → Contact card. Matt's phone number stays out of the repo. The
+Automation → Bot replies → Advanced → Contact card. Matt's phone number stays out of the repo. The
 first save mints `token`. The carrier fetches the card from
 `GET /card/<token>` on the broker (`PUBLIC_BASE_URL`, outside the location gate,
 because the token is the credential). That route serves `text/vcard` with a
@@ -7672,7 +7711,7 @@ offers).
   move it was, and the next move drops the stamp.
 - **The readers that mean "we moved on price"** read either stamp: the
   counter pass line and the first-no rule in `reply-agent.js`, the stalled
-  counter in `shared/conversation-audit.js`, the Flow tab's machine share,
+  counter in `shared/conversation-audit.js`, Activity's automatic share,
   `offerStageAt`, and the hot clock in `next-follow-up.js` and
   `follow-up-sweep.js`. So a move still counts for the first-no rule.
   `send_offer` after a move (`afterCounter`) counts only a send after the
@@ -7902,7 +7941,7 @@ at all. Two faults, both fixed:
     they are keyed on a fingerprint of the saved settings.
   - What's kept is the page or the plan, never the reads behind it (the
     follow-up page used to hold up to 100,000 events for a minute).
-  - The Autopilot tabs read `GET /api/dashboard/autopilot` (the switch pills
+  - The Automation tabs read `GET /api/dashboard/autopilot` (the switch pills
     alone) instead of all of Today. Flow reads its few missing names by id,
     counts the cold agents without building Today (`coldNoReplyCount`,
     shared/pipeline.js), and doesn't poll a past day at all.
@@ -7914,8 +7953,8 @@ at all. Two faults, both fixed:
     tick's Today read. The agent check-in plan the nightly audit makes
     without GHL is kept apart from the one the pages share. The Activity
     tab's GHL scan runs 3 at a time.
-  - **Buyers too (2026-12-05).** `GET /api/dispo/investors` (Dispositions,
-    and Luxury → Buyers, which opens on it) read the whole book, two
+  - **Buyers too (2026-12-05).** `GET /api/dispo/investors` (the Buyers page
+    and Luxury → Builders) read the whole book, two
     20,000-event reads, every unsubscribe and a 50,000-event purchase read
     on every open, and answered about 4MB. It is kept 60 seconds a location
     and filter, behind the same `heavyGate`, and `?fresh=1` works as above.
@@ -7931,7 +7970,7 @@ at all. Two faults, both fixed:
     names of the contacts its rows name by id (`contactNamesByIds`, 5,000
     ids a read), and finds our own contact from those, instead of reading
     the whole book every tick.
-  - Check after a deploy: open Reports → Line twice quickly; the broker's
+  - Check after a deploy: open Reports → Results twice quickly; the broker's
     log shows no error and `GET /` keeps answering.
 - **One retry and one rate limit for every GHL call (2026-11-09,
   `makeClient` in ghl.js).** A read (a GET, or the contact search) that gets
@@ -8047,7 +8086,7 @@ is watched for this only, never for a price-drop text.
 Matt, 2026-10-20: "Today really shouldn't just exist. These things should be
 automatically handled by the app." The Desk and the app's Tier 1 tab are gone.
 `/dashboard` (any view) opens Offers (`messaging-app/src/links.js` movedTo);
-old `?view=flow|dashboard|conversation` links still go to Reports / Autopilot.
+old `?view=flow|dashboard|conversation` links still go to Reports and Automation.
 **In GHL, remove the "Today" Custom Menu Link** (or point it at Offers).
 
 Matt prices; the machine does the rest. GHL's Acquisitions pipeline is the
@@ -8115,8 +8154,8 @@ Matt's answers the same day kept it shorter:
   "went quiet", with its pass note due. `pass-note.js` texts the agent. This
   only happens with the stage there.
   - **Working days (Matt, 2026-11-10, decision 11).** The clock counts
-    weekday hours, Pacific, and not the days off in Conversation AI → auto
-    send (`conversationAi.autoSend.offDays`): `needsMattPassDue` /
+    weekday hours, Pacific, and not the days off in Automation → Bot replies → When it
+    sends on its own (`conversationAi.autoSend.offDays`): `needsMattPassDue` /
     `needsMattPassAt` with `workingHoursBetween` / `addWorkingHours`
     (shared/paper-follows.js, which now take `{ offDays }`). A house that
     lands Friday at 10am passes Wednesday at 10am, not Monday. 18 of the 43
@@ -8211,14 +8250,14 @@ Before you sign already carry a yes.
 **Held replies to agents (2026-12-10 audit, BOTOUT-2, MO-1, BOT-5).** 89
 held replies had an agent's text waiting, a median of 8 days, and 8 reached
 Needs Matt: a buyer-rep agreement, a referral fee, a list-back. The machine
-owned them and could never send them. Conversation AI → **Held replies to
-Needs Matt** (`conversationAi.heldToNeedsMatt.enabled`, **off** by default)
+owned them and could never send them. Automation → Bot replies → Advanced →
+**Held replies on the Needs you list** (`conversationAi.heldToNeedsMatt.enabled`, **off** by default)
 puts them there as paper:
 
 | When | The card says |
 |---|---|
 | a reply to an agent's text held for a person (the model's `needsHuman`, or a gate flag "a person's call", "your answer", "yours to") 4 working hours after their text, under 14 days old | Their text on <street> is held for you: <the hold's reason> |
-| with **Also replies the bot sent flagged** on too (`conversationAi.heldToNeedsMatt.sentFlagged`, **off** by default): a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
+| with **Also put replies the bot sent but flagged for you on the list** on too (`conversationAi.heldToNeedsMatt.sentFlagged`, **off** by default): a reply the bot sent itself (`autoSent`) with `needsHuman` set, in the last 7 days | The bot answered their text on <street> and flagged it for you: <the reason> |
 
 - The sent half has its own switch because nobody has counted it: the
   conversation history route leaves `needsHuman` off, and with
@@ -8301,7 +8340,7 @@ sent it, so it still comes back at once.
 | Reports | `https://<site>/reports?location_id={{location.id}}` | Activity · Results |
 | Luxury | `https://<site>/luxury?location_id={{location.id}}` | Sellers · Builders, and the Lot finder; New offer starts as a luxury lot |
 
-The Offer Generator's own Offers and Deals tabs leave luxury lots out: that page is the agent-outreach book. Deals shows every kind.
+Offers leaves luxury lots out: it is the houses that come through listing agents. Deals shows every kind, with an Agent / Luxury switch when a tab holds both; Luxury has no deals page of its own. A luxury seller's offers are on Luxury → Sellers.
 
 Cross-app links go through `messaging-app/src/links.js`.
 
@@ -8313,15 +8352,31 @@ Cross-app links go through `messaging-app/src/links.js`.
   paused, or switched off on the server, and how many are scheduled and waiting
   for you. Its one button pauses everything: `conversationAi.enabled` goes off
   after a confirm that says what stops and what doesn't. Turning it back on
-  confirms too and says what starts. Texts the pause held go back to drafts and
-  do not come back by themselves.
+  confirms too and says what starts. What it holds and doesn't is below.
+- **What the pause holds** (`pause-button.test.mjs`). Every scheduled row in the
+  outbox, whatever kind, goes back to a draft: follow-ups, check-ins, first
+  texts, deal texts, promise texts, pass notes, walkthrough asks, lot owner
+  texts, replies and emails. One written after the press is handed back when it
+  comes due (`sendDueDrafts` `enabledFor`). The sweeps that start texts check the
+  same switch, and a letter waiting to send itself waits.
+- **What it doesn't hold.** A send already leaving when you press. Anything you
+  send yourself. Texts GoHighLevel workflows send: the morning outreach sweep and
+  its second workflow (`outreachAutopilot`) have their own switch on Agent texts
+  and can still enroll agents while paused, when the first text is set to a
+  GoHighLevel workflow.
+- **Turning it back on** changes `conversationAi.enabled` and nothing else: what
+  was off stays off, and lot owner texts stay paused while `lotFinder.focus` is
+  `builders`. It schedules nothing. Held texts stay drafts, with one exception:
+  the nightly check (and the daytime pass, if on) may send a held **reply** that
+  passed every check and is under 3 days old (`releasableHeld`), and it can't tell
+  one the pause held from any other.
 - **The list** (`autopilotSummary`, `shared/graduation.js`) is one row per thing
   the app does by itself, in four groups: Agents, Luxury, Buyers, Behind the
   scenes. A row is **Sends by itself**, **Waits for you**, **Off** or **Stopped
   itself** (`SWITCH_LABEL`). The tab that owns a switch changes it ("Change").
   A test checks that no preset turns on automatic pricing or the lot finder.
 - **What stopped itself** is the lane breaker's strip and the job trouble lines.
-- **The folds** read only when opened (`LazyFold.jsx`): last night's check and
+- **The folds** read only when opened (`Fold.jsx`): last night's check and
   the coach, background jobs with the week's errors, and the presets.
 - **Reads.** `GET /api/dashboard/autopilot` (settings, one draft read, and the
   counts) and `GET /api/dashboard/jobs` (the job table and errors, no line
@@ -8432,7 +8487,7 @@ timeline. Check: `GET /api/dashboard/flow` → `stages[3].key === "talked"`;
 
 ## Line (Reports → Results, 2026-09-29)
 
-**The page (2026-12-16).** Reports → Results (`view=line`) answers "what did we make, and what worked". In order: fees we made, a warning when new agents are drying up, "What happened to our offers" (a fold), how deals came to us, off-market vs listed, what buyers paid, then what we learned (three folds). The old Lessons link (`view=lessons`) lands here. A fold reads its data when it opens, so the page opens on one read. The stations, waits, leaks, coverage and job rows below are still computed for Slack, the nightly audit and the On & off page's job list; they are no longer drawn here.
+**The page (2026-12-16).** Reports → Results (`view=line`) answers "what did we make, and what worked". In order: fees we made, a warning when new agents are drying up, "What happened to our offers" (a fold), how deals came to us, off-market vs listed, what buyers paid, then what we learned (three folds). The old Lessons link (`view=lessons`) lands here. A fold reads its data when it opens, so the page opens on one read. Every count on it is one row a house, the current one, as on Offers: `GET /api/dashboard/funnel` leaves out the rows `annotateCurrent` calls replaced, and the fold's "Since we started" line is `offerStats` (`offer-stats.js`) over the same book. The stations, waits, leaks, coverage and job rows below are still computed for Slack, the nightly audit and the On & off page's job list; they are no longer drawn here.
 
 The whole business as one line, measured the way a factory floor is: is each station keeping pace, where does work wait, and what fell off with nothing scheduled. It only reads. Nothing on the page changes a price or a switch by itself; a setting lesson changes only when you press Apply.
 
@@ -8492,7 +8547,7 @@ never-texted, off-market). Check: `GET /api/dashboard/line` → `supply`.
 ## Machine health — the keys, the stoppers, the red line (2026-11-23)
 
 The 11-11 Apify outage ran a week before anyone saw it: the only warnings
-were a #machine line nobody was tagged on and Reports → Line. Now:
+were a #machine line nobody was tagged on and a row on the old Line page. Now:
 
 - **Key check** (`ghl-broker/key-health.js`, off until `keyHealth.enabled`;
   turn it on with `PATCH /api/offers/settings { "keyHealth": { "enabled": true } }`).
@@ -8574,7 +8629,7 @@ were a #machine line nobody was tagged on and Reports → Line. Now:
 
 Matt couldn't see what follow-up the app was generating, or what was queued for any one agent, offer or buyer. The answer was spread over the Offers column (offers only, next touch only), the check-in plan, the follow-ups preview and the Line, and buyers had nothing. This page puts it in one place, laid out like his sketch. It only reads.
 
-**Where it lives.** `/reports?view=followup` (`&period=today|week|month|ytd` opens a period). The route is `GET /api/dashboard/followup?period=`, kept a minute per location and period, one compute at a time (`?fresh=1` computes it again, or joins one already running). The rows behind a bar or a row come from `GET /api/dashboard/followup/items?period=&bucket=|mechanism=|group=|state=`, capped at 300.
+**Where it lives.** `/?view=followup` (the old `/reports?view=followup` still lands; `&period=today|week|month|ytd` opens a period). The route is `GET /api/dashboard/followup?period=`, kept a minute per location and period, one compute at a time (`?fresh=1` computes it again, or joins one already running). The rows behind a bar or a row come from `GET /api/dashboard/followup/items?period=&bucket=|mechanism=|group=|state=`, capped at 300.
 - Arithmetic and catalog: `shared/follow-up-engine.js` (`buildFollowUpEngine`, `FOLLOW_UP_MECHANISMS`).
 - Reads: `ghl-broker/follow-up-engine.js` (`followUpEngineFor`).
 - Page: `messaging-app/src/FollowUpView.jsx`.
@@ -9061,19 +9116,17 @@ The companion is a narrow app window that sits beside GoHighLevel and shows whoe
 
 ## Agent Outreach
 
-**Separate app, same Netlify site.** Agent Outreach lives at the `/agents`
-path: `https://<site>/agents?location_id=<LOCATION>` (own header/nav, no offer
-tabs; the offers app at `/` does not show Agent Outreach). No extra deploy or
-env needed — the SPA redirect serves the same bundle and the app switches on
-the path. Add it to GHL as a second Custom Menu Link pointing at
-`https://<site>/agents?location_id={{location.id}}`.
+**Where it is (2026-12-16).** Automation → **Agent texts** (`/?view=agents`): the
+texts and how they did, then **Agent list** (every agent found, the daily sweep,
+pulling listings) and **Setup** as folds. It was a separate app at `/agents`
+until 2026-11-23; that path and any GHL menu link to it open the same page.
 
 To later split it onto its own domain: deploy a second Netlify site from this
 repo with env `VITE_APP_MODE=outreach`, and add that origin to the broker's
 comma-separated `APP_ORIGIN`.
 
 
-The Agent Outreach tab pulls active MLS listings from RentCast, groups them by
+**Agent list** on Agent texts pulls active MLS listings from RentCast, groups them by
 listing agent (each agent's most-fixer-like listing becomes the outreach
 "hook"), flags agents already in GHL, and bulk-imports selected agents as
 contacts. Every pull lands in a **batch** — a saved, named cohort you can
@@ -9081,8 +9134,8 @@ switch between, rename, and delete from the batch picker (auto-named
 "zips · date"; renaming changes future import tags).
 
 1. Settings → Connections → paste a RentCast API key
-   (rentcast.io/api, free Developer tier = 50 requests/month) and set the
-   default market (zips or city/state).
+   (rentcast.io/api, free Developer tier = 50 requests/month), and set the
+   default market (zips or city/state) under Agent texts → Setup.
 2. The first import auto-creates the contact custom fields (`hook_address`,
    `hook_price`, `hook_dom`, `hook_url`, `brokerage`) and tags each contact
    with the batch's tag (`agent-outreach-<batch-name-slug>` — always applied)
@@ -9155,7 +9208,7 @@ hits the market", "first look").
   "never pitch 'off-market deals' or claim we have any… you may ask for those
   lightly, at most once a month", and "Mention off-market deals" in the
   agent's may-not list became "Claim we have off-market deals". The live
-  playbook needs the same two edits (Conversation AI tab), or its old rule
+  playbook needs the same two edits (Automation → Bot replies), or its old rule
   outvotes the ask.
 
 ### Source like the deals with committed buyers (2026-10-09)
@@ -9619,7 +9672,7 @@ only picked ones count. While the check-in is on:
 
 GHL keeps starting the nurture on every Tier 2/3 stage move, which the app
 can't stop, so switch it to Draft in GHL the same day the check-in goes on
-(keep it rather than delete it). Settings → "Replaces these GHL check-in
+(keep it rather than delete it). Automation → Agent texts → Setup → "Replaces these GHL check-in
 drips" lists GHL's nurture workflows to tick; **Count who's in them**, then
 **Take everyone out now** (`POST /api/outreach/pulse/leave-drips {dryRun}`,
 live only with the check-in on; progress at `GET /api/outreach/pulse/leave-drips`)
@@ -9980,7 +10033,7 @@ and none of those is a house.
   from the standard buyer brief (confirm the buy box or ask for it) instead
   of waiting. Agents still wait.
   About 1 to 1.5 cents a check-in on the Batch API, double in shadow.
-- **How to roll it out.** Conversation AI page → "Texting rules" → "Check-ins:
+- **How to roll it out.** Automation → Bot replies → How the bot writes → "Texting rules" → "Check-ins:
   one real thing". Set Composer to Shadow for about a week; press **Read 3
   side by side** (`POST /api/outreach/pulse/preview { compose: true }`) until
   you've read about 30. Then On at 50% for three weeks and compare the arms
@@ -10302,7 +10355,7 @@ it is a check-in from `outreachAutopilot.opener.checkIns`, the next one
 along each time (`repeatN` on the descriptor). Before this a repeat rung
 read as step 1 and resent follow-up 1. Repeats end with the sweep's 60-day
 window (`OUTREACH_NUDGE_WINDOW_DAYS`), so the last is day 58. A saved ladder
-is kept as saved: the live one is set on Autopilot → Agents. The intro
+is kept as saved: the live one is set on Automation → Agent texts. The intro
 email (`outreachAutopilot.introEmail`: `enabled`, `autoSend`, `day` 2,
 `subject`, `body`; off by default) runs at the end of the morning follow-up
 sweep (`ghl-broker/outreach-email.js`): an agent the app first-texted
@@ -10330,7 +10383,7 @@ SMS going out. SMS is working, the email sequence is not." The day-2 intro
 email and the check-in emails above are removed, not switched off:
 `shared/outreach-email.js`, `ghl-broker/outreach-email.js` and their
 vendored copy are deleted, the morning sweep no longer has an email phase,
-and Autopilot → Agents no longer draws or edits an email step. The numbers
+and Agent texts no longer draws or edits an email step. The numbers
 behind it were already in the 11-09 voice audit: 1.7% replies on 408 intro
 emails, none on 124 check-in emails, and 48 of them went to agents who had
 opted out by text before the channels were joined up.
@@ -10367,7 +10420,7 @@ window capped at 5,000 events, and the store keeps the newest rows when it
 cuts. At October's volume (first texts, follow-ups, and every agent's and
 buyer's replies) that was about the last three weeks, so an agent first
 texted a month ago wasn't in the read: of 69 day-30 check-ins due by 11/6,
-one went. Reports → Follow-up planned from the same read and showed nothing
+one went. The follow-up page planned from the same read and showed nothing
 missing. The old check-in pool had three texts for four rungs, so day 58
 repeated day 16.
 
@@ -10490,8 +10543,8 @@ filled phone is never a source for another fill. The office's own phone
 week (`GHL_RECHECK_DAYS`), not on every pull, and never about one with no
 phone; the import still asks again, one at a time, before it creates anyone.
 
-**A phone from Zillow (2026-10-02, off by default).** Settings → Agent
-Outreach → "Find a phone on Zillow for agents RentCast has none for"
+**A phone from Zillow (2026-10-02, off by default).** Automation → Agent
+texts → Setup → "Find a phone on Zillow for agents RentCast has none for"
 (`outreachAutopilot.zillowLookup {enabled, perRun 25}`). On the sweep's pulls
 only, after the cross-fill, agents still without a phone have their hook
 listing read by the Apify Zillow detail actor (`fetchZillowAgentContacts` in
@@ -10513,7 +10566,7 @@ from `cycleDay` in Pacific time and is summed by the store
 (`sumOutreachRequests`, every pull since the cycle began); it used to read
 the newest 200 pulls and undercount. The Pull button stays at ten requests a
 press. `GET /api/outreach/autopilot` returns `budget {used, budget, reserve,
-runsLeft, perRun, since}`; the Agents page meter reads the same numbers. The
+runsLeft, perRun, since}`; the Agent texts meter reads the same numbers. The
 Activity page's meter (`GET /api/dashboard/summary` `outreach.usage`) reads
 `rentcastBudget` too since 2026-11-09: from the billing day, against the plan
 in Settings (it counted from the 1st against a hard-coded 50).
@@ -10636,7 +10689,7 @@ on the agent auto-send list — that is the shakedown. When it actually leaves,
 an `outreach_sent` event lands on the contact, and that is what the
 "Reached out, no reply" ladder (2/5/9/14/21/30 by default, off by default)
 counts from. Any reply, an offer, a realm-yes, or a deal ends the ladder;
-when it runs out the agent is counted on Reports → Flow ("N cold agents never
+when it runs out the agent is counted on Reports → Activity ("N cold agents never
 answered", `counts.coldNoReply`). It is not a row on Today (2026-09-17): there
 is nothing for a person to do about an agent who never answered.
 
@@ -10823,7 +10876,7 @@ agent-smsblast workflow to the app, so each one is written fresh in his voice:
   put it on the auto-send list. Enable the `outreach_nudge` ladder for the
   14-day follow-up.
 
-On the Agents page the strip at the top says whether the sweep is on, when
+On Agent texts → Agent list the strip at the top says whether the sweep is on, when
 it last ran, and offers "Preview today's sweep" (pull + pick, writes nothing
 to GHL — a cold cache still spends RentCast requests) and "Run it now".
 `GET /api/outreach/autopilot` returns the same; `POST /api/outreach/autopilot/run`
@@ -10831,7 +10884,7 @@ with `{ "dryRun": false }` runs it.
 
 ## Gatekeepers (estate attorneys, title, escrow)
 
-Added 2026-10-26. This is a second supply line beside listing agents, using the same playbook: a public feed names the gatekeeper, one specific house opens the door, and the ask is the next house. It is sequenced on its own, apart from agents. Autopilot → **Gatekeepers** tab; API `/api/gatekeepers` (`routes/gatekeepers.js`).
+Added 2026-10-26. This is a second supply line beside listing agents, using the same playbook: a public feed names the gatekeeper, one specific house opens the door, and the ask is the next house. It is sequenced on its own, apart from agents. The page is **Attorneys, title & escrow** (`?view=gatekeepers`), linked at the bottom of Automation → Agent texts; API `/api/gatekeepers` (`routes/gatekeepers.js`).
 
 **Where they come from** (`gatekeeper-feed.js`):
 - **Probate notices.** Every personal representative publishes a Notice to Creditors (RCW 11.40.020) naming their attorney. `shared/probate-notice.js` reads the statutory labels, in any newspaper layout. Each notice becomes an attorney (`gatekeepers`, key `wsba:<bar no>`) and an estate (`gatekeeper_hooks`, key `probate:<county>:<cause no>`).
@@ -10867,8 +10920,8 @@ Added 2026-10-26. This is a second supply line beside listing agents, using the 
 - **Checks on every draft** (`draftFlags`): machine tells (no "reach out", no em dashes, no "!", no referral fee, no "public records"), carrier words, length, and whether it names their estate or closing. A flagged draft is written once more; if it still has flags it waits for Matt with them shown.
 - **Sending.** Drafts wait in the outbox unless `autoSend` is on **and** `CARD_SENDS_ENABLED` is set **and** the draft carries no flags.
 - **Replies.** The reply agent never answers a contact tagged `gatekeeper` / `gatekeeper-*` (`handsOffReason`). It won't classify one as an agent from their words or from our offer book, and no agent or buyer ladder starts a text to one. An inbound from one writes `gatekeeper_replied`, which ends their sequence. A call, Matt's own text, an email in Gmail or an opt-out also ends it.
-- **Controls:** `GET /api/gatekeepers/sweep` shows the last run; `POST /api/gatekeepers/sweep/run {dryRun}` runs it now. The tab's "Sequence" panel holds the switches and the "Dry run now" button.
-- Gatekeeper drafts are left off the Follow-up page (`EXCLUDED_KINDS`): they're their own line.
+- **Controls:** `GET /api/gatekeepers/sweep` shows the last run; `POST /api/gatekeepers/sweep/run {dryRun}` runs it now. The page's "Sequence" panel holds the switches and the "Dry run now" button.
+- Gatekeeper drafts are left off Scheduled & sent (`EXCLUDED_KINDS`): they're their own line.
 
 **Desk rows** (`shared/call-list.js`):
 - `call_gatekeeper_replied` (score 97): they answered our note, within 14 days. The bot never answers one, so this row is the only thing that answers them.
@@ -10883,20 +10936,19 @@ Added 2026-10-26. This is a second supply line beside listing agents, using the 
 
 ## Dispositions (investor book)
 
-**Separate app, same Netlify site**, at the `/dispo` path:
-`https://<site>/dispo?location_id=<LOCATION>`. Same deal as `/agents` — no extra
-deploy or env, the SPA redirect serves the same bundle. Add it to GHL as another
-Custom Menu Link pointing at `https://<site>/dispo?location_id={{location.id}}`.
-(Own domain later: a second Netlify site with `VITE_APP_MODE=dispo`, plus that
-origin in the broker's `APP_ORIGIN`.)
+**Where it is (2026-12-16).** The buyer list is More → **Buyers**
+(`/?view=book`); what buyers are texted is Automation → **Buyer texts**
+(`/?view=investors`). It was a separate app at `/dispo` until 2026-11-23; that
+path and any GHL menu link to it open Buyers. (Its own domain: a second Netlify
+site with `VITE_APP_MODE=dispo`, plus that origin in the broker's `APP_ORIGIN`.)
 
-The acquisitions side (`/agents` → offers → deals) finds properties; this is the
+The acquisitions side (agents → offers → deals) finds properties; this is the
 other half — who buys them. It mirrors your investor contacts out of GHL, searches
 them by **buy box**, and hands a shortlist to a GHL workflow.
 
 1. **Sync** pulls every contact carrying an investor tag (default `investor`,
-   `investor-active`, `investor-stale`, `on-deal`; override in Settings →
-   "Dispositions"). Read-only against GHL, safe to run any time; it prunes
+   `investor-active`, `investor-stale`, `on-deal`; override in Automation →
+   Buyer texts → Setup → "Buyer tags"). Read-only against GHL, safe to run any time; it prunes
    contacts that lost their tag. Re-run it after tagging new buyers, or tick
    Automation → Buyer texts → Setup → "Sync the investor list from GHL every night"
    (`dispoAutopilot.bookSync`, off by default, 4am Pacific, audit-style
@@ -10910,7 +10962,7 @@ them by **buy box**, and hands a shortlist to a GHL workflow.
    `doc.custom` and the record in `doc.record`; a re-render leaves `synced_at`
    alone, so "last synced" still means the last GHL read. A contact who isn't
    in the book (no buyer tag) is never added by a text. Edit a buy box inline on
-   the Investors page and only the fields you changed are written back to GHL —
+   the Buyers page and only the fields you changed are written back to GHL —
    the sweep's other findings are never clobbered.
 3. **Search** takes plain English ("cash buyers for a gut-job duplex in Tacoma
    under 400k"). The AI turns it into criteria — shown as removable chips so you
@@ -10931,7 +10983,7 @@ them by **buy box**, and hands a shortlist to a GHL workflow.
    at the top asks the conversations instead of the buy boxes. A luxury lot's
    buyers are called: its Text button is off.
 5. **Tag & blast** applies a per-blast tag (`<prefix>-<deal>`, prefix in
-   Settings) plus the `dispo-blast` trigger tag (`DISPO_TAG`). Build a GHL
+   Automation → Buyer texts → Setup) plus the `dispo-blast` trigger tag (`DISPO_TAG`). Build a GHL
    workflow on the trigger tag to send the deal. Live tagging requires
    `DISPO_BLASTS_ENABLED=true` on the broker; otherwise every blast is a
    dry-run preview.
@@ -10995,7 +11047,7 @@ Bagley. Matt's own plain wording went through. Now:
   {numbers}. Any interest in it for your next project?". `{what}` is "a
   house", or "a lot" / "a mobile home in a park" when the kind says so. No
   link and no walkthrough question: the link goes when they answer. Edit it on
-  Autopilot → Investors ("To a buyer who has never written back"); empty is
+  Automation → Buyer texts ("To a buyer who has never written back"); empty is
   the built-in text. A saved text that says "under contract" is never used
   (`normalizeColdDealText`), and the editor refuses to save one. The draft
   carries `outbound.cold`, and `blast-refresh.js` writes it again in the cold
@@ -11319,7 +11371,7 @@ interest, meaning they said something.
   `dataroom_viewed` count people only. The access log records the bot visit as
   `preview` (`isLinkPreview`, `routes/dataroom.js`). On 3511, 19 of 48 "opens"
   came within two minutes of the text.
-- Today's `blast_no_opens` row now offers **Find more buyers**, not "Nudge them".
+- The `blast_no_opens` row offered **Find more buyers**, not "Nudge them".
 
 ### A buyer hears from us at most once a week (2026-10-05)
 
@@ -11400,7 +11452,7 @@ from borrower lists (the "enhanced borrower list builder" CSV export):
 - `city-`/`region-` sit inside the tag on purpose: a bare `dispo-<city>` is read
   as a *blast* tag by the buyer-feedback package (`blastTagsFor`).
 - Each financed property is a `property_financed` event on the contact record;
-  the Investors table reads Market / Does / Last flip / Largest loan from those
+  the Buyers table reads Market / Does / Last flip / Largest loan from those
   and the tags, with region → city and type filters and sortable columns.
 
 **Retag an existing list** (tags only, never creates):
@@ -11860,7 +11912,7 @@ dispositions, we need to call individually. We can't have mass texts or
 check-ins going out." RCW 19.190.060 says the same for builders found off
 public records (the luxury lane's research section above).
 - **The check-in skips every luxury buyer** (`shared/luxury-buyers.js`
-  `callOnlyBuyer`): everyone on the Luxury → Buyers list (`luxuryBuyerFit`:
+  `callOnlyBuyer`): everyone on the Luxury → Builders list (`luxuryBuyerFit`:
   a builder, new construction, a land box, their own words) and anyone tagged
   `lot-pocket-<id>`. `counts.callOnly` says how many a run passed over. 331
   of the 2,892 in the book on the day.
@@ -12135,7 +12187,7 @@ Matt: focus the app on single-family residences. Multi-family stays a kind an of
   - The held draft shows as "Not single-family: <address>" with **Pass on it** (drop) and **Underwrite anyway**. That button starts the auto-underwrite again (`POST /automations/underwrite/retry` with `anyKind: true` and `replaceOfferId` set to the held draft). It skips only the kind hold. Every other gate and dedupe still applies, and the result replaces the held draft. The run prices the row's house: like a run from the offer form, it skips the listing-link and thread-referee checks that can move an ordinary run to whatever house the thread moved on to (`addressSource: "anyway"`).
   - The nightly triage calls it a person's call (`shared/held-underwrites.js`) and retires it after 14 quiet days like any hold. Nobody is asked for numbers on it.
 - **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home or multi-family gets a kind no (land came off that list 2026-12-10: the buy box asks the lot size instead, and `lane-holds.js` holds a no) and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
-- **Outreach:** the autopilot's default types are `Single Family` only (`DEFAULT_PROPERTY_TYPES`). The live setting was already that. The Agent Outreach page already defaulted to it.
+- **Outreach:** the autopilot's default types are `Single Family` only (`DEFAULT_PROPERTY_TYPES`). The live setting was already that. So does the Agent list on Agent texts.
 - **Seeing it:**
   - A **Single family** chip on Offers (removed 2026-10-07: single family is the kind of house, not a stage of an offer; non-SFR rows keep their pill).
   - A **Single family only** toggle on Deals.
