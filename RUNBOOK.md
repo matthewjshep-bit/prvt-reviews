@@ -986,16 +986,17 @@ reports (Flow, Line, Follow-up, Lessons) and the Companion window.
   items with an offer row plus the ones with no offer or deal anywhere (a
   carrier-blocked answer, a draft with no offer); under **Needs you** one
   line names those, "N more on Needs Matt with no offer here", and each name
-  opens the drawer. **Deals · N** counts agents' live deals waiting on you,
-  each deal once, as its filter does: one a Needs Matt item marks
-  (`needs[].dealIds`) or one a buyer's reply is held on (`heldBuyerDeals`).
-  A luxury lot is the Luxury lane's and isn't counted there, and a closed or
-  fallen-through deal is never marked. The route reads each listed agent's
-  own rows (one indexed read apiece, never the whole book) and the deals only
-  when a buyer's reply is held, and keeps the answer a minute a location (the
+  opens the drawer. **Deals · N** counts the live deals waiting on you, agent
+  and luxury, each deal once: one a Needs Matt item marks
+  (`needs[].dealIds`), one a buyer's reply is held on (`heldBuyerDeals`), or
+  one whose inspection or closing date needs you (`dealsWaiting`, since
+  2026-12-16; `shared/needs-where.js dealsWaiting`, the same rule as the
+  row's next step, below). The route reads each listed agent's own rows (one
+  indexed read apiece, never the whole book) and the deals once, and keeps
+  the answer a minute a location (the
   shell polls it every three minutes a tab). Display only. Check:
   `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldBuyers`,
-  `heldBuyerDeals`.
+  `heldBuyerDeals`, `dealsWaiting`.
 - The Offers table: an agent with one house is one row (no fold); a folded
   agent shows "a send failed"; documents, AI enrichment and Delete sit
   behind each row's ⋯; Edit opens the offer in a sheet over the table, and
@@ -10747,9 +10748,14 @@ them by **buy box**, and hands a shortlist to a GHL workflow.
    filters still work — you just lose the plain-English box and the reasons.
 4. **Find buyers** on a deal (Deals → open a deal) runs the same match from the
    deal's own numbers: area from the address, the price the *investor* would pay
-   (contract + assignment fee), and rehab level from repairs ÷ ARV. Distinct
-   from **Suggest from conversations** beside it: that asks who is already
-   talking about this property, this asks whose buy box fits it.
+   (contract + assignment fee), and rehab level from repairs ÷ ARV. Nobody is
+   ticked when it opens, and a buyer who already got this house is marked.
+   **Text N buyers** asks first: how many, whether the texts send themselves or
+   wait as drafts (`dealTextMode`, read with `GET /api/dispo/waves/preview`),
+   and how many would get the house a second time. **Add without texting** puts
+   a buyer on the deal and sends nothing. **Already talking about this house**
+   at the top asks the conversations instead of the buy boxes. A luxury lot's
+   buyers are called: its Text button is off.
 5. **Tag & blast** applies a per-blast tag (`<prefix>-<deal>`, prefix in
    Settings) plus the `dispo-blast` trigger tag (`DISPO_TAG`). Build a GHL
    workflow on the trigger tag to send the deal. Live tagging requires
@@ -10960,8 +10966,12 @@ transcript", not a failure.
 
 ### Soft commit — "I think I have a buyer for this one" (2026-09-16)
 
-A fourth buyer standing on a deal, between Evaluating and Committed. Set it on
-the buyer in Deals → open the deal, and **outreach on that deal stops**:
+A fourth buyer standing on a deal. On screen the four read **Deciding**, **Says
+yes, not signed** (this one), **Buying it** and **Passed**; stored they are still
+`evaluating`, `soft_commit`, `committed` and `passed`. Picking Buying it asks
+first and says what it will do: stop deal texts, move the deal to Buyer found,
+draft the assignment when that setting is on (`deal-words.js commitWarning`).
+Set it on the buyer in Deals → open the deal, and **outreach on that deal stops**:
 
 - no new blast (the button, the blast on promote, and the second wave),
 - no catch-up send, and the bot doesn't bring it up to a buyer who never had it.
@@ -10979,8 +10989,8 @@ buyer, who is a maybe and exactly the person to keep talking to. Only
 Nothing is stored. The pause is read off the buyers every time
 (`dealOutreachPaused` in `shared/offer-status.js`), so putting them back to
 Evaluating — or their passing — resumes outreach with no second switch to
-remember. The deal card says "soft commit — outreach paused" and the deal
-itself carries a banner explaining what is held and how to release it.
+remember. The Buyers tab says who says yes, that no new deal texts go out, and
+how to start them again.
 
 **The bot cannot set it.** Deciding a buyer is probably real is a judgement
 about a person, not something a warm text should act on, so the conversation's
@@ -10989,7 +10999,8 @@ committed or passed.
 
 ### Stop outreach on a deal (2026-10-01)
 
-Deals → open the deal → **Stop outreach** (top right). Matt asked for it on
+Deals → open the deal → **Stop texts** (top right; **Resume texts** undoes it and
+asks first, since it sends). Matt asked for it on
 5232 S Yakima: "stop outreach on this one completely." It is the one stored
 switch, `deal.outreachStopped {at, by}`. `dealOutreachPaused` returns
 `{status: "stopped"}` for it before anything else, with no contactId.
@@ -11402,11 +11413,18 @@ hold clock.
 
 ### Deal parties and the closing checklist (2026-09-29)
 
-The Deals modal has three tabs: **Overview**, **Buyers**, and **Terms & paperwork**. The open tab is kept in `?tab=`.
+A deal opens over the list (`DealModal.jsx`). On top: what to do next, the
+inspection box when a date is near or past, and the stage pills with the day it
+got to each. Then two tabs (2026-12-16; there were three, saying the stage in
+three places):
 
-**Overview** holds two things:
-- the closing timeline;
-- the deal's parties.
+- **Buyers** (`DealBuyers.jsx`): Find buyers, the buyer page, who is on it with
+  passed buyers folded under them, what they said, the walkthrough, getting in;
+- **Closing**: price and dates, the to-do list, people, documents, notes,
+  property type.
+
+The open tab is kept in `?tab=` (`buyers` | `closing`). Old links with
+`overview` or `paper` open Closing. Closing the window clears the link.
 
 **Parties** (`shared/deal-parties.js`, stored at `offer.deal.parties`) covers five roles: title / escrow, seller's agent, buyer's agent, lender and assignee.
 - Each role is picked from GHL (the `ContactSearch` typeahead) or typed in.
@@ -11428,17 +11446,28 @@ The Deals modal has three tabs: **Overview**, **Buyers**, and **Terms & paperwor
 - **Automatic ticks:**
   - uploading a *Purchase & sale* or *Assignment* document ticks the matching item;
   - marking a buyer's RSVP *attended* ticks the walkthrough item.
-- **Moving the deal on.** Moving to a later stage with items still open asks first. It never blocks.
+- **Moving the deal on.** Only Assigned asks, when the assignment isn't ticked as signed. It never blocks.
+- **On screen** it is one list, what's open now first by date, with Later and Done folded. It says "buyer" where the template says Assignee and "signed contract" for PSA (`plainItem`); the template and stored lists are unchanged.
 
 **Today** adds one `closing_task_due` row per live deal, for the most urgent open item, once that item is overdue or due within 2 days.
 - Its ops are **Done** (`tick_task`) and **Open the deal**.
 - The kind is deliberately not named `deal_*`. `rowTargets` routes any `deal*` kind to the investor pane, and this row belongs in the listing agent's thread.
 
-The Deals table's **Next** column shows the same item, with its due chip and `done/total`, with two changes since 2026-12-10 (`resolveChecklist`: Today reads `urgent`, Next reads `next`):
-- an open inspection decision (3 days out or less, or lapsed while under contract) comes first, ahead of an older overdue line;
-- an item with no date, or more than 7 days out (`NEXT_WITHIN_DAYS`), never shows. Next reads "—" until something is within a week.
+**The next step (2026-12-16).** Each live deal says one thing to do, on its row and at the top of the deal (`shared/needs-where.js dealNextStep`). The first of these that is true:
 
-**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" in Next on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once. Next then reads *Open escrow: send the PSA to title*, overdue from day 2, until it's ticked: trimming the list is Matt's call.
+1. a buyer's reply is held for you;
+2. the agent is on Needs Matt;
+3. the inspection ends in 3 days or less, or ended and nobody said what happened;
+4. the closing date has passed;
+5. there is no closing date (a short sale's waits on the lienholder);
+6. nobody is on it: find buyers;
+7. the assignment isn't signed (Buyer found), or what the buyer paid isn't recorded (Assigned);
+8. the to-do list's next item;
+9. otherwise who it is waiting on.
+
+The first five wait on you: they sort first and count on the header (`dealsWaiting`). Today still reads the checklist's `urgent` item.
+
+**PSA signed starts ticked (2026-12-10).** Marking a deal under contract is the signing, so promote writes the checklist with *Purchase & sale signed by both sides* done (`doneAt` = the promote). Left open it was due the day of promote and read "overdue" on every deal from the next day (audit UX10-F6: 11 and 31 days overdue on the two live deals). Untick it on the deal if the paper isn't signed yet. Deals promoted before this keep their open item: tick it once. Trimming the list is Matt's call.
 
 #### The inspection decision gets its own row (2026-11-09)
 
@@ -11451,7 +11480,7 @@ An inspection period lapsed with no notice. The deal's one checklist row was an 
 - Severity is `now` from 1 day out, `soon` at 2 to 3 days. Ops: **Done** (`tick_task`, ticks the inspection item) and **Open the deal**.
 - It sits on the Desk under Needs you, folds with the deal's other rows, and pings like a checklist row when GHL pings are on. It does not go to the Needs Matt stage. Whether it should is Matt's call (open question 22 in the 2026-11-09 audit plan).
 
-**No closing date (2026-12-05 audit, F1).** `closing_soon` needs a closing date, so a live deal with none had no row. `closing_date_missing` ("12 Elm St has no closing date", severity `soon`, op **Open the deal**) fires on every live deal without one, except a short sale (`datesFrom.inspection` is `psa_short_sale`: its closing waits on the lienholder). It is a row in the pipeline's actions only: it isn't one of `URGENT_KINDS` (`shared/desk.js`), so it never reaches Today and never pings. The Deals list's Closing cell says "not set" in amber for a live deal with no date.
+**No closing date (2026-12-05 audit, F1).** `closing_soon` needs a closing date, so a live deal with none had no row. `closing_date_missing` ("12 Elm St has no closing date", severity `soon`, op **Open the deal**) fires on every live deal without one, except a short sale (`datesFrom.inspection` is `psa_short_sale`: its closing waits on the lienholder). It is a row in the pipeline's actions only: it isn't one of `URGENT_KINDS` (`shared/desk.js`), so it never reaches Today and never pings. The Deals list says "Closing not set" in amber, and "Set the closing date" is the deal's next step.
 
 #### Deal dates come from the paper, in Pacific days (2026-11-09)
 
@@ -11459,7 +11488,7 @@ Promote (`promoteToDeal`, `ghl-broker/routes/offers.js`) used to read only the g
 
 - `promoteDates` (`shared/deal-checklist.js`) takes each date from the first of: what you typed, the PSA we generated (`psa.fields`), the generic contract (`contract.fields`), the letter's stamped terms (`offer.terms`: its inspection days and closing days), our write-up terms (`writtenTerms`). The inspection falls back to 10 days. A letter or write-up window ("10 to 14 day inspection") ends on its shortest day, so the deadline row never comes after a shorter period on the signed paper has run out. Day counts start from today in Pacific time (`pacificYmd`, `addDays`, now exported).
 - A short sale's PSA leaves the inspection date blank: its feasibility starts at the lienholder's approval.
-- The deal stores `earnestMoney`, `earnestDue` (`acceptance` | `feasibility`) and `datesFrom` (`{ inspection, closing, earnest }`). The Terms tab says where each date came from and asks you to check them against the signed paper. A date you change there by hand reads as yours from then on.
+- The deal stores `earnestMoney`, `earnestDue` (`acceptance` | `feasibility`) and `datesFrom` (`{ inspection, closing, earnest }`). The Closing tab says where each date came from and asks you to check them against the signed paper. A date you change there by hand reads as yours from then on.
 - With earnest due after feasibility, the checklist's earnest item is chased 3 days after the inspection ends (`checklistForTerms`), not 3 days after the contract.
 - The PSA (`PsaModal.jsx`, `POST /:id/psa`) starts from the letter's earnest money and inspection days, then the write-up terms (`psaTermsPrefill`, `shared/wa-psa-template.js`). § 4 and the summary row now print `{{earnest_due}}`, one of two fixed wordings (`PSA_EARNEST_DUE`): three business days after mutual acceptance, or after the Feasibility Period expires. A PSA saved before this keeps "after mutual acceptance" when regenerated.
 - Buyer found items (the assignment, the deposit) are dated from the last time the deal reached Buyer found, so a second buyer is chased from the day they committed.
@@ -11478,10 +11507,11 @@ Nothing moved a deal back when its committed buyer walked. It stayed Buyer found
 None of the committed buyers had a price on file, and the fee lesson compared the setting with itself.
 
 - **The outcome.** Moving a deal to Assigned or Closed in the Deals modal asks who bought it, what they paid in all, our fee (blank: the difference) and the date. `PATCH /:id/deal { outcome: { buyerContactId, buyerName, price, fee, closedAt } }` stores it on the offer as `deal.outcome` (no schema change). `outcome: null` takes it off. A price under 10,000 is refused as a typo. Nothing is guessed: a stage change with no outcome returns `askOutcome: true`, and a row's Mark closed says to record it. The stage event carries `price` and `fee`.
-- **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `DealsView.jsx`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **edit** on a sale recorded with no price, and to **Record who bought it**, which an Assigned or Closed deal with nothing recorded now shows. Nothing saves until a person presses Save.
-- **A missing sale price shows (2026-12-10 audit, CG-3).** An Assigned or Closed deal whose outcome has no price, or no outcome at all, carries an amber **No sale price yet** in the Deals list (under the money) and beside the outcome line in the deal, where its link reads **Add what the buyer paid** (it opens the same form). At the audit 7 deals were closed, 3 had an outcome and none had a price. Nothing is written for you: the price stays empty until you save it.
+- **Closing asks again (2026-12-16, DEAL-14).** A sale recorded at Assigned kept that day as its close date. Moving to Closed now opens the form with what's recorded and today's date; **Skip for now** moves the deal and leaves the sale alone, and the deal then reads "assigned Nov 5, closed Dec 10". Reports counts a fee in the month of the sale's date, so the form says when saving moves it to another month (`feeMonthMove`).
+- **Where the form starts (2026-12-05 audit, F7).** From the committed buyer and their agreed price (`outcomeDraft`, `deal-words.js`). With no agreed price (none of 323 buyer rows had one), from the assignment's total (`offer.assignment.fields.totalPrice`, on all 7 closed deals), with our fee as that total less the contract, and a line saying to check both against the signed paper. Not when the total is only the contract plus the Settings default fee (`assignmentFeeSource: "setting"`): that is the setting again, and the form stays blank. The same applies to **Edit** on a sale recorded with no price, and to a deal with nothing recorded. Nothing saves until a person presses Save.
+- **A missing sale price shows (2026-12-10 audit, CG-3).** An Assigned or Closed deal whose outcome has no price, or no outcome at all, reads **Add what the buyer paid** on the Closed list and in the deal, and it opens this form. At the audit 7 deals were closed, 3 had an outcome and none had a price. Nothing is written for you: the price stays empty until you save it.
 - **Pass codes.** `PATCH /:id/deal/feedback { contactId, code, to }` moves a buyer's reason to another code and keeps their words (`correctedFrom` says what it was). `{ contactId, code, remove: true }` takes it off. The buyer's own `reason` follows. The Buyers tab has **Fix a reason**.
-- **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
+- **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Buyers tab (**Add a buyer's number**). Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
 - **`fee_reality`** uses `realizedFee` from sold deals only.
 - **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then keeps what buyers paid and the engine's % apart. The `ceiling_rule` title and rule give the engine's own % as the line to compute ("Contract price + fee must sit at or under the engine's 70% of ARV minus repairs"; "Before any counter, compute 70% × ARV − repairs, the engine's walk-away line."). Every evidence line still says the % that deal's ceiling was measured at ("against a 75% ceiling of …"; 75 on most). A median of those old ceilings (72.5 on 12-10) is no setting, so it is never the line. The digest's buyer sentence comes from the data: "Buyers paid about 74.8% of ARV all-in on the deals that sold.", then "The engine walks away at 70% of ARV less rehab and the fee." It sets the deals that fell through beside it ("; the deals that fell through asked 79% all-in") only when the `allInPctOfArv` metric `separates`. On 12-10 it does not: they asked 73.15% all-in, under the 74.8% the sold deals paid, and the comparison would read as "asking more sells" (the 2026-12-05 guard). It no longer says "Buyers pay at most about 70%": every sold deal on 12-10 paid more than 70% all-in. In the calculator's mode the rule and digest read as before. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Lessons shows it at the top. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
@@ -11490,11 +11520,11 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 
 From the 2026-11-23 audit (D3, D4, D5, D6, D8, D11, D12, nav-5). Display only: nothing here sends.
 
-- **List.** The Buyers cell (`DispoCell`, `shared/deal-pulse.js dispoPulse`) reads: sent N, on it, interested, passed, walking, walked it, best number, and "last buyer move Nd ago" (amber after 3 days with no committed buyer). **Sent** is `deal.sends`, which `GET /api/offers/deals` adds from one grouped read (`store.dealSendCounts`, both backends): distinct buyers with `blast_sent` or `deal_hand_sent` on the offer. It never reads `deal.blasts[].count`, because that is what a blast queued, including one Matt stopped. **Best number**, most trusted first: the committed buyer's agreed price, then the highest agreed price from a buyer still in it, then `buyerRead.price`, then the highest price named in the cached `feedbackPackage`, with its age. The list never rebuilds the package. One "contract → buyer · fee" cell (`moneyLine`) replaces the three money columns. It is amber over `deal.ceilingAtPromote.noFee`.
-- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after, and on past that while the deal is under contract and the item open, 2026-12-05), so it matches the pipeline row and Slack. It puts a chip on the row and a strip at the top of the deal: the date, whether a buyer is committed, sent/on it/interested/walked, pass reasons (one per buyer per code), and the price range buyers named. More than 2 days past the date its headline asks "Inspection date passed Nov 19, 16 days ago: extension on paper, or fell through?". Its buttons tick the inspection item, open the feedback page, jump to the date, or open the fell-through form.
-- **Promote.** Promoting from Offers opens the new deal (`DealsView focus`, `?deal_id=&confirm=1` on the standalone page) on Terms & paperwork, under a "Confirm the deal" card. The card shows the fee (amber when it is the Settings default), the dates with `datesNote`, kind and access, and the promote's warnings.
-- **Tiles.** The KPI tiles count only the lane on screen (`dealsBook`). The standalone /deals page still shows every kind, on purpose.
-- **Buyers tab.** It holds the dataroom button, the feedback page, "what buyers said it's worth", and per-buyer facts (`buyerFacts`). It makes one dataroom read when the tab opens. A deal opens on Buyers while under contract and on Overview once a buyer is found. A `?tab=` link still wins.
+- **The page (2026-12-16).** Agent and luxury deals are one list, with an Agent / Luxury switch when a tab holds both. Three tabs: **Active** (next step, stage, buyers, price, dates), **Closed** (buyer, what they paid, our fee, the day), **Fell through** (why, and **Why it died**, the write-up). Only a luxury lot, or a property that isn't a house, carries a tag. The header's Deals count opens Active on just the ones waiting on you.
+- **List.** The Buyers cell (`DispoCell`, `shared/deal-pulse.js dispoPulse`) reads: on it, passed, coming to see it, best number, "last move Nd ago" (amber after 3 days with no committed buyer), and "Texts stopped". How many got it is on hover. **Sent** is `deal.sends`, which `GET /api/offers/deals` adds from one grouped read (`store.dealSendCounts`, both backends): distinct buyers with `blast_sent` or `deal_hand_sent` on the offer. It never reads `deal.blasts[].count`, because that is what a blast queued, including one Matt stopped. **Best number**, most trusted first: the committed buyer's agreed price, then the highest agreed price from a buyer still in it, then `buyerRead.price`, then the highest price named in the cached `feedbackPackage`, with its age. The list never rebuilds the package. One "contract → buyer · fee" cell (`moneyLine`) replaces the three money columns. It is amber over `deal.ceilingAtPromote.noFee`.
+- **Inspection call.** `inspectionCall` uses `inspectionDecision`'s window (3 days before to 2 after, and on past that while the deal is under contract and the item open, 2026-12-05), so it matches the pipeline row and Slack. It puts a box at the top of the deal: the date, whether a buyer has said yes, who is on it, pass reasons (one per buyer per code), and the price range buyers named. Its three answers are buttons: **We got an extension** (type the new date there), **Going ahead** (ticks the inspection item), **It fell through** (opens the reason form). **What buyers said** opens the feedback page.
+- **Promote.** Promoting from Offers opens the new deal (`DealsView focus`, `?deal_id=&confirm=1` on the standalone page) on Closing, under a **Check these before buyers are texted** card. The fee and dates that are guesses are amber. The card says what the buyer texts are really doing, read off the open drafts every 3 seconds for up to 90 (`promoteTexts`): how many go out and from when, how many wait for your Send, or that none will. **Hold the texts** is Stop texts. What wasn't checked before signing is a list to open. Property type and getting in are asked there only when nobody has said.
+- **Buyers tab.** It makes one read of the buyer page when the tab opens, for who opened their link (`buyerFacts`). A deal opens on Buyers while under contract and on Closing once a buyer is found. A `?tab=` link still wins.
 - **A buyer's held reply (2026-12-05 audit, UX-2).** Needs Matt leaves buyers' drafts out on purpose (`shared/needs-matt.js`), and a buyer's held price pushback on the only live house deal showed nowhere. The Deals page now makes one read of the buyers' open drafts on their own (`GET /automations/conversation?party=investor&answers=1`, `needs-view.js HELD_BUYER_READ`; `store.listReplyDrafts` `party` and `answersOnly` on both backends, 200 a status). The outbox's location-wide list stops at the newest 50 a status, and agents' drafts fill it in about a day and a half, so a held buyer reply read from it fell out while still held (`ghl-broker/held-buyer-replies.test.mjs`). It puts each held buyer reply (`party` investor, `status` draft, no `outbound`) on the live deals that buyer is on, the one whose house the draft names when it names one (`needs-view.js heldBuyerDrafts`). A draft the machine started is not a reply: a blast it couldn't schedule (blasts or sends off, an emailed deal, a pre-sell, a hold) or a delivery retry waits as a buyer `draft` too, and never marks the deal. The row gets a "Buyer replied: held" pill in `NeedsPill`'s look (`HeldBuyerPill`, `ui.jsx`). The deal opens on Buyers, where the buyer has the same pill, what they wrote, why it's held, and the draft's own reply box (`DraftComposer`): nothing goes until Send, and Send is the outbox's, gates included. Display only: no gate or hold changed.
 - **No Save buttons.** Terms, buyer read, access, parties and walkthrough windows save on blur, and a pick or date saves on change (`messaging-app/src/deal-autosave.js`). Closing the modal saves what is still open. The clear and far-off (409) confirms still ask, and a no restores the field.
 - **Small fixes.** A document upload answers with the offer, so the checklist line it ticked shows at once. Find buyers says "N queued / M waiting for your Send in the Companion window", or why nothing went (`blastResultLine`). It also has Select strong fits and Select all.
@@ -11523,7 +11553,7 @@ person's to send: `wants_walkthrough` stays in `NEVER_AUTO`.
   to the outbox (`outbound.kind: "showing_ask"`, party agent). It asks for a
   day, an hour window, and whether they let buyers in or there's a lockbox.
   There are two ways to send it:
-  - press **Ask for a window** in the Deals modal or on the Today row; it
+  - press **Ask for a time** on the deal's Buyers tab or on the Today row; it
     sends at the next open minute;
   - turn on `dispoAutopilot.showings.askAgentOnPromote` (off by default).
 
@@ -11937,6 +11967,16 @@ Matt: focus the app on single-family residences. Multi-family stays a kind an of
   - A **Single family only** toggle on Deals.
   - On Line, a **Single family vs other kinds** card: the funnel by kind, with houses nobody typed in their own column (`kindStats` in `shared/line.js`, built on `funnelBy` in `shared/off-market.js`).
   - Lean list rows carry the kind: stored on the offer, else Zillow's `homeType`. Postgres returns `subjectHomeType` in the lean SQL for that, so older offers sort into it with no backfill.
+
+## The buyer page (the dataroom) on screen
+
+The app calls it the **buyer page**; the code, routes and env vars still say
+dataroom. Deals → open a deal → **Buyer page** has, in order: the link anyone
+can open, photos, video, what it says, then one buyer's own link. Picking a
+buyer makes their link and shows the text, and sends nothing: **Send text** is
+a second press (2026-12-16; it used to be one). What buyers see, extra links,
+the website listing and turning links off are under **More**. Making a new link
+or turning one off asks first, since links already texted stop working.
 
 ## Dataroom photos from a Google Drive folder
 
