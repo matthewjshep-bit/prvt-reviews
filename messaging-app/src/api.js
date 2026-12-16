@@ -221,7 +221,7 @@ export const createOffer = ({ contactId, newContact, inputs, settings, scope, dr
 export const saveDraft = (id, draft, { keep = false } = {}) =>
   announced(post(`/api/offers/draft`, { id, draft, ...(keep ? { keep: true } : {}) }));
 // A draft becomes its own offer on the same row: paper, the contact's fields,
-// note and tag. Send on a draft calls this first; "Let the bot take it" passes
+// note and tag. Send on a draft calls this first; "Let the bot send it" passes
 // handToBot. `form` is the create body (contactId/newContact, inputs, …).
 export const publishOffer = (id, form, { handToBot = false } = {}) =>
   announced(post(`/api/offers/${encodeURIComponent(id)}/publish`, { form, ...(handToBot ? { handToBot: true } : {}) }));
@@ -291,8 +291,6 @@ export const offerVideoPosterUrl = (offerId, videoId, variant = "thumb") =>
 export const offerVideoStreamUrl = (offerId, videoId) =>
   `${API_BASE}${videoPath(offerId, `/${encodeURIComponent(videoId)}/stream`)}?${locq()}`;
 
-export const scanRehab = (address, { beds, baths, sqft, yearBuilt, images } = {}) =>
-  post(`/api/offers/scan-rehab`, { address, beds, baths, sqft, yearBuilt, images });
 export const gradeComps = (address, comps) =>
   post(`/api/offers/comps/grade`, { address, comps });
 
@@ -318,17 +316,10 @@ export const getActives = ({ address, lat, lng, beds, baths, sqft, homeType } = 
 // watches them. A run takes 2-5 minutes, so History polls while any is live.
 export const getUnderwrites = () =>
   fetch(`${API_BASE}/api/offers/automations/underwrite?${locq()}`).then(j);
-// The offer form's button: underwrite THIS address for THIS contact.
-// `declined`: the buyer-view lines a person took off on this form, so the
-// run doesn't put them back.
-export const runUnderwrite = ({ contactId, address, askingPrice, declined }) =>
-  post(`/api/offers/automations/underwrite/run`, { contactId, address, askingPrice, declined });
-// The form's other option: Bricked.ai's read of the typed address, in one
+// Bricked.ai's read of the typed address, in one
 // request. `work` is what needs doing — the only thing it prices repairs from.
 export const brickedRead = ({ address, work }) =>
   post(`/api/offers/bricked`, { address, work });
-export const getUnderwrite = (jobId) =>
-  fetch(`${API_BASE}/api/offers/automations/underwrite?${locq()}&jobId=${encodeURIComponent(jobId)}`).then(j).then((r) => r.job);
 export const cancelUnderwrite = (jobId) =>
   post(`/api/offers/automations/underwrite/${encodeURIComponent(jobId)}/cancel`, {});
 // A held draft's house again, by contact and house, replacing the draft it left.

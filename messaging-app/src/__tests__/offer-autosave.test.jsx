@@ -9,7 +9,7 @@ vi.mock("react-leaflet", () => { const C = () => null; return { MapContainer: C,
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createAutosaver, namesAHouse, saveKindFor, DRAFT_DELAY_MS, LIVE_DELAY_MS, RETRY_MS, MAX_RETRIES,
-  restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, raiseAskFrom, sendWaitsLine } from "../offer-autosave.js";
+  restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, raiseAskFrom, sendWaitsLine, createLetterWatch } from "../offer-autosave.js";
 import { calculateOffers } from "@shared/offer-calc.js";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -85,6 +85,14 @@ test("saves run one at a time, in order — a slow one never races the next", as
   expect(saver.idle()).toBe(true);
 });
 
+// 2026-12-16: a blank form said "Saved 2:03 PM" with no address and no row anywhere.
+test("a form with nothing to save yet never says it saved", async () => {
+  const { saver, states } = saverWith(vi.fn(async () => false));
+  saver.schedule("draft");
+  await vi.advanceTimersByTimeAsync(DRAFT_DELAY_MS);
+  expect(states).toEqual(["pending", "saving", "idle"]);
+});
+
 test("a failed save says so and tries again, a few times", async () => {
   const run = vi.fn(async () => { throw new Error("offline"); });
   const { saver, states } = saverWith(run);
@@ -116,6 +124,25 @@ test("moving to the house's own row drops what this form had pending", async () 
   expect(run).not.toHaveBeenCalled();
 });
 
+// 2026-12-16: an offer the machine wrote has no saved letter terms, so the form opens on the usual
+// rows and the settings put the same rows back. That swallowed the first edit: the screen showed
+// $211,500, said "Saved", and Send went out at $221,500.
+const USUAL = [{ id: "tpl-0", label: "Financing", value: "Funded with cash or private loan" }, { id: "tpl-1", label: "Condition", value: "As-is" }];
+
+test("the first thing you change on an offer the machine wrote is saved", () => {
+  const watch = createLetterWatch("offer 221,500");
+  expect(watch.reseed(USUAL, USUAL.map((r, i) => ({ ...r, id: `t-${i}` })))).toBe(false);
+  expect(watch.moved("offer 211,500")).toBe(true);
+});
+
+test("opening an older offer still doesn't re-render its letter when the usual terms go in", () => {
+  const watch = createLetterWatch("built-in terms");
+  expect(watch.reseed(USUAL, [{ id: "tpl-0", label: "Financing", value: "Cash at close" }])).toBe(true);
+  expect(watch.moved("usual terms")).toBe(false);
+  expect(watch.moved("usual terms")).toBe(false);
+  expect(watch.moved("usual terms, new price")).toBe(true);
+});
+
 /* ---------- the editor's buttons ---------- */
 
 const editor = async () => {
@@ -129,7 +156,8 @@ test("a new offer has Send and nothing to save by hand", async () => {
   const html = renderToStaticMarkup(<NewOffer settings={{}} />);
   for (const b of OLD_BUTTONS) expect(html).not.toContain(b);
   expect(html).toContain("Send");
-  expect(html).toContain("Saves as you type");
+  // Not "Saved": there's no house yet, so nothing was (2026-12-16).
+  expect(html).toContain("Add a house number and street and it saves by itself");
 });
 
 test("an offer that went out says it's live and keeps Send and the Status menu", async () => {
@@ -142,7 +170,7 @@ test("an offer that went out says it's live and keeps Send and the Status menu",
   for (const b of OLD_BUTTONS) expect(html).not.toContain(b);
   expect(html).toContain("Editing offer");
   expect(html).toContain("Live: the agent");
-  expect(html).not.toContain("Let the bot take it");
+  expect(html).not.toContain("Let the bot send it");
 });
 
 test("a held auto-underwrite draft offers to hand it to the bot; a plain draft doesn't", async () => {
@@ -150,10 +178,10 @@ test("a held auto-underwrite draft offers to hand it to the bot; a plain draft d
   const draft = (extra) => ({ id: "d1", status: "draft", contactId: "c1", contactName: "Dana", address: "1702 S 56th St, Tacoma, WA 98408",
     draft: { inputs: { address: "1702 S 56th St, Tacoma, WA 98408", arv: "400,000", repairs: "50,000" }, contact: { id: "c1", name: "Dana" } }, ...extra });
   const held = renderToStaticMarkup(<NewOffer settings={{}} restore={draft({ autoUnderwrite: { held: ["comps thin"] } })} />);
-  expect(held).toContain("Let the bot take it");
+  expect(held).toContain("Let the bot send it");
   expect(held).toContain("Editing draft");
   const plain = renderToStaticMarkup(<NewOffer settings={{}} restore={draft({})} />);
-  expect(plain).not.toContain("Let the bot take it");
+  expect(plain).not.toContain("Let the bot send it");
 });
 
 /* ---------- a sent offer's price moves only when a person says so (2026-11-09) ---------- */
@@ -212,9 +240,10 @@ test("an engine draft opens on the engine's rehab, not the bare scope", async ()
   // The editor shows the engine's numbers beside yours.
   const NewOffer = await editor();
   const html = renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />);
-  expect(html).toContain("Engine: grade B");
+  expect(html).toContain("Earlier automatic estimate: <strong>$238,000</strong>");
+  expect(html).toContain("Grade B · open 238k");
   expect(html).toContain("walk-away 249k");
-  expect(html).toContain("rehab 62k (1950s house: age floor)");
+  expect(html).toContain("repairs 62k (1950s house: age floor)");
 });
 
 // Grade B (2026-11-10): in the shadow the Price-it draft says what it would have sent; live and
@@ -224,12 +253,12 @@ test("a grade-B draft shows the number the engine would send, or opens at and wh
   const shadow = { ...ENGINE_DRAFT, draft: { ...ENGINE_DRAFT.draft, engine: { ...ENGINE_DRAFT.draft.engine,
     gradeB: { mode: "shadow", open: 214250, engineOpen: 238000, pct: 10, wouldSend: true, sent: false, held: "" } } } };
   const html = renderToStaticMarkup(<NewOffer settings={LOCATION} restore={shadow} />);
-  expect(html).toContain("Engine (B): would send $214,250");
-  expect(html).toContain("Engine: grade B");
+  expect(html).toContain("Would send $214,250");
+  expect(html).toContain("Grade B");
   const held = { ...shadow, draft: { ...shadow.draft, engine: { ...shadow.draft.engine,
     gradeB: { mode: "live", open: 214250, engineOpen: 238000, pct: 10, wouldSend: false, sent: false, held: "no fit" } } } };
-  expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={held} />)).toContain("Engine (B): opens at $214,250, held for you (no fit)");
-  expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />)).not.toContain("Engine (B)");
+  expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={held} />)).toContain("Opens at $214,250, held for you (no fit)");
+  expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />)).not.toMatch(/Would (send|open)|Opens at/);
 });
 
 // Audit 2026-12-10 (UX7, UX10-F3): the engine's number sat in a line of plain
@@ -244,9 +273,9 @@ test("the engine's number is a button that fills the offer amount, and nothing e
   expect(engineNumber({ grade: "C", reasons: ["no comps"] })).toBe(0);
   const NewOffer = await editor();
   const html = renderToStaticMarkup(<NewOffer settings={LOCATION} restore={ENGINE_DRAFT} />);
-  expect(html).toMatch(/<button[^>]*title="Put the engine[^"]*number in the offer amount[^"]*"[^>]*>Use \$238,000<\/button>/);
+  expect(html).toMatch(/<button[^>]*title="Put this number in your offer amount[^"]*"[^>]*>Use it<\/button>/);
   expect(renderToStaticMarkup(<NewOffer settings={LOCATION} restore={{ ...ENGINE_DRAFT, draft: { ...ENGINE_DRAFT.draft, engine: { grade: "C" } } }} />))
-    .not.toContain("Use $");
+    .not.toContain("Use it");
 });
 
 // Before 11-09 any row with paper and no saved workspace opened on its calc.inputs. An income or

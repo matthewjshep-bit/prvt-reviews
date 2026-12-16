@@ -8330,7 +8330,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           `<tr><td><strong>Our offer</strong></td><td align="right"><strong>${esc(fmtMoney(math.total))}</strong></td></tr></table>`,
         ] : []),
         ...(pageLink ? [
-          `<p>${math && !math.premium ? "The comps, the rehab scope and what your seller nets" : "How we got to the number — the comps, the rehab scope and what your seller nets"}: ` +
+          `<p>${math && !math.premium ? "The" : "How we got to the number — the"} comps${offer.scope?.length ? ", the rehab scope" : ""} and what your seller nets: ` +
           `<a href="${esc(pageLink)}">${esc(pageLink)}</a></p>`,
         ] : []),
         `<p>Attached:</p><ul>${picked.map(([, label]) => `<li>${esc(label)}</li>`).join("")}</ul>`,

@@ -403,7 +403,8 @@ export default function OfferApp() {
             Couldn't load saved settings ({settingsError}) — using defaults.
           </div>
         )}
-        {view === "new" && (
+        {view === "new" && !settings && !settingsError && <div className="text-sm text-slate-500">Loading your settings…</div>}
+        {view === "new" && (settings || settingsError) && (
           <NewOffer
             key={editing?.id || `blank-${formNonce}`}
             settings={settings}

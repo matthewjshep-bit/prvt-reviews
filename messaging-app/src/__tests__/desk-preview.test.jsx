@@ -11,12 +11,3 @@ it('does not invent rehab for unknown scope or size',()=>{
   for(const sqft of [-1,0,undefined,NaN,Infinity]) expect(rehabGuide(sqft,'Light')).toBeNull()
   expect(rehabGuide(1600,'Gut')).toBeNull()
 })
-
-import { FloorComparison } from '../RehabPane.jsx'
-it('explains the embedded manual vs age-floor gap without applying a price',()=>{
-  const html=renderToStaticMarkup(<FloorComparison sqft={1600} yearBuilt={1970} amount={80000} bucket="medium"/>)
-  expect(html).toContain('$115,000')
-  expect(html).toContain('$35,000 above')
-  expect(html).not.toContain('<button')
-  expect(renderToStaticMarkup(<FloorComparison sqft={1600} amount={80000} bucket="medium"/>)).toBe('')
-})

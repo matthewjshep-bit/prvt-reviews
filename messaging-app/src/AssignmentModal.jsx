@@ -5,6 +5,7 @@
 
 import React, { useState } from "react";
 import { FileText, Loader2, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import { generateAssignment } from "./api.js";
 
 const INPUT_CLS =
@@ -82,8 +83,7 @@ export default function AssignmentModal({ offer, settings, onClose, onGenerated 
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Assignment of contract" className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Assignment of contract" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold">Assignment of contract</h2>
@@ -130,7 +130,6 @@ export default function AssignmentModal({ offer, settings, onClose, onGenerated 
             </a>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

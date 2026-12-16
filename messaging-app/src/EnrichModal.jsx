@@ -3,8 +3,9 @@
 // tag changes, and shows a current → proposed diff the user edits and
 // approves before anything is written back to GHL (preview-then-apply).
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Check, ExternalLink, Loader2, Sparkles, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import { applyEnrichment, enrichContact, ghlContactUrl } from "./api.js";
 
 const TYPES = [
@@ -31,11 +32,6 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
   const [saveNote, setSaveNote] = useState(true);
   const [applied, setApplied] = useState(null); // { warnings }
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   async function analyze(t = type) {
     setBusy(true);
@@ -103,8 +99,7 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
   const inputCls = "w-full rounded-md border border-slate-300 px-2 py-1 text-sm focus:border-blue-500 focus:outline-none";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="AI enrichment" className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="AI enrichment" onClose={onClose} width="max-w-3xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-lg font-bold">
@@ -297,7 +292,6 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
             )}
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }
