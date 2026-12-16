@@ -127,7 +127,7 @@ export default function CompanionView({ settings = null }) {
   return (
     <ContactDrawerContext.Provider value={drawer}>
       <div className="min-h-screen bg-slate-50 text-slate-900">
-        {record && <ContactDrawer contactId={record.id} party={record.party} onClose={drawer.close} />}
+        {record && <ContactDrawer contactId={record.id} party={record.party} conversation={record.id !== contactId} onClose={drawer.close} />}
         <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-4 py-2 text-xs backdrop-blur">
           <span className={`h-2 w-2 shrink-0 rounded-full ${linked ? "bg-emerald-500" : "bg-slate-300"}`} aria-hidden="true" />
           <span className="text-slate-500" title={linked ? "Opening a contact or a conversation in GHL shows them here" : "The Shep Flips Companion extension isn't talking to this window. See companion-extension/README.md"}>

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DrawerReplyBody, DRAWER_REPLY_ID } from "../ContactDrawer.jsx";
+import { ContactRecordBody, DrawerReplyBody, DRAWER_REPLY_ID, PlaceLink } from "../ContactDrawer.jsx";
 import { previewNote } from "../ConversationPanel.jsx";
 
 const realFetch = globalThis.fetch;
@@ -73,4 +73,32 @@ test("a Hold's words for the work pane's person never land in the drawer's box f
   for (const f of ["ConversationPanel.jsx", "Composer.jsx"]) {
     expect(fs.readFileSync(path.join(__dirname, "..", f), "utf8")).toContain("if (!takesCompose) return undefined;");
   }
+});
+
+// 2026-12-16 simplification: the drawer leads with the conversation.
+test("the drawer opens on their conversation and the reply box, and leaves both out where the page behind already shows them", () => {
+  const html = renderToStaticMarkup(<ContactRecordBody contactId="owner-1" onClose={() => {}} />);
+  expect(html.indexOf("Conversation")).toBeGreaterThan(-1);
+  expect(html.indexOf("Loading the reply box")).toBeGreaterThan(html.indexOf("Conversation"));
+  const own = renderToStaticMarkup(<ContactRecordBody contactId="owner-1" conversation={false} onClose={() => {}} />);
+  expect(own).not.toContain("Loading the reply box");
+});
+
+test("an offer in the drawer opens here on a plain click, and Cmd-click keeps the link", () => {
+  let opened = 0, stopped = 0;
+  const link = PlaceLink({ href: "/?offer_id=o1", onOpen: () => { opened += 1; }, children: "12 Example St" });
+  const press = (e) => link.props.onClick({ button: 0, preventDefault: () => { stopped += 1; }, ...e });
+  press({}); press({ metaKey: true });
+  expect([opened, stopped, link.props.href, link.props.target]).toEqual([1, 1, "/?offer_id=o1", undefined]);
+  // Nothing to open it in (the companion window): a new tab.
+  const alone = PlaceLink({ href: "/?offer_id=o1", children: "12 Example St" });
+  alone.props.onClick({ button: 0, preventDefault: () => { stopped += 1; } });
+  expect([stopped, alone.props.target]).toEqual([1, "_blank"]);
+});
+
+test("a draft deleted while its form is open isn't saved back", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "NewOffer.jsx"), "utf8");
+  const heard = src.slice(src.indexOf("onOfferChanged((msg)"));
+  expect(heard.indexOf("msg.deleted")).toBeGreaterThan(-1);
+  expect(heard.slice(heard.indexOf("msg.deleted"), heard.indexOf("msg.local"))).toContain("saver.current.cancel()");
 });
