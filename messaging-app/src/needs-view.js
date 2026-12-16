@@ -1,70 +1,75 @@
-// needs-view.js — the GHL "Needs Matt" list on the rows Matt already works
-// (2026-11-23 audit, nav-3 and offers-your-move-tab, narrowed by the review):
-// not a new queue and not a default tab (Matt retired Today on 10-20 because
-// it kept refilling), just the reason on the row it is about, and a count on
-// the Offers and Deals pills that filters to those rows.
+// needs-view.js — GHL's "Needs Matt" list in the app's words: the header's two
+// counts, and what each item asks for.
 //
 // The list is GET /api/dashboard/needs-matt, one cursor read per load:
-// [{ contactId, kind: "yes"|"paper"|"price", offerId, why, passAt, where, name }].
-// It is per agent; when it names an offer, the reason goes on that row (or
-// the current row on its house), else on each of the agent's current rows.
+// [{ contactId, kind: "yes"|"paper"|"price", reason, offerId, address, why, passAt, where, dealIds, name }],
+// with the agents' replies held for a person beside it (`heldReplies`). It is
+// per agent; which offer each one lands on is offer-place.js needsYou (Offers)
+// and shared/needs-where.js (Deals, and the broker's `where`).
 //
-// Since 2026-12-10 (audit UX10-F1) the broker also says where each item
-// lands (`where`: a row on Offers, a live deal), and how many buyers' replies
-// are held on a live deal, so the shell counts the header from this one list
-// whichever page is open. The matching itself is shared/needs-where.js.
-//
-// Pure, so the matching and the counts are tested without the page.
+// Pure, so the words and the counts are tested without the page.
 
 export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.js";
 
 /**
- * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals }) → { offers, deals, rows, nowhere, byDeal }
+ * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals, heldReplies, dealsWaiting }) → { offers, deals, byDeal }
  *
- * The header's two chips, from the list alone:
- *   offers    items with a row on Offers, plus the ones with no row anywhere
- *             (they're listed under Offers' Needs you filter)
- *   deals     live deals waiting on you: one an item marks (`dealIds`) or one
- *             a buyer's reply is held on (`heldBuyerDeals`), each deal once,
- *             as the Deals filter counts them (2026-12-10 review)
- *   rows      of `offers`, how many have a row
- *   nowhere   the items with no offer and no live deal
- *   byDeal    `deals` counts deals; false from a broker that doesn't send the
- *             deal ids, where it's items on a deal plus held buyers
- * A broker that doesn't say `where` yet: the counts the pages reported.
+ * The header's two chips:
+ *   offers   the number on Offers → Needs you, as that page reported it
+ *            (`reported.offers`). Until it has opened this session, what the
+ *            two lists alone say: everyone on Needs Matt plus everyone whose
+ *            reply is held, each person once. Never a read of the whole book.
+ *   deals    live deals waiting on you, each once: one an item marks
+ *            (`dealIds`), one a buyer's reply is held on (`heldBuyerDeals`),
+ *            one whose next step is yours (`dealsWaiting`)
+ *   byDeal   `deals` counts deals; false from a broker that doesn't send the
+ *            deal ids, where it's items on a deal plus held buyers
  */
-export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null } = {}) {
+export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null, heldReplies = [], dealsWaiting = [] } = {}) {
   const list = (needs || []).filter((n) => n?.contactId && n.kind);
-  const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
-  if (list.some((n) => !n.where)) {
-    return { offers: reported?.offers || 0, deals: (reported?.deals || 0) + held, rows: reported?.offers || 0, nowhere: [], byDeal: false };
-  }
-  const nowhere = list.filter((n) => !n.where.offers && !n.where.deals);
-  const rows = list.filter((n) => n.where.offers).length;
-  const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where.deals || Array.isArray(n.dealIds));
-  const deals = byDeal
-    ? new Set([...list.flatMap((n) => n.dealIds || []), ...heldBuyerDeals]).size
-    : list.filter((n) => n.where.deals).length + held;
-  return { offers: rows + nowhere.length, deals, rows, nowhere, byDeal };
+  // An item whose only place is a live deal is the Deals page's.
+  const here = list.filter((n) => !n.where || n.where.offers || !n.where.deals);
+  const people = new Set([...here, ...(heldReplies || [])].map((x) => x?.contactId).filter(Boolean));
+  const offers = reported?.offers ?? people.size;
+  const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where?.deals || Array.isArray(n.dealIds));
+  const ids = new Set([...list.flatMap((n) => n.dealIds || []), ...(heldBuyerDeals || []), ...(dealsWaiting || [])]);
+  const deals = byDeal ? ids.size : Math.max(ids.size, list.filter((n) => n.where?.deals).length + (Number(heldBuyers) > 0 ? Number(heldBuyers) : 0));
+  return { offers, deals, byDeal };
 }
 
-/** The Offers chip's hover line: what its number is made of. */
-export function offersChipTitle({ offers = 0, rows = 0, nowhere = [] } = {}) {
-  if (!nowhere.length) return `${offers} on GHL's Needs Matt stage with a row on Offers: show just them`;
-  return `${offers} on GHL's Needs Matt stage: ${rows} with a row on Offers, ${nowhere.length} with no offer or deal in the app. Show them`;
-}
+/** The Offers chip's hover line. */
+export const offersChipTitle = ({ offers = 0 } = {}) => `${offers} on Offers need${offers === 1 ? "s" : ""} a person: show them`;
 
 /** The Deals chip's hover line. */
-export function dealsChipTitle({ deals = 0, byDeal = false } = {}, heldBuyers = 0) {
-  const held = Number(heldBuyers) > 0 ? Number(heldBuyers) : 0;
-  if (byDeal) return `${deals} live deal${deals === 1 ? "" : "s"} waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them`;
-  const onStage = deals - held;
-  if (!held) return `${deals} on GHL's Needs Matt stage with a live deal: show just them`;
-  return `${onStage} on GHL's Needs Matt stage with a live deal, ${held} buyer${held === 1 ? "'s reply" : "s' replies"} held on one: show just them`;
+export const dealsChipTitle = ({ deals = 0 } = {}) => `${deals} live deal${deals === 1 ? "" : "s"} waiting on you: show just ${deals === 1 ? "it" : "them"}`;
+
+// What to do about one item, by the reason the broker gives it
+// (shared/needs-matt.js needsMattReason), else by its kind.
+const BY_REASON = {
+  approve: "Approve price",
+  writing_up: "Send terms", quotes_terms: "Send terms", paper_ask: "Send terms",
+  terms_call: "Call or reply", counter_call: "Call or reply",
+};
+const BY_ROW = { approve_number: "Approve price", undelivered: "Call or reply" };
+/** needLabel(need) → the button: "Price it", "Approve price", "Send terms", "Call or reply", "Reply". */
+export function needLabel(n) {
+  if (n?.kind === "price") return "Price it";
+  // An item stored before the broker kept the reason still says it in words.
+  return BY_REASON[n?.reason] || BY_ROW[n?.rowKind] || (/: send the terms$/.test(n?.why || "") ? "Send terms" : "Reply");
 }
 
-const KIND_LABEL = { yes: "Approve", paper: "Paper", price: "Price it" };
-export const needLabel = (n) => KIND_LABEL[n?.kind] || "Needs you";
+const sentence = (s) => { const t = String(s || "").trim(); return t && t[0].toUpperCase() + t.slice(1); };
+/**
+ * needWhy(need) → the broker's one line, without what the row already shows:
+ * the house, and "price it" beside a button that says Price it.
+ */
+export function needWhy(n) {
+  const why = String(n?.why || "").trim();
+  if (!why) return "On GoHighLevel's Needs Matt list";
+  const bare = why.replace(/^Price it(?: on [^:]*)?: /, "").replace(/: price it or pass$/, "")
+    .replace(/^the engine has (\S+) \(grade \S+\) on the draft; (.*)$/, "$2. Suggested price $$$1");
+  return sentence(bare).replace(/approve the number in Offers → [^,]+, then the machine asks for the write-up$/, "approve the number, then we ask them to write it up");
+}
 
 /** "Tue 9am" — when the runner passes an unpriced house (Pacific, his clock). */
 export function passWhen(at, now = Date.now()) {
@@ -82,8 +87,8 @@ export function passWhen(at, now = Date.now()) {
 /** The pill's hover line: the why, and when the bot passes it if it will. */
 export function needTitle(n, now = Date.now()) {
   if (!n) return "";
-  const pass = n.passAt ? ` · the bot passes it ${passWhen(n.passAt, now)} unless you price it` : "";
-  return `${n.why || "On the GHL Needs Matt stage"}${pass}`;
+  const pass = n.passAt ? ` · passes automatically ${passWhen(n.passAt, now)} unless you price it` : "";
+  return `${n.why || "On GoHighLevel's Needs Matt list"}${pass}`;
 }
 
 /* ---------- a buyer's reply held for you (2026-12-05) ---------- */

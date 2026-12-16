@@ -329,11 +329,7 @@ export const getUnderwrite = (jobId) =>
   fetch(`${API_BASE}/api/offers/automations/underwrite?${locq()}&jobId=${encodeURIComponent(jobId)}`).then(j).then((r) => r.job);
 export const cancelUnderwrite = (jobId) =>
   post(`/api/offers/automations/underwrite/${encodeURIComponent(jobId)}/cancel`, {});
-// Same contact, same house, again — replacing whatever draft the last try left.
-export const retryUnderwrite = (jobId) =>
-  post(`/api/offers/automations/underwrite/retry`, { jobId });
-// The same, for a held draft whose run is long out of memory: by contact and
-// house, replacing the draft it left.
+// A held draft's house again, by contact and house, replacing the draft it left.
 export const rerunHeldUnderwrite = ({ contactId, address, askingPrice = 0, offerId }, { anyKind = false } = {}) =>
   post(`/api/offers/automations/underwrite/retry`, { contactId, address, askingPrice, replaceOfferId: offerId, ...(anyKind ? { anyKind: true } : {}) });
 
@@ -429,10 +425,6 @@ export const listOffers = ({ contactId = "", limit = 50, lean = false, activity 
   if (contactId) p.set("contact_id", contactId);
   return fetch(`${API_BASE}/api/offers?${p}`).then(j).then((r) => r.offers);
 };
-// GHL's four stages over the offers' three, and what would move if GHL
-// followed the offers. Read-only; cached five minutes on the broker.
-export const getGhlPipeline = (fresh = false) =>
-  fetch(`${API_BASE}/api/dashboard/ghl/pipeline?${locq()}${fresh ? "&fresh=1" : ""}`).then(j);
 // One agent's GHL Acquisitions card: { stage: "Tier 2" | "Tier 1" | "Offer Out" | "Contract" | other name | null }.
 export const getGhlCard = (contactId) =>
   fetch(`${API_BASE}/api/dashboard/ghl/card?${locq()}&contact_id=${encodeURIComponent(contactId)}`).then(j);
@@ -493,10 +485,6 @@ export const requoteOffer = (id, amount) =>
 // what was agreed; sends nothing. Returns { offer, cleared }.
 export const clearAgreedPrice = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}/agreed?${locq()}`, { method: "DELETE" }).then(j);
-// Bulk outcome for the history selection bar. Returns { results, offers } —
-// per-id so one failure doesn't hide the rest.
-export const setOfferStatusBulk = (ids, status, note = "") =>
-  post(`/api/offers/status`, { ids, status, note }, "PATCH");
 // The Washington purchase & sale agreement — the seller-facing "official
 // offer". `fields.mode` is "standard" or "short_sale".
 export const generatePsa = (id, fields) =>
@@ -697,10 +685,15 @@ export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${
 // → { needs, heldBuyers, heldBuyerDeals }: each item says where it lands
 // (`where`), the live deals it marks (`dealIds`) and a `name`; heldBuyers is
 // how many buyers have a reply held on an agent's live deal, heldBuyerDeals
-// those deals' ids (null from a broker that doesn't send them).
+// those deals' ids (null from a broker that doesn't send them). heldReplies are
+// agents' texts whose drafted answer waits for a person, dealsWaiting the live
+// deals whose next step is a person's.
 export const getNeedsMatt = () =>
-  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => ({ needs: r.needs || [], heldBuyers: Number(r.heldBuyers) || 0,
-    heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null }));
+  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => {
+    const list = (v) => (Array.isArray(v) ? v : []);
+    return { needs: list(r.needs), heldBuyers: Number(r.heldBuyers) || 0, heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null,
+      heldReplies: list(r.heldReplies), dealsWaiting: list(r.dealsWaiting) };
+  });
 // Close an "Owed a number" row by hand. `reason` is { code, note } from
 // PROMISE_DISMISS_REASONS; the nightly coach reads it.
 export const dismissPromise = (contactId, address = "", reason = null) => post(`/api/dashboard/promises/dismiss`, { contactId, address, reason });

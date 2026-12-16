@@ -20,14 +20,14 @@ test("a rejected key is a red line on the page; all well, the line takes no room
   expect(troubleLines(null)).toEqual([]);
 });
 
-test("the line reads the one light endpoint, and both pages show it", async () => {
+test("the line reads the one light endpoint, and Deals shows it", async () => {
   const urls = [];
   globalThis.fetch = vi.fn(async (url) => { urls.push(String(url)); return { ok: true, json: async () => ({ ok: true, trouble: [] }) }; });
   const { getMachineTrouble } = await import("../api.js");
   await getMachineTrouble();
   expect(urls).toHaveLength(1);
   expect(urls[0]).toMatch(/\/api\/dashboard\/machine\?/);
-  for (const file of ["OffersHistory.jsx", "DealsView.jsx"]) {
+  for (const file of ["DealsView.jsx"]) {
     const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
     expect(src, file).toContain("<MachineTrouble />");
   }

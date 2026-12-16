@@ -2,7 +2,6 @@ import React from "react";
 import {it,expect} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
 import {Preview,when} from "../MessagePreview.jsx";
-import {defaultSortFor} from "../offer-tabs.js";
 import {Workspace} from "../Desk.jsx";
 const at="2026-12-13T01:10:00Z",now="2026-12-12T23:00:00Z";
 const data={counts:{scheduled:23,draft:118},next:at,enabled:true,sendsEnabled:true,show:"scheduled",now,
@@ -21,7 +20,6 @@ it("separates plans and held messages from scheduled sends",()=>{
   expect(html).toContain("How did the listing go?");
   expect(render({show:"draft"})).not.toContain("Avery");
   expect(render({show:"draft",data:{...data,show:"draft",rows:[],counts:{draft:0,scheduled:23}}})).toContain("No open message drafts");
-  expect(defaultSortFor("automatic").key).toBe("next");
 });
 it("shows a pause or failed read instead of a false promise",()=>{
   expect(render({data:{...data,enabled:false}})).toContain("Paused");
@@ -43,15 +41,6 @@ it("counts only replies in the filtered draft list",()=>{
   expect(html).toContain("All drafts 118");
 });
 
-it("keeps current failed and pending letters visible without duplicating replaced offers",async()=>{
-  const {viewFor}=await import("../offer-tabs.js");
-  const letters=viewFor("letters").test;
-  expect(letters({autoSendPending:{at:now}})).toBe(true);
-  expect(letters({sends:[{results:{email:{ok:false}}}]})).toBe(true);
-  expect(letters({supersededBy:"new",paperHeld:{at:now}})).toBe(false);
-  expect(letters({status:"draft"})).toBe(false);
-});
-
 it("labels held agent deal signals without suggesting a binding acceptance",()=>{
   const html=render({show:"replies",data:{...data,show:"replies",held:{replies:1},rows:[{...data.rows[0],signal:"acceptance"}]}});
   expect(html).toContain("Deal signals 1");
@@ -71,4 +60,13 @@ it("distinguishes the luxury and regular acquisition queues",()=>{
   expect(luxury).toContain("Luxury · Owners");
   expect(luxury).not.toContain("All lanes");
   expect(render({lane:"agents",show:"scheduled"})).toContain("Agent acquisitions");
+});
+
+// 2026-12-16 (DAY-14): pointing at the picked tab painted it pale under white
+// words, because the hover rule outranked the picked one.
+it("keeps the picked tab readable under the pointer",async()=>{
+  const {readFileSync}=await import("node:fs");
+  const css=readFileSync(new URL("../desk.css",import.meta.url),"utf8");
+  expect(css).toContain(".sf-preview button:not([aria-pressed=true]):hover");
+  expect(css).not.toContain(".sf-preview button:hover");
 });
