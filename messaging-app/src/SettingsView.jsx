@@ -28,6 +28,7 @@ import FieldsManager from "./FieldsManager.jsx";
 import EnrichSweep from "./EnrichSweep.jsx";
 import ContactBackfill from "./ContactBackfill.jsx";
 import AskFirst from "./AskFirst.jsx";
+import Fold from "./Fold.jsx";
 import SaveBar from "./SaveBar.jsx";
 import { appHref } from "./links.js";
 import { applyEdits, same } from "./settings-changes.js";
@@ -344,18 +345,6 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
         </p>
       ) : null}
     </div>
-  );
-}
-
-function Fold({ id, title, hint, open, onOpen, children }) {
-  return (
-    <details id={`settings-${id}`} open={open} onToggle={(e) => { if (e.target === e.currentTarget) onOpen(e.currentTarget.open); }}
-      className="scroll-mt-28 rounded-xl border border-slate-200 bg-white sm:scroll-mt-16">
-      <summary className="cursor-pointer select-none px-4 py-3 text-sm font-bold text-slate-900 hover:bg-slate-50">
-        {title}<span className="ml-2 font-normal text-slate-600">{hint}</span>
-      </summary>
-      <div className="space-y-5 border-t border-slate-200 p-4">{children}</div>
-    </details>
   );
 }
 
@@ -782,7 +771,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   return (
     <div className="max-w-3xl space-y-3">
       {mode === "offers" && (<>
-      <Fold id="company" open={isOpen("company")} onOpen={setOpen("company")} title="Company" hint="name on the letter, the header buyers see">
+      <Fold id="settings-company" open={isOpen("company")} onOpen={setOpen("company")} title="Company" hint="name on the letter, the header buyers see">
       <section className={BLOCK}>
         <h3 className={HEAD}>Company</h3>
         <p className={HINT}>Printed on every offer letter and contract.</p>
@@ -827,7 +816,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       </section>
       </Fold>
 
-      <Fold id="pricing" open={isOpen("pricing")} onOpen={setOpen("pricing")} title="Pricing" hint="costs, profit and fee behind every offer, the letter">
+      <Fold id="settings-pricing" open={isOpen("pricing")} onOpen={setOpen("pricing")} title="Pricing" hint="costs, profit and fee behind every offer, the letter">
       <section className={BLOCK}>
         <h3 className={HEAD}>How offers are priced</h3>
         <p className={HINT}>
@@ -901,7 +890,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       </section>
       </Fold>
 
-      <Fold id="contracts" open={isOpen("contracts")} onOpen={setOpen("contracts")} title="Contracts" hint="purchase agreements and the assignment">
+      <Fold id="settings-contracts" open={isOpen("contracts")} onOpen={setOpen("contracts")} title="Contracts" hint="purchase agreements and the assignment">
       <section className={BLOCK}>
         <h3 className={HEAD}>Washington purchase agreement</h3>
         <p className={HINT}>
@@ -988,7 +977,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       </section>
       </Fold>
 
-      <Fold id="alerts" open={isOpen("alerts")} onOpen={setOpen("alerts")} title="Alerts" hint="Slack, today's calls, the GoHighLevel pipeline">
+      <Fold id="settings-alerts" open={isOpen("alerts")} onOpen={setOpen("alerts")} title="Alerts" hint="Slack, today's calls, the GoHighLevel pipeline">
       <section className={BLOCK} data-testid="slack-settings">
         <h3 className={HEAD}>Slack</h3>
         <p className={HINT}>
@@ -1098,7 +1087,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       </section>
       </Fold>
 
-      <Fold id="connections" open={isOpen("connections")} onOpen={setOpen("connections")} title="Connections" hint="keys for the services the app uses, the Zillow button">
+      <Fold id="settings-connections" open={isOpen("connections")} onOpen={setOpen("connections")} title="Connections" hint="keys for the services the app uses, the Zillow button">
       <section className={BLOCK}>
         <h3 className={HEAD}>Keys</h3>
         <p className={HINT}>A saved key is never shown again, only its last four characters. Leave a box blank to keep the key it has.</p>
@@ -1161,8 +1150,8 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       </section>
       </Fold>
 
-      <Fold id="advanced" open={isOpen("advanced")} onOpen={setOpen("advanced")} title="Advanced" hint={`automatic pricing (${pricingOn ? "on" : "off"}), holding costs, targets, contact upkeep`}>
-        <Fold id="auto-pricing" open={isOpen("auto-pricing")} onOpen={setOpen("auto-pricing")} title={`Automatic pricing: ${pricingOn ? "On" : "Off"}`}
+      <Fold id="settings-advanced" open={isOpen("advanced")} onOpen={setOpen("advanced")} title="Advanced" hint={`automatic pricing (${pricingOn ? "on" : "off"}), holding costs, targets, contact upkeep`}>
+        <Fold id="settings-auto-pricing" open={isOpen("auto-pricing")} onOpen={setOpen("auto-pricing")} title={`Automatic pricing: ${pricingOn ? "On" : "Off"}`}
           hint={pricingOn ? "the app prices houses agents name" : "you price every house"}>
           <section className={BLOCK} data-testid="auto-pricing-settings">
             {pricingOn ? (<>

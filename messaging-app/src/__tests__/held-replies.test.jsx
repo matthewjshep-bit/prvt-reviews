@@ -31,12 +31,12 @@ test("the held line tells a person's held replies from the machine's held texts,
   const n = heldReplies({ counts: { draft: 930, scheduled: 415 }, held: { replies: 12, machine: 918, groups: [{ label: "lot owner first texts", reason: "reads like a machine: a greeting with no name", n: 48 }] } });
   expect(n).toMatchObject({ held: 930, replies: 12, machine: 918 });
   expect(heldWords(n)).toBe("12 held replies to something they wrote: the nightly check closes ones with nothing to answer and may send a holding reply; the rest wait for you"
-    + " · 918 held texts the machine started (48 lot owner first texts: reads like a machine: a greeting with no name): they wait for your Send unless their own run rewrites or reschedules them"
+    + " · 918 held texts the app started (48 lot owner first texts: reads like a machine: a greeting with no name): they wait for your Send unless their own run rewrites or reschedules them"
     + " · 415 set to send themselves.");
   // Only machine texts: no word about the nightly check.
-  expect(heldWords({ held: 3, replies: 0, machine: 3 })).toBe("3 held texts the machine started: they wait for your Send unless their own run rewrites or reschedules them.");
+  expect(heldWords({ held: 3, replies: 0, machine: 3 })).toBe("3 held texts the app started: they wait for your Send unless their own run rewrites or reschedules them.");
   // An older broker with only the total: no split, and no promise that each one waits.
   const old = heldWords(heldReplies({ counts: { draft: 5, scheduled: 0 } }));
-  expect(old).toBe("5 held drafts: the nightly check closes held replies with nothing to answer and may send a holding reply, and a machine text's own run may reschedule it; the rest wait for you.");
+  expect(old).toBe("5 held drafts: the nightly check closes held replies with nothing to answer and may send a holding reply, and an automatic text's own run may reschedule it; the rest wait for you.");
   expect(old).not.toMatch(/each waits/);
 });

@@ -2427,7 +2427,18 @@ unless a reader asks (`emails: true` or a shared budget), and the bulk scans
 (the enrichment sweep, a deal's buyer read, investor suggestions) pass
 `maxEmailReads: 0` and read as they did.
 
-**The starter playbook.** "Load starter playbook" on the tab fills the
+**The page** (Automation → Bot replies, 2026-12-16). A status bar (on or off,
+"At most N automatic texts a day"), then three closed groups and one Save
+that stays on screen: **How the bot writes** (who it is, texting rules, house
+rules, examples, answers), **What it may send** (playbooks, following up,
+when it sends, counters, buyers who push back, too low, opt-outs) and
+**Advanced** (everything else, the starter playbook and History). Where this
+file says "Conversation AI → More settings" it means Advanced. Save reads the
+stored settings again and writes only what was changed on the page
+(`botToSave`), so a tab left open can't turn the bot, or a reply that sends
+itself, back on.
+
+**The starter playbook.** "Load starter playbook" under Advanced fills the
 persona, rules, examples, routing, texting rules, opt-outs and both playbooks
 with the Shep Flips setup consolidated from the three GHL bots it replaces
 (2026-09-04): the master router is the classify step; the acquisitions bot is
@@ -2686,7 +2697,7 @@ still worked out on the rows read.
 **What happened next (2026-12-10, off until you switch it on).** The verdicts
 above are yours, and since auto-send took over you send almost no drafts from
 the app (0 of 171 sends Dec 7–10), so they no longer say whether a reply that
-sent itself worked (audit 2026-12-10, L1). More settings → *What happened
+sent itself worked (audit 2026-12-10, L1). Bot replies → Advanced → *What happened
 next* turns on a nightly read (5am Pacific, `conversationAi.outcomes.enabled`,
 `ghl-broker/reply-outcomes.js`, the arithmetic in `shared/reply-outcomes.js`)
 that judges each sent draft of the last four weeks by its next 72 hours:
@@ -3921,7 +3932,7 @@ send a due text twice, and dropped any reply job still in memory.
   the gates and the dial all apply. Claimed on the `bootPass` cursor, once
   per start, retried by the tick if it failed, at most 30 a day. With it off,
   a dropped reply waits for the daytime pass or the 7pm audit, as before.
-  The switch (since 2026-11-10): Conversation AI page → More settings →
+  The switch (since 2026-11-10): Automation → Bot replies → Advanced →
   "After a restart" → "After a restart, answer texts from the last hour that
   got no reply" (`BootPassCard`, messaging-app). Off by default; turning it
   on keeps the rest of `nightlyAudit` as it was, and Save writes it. By API
@@ -4515,8 +4526,8 @@ every scheduling path for those texts uses it; `spreadAcrossDay` now keeps a
 spread inside the day's window (a noon sweep fills the afternoon instead of
 rolling a third onto 8:00 tomorrow); and the 30s ticker moves a machine text
 that comes due outside its hours to the next opening (`afterHours`) rather
-than sending it. Settings → Conversation AI → "Texts the machine starts stop
-at". A pile of machine texts due in the same tick (a rolled spread, a
+than sending it. Automation → Bot replies → What it may send → "Automatic texts
+stop at". A pile of machine texts due in the same tick (a rolled spread, a
 backlog after a restart) goes `MACHINE_BURST` (5) at a time; the rest are
 spread across the hours left (`respread`).
 
@@ -5945,8 +5956,8 @@ went. There was also no way to name a holiday short of the `machineUntil`
 **Days off.** `conversationAi.autoSend.offDays` is a list of Pacific dates
 ("2026-11-26"). The default is empty, and an empty list changes nothing.
 `normalizeConversationAi` keeps real dates only, once each, sorted, at most
-60 (the newest stay). Edit it on Conversation AI → More settings → "When it
-sends on its own" → "Days off (no machine texts; replies still go)": one
+60 (the newest stay). Edit it on Bot replies → What it may send → "When it
+sends on its own" → "Days off (no automatic texts; replies still go)": one
 date per line, 2026-11-26 or 11/26/2026, saved with the page. A line that
 isn't a date shows under the box and is dropped.
 
@@ -6884,8 +6895,7 @@ ping so he decides whether and when to call.
   `releaseUnderGuard` never releases under a calendar verdict, the autonomy
   dial's Full no longer switches booking on, and `bookAppointment` refuses
   ("booking calls is retired"). Appointments already on the GHL calendar are
-  left alone. The Conversation AI page shows "Booking calls (retired)" with
-  no controls.
+  left alone. Nothing on the Bot replies page offers it.
 - **No call ask.** `parties.agent.callAsk` is retired the same way (above).
 - **The words.** Every prompt that told the bot to "say you'll go over it on
   a quick call", "Let me give you a quick call on that", "let me call you on
@@ -7149,8 +7159,8 @@ someone asking who we were), and 160 machine texts went to 104 numbers that had 
 come back dead. `ghl-broker/delivery-watch.js` reads it back. Pure rules:
 `shared/delivery.js`.
 
-- **Switch:** `conversationAi.deliveryWatch.enabled` (Settings → Conversation
-  AI → More settings → Delivery check). Ships off. Off, nothing is read and
+- **Switch:** `conversationAi.deliveryWatch.enabled` (Automation → Bot
+  replies → Advanced → Delivery check). Ships off. Off, nothing is read and
   nothing below happens. It reads GHL and the store; it never sends.
 - **When:** on the 15-minute tick, a run every two hours (cursor
   `deliveryWatch` in `job_cursors`, written before the run; a run a deploy
@@ -7240,8 +7250,8 @@ on that number at risk, agents' answers included.
   queued texts back into drafts and never schedules or sends one, the same
   kind of carrier protection as the burst guard and the spread (memory
   no-caps keeps those). It is not a volume cap. To switch it off:
-  `conversationAi.laneBreaker.enabled: false` (Settings → Conversation AI →
-  More settings → Lane breaker). Off, nothing is read and nothing new is
+  `conversationAi.laneBreaker.enabled: false` (Automation → Bot replies →
+  Advanced → "Stop texts that get blocked"). Off, nothing is read and nothing new is
   held; a trip that was standing still shows on the strip (with a note that
   the breaker is off) so its held texts aren't stranded. Switched back on, it
   starts every kind afresh (`offAt` on the cursor), so the gap is never judged.
@@ -9908,8 +9918,8 @@ rest would have gone out in one afternoon: the scheduler only ever spread
 machine texts across the current day (`nudgeSpreadHours`). Matt: spread it
 over the rest of the week.
 
-`conversationAi.autoSend.machineDailyMax` (Conversation AI → Texting rules →
-"Machine texts a day", 0 = no limit, off by default) is a budget for texts
+`conversationAi.autoSend.machineDailyMax` (Automation → Bot replies → What it may send →
+"Automatic texts a day", 0 = no limit, off by default) is a budget for texts
 the machine starts on its own (`waitsForAWorkday`: first texts, check-ins,
 nudges, pass notes, deal texts). On each send-loop tick with a budget and a
 pile due, `conversation-scheduler.js` reads the fortnight's sent and
@@ -11152,7 +11162,7 @@ interest, meaning they said something.
     and no "last check".
   - **Skipped when:** they passed or committed on it, are soft-committed, the deal
     is over, or outreach on it is paused or stopped.
-  - **Off by default** (new automation). Settings → Playbooks → Following up →
+  - **Off by default** (new automation). Automation → Bot replies → Following up →
     Buyers, or the dial at Normal / Full.
 - A buyer who never answered, or only opened the package, hears from us about
   **what fits them** (the pulse), not about that house again.
