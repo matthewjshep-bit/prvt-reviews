@@ -1,8 +1,8 @@
 // EventFeed.jsx — the timeline, as one renderer.
 //
 // Lifted from the contact drawer so a person's record and the location-wide
-// Flow feed draw an event the same way: the icon, the label, the address,
-// the one-line detail, the time, and a violet tint when the machine did it.
+// Activity feed draw an event the same way: the icon, the label, the address,
+// the one-line detail, the time, and a violet tint when it was automatic.
 // Rows may carry a contact link and an offer link; the drawer passes neither.
 
 import React from "react";
@@ -17,7 +17,7 @@ import { PASS_REASON_LABEL } from "@shared/conversation-ai.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { pauseDay, PACE_LABEL } from "@shared/bot-hold.js";
 import ContactLink from "./ContactLink.jsx";
-import { offerEditorUrl } from "./api.js";
+import { OfferLink } from "./AppLinks.jsx";
 
 const ICONS = {
   Send, RefreshCw, ArrowLeftRight, XCircle, Clock, CheckCircle2, ThumbsUp, ThumbsDown, FileSignature, Milestone, Eye, Handshake,
@@ -46,7 +46,7 @@ export function eventLine(ev) {
     case "tag_removed": return d.tag || "";
     case "deal_stage": return String(d.stage || "").replace(/_/g, " ") + (d.note ? ` — ${d.note}` : "");
     case "offer_sent":
-    case "offer_revised": return d.amountText ? `${d.amountText}${d.note ? ` — ${d.note}` : ""}` : [d.channels?.join(" + "), d.by === "underwrite" ? "after a clean underwrite" : d.by === "conversation" ? "from a reply" : ""].filter(Boolean).join(" · ") || d.note || "";
+    case "offer_revised": return d.amountText ? `${d.amountText}${d.note ? ` — ${d.note}` : ""}` : [d.channels?.join(" + "), d.by === "underwrite" ? "after an automatic price" : d.by === "conversation" ? "from a reply" : ""].filter(Boolean).join(" · ") || d.note || "";
     case "offer_countered": return d.amount ? `at ${money(d.amount)}` : d.note || "";
     case "dataroom_viewed": return d.viewCount > 1 ? `view ${d.viewCount}` : "first view";
     case "property_details": return PROPERTY_DETAIL_FIELDS.filter((f) => d[f.key] != null).map((f) => `${f.label.toLowerCase()}: ${f.number ? money(d[f.key]) : f.values ? String(d[f.key]).replace(/_/g, " ") : d[f.key]}`).join(" · ");
@@ -79,28 +79,28 @@ export function EventDayGroups({ groups = [], withLinks = false, party = null })
     <ol className="space-y-2">
       {groups.map((g) => (
         <li key={g.day}>
-          <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{dayLabel(g.day)}</div>
+          <div className="mb-0.5 text-xs font-semibold text-slate-600">{dayLabel(g.day)}</div>
           <ul className="space-y-0.5">
             {g.events.map((ev) => {
               const machine = ev.machine ?? AI_SOURCES.has(ev.source);
               const line = ev.detail ?? eventLine(ev);
               return (
                 <li key={ev.id || ev.dedupeKey || `${ev.type}:${ev.at}`} className="flex items-start gap-2 text-sm">
-                  <span className={`mt-1 ${machine ? "text-violet-500" : "text-slate-400"}`} title={machine ? "the machine did this" : "a person did this"}><EventIcon type={ev.type} /></span>
+                  <span className={`mt-1 ${machine ? "text-violet-500" : "text-slate-500"}`} title={machine ? "Automatic" : "By a person"}><EventIcon type={ev.type} /></span>
                   <span className="min-w-0 flex-1">
                     {withLinks && ev.contactId && (
                       <span className="mr-1"><ContactLink contactId={ev.contactId} name={ev.contactName || "contact"} party={ev.side === "dispo" ? "investor" : party || "agent"} stopPropagation /></span>
                     )}
                     <span className="font-medium text-slate-800">{ev.label || EVENT_LABEL[ev.type] || ev.type}</span>
                     {ev.address && (withLinks && ev.offerId
-                      ? <a href={offerEditorUrl(ev.offerId)} target="_blank" rel="noreferrer" className="text-slate-500 hover:text-blue-700"> · {ev.address}</a>
+                      ? <> · <OfferLink offerId={ev.offerId}>{ev.address}</OfferLink></>
                       : <span className="text-slate-500"> · {ev.address}</span>)}
                     {line && <span className="block text-xs text-slate-600">{line}</span>}
                     {ev.source === "gmail" && ev.data?.link && (
                       <a href={ev.data.link} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">Open in Gmail</a>
                     )}
                   </span>
-                  <span className="shrink-0 text-[11px] text-slate-400" title={ev.source}>{when(ev.at).replace(/^[A-Za-z]+ \d+, /, "")}</span>
+                  <span className="shrink-0 text-xs text-slate-500" title={ev.source}>{when(ev.at).replace(/^[A-Za-z]+ \d+, /, "")}</span>
                 </li>
               );
             })}

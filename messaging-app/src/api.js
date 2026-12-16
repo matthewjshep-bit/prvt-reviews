@@ -684,8 +684,12 @@ export const getOutreachScorecard = () =>
 // settings row on the broker; words only.
 export const getMachineTrouble = () =>
   fetch(`${API_BASE}/api/dashboard/machine?${locq()}`).then(j);
-// The switchboard alone: { autopilot, conversationEnabled }. The Autopilot
-// pages read only this, never the whole pipeline.
+// Automation → Background jobs: { jobs, errors }, without the rest of /line.
+export const getBackgroundJobs = () =>
+  fetch(`${API_BASE}/api/dashboard/jobs?${locq()}`).then(j);
+// The switchboard alone: { autopilot, conversationEnabled, sendsEnabled,
+// scheduled, replies, dailyMax }. The Automation pages read only this, never
+// the whole pipeline.
 export const getDashboardAutopilot = () =>
   fetch(`${API_BASE}/api/dashboard/autopilot?${locq()}`).then(j);
 export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${locq()}`).then(j);

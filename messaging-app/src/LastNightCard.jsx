@@ -1,8 +1,7 @@
 // LastNightCard.jsx — what the nightly conversation audit checked, what it
-// did on its own, and what it owes you, with a Run now. It lived on Reports →
-// Activity until that page was retired (2026-11-23 audit, nav-2); it sits on
-// More → Autopilot settings now, beside the coach. One local read on open,
-// polled only while a run you started is going.
+// did on its own, and what it owes you, with a Run now. It is in Automation →
+// "What automation did last night", beside the coach, and reads when that
+// fold opens; polled only while a run you started is going.
 
 import React, { useEffect, useState } from "react";
 import { getDashboardAudit, runDashboardAudit } from "./api.js";
@@ -10,9 +9,9 @@ import { AUDIT_KINDS, owedFinding, carriedFinding } from "@shared/conversation-a
 
 function Card({ title, children, right }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <h2 className="text-sm font-bold">{title}</h2>
+    <section>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
         {right}
       </div>
       {children}
@@ -34,7 +33,7 @@ function ErrorNote({ message, onRetry }) {
 // Last night: what the nightly audit checked, what it did on its own, and
 // what it owes you: the day read and acted on. Matt, 2026-09-16.
 export function LastNightCard({ audit, error, onRetry, onRun, running }) {
-  if (error) return <Card title="Last night"><ErrorNote message={error} onRetry={onRetry} /></Card>;
+  if (error) return <Card title="Conversations checked"><ErrorNote message={error} onRetry={onRetry} /></Card>;
   if (!audit) return null;
   const last = audit.last;
   const labelOf = Object.fromEntries(AUDIT_KINDS.map((k) => [k.key, k.label]));
@@ -53,58 +52,58 @@ export function LastNightCard({ audit, error, onRetry, onRun, running }) {
     <li key={`${f.kind}-${f.contactId || f.offerId || i}-${i}`} className="text-sm text-slate-700">
       <span className="font-medium">{f.contactName || "An agent"}</span>
       {f.address ? <span className="text-slate-500"> · {String(f.address).split(",")[0]}</span> : null}
-      <span className="text-slate-400"> — {labelOf[f.kind] || f.kind}{f.why ? `: ${f.why}` : ""}</span>
-      {carried(f) ? <span className="text-slate-400"> · on the list since {since(f.firstSeenAt)}</span> : null}
+      <span className="text-slate-500"> — {labelOf[f.kind] || f.kind}{f.why ? `: ${f.why}` : ""}</span>
+      {carried(f) ? <span className="text-slate-500"> · on the list since {since(f.firstSeenAt)}</span> : null}
     </li>
   );
   return (
     <Card
-      title="Last night"
-      right={<span className="flex items-center gap-2 text-[11px] text-slate-400">
-        {last ? `${last.trigger === "daily" ? "ran" : "run by hand"} ${when(last.finishedAt)}${last.dryRun ? " · dry run" : ""}` : `runs at ${audit.hour}:00 Pacific`}
+      title="Conversations checked"
+      right={<span className="flex items-center gap-2 text-xs text-slate-500">
+        {last ? `${last.trigger === "daily" ? "ran" : "run by hand"} ${when(last.finishedAt)}${last.dryRun ? " · test run" : ""}` : `runs at ${audit.hour}:00 Pacific`}
         {audit.run && !audit.job ? " · a run started and never finished — retrying" : ""}
         <button type="button" disabled={running} onClick={onRun}
-          className="rounded-md border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+          className="rounded-md border border-slate-300 px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
           {running ? "running…" : "Run now"}
         </button>
       </span>}
     >
       {!last ? (
-        <div className="text-sm text-slate-400">Hasn't run yet.</div>
+        <div className="text-sm text-slate-500">Hasn't run yet.</div>
       ) : last.status === "error" ? (
         <div className="text-sm text-red-700">Failed: {last.error}</div>
       ) : (
         <>
           <div className="mb-3 text-sm text-slate-600">
-            Checked <b>{last.counts?.touched ?? 0}</b> threads · <b>{last.counts?.answered ?? 0}</b> answered · <b>{last.counts?.queued ?? 0}</b> queued for this morning · <b>{last.counts?.clocked ?? 0}</b> put on a clock · <b>{yours.length}</b> need you{carriedCount ? ` (${carriedCount} from earlier runs)` : ""}
-            {last.ghlRead === false ? <span className="text-amber-700"> · GHL wasn't read, so a text with no draft at all can't be seen</span> : null}
-            {last.reason ? <span className="text-slate-400"> · {last.reason}</span> : null}
+            Checked <b>{last.counts?.touched ?? 0}</b> conversations · <b>{last.counts?.answered ?? 0}</b> answered · <b>{last.counts?.queued ?? 0}</b> scheduled for this morning · <b>{last.counts?.clocked ?? 0}</b> set to follow up later · <b>{yours.length}</b> need you{carriedCount ? ` (${carriedCount} from earlier runs)` : ""}
+            {last.ghlRead === false ? <span className="text-amber-700"> · GoHighLevel wasn't read, so a text with no draft at all can't be seen</span> : null}
+            {last.reason ? <span className="text-slate-500"> · {last.reason}</span> : null}
           </div>
           {last.counts?.held && !last.counts.held.error ? (
             <div className="mb-3 text-sm text-slate-600">
-              Held underwrites: <b>{last.counts.held.held}</b> on the list · <b>{last.counts.held.dropped}</b> dropped · <b>{last.counts.held.retired}</b> closed out · <b>{last.counts.held.reran}</b> re-run on the agent's numbers · <b>{last.counts.held.asked}</b> asked for their read · <b>{last.counts.held.waiting}</b> waiting on them · <b>{last.counts.held.yours}</b> need you
+              Houses that need a price: <b>{last.counts.held.held}</b> on the list · <b>{last.counts.held.dropped}</b> dropped · <b>{last.counts.held.retired}</b> closed out · <b>{last.counts.held.reran}</b> priced again on the agent's numbers · <b>{last.counts.held.asked}</b> asked for their numbers · <b>{last.counts.held.waiting}</b> waiting on them · <b>{last.counts.held.yours}</b> need you
             </div>
-          ) : last.counts?.held?.error ? <div className="mb-3 text-sm text-amber-700">Held underwrites weren't swept: {last.counts.held.error}</div> : null}
+          ) : last.counts?.held?.error ? <div className="mb-3 text-sm text-amber-700">Houses that need a price weren't checked: {last.counts.held.error}</div> : null}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <div className="text-xs font-semibold text-slate-600">Need you <span className="font-normal text-slate-400">· {yours.length}{carriedCount ? ` · ${yours.length - carriedCount} new` : ""}</span></div>
-              {yours.length ? <ul className="mt-1 space-y-0.5">{yours.slice(0, 12).map(row)}{yours.length > 12 && <li className="text-xs text-slate-400">+{yours.length - 12} more</li>}</ul>
-                : <div className="mt-1 text-sm text-slate-400">Nothing — every thread is answered or on a clock.</div>}
+              <div className="text-xs font-semibold text-slate-600">Need you <span className="font-normal text-slate-500">· {yours.length}{carriedCount ? ` · ${yours.length - carriedCount} new` : ""}</span></div>
+              {yours.length ? <ul className="mt-1 space-y-0.5">{yours.slice(0, 12).map(row)}{yours.length > 12 && <li className="text-xs text-slate-500">+{yours.length - 12} more</li>}</ul>
+                : <div className="mt-1 text-sm text-slate-500">Nothing. Every conversation is answered or has a follow-up scheduled.</div>}
             </div>
             <div>
-              <div className="text-xs font-semibold text-slate-600">Done on its own <span className="font-normal text-slate-400">· {done.length}</span></div>
+              <div className="text-xs font-semibold text-slate-600">Done on its own <span className="font-normal text-slate-500">· {done.length}</span></div>
               {done.length ? (
                 <ul className="mt-1 space-y-0.5">
                   {done.slice(0, 12).map((a, i) => (
                     <li key={`${a.kind}-${a.contactId}-${i}`} className="text-sm text-slate-700">
                       <span className="font-medium">{a.contactName || "An agent"}</span>
                       {a.address ? <span className="text-slate-500"> · {String(a.address).split(",")[0]}</span> : null}
-                      <span className="text-slate-400"> — {String(a.action).replace(/_/g, " ")} ({a.status}{a.reason ? `: ${a.reason}` : ""})</span>
+                      <span className="text-slate-500"> — {String(a.action).replace(/_/g, " ")} ({a.status}{a.reason ? `: ${a.reason}` : ""})</span>
                     </li>
                   ))}
                 </ul>
-              ) : <div className="mt-1 text-sm text-slate-400">Nothing needed starting.</div>}
-              {fyi.length ? <div className="mt-2 text-xs text-slate-400">{fyi.length} for information only ({[...new Set(fyi.map((f) => labelOf[f.kind] || f.kind))].join(", ")})</div> : null}
+              ) : <div className="mt-1 text-sm text-slate-500">Nothing needed starting.</div>}
+              {fyi.length ? <div className="mt-2 text-xs text-slate-500">{fyi.length} for information only ({[...new Set(fyi.map((f) => labelOf[f.kind] || f.kind))].join(", ")})</div> : null}
             </div>
           </div>
         </>

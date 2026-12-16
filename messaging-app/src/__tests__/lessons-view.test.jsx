@@ -61,19 +61,24 @@ test("the lessons block shows a calibration from his revisions with its Apply, a
     revisions: [{ ts: "2026-10-15T18:00:00Z", from: 320000, to: 300000, by: "you", arv: [500000, 500000 * (1 - pct / 100)], repairs: [50000, 50000], sqft: 1400, yearBuilt: 1962 }] }));
   const calib = calibrationReport({ offers });
   const base = lessons({ postMortems: [], controls: [], settings });
-  const data = { ...base, recommendations: calib.recommendations, current: { ...base.current, underwriteCalibration: null }, calibration: { note: calib.note }, digestSaved: "" };
+  const data = { ...base, recommendations: calib.recommendations, current: { ...base.current, underwriteCalibration: null }, calibration: { note: calib.note }, digestSaved: "", autoPricing: true };
   const html = renderToStaticMarkup(<LessonsBody data={data} />);
   expect(html).toContain("Our ARV runs high against your revisions — take 6% off it");
   expect(html).toContain("Calibration from your revisions → ARV −6%");
   expect(html).toContain("Now: Calibration from your revisions off");
   const thin = calibrationReport({ offers: offers.slice(0, 2) });
-  const note = renderToStaticMarkup(<LessonsBody data={{ ...base, recommendations: [], calibration: { note: thin.note }, digestSaved: "" }} />);
+  const note = renderToStaticMarkup(<LessonsBody data={{ ...base, recommendations: [], calibration: { note: thin.note }, digestSaved: "", autoPricing: true }} />);
   expect(note).toContain("Not enough of your revisions yet to calibrate: 2 of 5");
+  // Off, it would tune a pricer that isn't running, so there's no card and no button.
+  const manual = renderToStaticMarkup(<LessonsBody data={{ ...data, autoPricing: false }} />);
+  expect(manual).not.toContain("Our ARV runs high");
+  expect(manual).not.toContain("Apply");
+  expect(manual).toContain("Nothing to suggest yet.");
 });
 
-test("the offer engine's scorecard says it's off, or how close it is to your numbers and whether grade A is ready", () => {
+test("the offer engine's scorecard says it has nothing yet, or how close it is to your numbers and whether grade A is ready", () => {
   const off = renderToStaticMarkup(<EngineScorecard data={{ switches: { shadow: false }, records: 0, card: scorecard([]) }} />);
-  expect(off).toContain("Off. Turn it on in Settings");
+  expect(off).toContain("Nothing measured yet");
   const now = Date.parse("2026-11-20T03:00:00Z");
   const recs = Array.from({ length: 22 }, (_, i) => ({ v2: { arv: 600000, rehab: 95000, walkAway: 310000, grade: "A", at: new Date(now - i * 86400000).toISOString() }, outcome: { mattArv: 610000, mattRehab: 90000 } }));
   const on = renderToStaticMarkup(<EngineScorecard data={{ switches: { shadow: true }, records: 22, card: scorecard(recs, { now }) }} />);
@@ -105,7 +110,7 @@ test("the engine's scorecard says how many grade-B numbers would have gone out a
 });
 
 // 2026-12-05: the houses we lost, against what they sold for or the agent's own number (shared/lost-by.js).
-test("the lessons block shows the houses we lost, how close we were, and links each offer", () => {
+test("Results shows the houses we lost, how close we were, and links each offer", () => {
   const out = (id, over) => ({ id, cashAmount: 300000, status: "passed", createdAt: "2026-09-01T18:00:00Z", sends: [{ ts: "2026-09-02T18:00:00Z" }],
     statusHistory: [{ status: "sent", ts: "2026-09-02T18:00:00Z" }, { status: "passed", ts: "2026-09-10T18:00:00Z" }], ...over });
   const report = lostBy([
@@ -113,31 +118,32 @@ test("the lessons block shows the houses we lost, how close we were, and links e
     out("lost0002", { cashAmount: 280000, engineWalkAway: 300000, autoUnderwrite: { basis: "engine", grade: "A" },
       statusNote: "Their number ($390,000) is more than 10% over the most we'd pay ($300,000) — filed as a pass." }),
   ]);
-  const base = lessons({ postMortems: [], controls: [], settings });
-  const html = renderToStaticMarkup(<LessonsBody data={{ ...base, lostBy: report, digestSaved: "" }} />);
-  expect(html).toContain("Houses we lost and what they went for");
+  const html = renderToStaticMarkup(<LostBy data={report} autoPricing />);
   expect(html).toContain("2 houses · 0 lost by 5% or less (0%) · 1 by 10% or less (50%) · median gap +18%");
   expect(html).toContain("Sep 2026 2 · 50% lost by 10% or less · median +18%");
   expect(html).toContain("By engine grade: A 1 · 0% lost by 10% or less · median +30%");
-  expect(html).toContain("Ours is the higher of the engine&#x27;s walk-away and the offer.");
+  expect(html).toContain("Our number is the most we would have paid.");
   expect(html).toContain("offer_id=lost0001");
   expect(html).toContain("$318,000");
   expect(html).toContain("+6%");
   expect(html).toContain("Sold for");
-  expect(html).toContain("walk-away");
-  expect(html).toContain("Their number (pass note)");
+  expect(html).toContain("Their number, from the pass note");
+  expect(html).not.toContain(">lost0001<");
+  // Nothing about the engine while a person prices every house.
+  const manual = renderToStaticMarkup(<LostBy data={report} />);
+  expect(manual).toContain("2 houses");
+  expect(manual).not.toMatch(/engine|Automatic price/);
   // A sale far under ours is no close miss: in neither band, counted as gone at or under ours.
   const under = renderToStaticMarkup(<LostBy data={lostBy([out("lost0003", { soldAfter: { price: 225000, at: "2026-10-20" } })])} />);
   expect(under).toContain("1 house · 0 lost by 5% or less (0%) · 0 by 10% or less (0%) · median gap −25% · 1 went at or under our number");
   const none = renderToStaticMarkup(<LostBy data={lostBy([])} />);
   expect(none).toContain("No house we lost has a sale or a number of theirs on record yet.");
-  expect(renderToStaticMarkup(<LessonsBody data={{ ...base, digestSaved: "" }} />)).not.toContain("Houses we lost");
 });
 
 // Audit 2026-12-10 (ARC-02, L9): with the offer engine pricing, Lessons read the old calculator's dials.
 test("in engine mode the lessons say the engine's line and mark the old dials as hand pricing only", () => {
   const engine = { ...settings, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
-  const data = { ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings: engine })], controls: [dealScorecard({ offer: vashon, settings: engine })], settings: engine }), digestSaved: "" };
+  const data = { ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings: engine })], controls: [dealScorecard({ offer: vashon, settings: engine })], settings: engine }), digestSaved: "", autoPricing: true };
   const html = renderToStaticMarkup(<LessonsBody data={data} />);
   expect(html).toContain("the engine prices at 70%");
   expect(html).toContain("Contract price + fee must sit at or under the engine&#x27;s 70% of ARV minus repairs");
@@ -145,7 +151,7 @@ test("in engine mode the lessons say the engine's line and mark the old dials as
   expect(html).toContain("the offer engine prices at 70% of ARV less rehab, opens with a $30,000 fee and walks away at $15,000");
   expect(data.digest).not.toContain("75%");
   // The old calculator's mode: no engine line, and the dial is every offer's.
-  const old = renderToStaticMarkup(<LessonsBody data={{ ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings })], controls: [], settings }), digestSaved: "" }} />);
+  const old = renderToStaticMarkup(<LessonsBody data={{ ...lessons({ postMortems: [buildPostMortem({ offer: bellevue, settings })], controls: [], settings }), digestSaved: "", autoPricing: true }} />);
   expect(old).not.toContain("the engine prices at");
   expect(old).toContain("Every offer");
 });
@@ -184,7 +190,7 @@ test("the houses we lost show the engine's walk-away beside theirs, the houses i
     out("lost0005", { counter: { amount: 290000, at: "2026-11-23T18:00:00Z" } }),
     { id: "lost0006", address: "9 Ash Pl, Kent, WA 98030", cashAmount: 290000, status: "we_passed", statusNote: note, statusAt: "2026-11-22T18:00:00Z", statusHistory: [{ status: "we_passed", ts: "2026-11-22T18:00:00Z" }] },
   ], { engineByHouse: new Map([["12firln", { grade: "B", walkAway: 310000 }], ["9ashpl", { grade: "A", walkAway: 300000 }]]) });
-  const html = renderToStaticMarkup(<LostBy data={report} />);
+  const html = renderToStaticMarkup(<LostBy data={report} autoPricing />);
   expect(html).toContain("The engine priced 1 of these: 1 lost by 10% or less of its walk-away (100%), median gap +6.5%.");
   expect(html).toContain("It also priced 1 house whose number never went out and the house was lost or passed: theirs +15% against its walk-away at the median (0 within 10%).");
   expect(html).toContain("1 house left out: the only number of theirs was a counter at or under our offer");
