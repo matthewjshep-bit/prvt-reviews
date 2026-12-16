@@ -6,45 +6,35 @@ import { LineBody } from "../LineView.jsx";
 
 const NOW = Date.parse("2026-09-29T18:00:00Z");
 
-test("the Line shows what fell off, the stations against target, the jobs, and pricing as evidence only", () => {
+test("Results shows what buyers paid, and leaves out the to-do lists and job logs it used to open with", () => {
   const data = buildLine({
     now: NOW,
-    month: [{ key: "offered", side: "agent", label: "Offered", count: 150, machine: 100 }, { key: "blasted", side: "dispo", label: "Blasted", count: 3, machine: 3 }],
-    week: [{ key: "offered", count: 40 }],
+    month: [{ key: "offered", side: "agent", label: "Offered", count: 150, machine: 100 }],
     offers: [{ id: "o1", address: "12 Elm St, Renton, WA", status: "sent", nextFollowUp: { kind: "none", label: "None scheduled", reason: "the nudges ran out" } }],
-    actions: [{ kind: "deal_no_buyers", offerId: "o9", address: "9 Oak St, Kent, WA", title: "9 Oak St has nobody on it", severity: "soon" }],
-    agentPlan: { settings: { enabled: false }, counts: { due: { general: 4 }, coverage: { touched: 3, pool: 6 } } },
     cursors: [{ name: "dispo", at: "2026-09-28T17:00:00Z", doc: { failed: true, last: { error: "GHL 502" } } }],
     scorecards: [{ offerId: "s1", street: "1 A St", outcome: "closed", arv: 500000, allInPctOfArv: 70.7 }],
     settings: { maoPctOfArv: 75 },
   });
   const html = renderToStaticMarkup(<LineBody data={data} />);
-  expect(html).toContain("fell off with nothing scheduled");
-  expect(html).toContain("12 Elm St");
-  expect(html).toContain("the nudges ran out");
-  expect(html).toContain("9 Oak St has nobody on it");
-  expect(html).toContain("the agent check-in is off");
-  expect(html).toContain("50%");
-  expect(html).toContain("10 a day");
-  expect(html).toContain("failed");
-  expect(html).toContain("GHL 502");
-  expect(html).toContain("never ran");
-  expect(html).toContain("Evidence only");
+  expect(html).toContain("What buyers paid");
   expect(html).toContain("70.7%");
+  expect(html).toContain("75%");
+  for (const gone of ["Leaks", "fell off with nothing scheduled", "Stations", "Waiting between", "Coverage", "Single family vs", "GHL 502", "Counting changed"]) expect(html).not.toContain(gone);
 });
 
-test("buyers queued behind today's check-in seats show as backlog, apart from the leaks", () => {
-  const data = buildLine({
-    now: NOW,
-    buyerPlan: { settings: { enabled: true }, picks: [1, 2], counts: { pool: 100, eligible: 50, passWorkdays: 25 } },
-  });
-  const html = renderToStaticMarkup(<LineBody data={data} />);
-  expect(html).toContain("Leaks — 0 fell off with nothing scheduled");
-  expect(html).toContain("Backlog: <b>48</b>");
-  expect(html).toContain("queued behind today&#x27;s seats (backlog)");
+test("what needs another read is a closed fold, so opening Results makes one", () => {
+  const fetch = globalThis.fetch;
+  let reads = 0;
+  globalThis.fetch = () => { reads++; return Promise.reject(new Error("no")); };
+  const html = renderToStaticMarkup(<LineBody data={buildLine({ now: NOW })} />);
+  globalThis.fetch = fetch;
+  expect(reads).toBe(0);
+  const closed = ["What happened to our offers", "Houses we lost and what they sold for", "Suggested pricing changes", "Automatic pricing accuracy"];
+  for (const t of closed) expect(html).toContain(t);
+  expect(html.match(/aria-expanded="false"/g)).toHaveLength(closed.length);
 });
 
-test("the Line shows off-market beside listed, and who brings them", () => {
+test("Results shows off-market beside listed, and who brings them", () => {
   const data = buildLine({
     now: NOW,
     offers: [
@@ -59,7 +49,7 @@ test("the Line shows off-market beside listed, and who brings them", () => {
   expect(html).toContain("100%");
 });
 
-test("the Line shows the houses agents brought us apart from the listings we texted about, and who brings them", () => {
+test("Results shows the houses agents brought us apart from the listings we texted about, and who brings them", () => {
   const data = buildLine({
     now: NOW,
     offers: [
@@ -70,14 +60,14 @@ test("the Line shows the houses agents brought us apart from the listings we tex
   });
   const html = renderToStaticMarkup(<LineBody data={data} />);
   expect(html).toContain("How deals came to us");
-  expect(html).toContain("Agent brought it");
-  expect(html).toContain("Committed buyer");
+  expect(html).toContain("An agent brought it");
+  expect(html).toContain("Buyer committed");
   expect(html).toContain("Lee K");
   expect(html).toContain("1 with a buyer");
-  expect(html).toContain("first house 0d after our first text");
+  expect(html).toContain("first house the same day as our first text");
 });
 
-test("the Line says when new agents are drying up, and why", () => {
+test("Results says when new agents are drying up, and why", () => {
   const data = buildLine({
     now: NOW,
     week: [{ key: "found", count: 14 }, { key: "first_text", count: 14 }],
@@ -91,7 +81,7 @@ test("the Line says when new agents are drying up, and why", () => {
   expect(renderToStaticMarkup(<LineBody data={fine} />)).not.toContain("drying up");
 });
 
-test("the Line shows the fee we made this month and this year, from what buyers paid, and no longer talks about Today", () => {
+test("Results shows the fee we made this month and this year, from what buyers paid", () => {
   const data = buildLine({
     now: NOW,
     offers: [{ id: "k1", status: "sent", createdAt: "2026-09-20T00:00:00Z", sends: [{ ts: "2026-09-21T00:00:00Z" }], asset: { type: "manufactured" } }],
@@ -104,6 +94,5 @@ test("the Line shows the fee we made this month and this year, from what buyers 
   const html = renderToStaticMarkup(<LineBody data={data} />);
   expect(html).toContain("Fees we made");
   expect(html).toContain("$14,000");
-  expect(html).toContain("1 closed this year with no fee we can stand behind");
-  expect(html).not.toContain("on Today");
+  expect(html).toContain("1 deal closed this year with no fee on record");
 });

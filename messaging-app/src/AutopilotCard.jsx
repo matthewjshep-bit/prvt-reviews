@@ -7,7 +7,7 @@ import { AUTONOMY_MODES, AUTONOMY_LABEL, AUTONOMY_GLOSS, AUTONOMY_DOES } from "@
 import { SWITCH_GROUPS, SWITCH_LABEL, RUNS_LABEL, readSpanNote } from "@shared/graduation.js";
 import { BTN, BTN_PRIMARY, Pill } from "./ui.jsx";
 import { setAutonomy, setConversationEnabled } from "./api.js";
-import { appHref } from "./links.js";
+import { PageLink } from "./AppLinks.jsx";
 
 const STATE_CLS = {
   on: "bg-emerald-100 text-emerald-800",
@@ -27,16 +27,6 @@ const CHANGED_ON = {
 
 const n = (x) => Number(x || 0).toLocaleString("en-US");
 const texts = (x) => `${n(x)} scheduled text${x === 1 ? "" : "s"}`;
-
-/** A link to another page of the console: in place when the shell gives `go`, a real address either way. */
-export function PageLink({ go, lane = "agents", view, className = "", children, ...rest }) {
-  const onClick = (e) => {
-    if (!go || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
-    e.preventDefault();
-    go({ lane, view });
-  };
-  return <a href={appHref("/", view)} onClick={onClick} className={`font-semibold text-blue-700 underline-offset-2 hover:underline ${className}`} {...rest}>{children}</a>;
-}
 
 /** What the pause asks first. A scheduled text goes back to a draft and stays one, so it says so. */
 export function pauseWords(scheduled) {

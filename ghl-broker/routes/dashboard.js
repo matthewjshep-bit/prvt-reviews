@@ -331,7 +331,10 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       }
       // A fell-through deal with no post-mortem yet still counts by its numbers.
       const all = [...postMortems, ...pending.map((p) => ({ offerId: p.offerId, address: p.address, street: String(p.address || "").split(",")[0], scorecard: p.scorecard, negotiation: null }))];
-      const out = lessons({ postMortems: all, controls, settings });
+      // With automatic pricing off there is no engine to speak of: the advice
+      // is about the numbers a person prices with.
+      const autoPricing = settings.autoPricing?.enabled === true;
+      const out = lessons({ postMortems: all, controls, settings: autoPricing ? settings : { ...settings, autoUnderwriteMode: "full" } });
       // Matt's own revisions of the machine's numbers (shared/calibration.js):
       // two more settings recommendations, or a note that there's not enough yet.
       const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
@@ -346,7 +349,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const engineByHouse = new Map(priced.filter((r) => r?.houseKey && Number(r.doc?.v2?.walkAway) > 0)
         .map((r) => [r.houseKey, { grade: r.doc.v2.grade || null, walkAway: Math.round(Number(r.doc.v2.walkAway)) }]));
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
-      res.json({ ok: true, ...out,
+      res.json({ ok: true, ...out, autoPricing,
         // Why buyers passed in the last 30 days, every deal, by the reason
         // their own words name (shared/funnel.js passThemes).
         passThemes: passThemes(deals, { days: 30 }),
