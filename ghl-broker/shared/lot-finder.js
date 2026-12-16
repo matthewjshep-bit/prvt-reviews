@@ -79,8 +79,8 @@ export const POCKET_DEFAULTS = Object.freeze({
 export const LOT_FINDER_FOCUS = Object.freeze(["builders", "both"]);
 // The flag a scheduled owner text wears once the lane is builders-only, and
 // the reason on its row. Its own words, not the lane breaker's (whose flag
-// says to clear it on the Offers page).
-export const OWNERS_PAUSED_FLAG = "owner texts are paused: the lane is building its builder list first (Luxury → Lots → Focus)";
+// says to let them send again).
+export const OWNERS_PAUSED_FLAG = "owner texts are paused: the lane is building its builder list first (Luxury → Lot finder → Focus)";
 
 export const LOT_FINDER_DEFAULTS = Object.freeze({
   enabled: false,
@@ -764,7 +764,7 @@ export function lotHold(pocket = null, { lotSqft = 0, yearBuilt = 0, why = "" } 
 // The owner-side playbook, in the method's words. The agent-side bot wears
 // this instead of the listing-agent one when the contact is a homeowner the
 // lot finder texted (reply-agent.js: party agent, lane owner). Editable in
-// Autopilot → Lots; this is the default.
+// Luxury → Lot finder; this is the default.
 export const OWNER_PLAYBOOK =
   "WHO YOU ARE TALKING TO: a HOMEOWNER, not an agent. They own an older house on a large lot in a neighborhood where builders tear down and build new. " +
   "We texted them first. They may be curious, wary, or offended; they are never a lead to be worked. Warm, plain, short.\n" +

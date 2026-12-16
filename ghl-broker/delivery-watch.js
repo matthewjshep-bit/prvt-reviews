@@ -334,7 +334,7 @@ export async function queueLotOwnerRetry({ store = defaultStore, locationId, sav
   const config = conversationConfig(saved);
   const schedule = Boolean(d.autoSent) && f.autoSend && sendsEnabled && OWNER_SMS_ENABLED() && config.enabled;
   const why = !d.autoSent ? "the first one waited for your Send, so this one does too"
-    : !f.autoSend ? "owner texts wait for you (Autopilot → Lots)"
+    : !f.autoSend ? "owner texts wait for you (Luxury → Lot finder)"
       : !OWNER_SMS_ENABLED() ? "owner texts are off on the broker (OWNER_SMS_ENABLED)"
         : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : !config.enabled ? "Conversation AI is switched off" : "";
   const quiet = machineHours(config.autoSend);
