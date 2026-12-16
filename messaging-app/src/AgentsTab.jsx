@@ -1,4 +1,4 @@
-// AgentsTab.jsx — Autopilot → Agents (2026-10-20): what goes out to a
+// AgentsTab.jsx — Automation → Agent texts: what goes out to a
 // listing agent, in order, editable in place; the agent list (what was
 // Agent Outreach) and its setup folded away below.
 //
@@ -19,6 +19,7 @@ import { BTN, BTN_DANGER, BTN_PRIMARY, ErrorBar, SkeletonRows } from "./ui.jsx";
 import FlowChart, { sampleOf, textWarnings } from "./FlowChart.jsx";
 import AgentOutreach from "./AgentOutreach.jsx";
 import VoiceNote from "./VoiceNote.jsx";
+import Fold from "./Fold.jsx";
 import SettingsView from "./SettingsView.jsx";
 import TextScoreboardCard from "./TextScoreboard.jsx";
 
@@ -66,7 +67,7 @@ function EditorBar({ busy, onSave, onCancel, children }) {
 
 const HELP = "{first} is their first name, {address} the listing's street address, {street} the street alone, {county} the county, {home} the city we say we're in. GHL's {{contact.first_name}} style works too.";
 
-export default function AgentsTab({ settings: appSettings, onSettingsSaved }) {
+export default function AgentsTab({ settings: appSettings, onSettingsSaved, go }) {
   const [settings, setSettings] = useState(null);
   const [config, setConfig] = useState(null);
   const [switches, setSwitches] = useState([]);
@@ -304,23 +305,20 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved }) {
       {/* How each of these texts did: replies, STOPs and houses, kept from last night. */}
       <TextScoreboardCard kind="first_text" title="How these texts did" />
 
-      <details className="rounded-xl border border-slate-200 bg-white">
-        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-          Agent list
-          <span className="ml-2 font-normal text-slate-500">every agent we've found, the daily sweep, pulling listings</span>
-        </summary>
-        <div className="border-t border-slate-200 p-4"><AgentOutreach settings={appSettings} /></div>
-      </details>
+      <Fold title="Agent list" hint="every agent we've found, the daily sweep, pulling listings">
+        <AgentOutreach settings={appSettings} />
+      </Fold>
 
-      <details className="rounded-xl border border-slate-200 bg-white">
-        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-          Setup
-          <span className="ml-2 font-normal text-slate-500">RentCast key, the daily sweep, who sends the first text, check-in settings</span>
-        </summary>
-        <div className="border-t border-slate-200 p-4">
-          <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="outreach" />
-        </div>
-      </details>
+      <Fold title="Setup" hint="the daily sweep, who sends the first text, check-in settings">
+        <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="outreach" />
+      </Fold>
+
+      {settings && (
+        <p className="text-sm text-slate-600">
+          Estate attorneys, title and escrow officers: texts are {settings.outreachAutopilot?.gatekeepers?.enabled ? "on" : "off"}.{" "}
+          <button type="button" className="font-semibold text-teal-800 underline underline-offset-2" onClick={() => go({ lane: "agents", view: "gatekeepers" })}>Open</button>
+        </p>
+      )}
     </div>
   );
 }
