@@ -109,6 +109,11 @@ test("the Autopilot tabs load without reading the whole pipeline", async () => {
     assert.ok(Array.isArray(r.autopilot.switches), "the switch pills");
     assert.equal(typeof r.autopilot.mode, "string");
     assert.equal(r.conversationEnabled, true);
+    for (const key of ["scheduled", "replies", "dailyMax"]) assert.equal(typeof r[key], "number", key);
+    assert.equal(typeof r.sendsEnabled, "boolean");
+    const jobs = await get("/api/dashboard/jobs");
+    assert.ok(jobs.jobs.length > 10 && jobs.jobs.every((j) => j.label), "the background jobs, by name");
+    assert.ok(Array.isArray(jobs.errors));
   });
   assert.deepEqual(n, { listOffers: 0, listInvestors: 0, listContactEventsSince: 0 });
 });
@@ -260,4 +265,22 @@ test("polling the Needs Matt list while a buyer's reply is held doesn't read the
   } finally {
     await store.updateReplyDraft(draft.id, { ...draft, status: "dismissed" });
   }
+});
+
+test("the Automation page shows a kind of text that stopped itself, and counts what waits for you", async () => {
+  const saved = await store.getOfferSettings(LOC);
+  await store.saveOfferSettings(LOC, { ...saved, conversationAi: { enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true } } } } } } });
+  const before = await get("/api/dashboard/autopilot");
+  await store.setJobCursor(LOC, "laneBreaker", { doc: { trips: { outreach_nudge: { at: ago(1), why: "4 of the last 50 got a STOP", rule: "stops" } } } });
+  const draft = { locationId: LOC, party: "agent", intent: "question", channel: "sms", body: "ok" };
+  await store.createReplyDraft({ ...draft, id: "wait-1", contactId: "agent-w1", status: "draft" });
+  await store.createReplyDraft({ ...draft, id: "clock-1", contactId: "agent-w2", status: "scheduled", sendAt: ago(-1) });
+  const after = await get("/api/dashboard/autopilot");
+  const row = (r) => r.autopilot.switches.find((s) => s.key === "ladder:outreach_nudge");
+  assert.equal(row(before).state, "drafting");
+  assert.equal(row(after).state, "stopped");
+  assert.match(row(after).note, /got a STOP/);
+  assert.equal(after.replies, before.replies + 1);
+  assert.equal(after.scheduled, before.scheduled + 1);
+  await store.saveOfferSettings(LOC, saved);
 });

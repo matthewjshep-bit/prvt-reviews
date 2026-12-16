@@ -1,16 +1,15 @@
 // FlowChart.jsx — a flow of texts drawn top to bottom, like a GHL workflow
-// (Autopilot → Agents and Investors, 2026-10-20). The steps come from
+// (Automation → Agent texts and Buyer texts, 2026-10-20). The steps come from
 // shared/autopilot-flows.js; this only draws them, and opens a step's editor
 // in place when the tab passes one.
 
-import React from "react";
+import React, { useState } from "react";
 import { Clock, GitBranch, Mail, MessageSquare, Pencil, Repeat, Zap } from "lucide-react";
 import { FLOW_STATUS_LABEL } from "@shared/autopilot-flows.js";
 import { carrierFlags } from "@shared/carrier-words.js";
-import { fillTemplate } from "@shared/standard-texts.js";
-import { fillParagraphs } from "@shared/standard-texts.js";
+import { fillTemplate, fillParagraphs } from "@shared/standard-texts.js";
 import { BTN, Pill } from "./ui.jsx";
-import VoiceNote from "./VoiceNote.jsx";
+import VoiceNote, { voiceNotes } from "./VoiceNote.jsx";
 
 const ICON = { trigger: Zap, text: MessageSquare, email: Mail, wait: Clock, branch: GitBranch, loop: Repeat };
 const DOT = {
@@ -21,6 +20,7 @@ export const STATUS_CLS = {
   on: "bg-emerald-100 text-emerald-800", drafting: "bg-amber-100 text-amber-800",
   off: "bg-slate-100 text-slate-600", ghl: "bg-violet-100 text-violet-800",
   auto: "bg-emerald-100 text-emerald-800", dry: "bg-amber-100 text-amber-800",
+  stopped: "bg-red-100 text-red-800",
 };
 
 // The agent a text is shown filled in for. A real-looking name and street,
@@ -59,6 +59,37 @@ function Bubble({ children }) {
   );
 }
 
+// Past this many versions of one text, the chart shows the first and a
+// button for the rest: thirty-two bubbles buried the page under them.
+const SAMPLES_SHOWN = 3;
+
+function Samples({ step, voiceKindFor }) {
+  const [all, setAll] = useState(false);
+  const texts = step.texts || [];
+  const email = step.type === "email";
+  // What the voice check sees in each (2026-11-09): said, never blocking.
+  const kinds = texts.map((_, i) => (voiceKindFor ? voiceKindFor(step, i) : null));
+  const shown = all || texts.length <= SAMPLES_SHOWN ? texts : texts.slice(0, 1);
+  const hiddenFlags = texts.slice(shown.length).filter((t, i) => kinds[shown.length + i] != null && voiceNotes(t, { kind: kinds[shown.length + i], email }).length).length;
+  if (!texts.length) return null;
+  return (
+    <div className="mt-2 space-y-1.5">
+      {shown.map((t, i) => (
+        <React.Fragment key={i}>
+          <Bubble>{email ? emailSampleOf(t) : sampleOf(t)}</Bubble>
+          {kinds[i] != null && <VoiceNote text={t} kind={kinds[i]} email={email} />}
+        </React.Fragment>
+      ))}
+      {hiddenFlags > 0 && <p className="text-xs text-amber-800">{hiddenFlags} of these sound{hiddenFlags === 1 ? "s" : ""} automated.</p>}
+      {texts.length > SAMPLES_SHOWN && (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="py-1 text-xs font-semibold text-blue-700 hover:underline">
+          {all ? "Show one" : `See all ${texts.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Step({ step, last, editing, onEdit, renderEditor, voiceKindFor }) {
   const Icon = ICON[step.type] || MessageSquare;
   const open = editing === step.id;
@@ -91,20 +122,7 @@ function Step({ step, last, editing, onEdit, renderEditor, voiceKindFor }) {
               <div className="mt-3">{renderEditor(step)}</div>
             ) : (
               <>
-                {(step.texts || []).length > 0 && (
-                  <div className="mt-2 space-y-1.5">
-                    {step.texts.map((t, i) => {
-                      // What the voice check sees in it (2026-11-09): said, never blocking.
-                      const kind = voiceKindFor ? voiceKindFor(step, i) : null;
-                      return (
-                        <React.Fragment key={i}>
-                          <Bubble>{step.type === "email" ? emailSampleOf(t) : sampleOf(t)}</Bubble>
-                          {kind != null && <VoiceNote text={t} kind={kind} email={step.type === "email"} />}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                )}
+                <Samples step={step} voiceKindFor={voiceKindFor} />
                 {step.voice && <p className="mt-2 text-xs text-slate-600"><span className="font-semibold">How it should sound:</span> {step.voice}</p>}
               </>
             )}

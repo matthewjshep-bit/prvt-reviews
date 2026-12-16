@@ -13,18 +13,16 @@
 // chart and the switch list can never disagree.
 
 import { normalizeOpener, DEFAULT_FOLLOW_UP_TEXTS, DAY_TWO_TEXTS } from "./outreach-opener.js";
+import { SWITCH_LABEL, RUNS_LABEL } from "./graduation.js";
 import { normalizeAgentPulse } from "./agent-pulse.js";
 import { normalizeBuyerPulse } from "./buyer-pulse.js";
 import { NUDGE_TEXTS, CHECKIN_TEXTS } from "./standard-texts.js";
 import { DEFAULT_LADDERS, OUTREACH_NUDGE_WINDOW_DAYS } from "./follow-up.js";
 
 // The words on a step's pill.
-export const FLOW_STATUS_LABEL = { on: "Sends itself", drafting: "Drafts for you", off: "Off", ghl: "Sent by GHL", auto: "Runs itself", dry: "Dry run" };
+export const FLOW_STATUS_LABEL = { ...SWITCH_LABEL, ghl: "Sent by GoHighLevel", auto: RUNS_LABEL.on, dry: RUNS_LABEL.drafting };
 
 const stateOf = (switches, key, fallback = "off") => (switches || []).find((s) => s.key === key)?.state || fallback;
-// A switch the switchboard doesn't list (the two pulses): off, a draft, or
-// sending when the broker may send.
-const ownState = (enabled, autoSend, switches) => (!enabled ? "off" : autoSend && stateOf(switches, "sends") === "on" ? "on" : "drafting");
 // A trigger doesn't send anything: it runs, or it's a dry run, or it's off.
 const triggerState = (state) => (state === "on" ? "auto" : state === "drafting" ? "dry" : "off");
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -53,10 +51,10 @@ export function agentFlow({ settings = {}, config = {}, switches = [] } = {}) {
 
   if (firstTouch !== "app") {
     steps.push({ id: "first", type: "text", title: "First text",
-      detail: `Sent by ${firstTouch === "workflow" ? "your GHL workflow" : "the GHL agent-outreach template"}. Its wording lives in GHL.`, status: "ghl" });
+      detail: `Sent by ${firstTouch === "workflow" ? "your GoHighLevel workflow" : "the GoHighLevel agent-outreach template"}. Its wording lives in GoHighLevel.`, status: "ghl" });
   } else {
     steps.push({ id: "first", type: "text", title: "First text",
-      detail: `${ai ? "The bot writes one in your voice from these" : `One of these ${opener.examples.length}, a different one per agent`}. GHL adds "Thanks, Matt" and the stop line.`,
+      detail: `${ai ? "The bot writes one in your voice from these" : `One of these ${opener.examples.length}, a different one per agent`}. GoHighLevel adds "Thanks, Matt" and the stop line.`,
       status: stateOf(switches, "outreach_open"), texts: opener.examples, edit: { field: "examples" } });
   }
 
@@ -78,22 +76,22 @@ export function agentFlow({ settings = {}, config = {}, switches = [] } = {}) {
   // answer, through the ladder's window.
   const every = Math.round(Number(ladder.repeatEvery) || 0);
   if (firstTouch === "app" && every > 0 && days.length) {
-    steps.push({ id: "repeat", type: "loop", title: `Then check in every ${every} days`,
+    steps.push({ id: "repeat", type: "loop", title: `If they never reply: check in every ${every} days`,
       detail: `Until they reply, through day ${OUTREACH_NUDGE_WINDOW_DAYS} (the last one on day ${days[days.length - 1] + every * Math.floor((OUTREACH_NUDGE_WINDOW_DAYS - 1 - days[days.length - 1]) / every)}). One of these each time, the next one along.`,
       status: ladderOn, texts: opener.checkIns, every, edit: { field: "checkIns" } });
   }
   if (oa.followUpEnabled) {
-    steps.push({ id: "ghl-follow", type: "text", title: `GHL follow-up workflow, day ${oa.followUpDays || 14}`,
-      detail: "Agents GHL texted first get your GHL follow-up workflow. Its wording lives in GHL.", status: "ghl" });
+    steps.push({ id: "ghl-follow", type: "text", title: `GoHighLevel follow-up workflow, day ${oa.followUpDays || 14}`,
+      detail: "Agents GoHighLevel texted first get your follow-up workflow there. Its wording lives in GoHighLevel.", status: "ghl" });
   }
 
   steps.push({ id: "reply", type: "branch", title: "They reply",
     detail: "Every follow-up stops. The bot answers in your voice and asks for their other fixers, on or off market.",
     status: stateOf(switches, "autosend:agent") });
 
-  steps.push({ id: "checkin", type: "loop", title: `Check in every ${pulse.everyDays} days`,
+  steps.push({ id: "checkin", type: "loop", title: `If they have replied before: check in every ${pulse.everyDays} days`,
     detail: `Agents who've talked to us get one of these. One who never wrote back hears from us only about a fresh listing of theirs that needs work, every ${pulse.coldEveryDays} days at most, and a cold one names their town when we know it.`,
-    status: ownState(pulse.enabled, pulse.autoSend, switches),
+    status: stateOf(switches, "agent_checkin"),
     texts: pulse.mode === "ai" ? [] : [...CHECKIN_TEXTS], edit: { field: "pulse" } });
   return steps;
 }
@@ -110,8 +108,7 @@ export function investorFlow({ settings = {}, config = {}, switches = [], sample
   const n = (k, d) => (da[k] == null || da[k] === "" ? d : Number(da[k]));
   const pulse = normalizeBuyerPulse(da.pulse);
   const followUp = config.parties?.investor?.followUp?.ladders?.deal_followup || DEFAULT_LADDERS.deal_followup;
-  const showings = da.showings || {};
-  const viaGhl = da.sendWith === "ghl";
+    const viaGhl = da.sendWith === "ghl";
   const auto = Boolean(da.autoBlastOnPromote);
   const blast = viaGhl ? "ghl" : stateOf(switches, "blast");
   const deal = [];
@@ -122,7 +119,7 @@ export function investorFlow({ settings = {}, config = {}, switches = [], sample
   if (auto) deal.push({ id: "wait-promote", type: "wait", title: "Wait 10 minutes", detail: "time to stop it if it was a mistake" });
   // Matt, 2026-10-21: no waves. Everyone who buys in the area, at once.
   deal.push({ id: "deal-sent", type: "text", title: "The deal, to everyone who buys there",
-    detail: viaGhl ? "Tagged for your GHL workflow, which sends its own wording."
+    detail: viaGhl ? "Tagged for your GoHighLevel workflow, which sends its own wording."
       : `${Array.isArray(da.dealTexts) && da.dealTexts.some((t) => String(t || "").trim()) ? "Your wording" : "The built-in wording"}, to every buyer who bought in the city or told us they buy in its city, ZIP or region, any tier, best fit first, one text every ${n("spreadSec", 60)} seconds, weekdays 8–5. Not to anyone whose own buy box rules it out. Price, ARV and rehab are read again as each one sends.`,
     status: blast, texts: samples, edit: { field: "deal" } });
   deal.push({ id: "reply", type: "branch", title: "A buyer replies",
@@ -138,11 +135,11 @@ export function investorFlow({ settings = {}, config = {}, switches = [], sample
     status: auto ? blast : "off" });
   deal.push({ id: "walkthrough", type: "text", title: "Walkthrough reminder and follow-up",
     detail: "Written by the bot to buyers who said they're coming: the afternoon before, then how it looked, 2–48 hours after.",
-    status: ownState(showings.remindDayBefore || showings.followUpAfter, showings.autoSend, switches) });
+    status: stateOf(switches, "showings") });
 
   const between = [{ id: "pulse", type: "loop", title: `Check in every ${pulse.everyDays} days`,
     detail: `Between deals, up to ${pulse.dailyCap} a day at ${pulse.hour > 12 ? `${pulse.hour - 12}pm` : `${pulse.hour}am`}: buyers who bought from us first, then ones who never answered a deal; never a luxury buyer (builders and lot buyers are calls). Written by the bot: who we are and one question about what they're buying, never a price or a link.`,
-    status: ownState(pulse.enabled, pulse.autoSend, switches), voice: pulse.voice, edit: { field: "pulse" } }];
+    status: stateOf(switches, "buyer_checkin"), voice: pulse.voice, edit: { field: "pulse" } }];
 
   const tb = da.touchBudget || {};
   const note = tb.enabled === false ? "" : `At most ${plural(Number(tb.quietPerWeek ?? 1), "text")} a week to a buyer who never wrote back, ${Number(tb.talkingPerWeek ?? 2)} to one we're talking to. ${tb.holdDealTexts ? "A deal text waits for their week too; two deals waiting go in one text." : "A deal text goes the day it's signed and counts as their text that week."}`;

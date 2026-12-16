@@ -84,7 +84,10 @@ import { knownCitiesFrom, heldOnTheMachine } from "../shared/held-underwrites.js
 import { callList, briefFor, normalizeDesk } from "../shared/call-list.js";
 import { attachNextFollowUpsFor } from "../next-follow-up.js";
 import { LAST_ACTIVITY_TYPES, INBOUND_EVENT_TYPES as LAST_IN_TYPES } from "../shared/last-activity.js";
-import { normalizeLineTargets } from "../shared/line.js";
+import { normalizeLineTargets, lineJobs, errorsByArea } from "../shared/line.js";
+import { jobSwitches } from "../job-switches.js";
+import { laneHoldsFor } from "../lane-breaker.js";
+import { heldSummary } from "../shared/lane-breaker.js";
 import { normalizeGhlStages } from "../shared/ghl-stages.js";
 import { agentRoster } from "../agent-pulse.js";
 import { loadTierOne, passTierOne, kickTierOne, addTierOne } from "../tier-one.js";
@@ -370,13 +373,15 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   // The switchboard, the same way for every route that shows it.
   // `read`: the rows as the store returned them, when `recentDrafts` was
   // filtered after (Today drops your own contact's), so the cap still shows.
-  function autopilotFor({ saved, config, recentDrafts = [], read = recentDrafts, now = Date.now() }) {
+  function autopilotFor({ saved, config, recentDrafts = [], read = recentDrafts, now = Date.now(), trips = null }) {
     const autopilot = autopilotSummary({
       config, sendsEnabled: CARD_SENDS_ENABLED, underwriteLive: AUTO_UNDERWRITE_ENABLED,
       underwriteWired: Boolean(process.env.AUTO_UNDERWRITE_SECRET || process.env.GHL_LOCATION_KEYS),
       outreach: saved?.outreachAutopilot || null, importsEnabled: process.env.OUTREACH_IMPORTS_ENABLED === "true",
       dispo: saved?.dispoAutopilot || null, blastsEnabled: process.env.DISPO_BLASTS_ENABLED === "true",
       mirror: saved?.ghlMirror || null,
+      autoPricing: saved?.autoPricing?.enabled === true,
+      lotFinder: saved?.lotFinder || null, ownerSms: process.env.OWNER_SMS_ENABLED === "true", trips,
     });
     autopilot.readyToGraduate = graduationReport({ stats: draftStats(recentDrafts), config }).ready;
     autopilot.windowDays = GRADUATION.windowDays;
@@ -516,20 +521,43 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     } catch (err) { fail(res, err); }
   });
 
-  // The switchboard alone (2026-11-09): the Autopilot tabs (Controls, Agents,
-  // Investors) only ever read the switch pills off GET /pipeline, which built
-  // the whole of Today for them. Settings, one draft read and the broker's
-  // flags.
+  // The switchboard alone (2026-11-09): the Automation tabs only ever read
+  // the switch pills off GET /pipeline, which built the whole of Today for
+  // them. Settings, one draft read, the broker's flags, and what the status
+  // bar counts: texts on the clock, replies waiting for a person, the day's limit.
   router.get("/autopilot", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
       const gradSince = new Date(Date.now() - GRADUATION.windowDays * DAY_MS).toISOString();
-      const [saved, recentDrafts] = await Promise.all([
+      const [saved, recentDrafts, scheduled, held] = await Promise.all([
         store.getOfferSettings(locationId).catch(() => null),
         store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
+        store.countReplyDrafts(locationId, { status: "scheduled" }).catch(() => null),
+        store.heldDraftGroups(locationId).catch(() => null),
       ]);
       const config = conversationConfig(saved || {});
-      res.json({ ok: true, autopilot: autopilotFor({ saved, config, recentDrafts }), conversationEnabled: config.enabled });
+      const trips = await laneHoldsFor({ store, locationId, saved: saved || {} });
+      res.json({
+        ok: true, autopilot: autopilotFor({ saved, config, recentDrafts, trips }), conversationEnabled: config.enabled,
+        sendsEnabled: CARD_SENDS_ENABLED, scheduled, replies: held ? heldSummary(held).replies : null,
+        dailyMax: config.autoSend?.machineDailyMax || 0,
+      });
+    } catch (err) { fail(res, err); }
+  });
+
+  // Automation → Background jobs: when each scheduled job last ran, which are
+  // late or failed, and a week of errors. The same two lists /line and Slack
+  // build, without the rest of /line.
+  router.get("/jobs", async (req, res) => {
+    try {
+      const { locationId } = resolveLocation(req);
+      const now = Date.now();
+      const [saved, cursors, errors] = await Promise.all([
+        store.getOfferSettings(locationId),
+        store.listJobCursors(locationId),
+        store.listAppErrorsSince(locationId, new Date(now - 7 * DAY_MS).toISOString(), { limit: 500 }),
+      ]);
+      res.json({ ok: true, jobs: lineJobs(cursors || [], { now, switches: jobSwitches(saved || {}) }), errors: errorsByArea(errors || []) });
     } catch (err) { fail(res, err); }
   });
 
