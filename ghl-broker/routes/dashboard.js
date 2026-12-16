@@ -265,7 +265,16 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // Same reasoning as /summary: a status lands on an offer created long
       // before the window, so the rows are fetched from well behind it.
       const horizonIso = new Date(startMs - 365 * DAY_MS).toISOString();
-      const rows = await store.listOfferOutcomesSince(locationId, horizonIso);
+      // One row a house, the current one, as Offers and the rest of Results
+      // count (2026-12-16: a house offered on twice was two offers sent here
+      // and one everywhere else). The lean book decides, since a pin decides
+      // too and the outcome rows don't carry it.
+      const [outcomes, book] = await Promise.all([
+        store.listOfferOutcomesSince(locationId, horizonIso),
+        store.listOffers(locationId, { limit: 5000, lean: true }).catch(() => []),
+      ]);
+      const replaced = new Set(annotateCurrent(book || []).filter((o) => o.supersededBy).map((o) => o.id));
+      const rows = outcomes.filter((o) => !replaced.has(o.id));
 
       // The event window IS the window — a nudge sent before it is not this
       // report's business. The nudges are the outbox rows that went, not the

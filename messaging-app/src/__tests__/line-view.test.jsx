@@ -2,7 +2,9 @@ import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildLine } from "@shared/line.js";
-import { LineBody } from "../LineView.jsx";
+import { EverSent, LineBody } from "../LineView.jsx";
+import { annotateCurrent } from "@shared/current-offer.js";
+import { offerStats } from "../offer-stats.js";
 
 const NOW = Date.parse("2026-09-29T18:00:00Z");
 
@@ -95,4 +97,15 @@ test("Results shows the fee we made this month and this year, from what buyers p
   expect(html).toContain("Fees we made");
   expect(html).toContain("$14,000");
   expect(html).toContain("1 deal closed this year with no fee on record");
+});
+
+// 2026-12-16: one count of "sent" and "answered" for Results and Offers, off
+// the same book and the same current row on each house.
+test("Results says how many offers ever went out and how many were answered, a house offered on twice counted once", () => {
+  const sends = [{ ts: "2026-09-20T18:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }];
+  const row = (id, over) => ({ id, contactId: "a1", address: "12 Elm St, Renton, WA", cashAmount: 300000, status: "sent", createdAt: "2026-09-20T18:00:00Z", statusAt: "2026-09-20T18:00:00Z", sends, ...over });
+  const book = [row("old"), row("new", { cashAmount: 310000, createdAt: "2026-09-25T18:00:00Z", statusAt: "2026-09-25T18:00:00Z" }), row("other", { contactId: "a2", address: "9 Oak St, Kent, WA", status: "passed" })];
+  const html = renderToStaticMarkup(<EverSent stats={offerStats(annotateCurrent(book), { now: NOW })} />).replace(/<[^>]+>/g, "");
+  expect(html).toBe("Since we started: 2 offers sent, 1 answered (50%).");
+  expect(renderToStaticMarkup(<EverSent stats={offerStats([])} />)).toBe("");
 });

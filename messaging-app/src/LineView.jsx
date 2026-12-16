@@ -5,12 +5,14 @@
 
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { getDashboardLine } from "./api.js";
+import { annotateCurrent } from "@shared/current-offer.js";
+import { getDashboardLine, listOffers } from "./api.js";
 import { BTN, Card, ErrorBar, FilterChips, SkeletonRows } from "./ui.jsx";
 import FunnelView from "./FunnelView.jsx";
 import Fold from "./Fold.jsx";
 import LessonsFolds from "./LessonsView.jsx";
 import { PageLink } from "./AppLinks.jsx";
+import { offerStats } from "./offer-stats.js";
 
 const n = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US"));
 const pctText = (v) => (v == null ? "—" : `${v}%`);
@@ -154,10 +156,23 @@ function Pricing({ pricing }) {
 }
 
 const RANGES = [{ key: 7, label: "Last 7 days" }, { key: 30, label: "Last 30 days" }, { key: 90, label: "Last 90 days" }];
+// Every offer we ever sent, counted from the same book as the Offers page.
+export function EverSent({ stats }) {
+  if (!stats?.sent) return null;
+  return <p className="text-sm text-slate-700">Since we started: <b className="tabular-nums">{n(stats.sent)}</b> {stats.sent === 1 ? "offer" : "offers"} sent, <b className="tabular-nums">{n(stats.replied)}</b> answered ({pctText(stats.replyRate)}).</p>;
+}
+
 function Outcomes() {
   const [days, setDays] = useState(30);
+  const [ever, setEver] = useState(null);
+  useEffect(() => {
+    let live = true;
+    listOffers({ limit: 2000, lean: true }).then((book) => { if (live) setEver(offerStats(annotateCurrent(book))); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   return (
     <div className="space-y-4">
+      <EverSent stats={ever} />
       <FilterChips value={days} onChange={setDays} label="Period" options={RANGES} />
       <FunnelView days={days} />
     </div>
