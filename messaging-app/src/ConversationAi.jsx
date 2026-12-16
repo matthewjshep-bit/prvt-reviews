@@ -104,7 +104,7 @@ function DraftsWaiting({ refreshKey }) {
   );
 }
 
-export default function ConversationAi({ settings }) {
+export default function ConversationAi({ settings, onDirty = null }) {
   const [config, setConfig] = useState(null);
   const [form, setForm] = useState(null);
   const [version, setVersion] = useState(0);
@@ -149,6 +149,7 @@ export default function ConversationAi({ settings }) {
   }, [days, refreshKey]);
 
   const dirty = useMemo(() => form && config && JSON.stringify(normalizeConversationAi(form)) !== JSON.stringify(config), [form, config]);
+  useEffect(() => { onDirty?.(Boolean(dirty)); }, [dirty, onDirty]);   // the shell asks before a tab switch drops them
   const patch = (partial) => { setSaved(false); setForm((f) => ({ ...f, ...partial })); };
 
   // On and off take effect the moment they're clicked — no Save, because the
