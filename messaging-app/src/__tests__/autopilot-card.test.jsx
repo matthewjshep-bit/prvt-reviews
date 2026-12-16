@@ -63,11 +63,13 @@ test("the bar says whether automatic texts are on, what is scheduled and waiting
 // Audit 2026-12-16 AUTO-2: "held for you" would have had someone drop 432
 // texts from the queue thinking they would come back.
 test("pausing says first that scheduled texts become drafts and don't come back", () => {
-  expect(pauseWords(432)).toContain("All 432 scheduled texts go back to drafts and will not send when you turn this back on. No replies will be drafted.");
+  expect(pauseWords(432)).toContain("All 432 scheduled texts go back to drafts. Turning this back on does not schedule them again. No replies will be drafted.");
   expect(pauseWords(432)).toContain("GoHighLevel workflows keep going");
   expect(pauseWords(1)).toContain("The 1 scheduled text goes back to a draft");
   expect(pauseWords(null)).toContain("Any scheduled text goes back to a draft");
-  expect(resumeWords(true)).toContain("stay drafts. Texts to lot owners stay off.");
+  // ghl-broker/pause-button.test.mjs shows the nightly check doing it.
+  expect(resumeWords(true)).toContain("stay drafts, except that the nightly check may send a safe reply");
+  expect(resumeWords(true)).toContain("Texts to lot owners stay off.");
   expect(resumeWords(false)).not.toContain("lot owners");
 });
 

@@ -30,14 +30,18 @@ const texts = (x) => `${n(x)} scheduled text${x === 1 ? "" : "s"}`;
 
 /** What the pause asks first. A scheduled text goes back to a draft and stays one, so it says so. */
 export function pauseWords(scheduled) {
-  const what = scheduled > 1 ? `All ${n(scheduled)} scheduled texts go back to drafts and will not send when you turn this back on.`
-    : scheduled === 1 ? "The 1 scheduled text goes back to a draft and will not send when you turn this back on."
-      : "Any scheduled text goes back to a draft and will not send when you turn this back on.";
+  const what = scheduled > 1 ? `All ${n(scheduled)} scheduled texts go back to drafts. Turning this back on does not schedule them again.`
+    : scheduled === 1 ? "The 1 scheduled text goes back to a draft. Turning this back on does not schedule it again."
+      : "Any scheduled text goes back to a draft. Turning this back on does not schedule it again.";
   return `Pause all automatic texts?\n\n${what} No replies will be drafted.\n\nTexts sent by GoHighLevel workflows keep going. You can still text anyone yourself.`;
 }
 
+// A held reply to somebody who wrote to us is one the nightly check may send
+// (shared/conversation-audit.js releasableHeld), and it can't tell a reply the
+// pause held from any other: said here, or "stay drafts" isn't true. Held by
+// ghl-broker/pause-button.test.mjs.
 export const resumeWords = (ownersOff) =>
-  `Turn automatic texts back on?\n\nThe bot starts drafting and sending again, within the limits you set. Texts that went back to drafts stay drafts.${ownersOff ? " Texts to lot owners stay off." : ""}`;
+  `Turn automatic texts back on?\n\nThe bot starts drafting and sending again, within the limits you set. Texts that went back to drafts stay drafts, except that the nightly check may send a safe reply to someone who wrote to us in the last 3 days.${ownersOff ? " Texts to lot owners stay off." : ""}`;
 
 const ask = (words) => typeof window === "undefined" || window.confirm(words);
 
