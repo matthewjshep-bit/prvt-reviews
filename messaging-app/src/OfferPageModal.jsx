@@ -13,6 +13,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ExternalLink, Eye, Link2, Loader2, RefreshCw, ShieldOff, Trash2, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import {
   createOfferPage, deleteOfferPage, getOfferPage, listOfferPages,
   revokeOfferPage, rotateOfferPageLink, updateOfferPage,
@@ -113,9 +114,7 @@ export default function OfferPageModal({ offer, onClose }) {
   const revoked = page?.status === "revoked";
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Offer page"
-        className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Offer page" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="text-lg font-bold">Offer page for the agent</div>
@@ -258,7 +257,6 @@ export default function OfferPageModal({ offer, onClose }) {
             )}
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

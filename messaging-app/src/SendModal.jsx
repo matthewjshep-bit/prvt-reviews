@@ -8,6 +8,7 @@ import { ArrowLeft, Check, FileText, Link2, Loader2, Mail, MessageSquare, Send, 
 import { fmtMoney } from "@shared/offer-calc.js";
 import { offerMath, mathSentence } from "@shared/offer-breakdown.js";
 import { offerSendText } from "@shared/offer-send-text.js";
+import Dialog from "./Dialog.jsx";
 import { createOfferPage, getContactDetail, listOfferPages, sendOffer } from "./api.js";
 import { defaultAgentNote } from "./OfferPageModal.jsx";
 import { BTN } from "./ui.jsx";
@@ -199,8 +200,7 @@ export default function SendModal({ offer, onClose, onSent }) {
   const previewBlocked = preview && preview.sendsEnabled === false;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Send offer" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="text-lg font-bold">Send offer documents</div>
@@ -208,7 +208,7 @@ export default function SendModal({ offer, onClose, onSent }) {
               {offer.address || "Offer"} · {offer.contactName || offer.contactId} · {fmtMoney(offer.cashAmount)}
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -441,7 +441,6 @@ export default function SendModal({ offer, onClose, onSent }) {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }
