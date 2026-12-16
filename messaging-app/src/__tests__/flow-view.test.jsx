@@ -28,3 +28,12 @@ test("the feed renders a machine move and a person's move with their details and
   expect(flow.stages).toHaveLength(13);
   expect(s.offered.machine).toBe(1);
 });
+
+test("every step of Activity has a plain name and says what it counts", async () => {
+  const { FLOW_STAGES } = await import("@shared/flow.js");
+  const { stageHint, stageLabel } = await import("../flow-words.js");
+  for (const s of FLOW_STAGES) {
+    expect(stageLabel({ key: s.key }), s.key).toBeTruthy();
+    expect(`${stageLabel(s)} ${stageHint(s)}`, s.key).not.toMatch(/machine|float|blast|underwrit|import/i);
+  }
+});

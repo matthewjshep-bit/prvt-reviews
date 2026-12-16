@@ -114,7 +114,7 @@ export function investorFlow({ settings = {}, config = {}, switches = [], sample
   const deal = [];
 
   deal.push({ id: "promoted", type: "trigger", title: "A deal goes under contract",
-    detail: auto ? "You promote the offer to a deal; who gets it picks itself" : "Nothing goes on its own: you pick the buyers from the deal",
+    detail: auto ? "You turn the offer into a deal; the app picks which buyers get it" : "Nothing goes on its own: you pick the buyers from the deal",
     status: triggerState(stateOf(switches, "auto_blast")) });
   if (auto) deal.push({ id: "wait-promote", type: "wait", title: "Wait 10 minutes", detail: "time to stop it if it was a mistake" });
   // Matt, 2026-10-21: no waves. Everyone who buys in the area, at once.

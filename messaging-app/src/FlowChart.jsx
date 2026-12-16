@@ -48,7 +48,7 @@ export function textWarnings(t = "") {
 
 export function StatusPill({ status }) {
   if (!status) return null;
-  return <Pill small cls={STATUS_CLS[status] || STATUS_CLS.off} label={FLOW_STATUS_LABEL[status] || status} />;
+  return <Pill cls={STATUS_CLS[status] || STATUS_CLS.off} label={FLOW_STATUS_LABEL[status] || status} />;
 }
 
 function Bubble({ children }) {
