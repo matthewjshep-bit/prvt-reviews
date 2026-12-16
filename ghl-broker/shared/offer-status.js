@@ -30,7 +30,7 @@
 import { assetOf } from "./asset-type.js";
 import { sameStreetLoose } from "./us-address.js";
 import { offerMath, compactMath } from "./offer-breakdown.js";
-import { writtenTerms } from "./offer-calc.js";
+import { machineMayPrice, writtenTerms } from "./offer-calc.js";
 
 export const OFFER_STATUSES = [
   { key: "draft", label: "Draft", cls: "bg-blue-100 text-blue-800", dot: "bg-blue-500" },
@@ -691,6 +691,77 @@ export function numberApproved(offer) {
   if (!offer.autoUnderwrite) return machineAt === 0;
   const personAt = Math.max(tsOf(offer.autoUnderwrite.publishedAt), tsOf(offer.pin?.at));
   return personAt > 0 && personAt >= machineAt;
+}
+
+// A person set this number: approved at or over it, or a publish, a pin or a
+// hand revision after the machine last moved it. Unlike numberApproved, the
+// engine's own grade-A send is not a person.
+function personBehindNumber(offer, amount) {
+  if (Math.round(Number(offer.approved?.amount) || 0) >= amount) return true;
+  const byMachine = (r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway";
+  const machineAt = Math.max(0,
+    ...(offer.requotes || []).map((r) => tsOf(r?.ts)),
+    ...(offer.revisions || []).filter(byMachine).map((r) => tsOf(r?.ts)));
+  const personAt = Math.max(0,
+    tsOf(offer.autoUnderwrite?.publishedAt),
+    offer.pin?.off ? 0 : tsOf(offer.pin?.at),
+    ...(offer.revisions || []).filter((r) => !byMachine(r)).map((r) => tsOf(r?.ts)));
+  return personAt > 0 && personAt >= machineAt;
+}
+
+// The number reached them, or they answered it: a send that worked, a float
+// that left, a status of sent, a counter we took or held at, a yes. A queued
+// float (proactive.realmCheckAt) has not gone; a queued letter has only when
+// it answers the agent's own yes ("audit").
+const numberReachedThem = (o) =>
+  (o.sends || []).some((s) => !s?.results || Object.values(s.results).some((r) => r?.ok))
+  || Boolean(o.floatSentAt || o.counterHold || o.counterBand?.acceptedAt || o.counterBand?.movedAt)
+  || Boolean(Number(o.agreed?.amount) > 0 || o.realm?.answer)
+  || o.status === "sent" || (o.statusHistory || []).some((h) => h?.status === "sent")
+  || o.autoSendPending?.by === "audit";
+
+/**
+ * waitsForPerson(offer, saved) → boolean
+ *
+ * The machine priced this house, no person stands behind the number, and the
+ * agent has not been given it — so nothing sends it, floats it or quotes it
+ * until a person does ("Check the price"). False for a house the machine may
+ * price now (machineMayPrice: automatic pricing on, and the house came in
+ * after it was turned on), and for a draft, which has no number to check.
+ *
+ * Reads lean rows. It says nothing about whether the offer is still open, and
+ * a number given on a call or typed by hand is only in the thread: a caller
+ * that has the thread asks lastQuoteOnHouse too.
+ */
+export function waitsForPerson(offer, saved) {
+  if (!offer || offer.deal || offer.status === "draft") return false;
+  const amount = Math.round(Number(offer.cashAmount) || 0);
+  if (!(amount > 0)) return false;
+  const machines = Boolean(offer.autoUnderwrite) || (offer.requotes || []).length > 0
+    || (offer.revisions || []).some((r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway");
+  if (!machines || personBehindNumber(offer, amount) || numberReachedThem(offer)) return false;
+  return !machineMayPrice(saved, offer.createdAt || offer.autoUnderwrite?.startedAt);
+}
+
+export const WAITS_FOR_PERSON_LINE = "waiting for you to approve the number";
+
+/**
+ * startedByPerson(offer) → boolean
+ *
+ * Someone has begun pricing this draft in the offer form: it holds a price, or
+ * the form was saved with an ARV, repairs or comps on it. Needs the full row,
+ * not a lean one. The machine never writes a price on a draft, and only the
+ * form writes `letterTerms`, which is how its own ARV and comps are told apart.
+ */
+export function startedByPerson(offer) {
+  if (!offer || offer.status !== "draft") return false;
+  const d = offer.draft || {};
+  const n = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
+  if (n(offer.cashAmount) > 0 || n(d.cashPreview) > 0) return true;
+  if (!Object.hasOwn(d, "letterTerms")) return false;
+  const c = d.comps || {};
+  return n(d.inputs?.arv) > 0 || n(d.inputs?.repairs) > 0 || n(d.inputs?.priceOverride) > 0 || Boolean(d.underwrite?.deal)
+    || [c.selected, c.manual, c.captured, c.dismissed, d.scope].some((x) => Array.isArray(x) && x.length > 0);
 }
 
 /**

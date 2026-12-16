@@ -309,3 +309,36 @@ test("effectiveSettings: a saved conversationAi blob normalizes instead of throw
 test("effectiveSettings: no conversationAi saved leaves it null", () => {
   assert.equal(effectiveSettings({ wholesaleFee: 9000 }).conversationAi, null);
 });
+
+/* ---------- automatic pricing (2026-12-16) ---------- */
+import { autoPricingOn, machineMayPrice, savedUnderwriteMode, stampAutoPricing, underwriteMode } from "./offer-calc.js";
+
+test("automatic pricing is off until someone saves it on, whatever the other pricing settings say", () => {
+  const saved = { autoUnderwriteMode: "engine", pricingV2: { liveA: true, liveB: "live" }, brickedOnDrafts: true, brickedSendsConfident: true };
+  for (const s of [undefined, null, {}, saved, { ...saved, autoPricing: {} }, { ...saved, autoPricing: { enabled: "true" } }, { ...saved, autoPricing: { enabled: false } }]) {
+    assert.equal(autoPricingOn(s), false);
+    assert.equal(machineMayPrice(s), false);
+  }
+  assert.equal(savedUnderwriteMode(saved), "engine", "Lessons still knows how it was set");
+  assert.equal(underwriteMode({ ...saved, autoPricing: { enabled: true } }), "engine", "one switch brings it back as it was");
+  assert.equal(underwriteMode({ autoPricing: { enabled: true } }), "full");
+  assert.deepEqual(effectiveSettings({}).autoPricing, { enabled: false });
+  assert.deepEqual(effectiveSettings({ autoPricing: { enabled: true, since: "2026-12-20T00:00:00.000Z", x: 1 } }).autoPricing, { enabled: true, since: "2026-12-20T00:00:00.000Z" });
+});
+
+test("turned back on, the machine prices only houses named after that", () => {
+  const on = { autoPricing: { enabled: true, since: "2026-12-20T12:00:00.000Z" } };
+  assert.equal(machineMayPrice(on, "2026-12-20T11:59:00.000Z"), false);
+  assert.equal(machineMayPrice(on, "2026-12-20T12:01:00.000Z"), true);
+  assert.equal(machineMayPrice(on, ""), false, "no date is an old house");
+  assert.equal(machineMayPrice({ autoPricing: { enabled: true } }, "2026-01-01T00:00:00Z"), true);
+});
+
+test("the moment it was turned on is the server's to write, never the browser's", () => {
+  const now = Date.parse("2026-12-20T12:00:00.000Z");
+  const at = "2026-12-20T12:00:00.000Z";
+  assert.deepEqual(stampAutoPricing({ enabled: true, since: "2020-01-01T00:00:00Z" }, undefined, now), { enabled: true, since: at });
+  assert.deepEqual(stampAutoPricing({ enabled: true, since: "2020-01-01T00:00:00Z" }, { enabled: true, since: at }, now + 9e6), { enabled: true, since: at });
+  assert.deepEqual(stampAutoPricing({ enabled: false }, { enabled: true, since: at }, now), { enabled: false });
+  assert.deepEqual(stampAutoPricing({ enabled: true }, { enabled: false }, now), { enabled: true, since: at });
+});
