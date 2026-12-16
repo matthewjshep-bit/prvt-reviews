@@ -376,7 +376,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   // its agent's rows as it's typed.
   const refreshRef = useRef(refreshContact);
   refreshRef.current = refreshContact;
-  useEffect(() => onOfferChanged((msg) => { if (msg.contactId) refreshRef.current(msg.contactId); }), []);
+  useEffect(() => onOfferChanged((msg) => { if (msg.deleted) setOffers((list) => list && list.filter((o) => o.id !== msg.id)); if (msg.contactId) refreshRef.current(msg.contactId); }), []);
 
   // One patcher for every copy of an offer we're holding. The table keeps the
   // lean row it was loaded with; whatever is open keeps the whole document.

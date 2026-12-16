@@ -129,7 +129,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
           <span className="text-xs text-slate-500">The bot suggests</span>
           {pending.map((a) => (
             <button key={a.id} type="button" disabled={Boolean(busy)} onClick={() => run(a.id, () => applyDraftAction(d.id, a.id))}
-              className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition-colors hover:bg-violet-100 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-100 disabled:opacity-40"
               title="Click to apply">
               <Play size={11} /> {busy === a.id ? "Applying…" : actionLabel(a)}
             </button>

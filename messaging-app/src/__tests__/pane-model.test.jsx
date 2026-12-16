@@ -1,0 +1,104 @@
+// pane-model.test.jsx — what the open offer leads with, and what it says
+// before something starts (2026-12-16 audit: an unpriced house couldn't be
+// priced where you read about it, a yes had no button, and one menu pick
+// queued texts to every buyer without saying so). People and houses invented.
+import { test, expect } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import OfferPane from "../OfferPane.jsx";
+import { OfferPanelBody } from "../OfferPanel.jsx";
+import { UnderContractConfirm } from "../PaneParts.jsx";
+import { DeleteOfferConfirm } from "../DeleteOffer.jsx";
+import { statusItems } from "../ui.jsx";
+import { deleteLines, draftButton, draftFigures, isPlainClick, letterHeldLine, saidYes, sendLabel, underContractLines } from "../pane-model.js";
+
+const sent = (over = {}) => ({ id: "o1", contactId: "c1", contactName: "Dana Reyes", address: "12 Elm St, Renton, WA", cashAmount: 410000, status: "sent", createdAt: "2026-09-12T00:00:00Z", sends: [{ ts: "2026-09-12T18:00:00Z" }], ...over });
+const draft = (over = {}) => sent({ status: "draft", cashAmount: null, sends: [], draft: { inputs: { arv: "543,000", repairs: "70,000", askingPrice: "399,000", address: "12 Elm St" } }, ...over });
+const pane = (offer, props = {}) => renderToStaticMarkup(<OfferPane offer={offer} index={0} total={3} onClose={() => {}} {...props}
+  bodies={{ offer, siblings: [offer], thread: { messages: [], more: false }, coach: { proposals: [], taught: [] }, timeline: null, drafts: [], sendsEnabled: false }} />);
+const buttons = (html) => [...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs)].map((m) => m[1].replace(/<[^>]+>/g, "").trim()).filter(Boolean);
+
+test("an unpriced house is priced from the pane: one main button, no greyed pencil and no second Edit offer", () => {
+  const html = pane(draft());
+  expect(buttons(html)).toContain("Price this house");
+  expect(buttons(html)).not.toContain("Edit offer");
+  expect(html).not.toContain('aria-label="Change our offer"');
+  expect(html).not.toContain("Publish the draft first");
+  expect(html).not.toContain('title="Text or email the offer documents"');
+});
+
+test("a draft shows the ARV, repairs and asking price saved on it, the ones its editor opens on", () => {
+  expect(draftFigures(draft())).toEqual({ arv: 543000, repairs: 70000, asking: 399000, ours: 0 });
+  const html = renderToStaticMarkup(<OfferPanelBody offer={draft()} item={{ offerId: "o1" }} onEdit={() => {}} onRequote={() => ({})} />);
+  for (const s of ["$543,000", "$70,000", "$399,000", "Not priced yet"]) expect(html).toContain(s);
+  expect(html).not.toContain("% of ARV");
+  expect(renderToStaticMarkup(<OfferPanelBody offer={draft({ cashAmount: 280000 })} item={{ offerId: "o1" }} onEdit={() => {}} />)).toContain("$280,000, not sent");
+});
+
+test("a draft's button says whether the number is missing, automatic or yours", () => {
+  expect(draftButton(draft()).label).toBe("Price this house");
+  expect(draftButton(draft({ cashAmount: 280000, autoUnderwrite: { finishedAt: "2026-12-01T00:00:00Z" } })).label).toBe("Check the price");
+  expect(draftButton(draft({ cashAmount: 280000 })).label).toBe("Review and send");
+  expect(draftButton(sent())).toBe(null);
+});
+
+test("the open offer says why it needs you from its own row, and when it passes by itself", () => {
+  const html = pane(draft(), { need: { kind: "price", why: "Price it on 12 Elm St: the agent has waited 8 days for our number", passAt: "2030-01-03T08:00:00Z" } });
+  expect(html).toContain("the agent has waited 8 days for our number");
+  expect(html).toMatch(/Passes automatically .+ unless you price it/);
+  // The list puts it on the row (offer.needsMatt) without passing anything.
+  expect(pane(sent({ needsMatt: { kind: "paper", why: "They asked for proof of funds" } }))).toContain("They asked for proof of funds");
+});
+
+test("a yes leads with the terms and has a Mark under contract button; an offer still out has neither", () => {
+  const yes = buttons(pane(sent(), { need: { kind: "yes", reason: "writing_up", why: "They're writing it up" } }));
+  expect(yes).toContain("Send terms");
+  expect(yes).toContain("Mark under contract");
+  expect(buttons(pane(sent({ agreed: { amount: 410000, at: "2026-12-10T00:00:00Z", via: "acceptance" } })))).toContain("Mark under contract");
+  const out = buttons(pane(sent()));
+  expect(out).not.toContain("Mark under contract");
+  expect(out).toContain("Edit offer");
+  expect(sendLabel({ kind: "yes", reason: "approve" })).toBe("Send offer");
+  // Nothing went out, it's already a deal, or the old yes was passed on.
+  expect(saidYes(draft(), { kind: "yes" })).toBe(false);
+  expect(saidYes(sent({ deal: { stage: "under_contract" } }), { kind: "yes" })).toBe(false);
+  expect(saidYes(sent({ status: "we_passed", agreed: { amount: 410000, at: "2026-12-10T00:00:00Z" } }))).toBe(false);
+});
+
+test("before a house is marked under contract, it says buyers will be texted when deal texts are on", () => {
+  const says = (settings) => underContractLines(sent(), settings).join(" ");
+  expect(says({ dispoAutopilot: { autoBlastOnPromote: true } })).toMatch(/Every buyer who fits is queued a text .* about 10 minutes later/);
+  expect(says({ dispoAutopilot: {} })).toContain("No buyer is texted until you press Find buyers");
+  expect(says(null)).toContain("If deal texts are on");
+  expect(says({ dispoAutopilot: { showings: { askAgentOnPromote: true } } })).toContain("The agent is texted to ask for a walkthrough time");
+  expect(says({})).not.toContain("walkthrough");
+  expect(says({})).toContain("$410,000");
+  const html = renderToStaticMarkup(<UnderContractConfirm offer={sent()} settings={{ dispoAutopilot: { autoBlastOnPromote: true } }} onYes={() => {}} onClose={() => {}} />);
+  expect(buttons(html)).toEqual(["Yes, mark under contract", "Not yet"]);
+});
+
+test("the status menu calls it Mark under contract, the same as the button", () => {
+  const items = statusItems(sent(), () => {});
+  expect(items.find((i) => i.key === "accepted").label).toBe("Mark under contract");
+  expect(items.some((i) => /track as deal/.test(String(i.label)))).toBe(false);
+});
+
+test("a letter on hold says both numbers in plain words, and offers ours only when we know it exactly", () => {
+  const o = sent({ cashAmount: 590000 });
+  expect(letterHeldLine(o, { amount: 645000, reason: "x" })).toBe("we texted $645,000, but this offer says $590,000.");
+  expect(letterHeldLine(o, { amount: 0, reason: "we texted 645K on 2026-12-09 after this offer's $590,000 — a person has to settle the number before any paper goes out" }))
+    .toBe("we texted 645K, but this offer says $590,000. It waits until you change our offer or send it yourself.");
+  expect(letterHeldLine(o, { amount: 0, reason: "something else" })).toBe("something else");
+});
+
+test("deleting a live deal warns that the deal goes too, and a sent offer points at Status instead", () => {
+  expect(deleteLines(sent({ deal: { stage: "under_contract" } })).text).toContain("This is a deal, not just an offer");
+  expect(deleteLines(sent()).text).toContain("use Status instead");
+  expect(deleteLines(draft()).title).toBe("Delete the draft on 12 Elm St?");
+  expect(buttons(renderToStaticMarkup(<DeleteOfferConfirm offer={sent()} onClose={() => {}} />))).toEqual(["Delete it", "Keep it"]);
+});
+
+test("Cmd-click still opens a tab; a plain click opens it here", () => {
+  expect(isPlainClick({ button: 0 })).toBe(true);
+  for (const e of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }, { defaultPrevented: true }]) expect(isPlainClick(e)).toBe(false);
+});

@@ -4,21 +4,24 @@
 // The numbers first (ours, theirs, the house), then the one ratio that has
 // decided every deal so far — what a buyer is in for against the ARV — then
 // what happened. Above it, every offer with this person, so switching between
-// their houses happens here rather than in another tab. Our number can be
-// re-quoted in place; the full editor opens over Today (OfferEditorSheet).
-// Status, Hot and Current are the header's menu, not repeated here.
+// their houses happens here rather than in another tab. A sent offer's
+// number can be re-quoted in place. A draft's numbers are the saved ones, to
+// read: it is priced and sent from the editor, which the header's one button
+// opens (pane-model.js draftButton), and nowhere else.
+// Status, Hot, Current and Edit offer are the header's, not repeated here.
 
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, FileText, Pencil, Plus, X } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { DEAD_STATUSES, WE_PASS_REASONS, agreedAboveOurNumber, effectiveStatus, numberApproved, offerHeat, priceAgreed, priceLocked, wePassedKey } from "@shared/offer-status.js";
-import { approveNumber, clearAgreedPrice, getHoldText, getOffer, listOffers, offerEditorUrl, requoteOffer, setOfferStatus, zillowUrl } from "./api.js";
+import { approveNumber, clearAgreedPrice, getHoldText, getOffer, listOffers, requoteOffer, setOfferStatus, zillowUrl } from "./api.js";
 import { annotateCurrent, foldHouses } from "@shared/current-offer.js";
-import { BTN, BTN_DANGER, ChecksLine, CurrentPill, HotPill, Menu, PaperHeldBanner, StagePill, StatusPill } from "./ui.jsx";
+import { BTN, BTN_DANGER, BTN_PRIMARY, ChecksLine, CurrentPill, HotPill, Menu, PaperHeldBanner, StagePill, StatusPill } from "./ui.jsx";
 import { AiProvenance, RehabScope } from "./OfferDetailModal.jsx";
 import { forget, useLoad } from "./work-data.js";
 import { concerns, onOfferChanged } from "./offer-sync.js";
 import { allInPct, allInTone, composeInReplyBox } from "./work-queue.js";
+import { draftFigures } from "./pane-model.js";
 
 const LABEL = "text-xs font-semibold uppercase tracking-wide text-slate-500";
 const money = (n) => (Number(n) > 0 ? fmtMoney(n) : "—");
@@ -88,9 +91,7 @@ function OurOffer({ offer, onRequote, seed = null }) {
     setValue(meetValue(seed.amount)); setCap(seed.cap || 0); setError(""); setEditing(true);
   }, [seed?.nonce]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ours = Number(offer.cashAmount) || 0;
-  const why = offer.deal ? "It's a deal — change the price on the deal"
-    : offer.status === "draft" ? "Publish the draft first"
-    : "";
+  const why = offer.deal ? "It's a deal — change the price on the deal" : "";
   const agreed = priceLocked(offer) ? priceAgreed(offer) : null;
   const amount = parseAmount(value);
   const overCap = cap > 0 && amount > cap;
@@ -114,7 +115,7 @@ function OurOffer({ offer, onRequote, seed = null }) {
           {onRequote && (
             <button type="button" disabled={Boolean(why)} title={why || (agreed ? `Agreed at ${money(agreed.amount)} — re-quoting takes that back (sends nothing)` : "Re-quote at a new number (sends nothing)")} aria-label="Change our offer"
               onClick={() => { setValue(ours ? String(Math.round(ours / 1000)) + "k" : ""); setEditing(true); }}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">
+              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-40">
               <Pencil size={12} />
             </button>
           )}
@@ -216,7 +217,7 @@ function CounterAnswers({ offer, onMeet }) {
           title={seed ? `Opens our number at ${fmtMoney(seed.amount)} to change before you re-quote` : "Nothing between our number and theirs to meet at"}>Meet…</button>
         <Menu label="Walk away: we passed, and why" align="left" items={reasons}
           trigger={<span className={BTN_DANGER}>{busy === "walk" ? "…" : "Walk"}</span>} />
-        <span className="text-[11px] text-slate-400">Nothing sends from here.</span>
+        <span className="text-xs text-slate-500">Nothing sends from here.</span>
       </div>
       {note && <p className={`select-text text-xs ${note.tone === "red" ? "text-red-700" : note.tone === "amber" ? "text-amber-800" : "text-emerald-800"}`}>{note.text}</p>}
     </div>
@@ -230,12 +231,12 @@ function CounterAnswers({ offer, onMeet }) {
 function OfferRow({ o, on, rowOfferId, onSelect, older = false }) {
   return (
     <button type="button" onClick={() => onSelect?.(o.id)} aria-current={on ? "true" : undefined}
-      className={`flex w-full items-center gap-2 py-1.5 text-left text-sm ${older ? "pl-6 pr-3" : "px-3"} ${on ? "bg-blue-50" : "hover:bg-slate-50"}`}>
-      <span className={`min-w-0 flex-1 break-words ${on ? "font-semibold text-slate-900" : older ? "text-slate-500" : "text-slate-800"}`}>
+      className={`flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 py-1.5 text-left text-sm ${older ? "pl-6 pr-3" : "px-3"} ${on ? "bg-blue-50" : "hover:bg-slate-50"}`}>
+      <span className={`min-w-0 flex-1 basis-44 break-words ${on ? "font-semibold text-slate-900" : older ? "text-slate-500" : "text-slate-800"}`}>
         {String(o.address || "Untitled")}
         {o.id === rowOfferId && !on && <span className="ml-1 text-xs font-normal text-slate-500">· this row</span>}
       </span>
-      <span className={`tabular-nums font-semibold ${older ? "text-slate-400" : "text-slate-700"}`}>{money(o.cashAmount)}</span>
+      <span className={`tabular-nums font-semibold ${older ? "text-slate-500" : "text-slate-700"}`}>{money(o.cashAmount)}</span>
       <StatusPill offer={o} small />
       {!older && <HotPill heat={offerHeat(o)} />}
       <CurrentPill offer={o} />
@@ -248,7 +249,8 @@ function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = 
   const [open, setOpen] = useState(() => new Set());
   const houses = foldHouses(book);
   if (!showsSwitcher(houses)) return null;
-  const shown = all ? houses : houses.slice(0, 6);
+  // Three and the one on screen, so our number isn't pushed off it.
+  const shown = all ? houses : houses.filter((h, i) => i < 3 || h.top.id === selectedId || h.older.some((o) => o.id === selectedId));
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
@@ -275,7 +277,7 @@ function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = 
         })}
       </ul>
       {houses.length > shown.length && (
-        <button type="button" className="mt-1 text-xs text-blue-700 hover:underline" onClick={() => setAll(true)}>+{houses.length - shown.length} more</button>
+        <button type="button" className="mt-1 text-xs text-blue-700 hover:underline" onClick={() => setAll(true)}>+{houses.length - shown.length} more with {name || "them"}</button>
       )}
     </div>
   );
@@ -323,19 +325,15 @@ function ApproveAgreed({ offer }) {
  */
 export function OfferPanelBody({ offer, siblings = [], item = {}, loading = false, error = "", replaced = null, onRequote = null, requoting = false, onSelectOffer = null, onEdit = null }) {
   const [meet, setMeet] = useState(null);   // Meet's seed for our number's re-quote: { amount, cap, nonce }
-  const startHref = item.contactId ? `${offerEditorUrl(null, { view: "new" })}&contact_id=${encodeURIComponent(item.contactId)}` : offerEditorUrl(null, { view: "new" });
   // Still looking for their offers (a row that names none): not "none" yet.
   if (!item.offerId && !offer && !loading) {
-    const cls = "mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-700";
     return (
       <div className="space-y-3 p-4">
         <div className={LABEL}>Offer</div>
         <div className="rounded-xl border border-dashed border-slate-300 px-4 py-5 text-sm text-slate-600">
           <div className="font-semibold text-slate-800">No offer yet{item.address ? ` on ${item.address.split(",")[0]}` : ""}.</div>
           {Number(item.askingPrice) > 0 && <div className="mt-1">Asking {fmtMoney(item.askingPrice)}.</div>}
-          {onEdit
-            ? <button type="button" className={cls} onClick={() => onEdit(null)}><Pencil size={13} /> Start one</button>
-            : <a href={startHref} target="_blank" rel="noreferrer" className={cls}><Pencil size={13} /> Start one</a>}
+          {onEdit && <button type="button" className={`mt-3 ${BTN_PRIMARY}`} onClick={() => onEdit(null)}><Plus size={13} /> New offer</button>}
         </div>
       </div>
     );
@@ -353,23 +351,21 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
   const agreed = priceAgreed(offer);
   const counter = Number(offer.counter?.amount) > 0 ? offer.counter : null;
-  const arv = Number(offer.arv ?? offer.calc?.inputs?.arv) || 0;
-  const repairs = Number(offer.repairs ?? offer.calc?.inputs?.repairs) || 0;
-  const asking = Number(offer.askingPrice ?? offer.calc?.inputs?.askingPrice) || 0;
+  const draft = offer.status === "draft";
+  const saved = draft ? draftFigures(offer) : null;
+  const arv = saved?.arv || Number(offer.arv ?? offer.calc?.inputs?.arv) || 0;
+  const repairs = saved?.repairs || Number(offer.repairs ?? offer.calc?.inputs?.repairs) || 0;
+  const asking = saved?.asking || Number(offer.askingPrice ?? offer.calc?.inputs?.askingPrice) || 0;
   const ours = Number(offer.cashAmount) || 0;
   // Every offer with them, each told which row on its house is current
   // (shared/current-offer.js).
   const book = annotateCurrent(siblings.some((o) => o.id === offer.id) ? siblings.map((o) => (o.id === offer.id ? offer : o)) : [offer, ...siblings]);
   const me = book.find((o) => o.id === offer.id) || offer;
   const first = String(item.contactName || offer.contactName || "").split(" ")[0];
-  const editBtn = onEdit
-    ? <button type="button" onClick={() => onEdit(offer)} title="Open the full offer (O)" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><Pencil size={12} /> Edit offer</button>
-    : <a href={offerEditorUrl(offer.id)} target="_blank" rel="noreferrer" title="Open it in the editor (O)" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><Pencil size={12} /> Open</a>;
   // Another house with them, whatever they already have (Matt, 2026-10-21).
-  const newCls = "inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline";
-  const newBtn = onEdit
-    ? <button type="button" onClick={() => onEdit(null)} title="Start another offer for them" className={newCls}><Plus size={12} /> New offer</button>
-    : <a href={startHref} target="_blank" rel="noreferrer" title="Start another offer for them" className={newCls}><Plus size={12} /> New offer</a>;
+  const newBtn = onEdit && (
+    <button type="button" onClick={() => onEdit(null)} title="Start another offer for them" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><Plus size={12} /> New offer</button>
+  );
 
   return (
     <div className="space-y-4 p-4">
@@ -379,7 +375,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
         <div className="flex items-center justify-between gap-2">
           <span className={LABEL}>Offer</span>
           {/* With their list showing, + New offer sits on its header instead. */}
-          <span className="flex items-center gap-3">{!showsSwitcher(foldHouses(book)) && newBtn}{editBtn}</span>
+          {!showsSwitcher(foldHouses(book)) && newBtn}
         </div>
         <div className="mt-1 text-base font-bold leading-snug text-slate-900">{offer.address || "Untitled"}</div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -397,7 +393,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
       {replaced && (
         <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          This row pointed at an older offer ({money(replaced.cashAmount)}, superseded). Showing the current one — it's the number the bot works from.
+          This row pointed at an older offer ({money(replaced.cashAmount)}), since replaced. Showing the current one.
         </div>
       )}
       <PaperHeldBanner offer={offer} busy={requoting} onRequote={onRequote ? (amount) => onRequote(offer, amount) : null} />
@@ -405,7 +401,9 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
       {error && <div className="text-xs text-red-700">{error}</div>}
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-        <OurOffer key={offer.id} offer={offer} onRequote={onRequote} seed={meet?.offerId === offer.id ? meet : null} />
+        {draft
+          ? <Figure label="Our price" value={ours > 0 ? `${money(ours)}, not sent` : "Not priced yet"} strong={ours > 0} />
+          : <OurOffer key={offer.id} offer={offer} onRequote={onRequote} seed={meet?.offerId === offer.id ? meet : null} />}
         <Figure label="Asking" value={money(asking)} strong />
         {counter && <Figure label="Their counter" value={money(counter.amount)} tone="text-violet-800" />}
         {counter && !offer.deal && onRequote && !DEAD_STATUSES.has(effectiveStatus(offer)) && (
@@ -416,7 +414,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
         <Figure label="Repairs" value={money(repairs)} />
       </div>
 
-      {arv > 0 && (
+      {arv > 0 && (ours > 0 || counter) && (
         <div className="space-y-2.5 rounded-xl border border-slate-200 p-3">
           <AllIn label="At our offer" price={ours} repairs={repairs} arv={arv} />
           {counter && <AllIn label="At their counter" price={counter.amount} repairs={repairs} arv={arv} />}
@@ -428,7 +426,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
       {offer.autoUnderwrite && (
         <details className="group">
-          <summary className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900">How the machine priced it</summary>
+          <summary className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900">{ours > 0 ? "How it was priced automatically" : "Why it has no price yet"}</summary>
           <div className="mt-2"><AiProvenance offer={offer} /></div>
         </details>
       )}
