@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import AutopilotCard, { AutonomyDial, StatusBar, pauseWords, resumeWords } from "../AutopilotCard.jsx";
-import LazyFold from "../LazyFold.jsx";
+import Fold from "../Fold.jsx";
 import { JobList } from "../AutopilotView.jsx";
 import { autopilotSummary } from "@shared/graduation.js";
 import { normalizeConversationAi } from "@shared/conversation-ai.js";
@@ -84,10 +84,10 @@ test("the presets show all four, mark the current one, and say when the mix is y
 test("a closed fold mounts nothing, so it reads nothing", () => {
   let mounted = 0;
   const Inside = () => { mounted++; return <p>inside</p>; };
-  const html = renderToStaticMarkup(<LazyFold title="Background jobs"><Inside /></LazyFold>);
+  const html = renderToStaticMarkup(<Fold title="Background jobs"><Inside /></Fold>);
   expect(mounted).toBe(0);
   expect(html).toContain('aria-expanded="false"');
-  renderToStaticMarkup(<LazyFold title="Background jobs" defaultOpen><Inside /></LazyFold>);
+  renderToStaticMarkup(<Fold title="Background jobs" defaultOpen><Inside /></Fold>);
   expect(mounted).toBe(1);
 });
 

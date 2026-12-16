@@ -249,7 +249,7 @@ export default function InvestorsTab({ settings: appSettings, onSettingsSaved, g
         Who these go to: <button type="button" className="font-semibold text-teal-800 underline underline-offset-2" onClick={() => go({ lane: "agents", view: "book" })}>Buyers</button>
       </p>
 
-      <Fold title="Setup" hint="how deals are sent, the package link, email, walkthroughs, the weekly limit">
+      <Fold title="Setup" note="how deals are sent, the package link, email, walkthroughs, the weekly limit">
         <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="dispo" />
       </Fold>
     </div>

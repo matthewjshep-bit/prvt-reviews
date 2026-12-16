@@ -8,7 +8,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { DEFAULT_OFFER_SETTINGS, effectiveSettings } from "@shared/offer-calc.js";
+import { DEFAULT_OFFER_SETTINGS, autoPricingOn, effectiveSettings } from "@shared/offer-calc.js";
 import {
   CONTRACT_TOKENS, DEFAULT_CONTRACT_CLAUSES,
   ASSIGNMENT_TOKENS, DEFAULT_ASSIGNMENT_CLAUSES,
@@ -642,7 +642,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   // Automatic pricing (settings.autoPricing, off unless saved on): the broker
   // stamps when it was turned on and prices only houses named after that.
   const [asking, setAsking] = useState(false);
-  const pricingOn = form.autoPricing?.enabled === true;
+  const pricingOn = autoPricingOn(form);
   const setAutoPricing = (enabled) => set("autoPricing")({ ...(form.autoPricing || {}), enabled });
   const focusKinds = form.focusKinds?.length ? form.focusKinds : ["sfr"];
   const secretProps = (k) => ({ value: form[k] || "", onChange: set(k), secret: form.__secrets?.[k] });

@@ -9,7 +9,7 @@ import { Check, Loader2, Wand2 } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { getDashboardLessons, getPricingScorecard, getSettings, saveSettings } from "./api.js";
 import { OfferLink } from "./AppLinks.jsx";
-import LazyFold from "./LazyFold.jsx";
+import Fold from "./Fold.jsx";
 import { BTN, BTN_PRIMARY, ErrorBar, KpiRow, SkeletonRows } from "./ui.jsx";
 
 const pctText = (n) => (n == null ? "—" : `${Math.round(n * 10) / 10}%`);
@@ -348,13 +348,13 @@ export default function LessonsFolds({ onSettingsSaved }) {
   );
   return (
     <>
-      <LazyFold title="Houses we lost and what they sold for" note="How close our number was to the one that won.">
+      <Fold title="Houses we lost and what they sold for" note="How close our number was to the one that won.">
         {fold(() => <LostBy data={data.lostBy} autoPricing={data.autoPricing} />)}
-      </LazyFold>
-      <LazyFold title="Suggested pricing changes" note="From the deals that fell through. Nothing changes until you press Apply.">
+      </Fold>
+      <Fold title="Suggested pricing changes" note="From the deals that fell through. Nothing changes until you press Apply.">
         {fold(() => <LessonsBody data={data} onApply={apply} onDigest={saveDigest} applying={applying} digestBusy={digestBusy} />)}
-      </LazyFold>
-      <LazyFold title="Automatic pricing accuracy" note="How close the app's own prices come to yours."><Accuracy /></LazyFold>
+      </Fold>
+      <Fold title="Automatic pricing accuracy" note="How close the app's own prices come to yours."><Accuracy /></Fold>
     </>
   );
 }

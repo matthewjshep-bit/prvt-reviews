@@ -4,13 +4,11 @@
 // audit R3), and the week's job log. The red lines are in the notice on every
 // working page (Notice.jsx); all of it is on Automation.
 //
-// Reads GET /api/dashboard/machine (two small cursors, and the warnings the
-// broker keeps five minutes) on open and every ten minutes while the page is
-// up.
+// The pages read GET /api/dashboard/machine themselves (two small cursors,
+// and the warnings the broker keeps five minutes), every ten minutes.
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { AlertTriangle } from "lucide-react";
-import { getMachineTrouble } from "./api.js";
 import { MAX_WARNINGS } from "@shared/machine-health.js";
 
 export const TROUBLE_POLL_MS = 10 * 60000;
@@ -88,17 +86,4 @@ export function OperationsWeek({data}) {
     </div>
     <p className="mt-2">Only observed days appear. Flagged checks include delays, pauses and errors. Started counts follow-up jobs. Check Offer letters for send results.</p>
   </details>;
-}
-
-export default function MachineTrouble() {
-  const [operations, setOperations] = useState();
-  const [lines, setLines] = useState([]);
-  useEffect(() => {
-    let alive = true;
-    const read = () => getMachineTrouble().then((r) => { if (alive) { setLines(troubleLines(r)); setOperations(r?.operations ?? null); } }).catch(() => { if (alive) setOperations(null); });
-    read();
-    const t = setInterval(read, TROUBLE_POLL_MS);
-    return () => { alive = false; clearInterval(t); };
-  }, []);
-  return <><TroubleLines lines={lines} /><OperationsWeek data={operations} /></>;
 }

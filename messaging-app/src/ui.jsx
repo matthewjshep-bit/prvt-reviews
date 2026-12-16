@@ -13,17 +13,16 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, ChevronsUpDown, Copy, Flame, Loader2, Pin, Search, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, Flame, Loader2, Pin, Search, X } from "lucide-react";
 import { HOT_ON, HOT_OFF, MAKE_CURRENT, UNPIN_CURRENT, OFF_MARKET_ON, OFF_MARKET_OFF, counteredKey } from "./api.js";
 import { parseMoney } from "@shared/money.js";
 import { offMarketOf } from "@shared/off-market.js";
 import { paperHeldNow } from "@shared/current-offer.js";
 import { PASS_NOTE_WAIT_MIN } from "@shared/pass-note.js";
 import {
-  OFFER_STATUS, OFFER_STATUS_KEYS, SETTABLE_STATUSES, DEAD_STATUSES, effectiveStatus, offerHeat,
+  OFFER_STATUS, SETTABLE_STATUSES, DEAD_STATUSES, effectiveStatus, offerHeat,
   WE_PASS_REASONS, wePassedKey, wePassReasonOf,
 } from "@shared/offer-status.js";
-import { EVENT_LABEL } from "@shared/contact-record.js";
 import { needLabel, needTitle, passWhen } from "./needs-view.js";
 import { letterHeldLine } from "./pane-model.js";
 
@@ -46,51 +45,6 @@ export function Pill({ label, cls = "bg-slate-100 text-slate-600", small, title,
       {children}
       {label}
     </span>
-  );
-}
-
-// Provenance badge for an offer the auto-underwrite pipeline built.
-//
-// It is a separate mark from the status pill on purpose — those two answer
-// different questions, and merging them would mean an AI offer stopped being
-// one the moment it was sent. Amber when the run held for review, violet when
-// it cleared its gates: at a glance, amber is "this one wants you".
-//
-// The title carries the whole audit trail, because "why should I trust this
-// number?" is the only question that matters about a robot's offer, and the
-// answer should be one hover away rather than three clicks.
-export function AiPill({ offer, small = true }) {
-  const uw = offer?.autoUnderwrite;
-  if (!uw) return null;
-  const held = uw.held || [];
-  // A rough first pass (2026-10-08): priced past a hold, floated as rough.
-  const rough = uw.basis === "rough" && !uw.publishedAt;
-  const lines = [
-    `Auto-underwritten${uw.startedAt ? ` ${String(uw.startedAt).slice(0, 10)}` : ""}${uw.dryRun ? " (dry run)" : ""}`,
-    uw.address
-      ? `${uw.address} — ${
-          uw.addressSource === "workflow" ? "address from the GHL workflow"
-          : uw.addressSource === "operator" ? "address typed into the offer form"
-          : uw.addressSource === "subject_property" ? "address from the Subject Property field"
-          : uw.addressSource === "listing_link" ? "address from a listing link the agent texted"
-          : uw.addressSource === "anyway" ? "the house on the row you pressed Underwrite anyway on"
-          : `read from the conversation (${uw.confidence || "?"} confidence)`}`
-      : "",
-    uw.extractionNote || "",
-    uw.arvBasis ? `ARV from ${uw.arvBasis}` : "",
-    uw.compsUsedCount != null
-      ? `${uw.compsUsedCount} renovated comps (${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}) · ${uw.photosAnalyzed ?? 0} photos scanned`
-      : "",
-    held.length ? `\nHeld for review:\n${held.map((h) => `• ${h}`).join("\n")}` : "",
-    rough ? `\nRough first pass — priced past:\n${(uw.rough || []).map((h) => `• ${h}`).join("\n")}` : "",
-  ].filter(Boolean);
-  return (
-    <Pill
-      label={held.length ? "Automatic · check" : rough ? "Automatic · rough" : "Automatic"}
-      small={small}
-      title={lines.join("\n")}
-      cls={held.length ? "bg-amber-100 text-amber-800" : "bg-violet-100 text-violet-800"}
-    />
   );
 }
 
@@ -352,28 +306,6 @@ export function StatusMenu({ offer, onSelect, busy, onDealNav }) {
   );
 }
 
-// A collapsed agent row still has to show whether anything under it is alive —
-// one dot per offer, in funnel order, so eight offers read at a glance.
-export function StatusDots({ offers }) {
-  const counts = new Map();
-  for (const o of offers) {
-    const key = o.deal ? "accepted" : effectiveStatus(o);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  const parts = OFFER_STATUS_KEYS.filter((k) => counts.has(k));
-  if (!parts.length) return null;
-  return (
-    <span className="inline-flex items-center gap-1" aria-label={parts.map((k) => `${counts.get(k)} ${OFFER_STATUS[k].label}`).join(", ")}>
-      {parts.map((k) => (
-        <span key={k} className="inline-flex items-center gap-0.5" title={`${counts.get(k)} ${OFFER_STATUS[k].label}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${OFFER_STATUS[k].dot}`} aria-hidden="true" />
-          {counts.get(k) > 1 && <span className="text-xs font-semibold text-slate-500">{counts.get(k)}</span>}
-        </span>
-      ))}
-    </span>
-  );
-}
-
 // Why this agent is on GHL's Needs Matt stage, on the row it is about
 // (needs-view.js): the kind, and when the bot passes an unpriced house. The
 // runner's whole why line is the hover.
@@ -419,25 +351,6 @@ export function NeedsChip({ count, page, onClick, title = "" }) {
   );
 }
 
-/**
- * useMediaQuery(query) → whether the window matches it now, kept current.
- * False where there is no window (the server-rendered tests).
- */
-export function useMediaQuery(query) {
-  const read = () => { try { return typeof window !== "undefined" && Boolean(window.matchMedia?.(query).matches); } catch { return false; } };
-  const [on, setOn] = useState(read);
-  useEffect(() => {
-    let mq;
-    try { mq = window.matchMedia?.(query); } catch { return undefined; }
-    if (!mq) return undefined;
-    const fn = () => setOn(mq.matches);
-    fn();
-    mq.addEventListener?.("change", fn);
-    return () => mq.removeEventListener?.("change", fn);
-  }, [query]);
-  return on;
-}
-
 /* ---------- time ---------- */
 
 // "3h ago". Lived in ConversationOutbox.jsx, which meant other views imported
@@ -454,31 +367,6 @@ const absTime = (iso) => {
   try { return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
   catch { return String(iso || ""); }
 };
-
-// How warm someone is, in a few characters.
-//
-// Three labels, not two. Most of our outbound is the bot, so calling an
-// auto-sent follow-up "you" would hide the one thing worth knowing about a
-// cold agent: whether a person has ever actually spoken to them. Their own
-// message reads strongest, because that is the one owed an answer.
-//
-// `enriched` separates "we didn't ask for activity" (—) from "we asked and
-// there has never been any" (never). Blank would say both at once.
-export function ActivityStamp({ activity, enriched = true, muted = false }) {
-  if (!enriched) return <span className="text-slate-300">—</span>;
-  if (!activity?.at) return <span className="text-slate-500" title="No text, call or send on record for this agent">never</span>;
-  const theirs = activity.dir === "in";
-  // machine === null: a message only GHL saw (its inbox, a workflow), which
-  // can't say whether a person or the bot sent it.
-  const who = theirs ? "them" : activity.machine ? "auto" : activity.machine === null ? "us" : "you";
-  const label = activity.type === "ghl_message" ? "message in GHL" : EVENT_LABEL[activity.type] || activity.type;
-  return (
-    <span className={`whitespace-nowrap ${muted ? "text-slate-500" : theirs ? "text-slate-700" : "text-slate-500"}`}
-      title={`${label} · ${absTime(activity.at)}`}>
-      {ago(activity.at)} <span className={theirs ? "font-semibold" : ""}>· {who}</span>
-    </span>
-  );
-}
 
 /* ---------- dropdown menu ---------- */
 
@@ -676,39 +564,6 @@ export function KpiRow({ items, cols = "sm:grid-cols-4" }) {
 }
 
 /* ---------- sortable column headers ---------- */
-
-// useSort — the state behind a sortable table. Clicking the column you are
-// already sorting by flips the direction; clicking a new one starts at that
-// column's own natural direction, because "sort by date" means newest first
-// and "sort by agent" means A first, and making the operator click twice to
-// get the obvious one is the kind of small tax that adds up at 10 offers a day.
-export function useSort(initial) {
-  const [sort, setSort] = useState(initial);
-  const toggle = (key, naturalDir = "asc") =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: naturalDir }));
-  return [sort, toggle];
-}
-
-// A <th> you can click. The whole cell is the button — a 13px chevron is not a
-// tap target — and every sortable column carries a faint double chevron so it
-// reads as sortable before you hover it.
-export function SortHeader({ label, sortKey, sort, onSort, naturalDir = "asc", align = "left", className = "" }) {
-  const active = sort?.key === sortKey;
-  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ChevronUp : ChevronDown;
-  return (
-    <th scope="col"
-      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-      className={`px-4 py-2.5 ${align === "right" ? "text-right" : ""} ${className}`}>
-      <button type="button" onClick={() => onSort(sortKey, naturalDir)}
-        title={`Sort by ${label.toLowerCase()}`}
-        className={`inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide transition-colors hover:text-slate-800 ${
-          align === "right" ? "flex-row-reverse" : ""} ${active ? "text-slate-800" : ""}`}>
-        {label}
-        <Icon size={13} aria-hidden="true" className={active ? "text-slate-500" : "text-slate-300"} />
-      </button>
-    </th>
-  );
-}
 
 // Comparators for the values these tables actually hold. Every one puts
 // missing values LAST in both directions: a row with no amount is not the

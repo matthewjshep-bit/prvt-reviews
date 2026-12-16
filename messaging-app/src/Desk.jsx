@@ -3,7 +3,6 @@
 import React from "react";
 import MessagePreview from "./MessagePreview.jsx";
 import {LOT_FINDER, pageOf} from "./app-nav.js";
-import {Inbox, CalendarClock, MessagesSquare, FilePenLine, Archive} from "lucide-react";
 
 export function Workspace({lane,view,go}) {
   const {title,about,tabs,under} = pageOf({lane,view});
@@ -25,20 +24,4 @@ export function Workspace({lane,view,go}) {
     {tabRow}
     {view==="history" && <MessagePreview lane={lane}/>}
   </section>;
-}
-
-export function Queues({views,rows,view,choose,contactCount=0}) {
-  const queues = [
-    ["focus","Priority","Open decisions",Inbox],
-    ["negotiating","Negotiating","Hot or countered",MessagesSquare],
-    ["nofollow","Follow-up","Late or missing",CalendarClock],
-    ["draft","Active drafts","Recent or flagged",FilePenLine],
-    ["filed","Draft archive","Older or duplicate",Archive],
-  ];
-  const count = key => rows.filter(views(key).test).length + (key==="focus" ? contactCount : 0);
-  return <section className="sf-queues" aria-label="Offer work queues">
-    {queues.map(([key,label,hint,Icon])=><button type="button" key={key} aria-pressed={view===key} onClick={()=>choose(key)}>
-      <span><Icon size={16}/>{label}</span><b>{count(key)}</b><small>{hint}</small>
-    </button>)}
-  </section>
 }

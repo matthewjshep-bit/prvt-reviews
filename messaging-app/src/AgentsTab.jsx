@@ -305,11 +305,11 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved, go }
       {/* How each of these texts did: replies, STOPs and houses, kept from last night. */}
       <TextScoreboardCard kind="first_text" title="How these texts did" />
 
-      <Fold title="Agent list" hint="every agent we've found, the daily sweep, pulling listings">
+      <Fold title="Agent list" note="every agent we've found, the daily sweep, pulling listings">
         <AgentOutreach settings={appSettings} />
       </Fold>
 
-      <Fold title="Setup" hint="the daily sweep, who sends the first text, check-in settings">
+      <Fold title="Setup" note="the daily sweep, who sends the first text, check-in settings">
         <SettingsView key={setupVersion} settings={appSettings} onSaved={(s) => { onSettingsSaved?.(s); load(); }} mode="outreach" />
       </Fold>
 

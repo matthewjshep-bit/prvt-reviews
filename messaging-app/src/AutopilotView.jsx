@@ -8,7 +8,7 @@ import { getBackgroundJobs, getDashboardAutopilot, getMachineTrouble } from "./a
 import { ErrorBar, SkeletonRows } from "./ui.jsx";
 import AutopilotCard, { Presets, StatusBar } from "./AutopilotCard.jsx";
 import LaneBreakerStrip from "./LaneBreakerStrip.jsx";
-import LazyFold from "./LazyFold.jsx";
+import Fold from "./Fold.jsx";
 import LastNightPanel from "./LastNightCard.jsx";
 import CoachCard from "./CoachCard.jsx";
 import { OperationsWeek, TroubleLines, troubleLines } from "./MachineTrouble.jsx";
@@ -77,14 +77,14 @@ export default function AutopilotView({ go }) {
       </div>
       {status && <AutopilotCard autopilot={status.autopilot} go={go} />}
       {machine.operations && <OperationsWeek data={machine.operations} />}
-      <LazyFold title="What automation did last night" note="The nightly check of every conversation, and what it learned from your edits.">
+      <Fold title="What automation did last night" note="The nightly check of every conversation, and what it learned from your edits.">
         <div className="space-y-4"><LastNightPanel /><CoachCard /></div>
-      </LazyFold>
-      <LazyFold title="Background jobs" note="When each scheduled job last ran, and this week's errors.">
+      </Fold>
+      <Fold title="Background jobs" note="When each scheduled job last ran, and this week's errors.">
         {machine.operations === null && <OperationsWeek data={null} />}
         <BackgroundJobs />
-      </LazyFold>
-      {status && <LazyFold title="Presets" note="Set every switch at once: Off, Cautious, Normal or Fully autonomous."><Presets mode={status.autopilot?.mode} onDone={load} /></LazyFold>}
+      </Fold>
+      {status && <Fold title="Presets" note="Set every switch at once: Off, Cautious, Normal or Fully autonomous."><Presets mode={status.autopilot?.mode} onDone={load} /></Fold>}
     </div>
   );
 }

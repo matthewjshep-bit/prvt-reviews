@@ -48,7 +48,7 @@ import { buildDigest } from "../shared/digest.js";
 import { lessons, dealScorecard } from "../shared/post-mortem.js";
 import { calibrationReport } from "../shared/calibration.js";
 import { lostBy } from "../shared/lost-by.js";
-import { effectiveSettings } from "../shared/offer-calc.js";
+import { autoPricingOn, effectiveSettings } from "../shared/offer-calc.js";
 import { listPipelines, getContact, searchOpportunities } from "../ghl.js";
 import { mapPool } from "../map-pool.js";
 import { reconcileLocation, CURSOR_NAME as MIRROR_CURSOR, acquisitionsPipeline, pipelinesFor } from "../ghl-mirror.js";
@@ -333,7 +333,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       const all = [...postMortems, ...pending.map((p) => ({ offerId: p.offerId, address: p.address, street: String(p.address || "").split(",")[0], scorecard: p.scorecard, negotiation: null }))];
       // With automatic pricing off there is no engine to speak of: the advice
       // is about the numbers a person prices with.
-      const autoPricing = settings.autoPricing?.enabled === true;
+      const autoPricing = autoPricingOn(settings);
       const out = lessons({ postMortems: all, controls, settings: autoPricing ? settings : { ...settings, autoUnderwriteMode: "full" } });
       // The digest goes to the bot once it's saved, so its words don't follow this switch.
       if (!autoPricing) out.digest = lessons({ postMortems: all, controls, settings }).digest;
@@ -385,7 +385,7 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       outreach: saved?.outreachAutopilot || null, importsEnabled: process.env.OUTREACH_IMPORTS_ENABLED === "true",
       dispo: saved?.dispoAutopilot || null, blastsEnabled: process.env.DISPO_BLASTS_ENABLED === "true",
       mirror: saved?.ghlMirror || null,
-      autoPricing: saved?.autoPricing?.enabled === true,
+      autoPricing: autoPricingOn(saved),
       lotFinder: saved?.lotFinder || null, ownerSms: process.env.OWNER_SMS_ENABLED === "true", trips,
     });
     autopilot.readyToGraduate = graduationReport({ stats: draftStats(recentDrafts), config }).ready;

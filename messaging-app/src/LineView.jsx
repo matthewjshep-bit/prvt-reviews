@@ -8,7 +8,7 @@ import { RefreshCw } from "lucide-react";
 import { getDashboardLine } from "./api.js";
 import { BTN, Card, ErrorBar, FilterChips, SkeletonRows } from "./ui.jsx";
 import FunnelView from "./FunnelView.jsx";
-import LazyFold from "./LazyFold.jsx";
+import Fold from "./Fold.jsx";
 import LessonsFolds from "./LessonsView.jsx";
 import { PageLink } from "./AppLinks.jsx";
 
@@ -172,7 +172,7 @@ export function LineBody({ data, go, onSettingsSaved }) {
     <>
       <Fees fees={data.fees} method={data.method} />
       <Supply supply={data.supply} go={go} />
-      <LazyFold title="What happened to our offers" note="Sent, countered, accepted or passed, and why buyers said no."><Outcomes /></LazyFold>
+      <Fold title="What happened to our offers" note="Sent, countered, accepted or passed, and why buyers said no."><Outcomes /></Fold>
       <Paths paths={data.paths} />
       <Sources sources={data.sources} />
       <Pricing pricing={data.pricing} />
