@@ -71,7 +71,7 @@ const MATCH_CLS = {
 // a hand-ticked chip mean the same thing.
 const ADJ_PRESETS = SITE_PRESETS;
 
-export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "", onChecks }) {
+export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "" }) {
   const [state, setState] = useState(initialState?.result || null); // { subject:{lat,lng}, info, comps, estimate, enabled }
   // The buyer-view checks (shared/underwrite-checks.js), when switched on in
   // Settings: the street around the house (OpenStreetMap), today's listings
@@ -94,7 +94,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
   // widening the radius, so the default window is already generous.
   const [months, setMonths] = useState(initialState?.months || 18);
   // User-corrected subject beds/baths — the provider's record is sometimes
-  // wrong; these drive the comps filters and the rehab room counts.
+  // wrong; these drive the comps filters.
   const [beds, setBeds] = useState(initialState?.beds || "");
   const [baths, setBaths] = useState(initialState?.baths || "");
   // Condition per comp id: {condition, confidence?, note?, source: "ai"|"manual"}.
@@ -120,7 +120,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
     setAdjDraft({ label: "", pct: "" });
   };
 
-  // Keep the rehab pane's room counts in sync with corrected beds/baths.
+  // The corrected beds/baths go on the offer's subject record.
   const editSubjectFacts = (nextBeds, nextBaths) => {
     setBeds(nextBeds); setBaths(nextBaths);
     if (state?.info) {
@@ -442,10 +442,6 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
     [view, picked, subjectSqft, grades, adjustments, allComps, subjectFacts.yearBuilt]
   );
 
-  // The add-a-bath cure the ARV assumes belongs in the Rehab pane's scope.
-  useEffect(() => { onChecks?.({ cures: view?.cures || [] }); },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(view?.cures || [])]);
   const declineArv = (key) => setChecksDeclined((d) => ({ ...d, arv: [...new Set([...(d.arv || []), key])] }));
   const restoreArv = (key) => setChecksDeclined((d) => ({ ...d, arv: (d.arv || []).filter((k) => k !== key) }));
   const setCapDeclined = (cap) => setChecksDeclined((d) => ({ ...d, cap }));
@@ -489,8 +485,8 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
           <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold leading-none text-white">3</span>
           Comps &amp; ARV
         </h2>
-        <div className="flex items-center gap-2">
-          <select value={months} onChange={(e) => setMonths(Number(e.target.value))}
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="How far back to look for sales" value={months} onChange={(e) => setMonths(Number(e.target.value))}
             className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none">
             <option value={6}>Sold ≤ 6 mo</option>
             <option value={9}>Sold ≤ 9 mo</option>
@@ -500,24 +496,24 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
           </select>
           <input
             className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
-            inputMode="numeric" placeholder="Beds" title="Subject beds — corrects the record and filters comps"
+            inputMode="numeric" placeholder="Beds" aria-label="Subject beds" title="Subject beds — corrects the record and filters comps"
             value={beds}
             onChange={(e) => editSubjectFacts(e.target.value.replace(/[^\d]/g, ""), baths)}
           />
           <input
             className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
-            inputMode="decimal" placeholder="Baths" title="Subject baths — corrects the record and filters comps"
+            inputMode="decimal" placeholder="Baths" aria-label="Subject baths" title="Subject baths — corrects the record and filters comps"
             value={baths}
             onChange={(e) => editSubjectFacts(beds, e.target.value.replace(/[^\d.]/g, ""))}
           />
           <input
             className="w-32 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
-            inputMode="numeric" placeholder="Subject sqft"
+            inputMode="numeric" placeholder="Subject sqft" aria-label="Subject sqft"
             value={subjectSqft}
             onChange={(e) => setSubjectSqft(e.target.value.replace(/[^\d,]/g, ""))}
           />
           <button type="button" onClick={load} disabled={loading}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-40 hover:bg-blue-700">
+            className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-40 hover:bg-blue-700">
             {loading ? <Loader2 size={14} className="animate-spin" /> : <MapPin size={14} />} Load comps
           </button>
         </div>
@@ -556,7 +552,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
       {(state || captured.length > 0) && (
         <div className={`grid gap-4 ${state?.subject?.lat ? "lg:grid-cols-2" : ""}`}>
           {state?.subject?.lat && (
-          <div className="overflow-hidden rounded-lg border border-slate-200">
+          <div className="isolate min-w-0 self-start overflow-hidden rounded-lg border border-slate-200">
             <MapContainer
               key={`${state.subject.lat},${state.subject.lng}`}
               center={[state.subject.lat, state.subject.lng]}
@@ -591,7 +587,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
           </div>
           )}
 
-          <div className="flex flex-col">
+          <div className="flex min-w-0 flex-col">
             {state && !state.enabled && (
               <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 Automatic sold comps are off — add your RealEstateAPI key in Settings. You can still capture comps
@@ -663,12 +659,12 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
             )}
             {(allComps.length > 0 || manual.length > 0) && (
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   {allComps.length + manual.length} comp{allComps.length + manual.length === 1 ? "" : "s"} ·
                   {" "}{selected.size} in the ARV
                 </span>
                 <button type="button" onClick={clearAllComps}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
                   title="Empty the comp list and start over">
                   <Trash2 size={12} /> Clear all
                 </button>
@@ -683,7 +679,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
               </div>
             )}
             {dismissed.size > 0 && (
-              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span>{dismissed.size} comp{dismissed.size === 1 ? "" : "s"} removed from this offer</span>
                 <button type="button" onClick={() => setDismissed(new Set())}
                   className="font-semibold text-blue-700 underline hover:text-blue-900">
@@ -693,8 +689,8 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
             )}
             <div className="max-h-56 flex-1 space-y-1 overflow-y-auto pr-1">
               {allComps.map((c) => (
-                <div key={c.id} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                <div key={c.id} className="flex flex-wrap items-center justify-end gap-1 rounded-lg px-2 sm:flex-nowrap py-1.5 text-sm hover:bg-slate-50">
+                  <label className="flex min-w-0 basis-full cursor-pointer items-center gap-2 sm:flex-1">
                     <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
                     {/* Widths are deliberate. The meta and price are nowrap, so
                         if the address were the only shrinkable cell it would be
@@ -741,7 +737,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
                     title={grades[c.id]?.note
                       ? `${grades[c.id].note}${grades[c.id].confidence ? ` (${grades[c.id].confidence} confidence${grades[c.id].source === "ai" ? ", AI" : ""})` : ""}`
                       : "Condition at sale — set manually or use Grade condition (AI)"}
-                    className={`shrink-0 cursor-pointer appearance-none rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold focus:outline-none ${COND_CLS[grades[c.id]?.condition || ""]}`}>
+                    className={`shrink-0 cursor-pointer appearance-none rounded-full border-0 px-2 py-0.5 text-xs font-semibold focus:outline-none ${COND_CLS[grades[c.id]?.condition || ""]}`}>
                     <option value="">cond?</option>
                     {CONDITIONS.map((k) => <option key={k} value={k}>{COND_LABELS[k]}</option>)}
                   </select>
@@ -765,7 +761,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
                     value={condOf(c)}
                     onChange={(e) => setCondition(c.id, e.target.value)}
                     title="Condition at sale — manual comps count as renovated unless demoted"
-                    className={`shrink-0 cursor-pointer appearance-none rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold focus:outline-none ${COND_CLS[condOf(c)]}`}>
+                    className={`shrink-0 cursor-pointer appearance-none rounded-full border-0 px-2 py-0.5 text-xs font-semibold focus:outline-none ${COND_CLS[condOf(c)]}`}>
                     {CONDITIONS.map((k) => <option key={k} value={k}>{COND_LABELS[k]}</option>)}
                   </select>
                   <button type="button" title="Remove this comp" onClick={() => { setManual((m) => m.filter((x) => x.id !== c.id)); untick(c.id); }}
@@ -775,11 +771,11 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
             </div>
 
             <div className="mt-2 flex items-center gap-2">
-              <input className={INPUT_CLS} placeholder="Comp label (optional)" value={draft.label}
+              <input className={`${INPUT_CLS} min-w-0`} aria-label="Comp label" placeholder="Comp label (optional)" value={draft.label}
                 onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
-              <input className="w-28 rounded-lg border border-slate-300 px-2 py-2 text-sm focus:outline-none" placeholder="Price"
+              <input className="w-24 rounded-lg sm:w-28 border border-slate-300 px-2 py-2 text-sm focus:outline-none" aria-label="Comp price" placeholder="Price"
                 inputMode="numeric" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
-              <input className="w-20 rounded-lg border border-slate-300 px-2 py-2 text-sm focus:outline-none" placeholder="Sqft"
+              <input className="w-20 rounded-lg border border-slate-300 px-2 py-2 text-sm focus:outline-none" aria-label="Comp sqft" placeholder="Sqft"
                 inputMode="numeric" value={draft.sqft} onChange={(e) => setDraft({ ...draft, sqft: e.target.value })} />
               <button type="button" onClick={addManual}
                 className="rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-50" title="Add manual comp">
@@ -791,16 +787,16 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
               <div className="mt-3 rounded-lg border border-slate-200 p-2.5">
                 <BuyerViewPanel view={view} busy={checksBusy} declined={checksDeclined}
                   onDecline={declineArv} onRestore={restoreArv} onCap={setCapDeclined} />
-                <div className="mb-1.5 flex items-baseline justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ARV adjustments</span>
-                  <span className="text-[11px] text-slate-400">site/location detractors — % of base ARV</span>
+                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">ARV adjustments</span>
+                  <span className="text-xs text-slate-500">site/location detractors — % of base ARV</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {ADJ_PRESETS.map((p) => {
                     const active = adjustments.some((a) => a.key === p.key && (!view || a.source !== "auto"));
                     return (
                       <button key={p.key} type="button" onClick={() => toggleAdjustment(p)}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                           active ? "bg-blue-600 text-white" : "border border-slate-300 text-slate-600 hover:bg-slate-100"
                         }`}>
                         {p.label} {p.pct}%
@@ -867,8 +863,8 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
                     })}
                   </div>
                 )}
-                <div className="flex items-center justify-between">
-                  <div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <div className="text-xs text-emerald-800">
                       {suggestion.adjustments.length
                         ? `Adjusted ARV (${suggestion.totalPct > 0 ? "+" : "−"}${Math.abs(suggestion.totalPct)}%)`
@@ -877,7 +873,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
                     <div className="text-lg font-black text-emerald-900">{fmtMoney(suggestion.arv)}</div>
                   </div>
                   <button type="button" onClick={() => onUseArv(suggestion.arv)}
-                    className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                    className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
                     Use as ARV
                   </button>
                 </div>
@@ -886,14 +882,14 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
                     stretch so far. Name the offenders instead of quietly
                     folding them in. */}
                 {suggestion.oversized?.length > 0 && (
-                  <div className="mt-2 border-t border-emerald-200 pt-1.5 text-[11px] text-amber-800">
+                  <div className="mt-2 border-t border-emerald-200 pt-1.5 text-xs text-amber-800">
                     Size mismatch — {suggestion.oversized.map((o) => `${o.address} is ${o.ratio}× the subject`).join(", ")}.
                     They're adjusted toward {parse(subjectSqft).toLocaleString()} sqft, but a comp that far off is
                     weak evidence. Prefer closer sizes where you can.
                   </div>
                 )}
                 {!suggestion.graded && (
-                  <div className="mt-1 text-[11px] text-emerald-800">
+                  <div className="mt-1 text-xs text-emerald-800">
                     None of these comps are marked renovated/updated, so this is a resale value, not strictly an
                     after-repair one. Set condition on the comps to sharpen it.
                   </div>
@@ -905,10 +901,8 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
       )}
 
       {!state && !captured.length && !error && (
-        <p className="text-xs text-slate-500">
-          Enter the property address above, then load comps to see closed sales around the subject on a map,
-          {" "}{COMPS_RULES}. Automatic comps come from Zillow (Apify token in Settings) or RealEstateAPI.com;
-          the Zillow bookmarklet (also in Settings) and manual entry always work.
+        <p className="text-sm text-slate-600">
+          Press Load comps to see nearby sales and a suggested ARV, or type your own ARV above.
         </p>
       )}
     </div>

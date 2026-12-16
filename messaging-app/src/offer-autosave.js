@@ -65,6 +65,9 @@ export const PRICE_SETTING_KEYS = [
 ];
 const BLANK_INPUTS = { address: "", askingPrice: "", arv: "", repairs: "", priceOverride: "" };
 const fmtN = (n) => (Number(n) ? Number(n).toLocaleString("en-US") : "");
+// A machine's draft holds a number 0 for a figure it never had: that's a blank, not "no work
+// needed". What a person types is text, so their "0" stays.
+const typedOnly = (inputs) => Object.fromEntries(Object.entries(inputs).map(([key, v]) => [key, v === 0 ? "" : v]));
 // A row with paper priced by comps: income and land rows are priced from their deal, which the
 // form restores as it always has.
 const pricedRow = (row) => (row && row.status !== "draft" && row.calc?.inputs
@@ -112,7 +115,7 @@ export function restoredInputs({ restore = null, snap = null, initialAddress = "
     ...(engineArv > 0 ? { arv: fmtN(engineArv) } : {}),
     ...(Number(engine.rehab) > 0 ? { repairs: fmtN(engine.rehab) } : {}),
   } : null;
-  if (snap?.inputs) return { ...BLANK_INPUTS, ...snap.inputs, ...(figures || fromEngine || {}) };
+  if (snap?.inputs) return { ...BLANK_INPUTS, ...typedOnly(snap.inputs), ...(figures || fromEngine || {}) };
   if (!restore && /,/.test(initialAddress)) return { ...BLANK_INPUTS, address: initialAddress };
   if (r) return { ...BLANK_INPUTS, address: r.calc.inputs.address || "", ...figures };
   // An income or land row with no saved workspace opens on its calc.inputs, as it always did.
@@ -210,8 +213,9 @@ const merge = (a, b) => (!a ? b : !b ? a : RANK[b] >= RANK[a] ? b : a);
 /**
  * createAutosaver({ run, onState, timers }) → { schedule, flush, confirm, asking, cancel, idle }
  *   run(kind, { final, confirmRaise? })  does the save; reads the form at call
- *                         time, so a save queued behind a slow one sends the latest
- *   onState({ phase, at?, error?, ask? })  "pending" | "saving" | "saved" |
+ *                         time, so a save queued behind a slow one sends the latest;
+ *                         answers false when there was nothing to write yet
+ *   onState({ phase, at?, error?, ask? })  "idle" | "pending" | "saving" | "saved" |
  *                         "error" | "confirm" (the save would raise a sent
  *                         offer: `ask` is { from, to, line })
  *   timers                { setTimeout, clearTimeout } (tests pass fakes)
@@ -259,10 +263,10 @@ export function createAutosaver({ run, onState = () => {}, timers = globalThis }
     chain = chain.then(async () => {
       onState({ phase: "saving" });
       try {
-        await run(kind, confirmRaise ? { final, confirmRaise: true } : { final });
+        const wrote = await run(kind, confirmRaise ? { final, confirmRaise: true } : { final });
         tries = 0;
         held = null;
-        onState(pending ? { phase: "pending" } : { phase: "saved", at: Date.now() });
+        onState(pending ? { phase: "pending" } : wrote === false ? { phase: "idle" } : { phase: "saved", at: Date.now() });
       } catch (error) {
         // Put it back and try again shortly — unless the next edit already did.
         pending = merge(pending, kind);

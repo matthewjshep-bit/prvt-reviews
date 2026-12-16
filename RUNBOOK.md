@@ -206,7 +206,9 @@ address lands on the real house.
 **What a save is:**
 
 - **A blank form** becomes a draft once it names a house and holds a figure,
-  comps or a scope. A contact and an address alone are a look, not work.
+  comps or a scope. A contact and an address alone are a look, not work. Until
+  then the line under the title says what it still needs, never "Saved"
+  (2026-12-16).
 - **A draft** saves onto itself (`POST /draft` with its id).
 - **An offer with paper** saves live (`PUT /api/offers/:id` with
   `live: true`): the letter, the agent's link and the bot's number follow
@@ -226,6 +228,11 @@ Nothing saves until you touch the form. These are not edits:
 - a prefilled address,
 - the panes echoing their restored state.
 
+The first thing you change is an edit, even when the terms were reseeded just
+before it (`createLetterWatch`). Until 2026-12-16 that first change was taken
+for the reseed: the form said "Saved", nothing was, and Send went out at the
+old number.
+
 So opening an offer to look at it never re-renders its letter. The one
 exception: comps captured off Zillow save untouched, because they exist
 nowhere else.
@@ -238,11 +245,31 @@ the CRM sees:
 - `last_offer_*` fields, note, tag, "we offered",
 - status "not sent".
 
-Then the send window opens. On a held auto-underwrite, **Let the bot take
+Then the send window opens. If the letter can't be made, the bar above Send
+says "Not sent" and why. On a held auto-underwrite, **Let the bot send
 it** does the same with `handToBot: true` and runs the `onOfferCreated`
 handoff, which floats the number or sends on a clean run. Plain Send never
 hands it to the bot, which would float the number you're about to send. A
 second publish of the same row answers 409.
+
+**Repairs are one number you type (2026-12-16).** The rehab checklist, its
+photo scan and the Auto-underwrite button came off the form. The form shows
+the range for a house that size under the field. The first Send on a comps
+offer waits for a repair number, and 0 counts; an offer priced by a number you
+typed yourself doesn't. An offer that already carries an itemized list keeps
+it, and every save sends it back unchanged, so the scope-of-work PDF, the
+agent page and the deal page still have it. The form shows it read-only as
+"Itemized repairs on file", says so when your number is more than 10% away
+from it, and can remove it. The words are in `offer-form-lines.js`. The
+bot's own pricing still builds a scope (`shared/rehab-scope.js`).
+
+**The send window is one screen (2026-12-16, `SendModal.jsx`).** It opens on
+the message and the letter as they'll go. It runs the server's dry run on
+opening and again after each change, and Send unlocks only when that check
+matches what's on screen. With `CARD_SENDS_ENABLED` off it says "Sending is
+turned off" before you press anything. After a send it says so and closes; a
+channel that failed stays up to be read. Escape asks before it drops a message
+you typed, and only closes the top window (`Dialog.jsx`).
 
 `PUT /:id` still revises an offer in place, with the same id and document
 keys and the `?v=` stamp on every URL. What a save deliberately does **not**
@@ -338,11 +365,11 @@ things changed:
   puts `draft.engine` (`{ grade, arv, rehab, rehabWhy, open, walkAway,
   triage, reasons }`) on a held draft's form copy, the editor opens it on the
   engine's ARV and rehab (the age floor, not the bare scope) and shows
-  "Engine: grade B · open 238k · walk-away 249k · rehab 62k (…)" above the
-  offer tabs. When the engine marked it `over_theirs` (its walk-away far
+  "Earlier automatic estimate: $238,000" above the offer tabs, with "Grade B ·
+  open 238k · walk-away 249k · repairs 62k (…)" under Details. When the engine marked it `over_theirs` (its walk-away far
   over the seller's number, so its ARV is likely high), the draft opens on
   the lower of the engine's ARV and our own comps ARV. The price stays
-  yours to set. **Use $238,000** at the end of the line (2026-12-10) puts
+  yours to set. **Use it** beside the number (2026-12-10) puts
   the engine's number in the offer amount: grade B's lower open when B is
   live, else the engine's open. It fills the field only; it saves like
   anything you type and sends nothing. Your first save writes
@@ -2025,13 +2052,13 @@ All the logic lives in `shared/underwrite-checks.js` (`buyerView`), which calls 
   - a thin buyer pool: ferry-only ZIPs, an ARV over $1.5M, under 1,000 sqft;
   - comps more than 6 months old in a falling market.
 
-**Removals stick.** Each removal is stored in `snapshot.checks.declined`, as `{ arv:[keys], rehab:[keys], cap }`. A retry reads it from the draft it replaces, and the editor's Auto-underwrite button sends it along.
+**Removals stick.** Each removal is stored in `snapshot.checks.declined`, as `{ arv:[keys], rehab:[keys], cap }`. A retry reads it from the draft it replaces.
 
 **Where the checks show up.**
 
 - **The run note** gets a "Buyer-view checks:" block. It includes the numbers before the checks whenever they moved.
 - **The Comps pane** shows a *Buyer view* box with auto chips (×), the listings line, and the flags.
-- **The Rehab pane** shows *What a buyer will price*.
+- The same box says when the ARV comps have a bath the house doesn't, so your repairs cover it. (The Rehab pane's *What a buyer will price* went with the pane, 2026-12-16.)
 - **The Today offer panel and the offer detail** show *Buyer view*, read from `offer.checks`, which also appears on lean rows.
 - **Dispositions:**
   - The package and the blast say "septic" and "incl. systems".
@@ -12095,11 +12122,11 @@ Two of them are load-bearing for the auto-underwrite and are easy to forget:
 
 - `shared/arv.js` — the ARV derivation. It was client-only until the broker
   needed to compute an ARV without a browser; it is now vendored too.
-- `shared/rehab-scope.js` — the rehab checklist's state shape, what an AI photo
-  scan does to it, and what it costs. Extracted out of `RehabPane.jsx` for the
-  same reason. **If you change the pricing, change it here** — the pane, the
-  scope-of-work PDF and the automation all read this one function, and the
-  whole point is that they can't quote different repair numbers.
+- `shared/rehab-scope.js` — the rehab scope's state shape, what an AI photo
+  scan does to it, and what it costs. Extracted out of the old rehab pane for
+  the same reason. **If you change the pricing, change it here** — the
+  scope-of-work PDF and the automation both read this one function, so they
+  can't quote different repair numbers.
 
 ## The cold ladder ends on one honest text (2026-11-24)
 
