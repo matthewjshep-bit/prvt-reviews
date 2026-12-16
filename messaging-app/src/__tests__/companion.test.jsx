@@ -44,7 +44,7 @@ test("the companion's pane is that person's, with no offer picked yet so their o
 test("with no one open yet the companion says to open a contact in GHL", () => {
   const html = renderToStaticMarkup(<CompanionView />);
   expect(html).toContain("Open a contact in GoHighLevel");
-  expect(html).toContain("Not following GHL yet");
+  expect(html).toContain("Not following GoHighLevel");
 });
 
 // Matt, 2026-10-18: one pane everywhere, and the record behind the name in
