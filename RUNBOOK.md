@@ -4169,8 +4169,8 @@ nothing twice. A person who replied last owns the thread; unsubscribed,
 opted-out and bot-off contacts are never in the list. With the bot switched
 off it reports and touches nothing. `dryRun` analyses and writes nothing.
 
-**Where to look.** Today's "Last night" card (checked / answered / queued /
-on a clock / need you, with Run now), the queue group "From last night", and
+**Where to look.** Automation → On & off → "What automation did last night"
+(checked / answered / queued / on a clock / need you, with Run now), and
 `GET /api/dashboard/audit` (`last`, `run`, `tries`, `failed`); `POST
 /api/dashboard/audit/run { dryRun }` runs it by hand. Cursor `conversationAudit`.
 
@@ -4248,7 +4248,7 @@ night" keeps meaning last night. Weekends are skipped unless
 - A released reply says "released by the daytime pass".
 
 Today shows its last run above the queue ("Daytime pass last ran 1:05 PM: 2
-started, 1 left alone by the brake"). The Autopilot switchboard has the switch.
+started, 1 left alone by the brake"). Automation → On & off lists it.
 
 ### The investor band (2026-09-17, Matt's decision)
 
@@ -7343,7 +7343,7 @@ on that number at risk, agents' answers included.
   name. 5 are over 4 days old." A stopped lane's line adds how many of its
   held texts are over 4 days old and stay drafts when it's let go; its own
   hold is not repeated as a Held line. At most three. Nothing to click:
-  nothing is sent, closed or deleted. Autopilot → Advanced's line now splits
+  nothing is sent, closed or deleted. Automation → On & off's line splits
   held replies (to something they wrote) from held texts the machine started
   and names the biggest reason, and says what happens to each kind: the
   nightly check closes held replies with nothing to answer and may send a
@@ -8158,7 +8158,29 @@ The Offer Generator's own Offers and Deals tabs leave luxury lots out: that page
 
 Cross-app links go through `messaging-app/src/links.js`.
 
-## Flow (the Reports landing tab)
+## Automation → On & off (2026-12-16)
+
+`/?view=advanced`. Answers one question first: is anything going out by itself?
+
+- **The bar** (`StatusBar`, `AutopilotCard.jsx`) says automatic texts are on,
+  paused, or switched off on the server, and how many are scheduled and waiting
+  for you. Its one button pauses everything: `conversationAi.enabled` goes off
+  after a confirm that says what stops and what doesn't. Turning it back on
+  confirms too and says what starts. Texts the pause held go back to drafts and
+  do not come back by themselves.
+- **The list** (`autopilotSummary`, `shared/graduation.js`) is one row per thing
+  the app does by itself, in four groups: Agents, Luxury, Buyers, Behind the
+  scenes. A row is **Sends by itself**, **Waits for you**, **Off** or **Stopped
+  itself** (`SWITCH_LABEL`). The tab that owns a switch changes it ("Change").
+  A test checks that no preset turns on automatic pricing or the lot finder.
+- **What stopped itself** is the lane breaker's strip and the job trouble lines.
+- **The folds** read only when opened (`LazyFold.jsx`): last night's check and
+  the coach, background jobs with the week's errors, and the presets.
+- **Reads.** `GET /api/dashboard/autopilot` (settings, one draft read, and the
+  counts) and `GET /api/dashboard/jobs` (the job table and errors, no line
+  build). Neither builds Today or the Line.
+
+## Activity (Reports → Activity, `view=flow`)
 
 `/reports?view=flow` — the river. Thirteen stages in two rows (acquisition:
 found → first text → replied → talked → underwritten → floated → offered → countered
@@ -8172,9 +8194,10 @@ said anything, old threads included, which read as 79% on 389 found. **Offered**
 comes after Floated (the number goes by text, the written offer follows) and
 its arrow is the share of the window's floats now on paper (`paperWent`). First
 text's sub-line counts known agents texted about a new listing
-(`agent_pulse_texted`, reason fresh_listing) without adding them to the tile. Under it "What moved": every movement in the window, newest first, filterable to
-the machine / people / acquisition / disposition, with contact and offer
-links. Windows: today / 7 / 30 days, or a single past day. Polls every 30s
+(`agent_pulse_texted`, reason fresh_listing) without adding them to the tile. Under it "What happened": every movement in the window, newest first, filterable to
+automatic / by a person / agents / buyers, with contact and offer
+links. The page names the steps in plain words (`messaging-app/src/flow-words.js`);
+the keys and the route are unchanged. Windows: today / 7 / 30 days, or a single past day. Polls every 30s
 while visible, except a past day, which loads once. Pure builder
 `shared/flow.js` (`buildFlow`, `machineDid`); route
 `GET /api/dashboard/flow?days=&end=&tz_offset=`, kept 25 seconds a location
@@ -8183,8 +8206,9 @@ The timeline renderer is `messaging-app/src/EventFeed.jsx`, shared with the
 contact drawer.
 
 **Counting what happened (2026-11-09).** On 11-09 the Funnel read 76%
-countered and 483% dead of sent, and Flow and Line double-counted. The pages
-say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
+countered and 483% dead of sent, and Flow and Line double-counted. Compare
+nothing across 2026-11-09 (`COUNTING_CHANGED`, `shared/funnel.js`; the routes
+still return it, the pages stopped saying it on 2026-12-16).
 - **Sent** is one rule everywhere, `wasSent(o)` (`shared/offer-stage.js`): a
   float that went (`floatSentAt`), a send that worked, a sent or accepted
   status, or a deal. Never the queue stamp (`proactive.realmCheckAt` /
@@ -8209,7 +8233,7 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
 - **Replied** counts each agent once from `inbound_received` when that event
   exists (the restart branch writes it on every inbound), else the drafter's
   `text_summary`.
-- **The Funnel tab** (`GET /api/dashboard/funnel`, `offerFunnel`): sent is
+- **"What happened to our offers"** (a fold on Results; `GET /api/dashboard/funnel`, `offerFunnel`): sent is
   `wasSent`, and each stage counts only when its own time is in the window.
   What they did with it (countered, accepted, passed, gone, no reply, we
   passed) counts only on an offer that was sent; a house we passed on before
@@ -8220,9 +8244,9 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   offers sent in the window and what became of each by its end, one outcome
   per offer (accepted or a deal, else dead, else open), so none passes 100%.
   The tab's Countered and Accepted tiles show those, "of the offers sent in
-  this window"; the bars still count each stage on its own date. "Did the follow-ups
-  work" reads the outbox rows that went (`followUpsFromOutbox`), not the
-  sweep's `follow_up_sent` claim, and counts a STOP apart. The response says
+  this window"; the bars still count each stage on its own date. How follow-ups
+  did is on Scheduled & sent; the route's `followUps` reads the outbox rows that
+  went (`followUpsFromOutbox`). The response says
   `eventsTruncated` when the replies were more than one read holds.
 - **The Offers page's tiles (2026-12-05).** Reply rate is answered
   (countered, passed, accepted) of the current non-draft offers that
@@ -8230,8 +8254,8 @@ say "Counting changed on 2026-11-09" (`COUNTING_CHANGED`, `shared/funnel.js`).
   before our number went. Live deals says the count and the fees on them,
   "2 · $200K fees" (the sum Deals calls `potentialFees`).
 - **Each "waiting on you" says what it counts (2026-12-05).** Follow-up's
-  tile is **Held machine follow-ups**. Autopilot → Advanced says **N held
-  replies** (outbox drafts waiting on a person) and how many are set to send
+  tile is **Waiting for you**. Automation → On & off says **N replies are
+  waiting for you** (outbox drafts waiting on a person) and how many are set to send
   themselves, from the outbox's `counts: { draft, scheduled }`
   (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
   and the line used to count the list). Its history tile is **Not sent yet ·
@@ -8262,9 +8286,11 @@ Lean offer rows also carry `leadSource` (`{ source }` off
 timeline. Check: `GET /api/dashboard/flow` → `stages[3].key === "talked"`;
 `GET /api/dashboard/line` → a `talked` station.
 
-## Line (Reports → Line, 2026-09-29)
+## Line (Reports → Results, 2026-09-29)
 
-The whole business as one line, measured the way a factory floor is: is each station keeping pace, where does work wait, and what fell off with nothing scheduled. It only reads. Nothing on the page changes a setting.
+**The page (2026-12-16).** Reports → Results (`view=line`) answers "what did we make, and what worked". In order: fees we made, a warning when new agents are drying up, "What happened to our offers" (a fold), how deals came to us, off-market vs listed, what buyers paid, then what we learned (three folds). The old Lessons link (`view=lessons`) lands here. A fold reads its data when it opens, so the page opens on one read. The stations, waits, leaks, coverage and job rows below are still computed for Slack, the nightly audit and the On & off page's job list; they are no longer drawn here.
+
+The whole business as one line, measured the way a factory floor is: is each station keeping pace, where does work wait, and what fell off with nothing scheduled. It only reads. Nothing on the page changes a price or a switch by itself; a setting lesson changes only when you press Apply.
 
 **Where it lives.** `GET /api/dashboard/line` is kept a minute per location, one compute at a time; `?fresh=1` computes it again unless one is already running, which it joins (see Hardening notes, 2026-11-09). The arithmetic is in `shared/line.js`; the reads are in `ghl-broker/line.js` `lineFor`. The tab is `LineView.jsx`.
 
@@ -8283,7 +8309,7 @@ targets "Warn below") it is `low`. `why` reads the outreach sweep's last run
 - the RentCast budget is spent;
 - the Conversation AI's daily cap left no room;
 - the pool is dry (no picks, "nobody new", or half the picks already in GHL).
-The Line shows a "New agents are drying up" card above Stations, with the
+Results shows a "New agents are drying up" card under the fees, with the
 last sweep's counts (on file, picked, imported, already in GHL,
 never-texted, off-market). Check: `GET /api/dashboard/line` → `supply`.
 
@@ -8307,7 +8333,7 @@ never-texted, off-market). Check: `GET /api/dashboard/line` → `supply`.
 
 **Coverage.** The share of agents who have written back that were touched inside the check-in cadence, and the share of reachable buyers inside theirs.
 
-**The jobs.** One row per durable job (`LINE_JOBS`, from `job_cursors` via `store.listJobCursors`, which reads only the run fields): when it last ran, whether it failed and why, or that it never ran. Whether a quiet job is switched off is the Autopilot page's to say. App errors from the last 7 days are grouped by area. Since 2026-11-09 the table also lists the Needs Matt list, the GHL call queue, the price scorecard, the thread reads, the card sync, the hand-reply read and Slack, and a run that ended in an error reads as failed; lateness (Slack → How it runs → Quiet failures) is reported in Slack, not yet on this page.
+**The jobs.** One row per durable job (`LINE_JOBS`, from `job_cursors` via `store.listJobCursors`, which reads only the run fields): when it last ran, whether it failed and why, or that it never ran. Whether a quiet job is switched off is Automation → On & off's to say. App errors from the last 7 days are grouped by area. Since 2026-11-09 the table also lists the Needs Matt list, the GHL call queue, the price scorecard, the thread reads, the card sync, the hand-reply read and Slack, and a run that ended in an error reads as failed; lateness (Slack → How it runs → Quiet failures) is reported in Slack, not yet on this page.
 
 **Fees we made (2026-11-09).** `realizedFees` (`shared/line.js`, on `buildLine` as `fees`, from the whole deal documents) shows the fee in hand this Pacific month and this year, beside the target. A deal counts when it is first assigned or closed. The fee (`realizedFee`) is, in order: the outcome recorded at close (`deal.outcome.fee`, or its price less the contract), the committed buyer's agreed price less the contract, or a fee a person typed (`assignmentFeeSource: "you"`). A fee filled in from the setting at promote, or with no source said, is not real: those deals are counted as `unknown` and named on the card. Check: `GET /api/dashboard/line` → `fees.month`, `fees.ytd`.
 
@@ -8400,7 +8426,7 @@ were a #machine line nobody was tagged on and Reports → Line. Now:
   in the error). A card no retry will reach is on the normal clock; after a
   retry, the clock counts from the retry.
 
-## Follow-up (Reports → Follow-up, 2026-10-17)
+## Follow-up (Automation → Scheduled & sent, 2026-10-17)
 
 Matt couldn't see what follow-up the app was generating, or what was queued for any one agent, offer or buyer. The answer was spread over the Offers column (offers only, next touch only), the check-in plan, the follow-ups preview and the Line, and buyers had nothing. This page puts it in one place, laid out like his sketch. It only reads.
 
@@ -8420,8 +8446,8 @@ The past part of a period counts what went; the rest counts what's coming.
 
 | Block | Rows |
 |---|---|
-| Agent outreach | First text (`outreach_open`), First text by GHL workflow |
-| Agent follow-up | Agent check-in (`agent_pulse`), Matt's 15, Cold-agent follow-up (`outreach_nudge`), GHL follow-up workflow, Check-in they asked for (`checkin_due`), Promise we made (`promise_due`), Address chase, Held underwrite ask / pass (`take_ask`, `kind_pass`) |
+| Agent outreach | First text (`outreach_open`), First text from GoHighLevel |
+| Agent follow-up | Agent check-in (`agent_pulse`), Matt's 15, Cold-agent follow-up (`outreach_nudge`), GoHighLevel follow-up, Check-in they asked for (`checkin_due`), Promise we made (`promise_due`), Address chase, Missing facts on a house (`take_ask`, `kind_pass`) |
 | Offer follow-up · sent | Offer nudge, Push to paper (`hot_push`), Counter hold check-in (`counter_nudge`), Written offer after a float, Float our number (`take_check`/`realm_check`) |
 | Offer follow-up · passed | Relisted house check-in (`passed_checkin`), Second look, Price drop |
 | Buyers | Buyer check-in (`buyer_pulse`), Deal sent / catch-up (`blast_open`), Deal follow-up, Walkthrough reminder / follow-up (`showing_*`) |
@@ -8431,7 +8457,7 @@ Each row shows:
 - its status, read from the same gates the sender checks;
 - sent;
 - replied: they answered within 72 hours, before our next text (last touch takes the credit);
-- stopped (2026-11-09): that answer was a STOP (their words, `stopReply`; an `opt_out` read; or GHL's DND, `unsubscribed`). It is counted as stopped, never as replied, and shows as "N stopped (x%)" beside replied here and on Autopilot → Overview;
+- stopped (2026-11-09): that answer was a STOP (their words, `stopReply`; an `opt_out` read; or GHL's DND, `unsubscribed`). It is counted as stopped, never as replied, and shows as "N stopped (x%)" beside replied;
 - next touches;
 - next send.
 
@@ -8445,10 +8471,12 @@ A test fails if a new `OUTBOUND_KINDS` entry has no row and isn't on that list.
 **First touches.** First texts, the float and a deal's first wave are shown but not counted in the follow-up totals.
 
 **Status.**
-- **On**: it sends itself.
-- **Drafts only**: it is written and held for you. For example, the kind isn't on the auto-send list, a feature's own autoSend is off, or `CARD_SENDS_ENABLED` / `DISPO_BLASTS_ENABLED` is off.
+- **Sends by itself**.
+- **Waits for you**: it is written and held for you. For example, the kind isn't on the auto-send list, a feature's own autoSend is off, or `CARD_SENDS_ENABLED` / `DISPO_BLASTS_ENABLED` is off.
 - **Off**: nothing is written.
-- **GHL sends it**: a workflow, outside the app's outbox.
+- **Sent by GoHighLevel**: a workflow, outside the app's outbox.
+
+With the server's send switch off, one line at the top says so instead of every row.
 
 Hover the pill for the job's last run.
 
@@ -8494,8 +8522,8 @@ Hover the pill for the job's last run.
 **Tiles.**
 - Agents reached out to / responded: Flow's own first-text cohort (`buildFlow().cohort`).
 - Follow-ups sent, with the replied share and the stopped count and share.
-- Scheduled ahead: queued plus planned.
-- Held machine follow-ups: the ones waiting on you.
+- Coming up: scheduled plus planned.
+- Waiting for you: the ones held for your Send.
 - Live offers with nothing scheduled: `offerLeaks`, the Line's own count.
 
 Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanisms[]`.
@@ -8504,7 +8532,7 @@ Check: `GET /api/dashboard/followup?period=week` → `kpis`, `groups[].mechanism
 - **What each send records.** `outreach_sent` carries `standard: { set, index, templateHash }` when one of Matt's fixed texts went (`templateHash` is a fingerprint of the unfilled text, `shared/outreach-scorecard.js`, so a rewritten text scores apart). A cold agent's follow-up writes `outreach_nudge_sent { step, set, index, templateHash }` when it actually goes (the sweep's `follow_up_sent` is a claim). A check-in's `agent_pulse_texted` carries `standard` and `detailKind` when the draft has one (last words, street, listing, personal, past deal, town, none; the check-in composer fills it). The outbox ledger keeps `outbound.standard` and `detailKind`, so texts sent before these stamps (and follow-ups from before `outreach_nudge_sent`) are read back from the outbox rows still kept, within the read's 120 days.
 - **The nightly read.** `ghl-broker/outreach-scorecard.js` on the tick at 4am Pacific (cursor `outreachScorecard`, written before the run; a failed or vanished run retried for three hours, at most 3 tries; once a night). It reads 150 days of events, the sent outbox, the offer book and the outreach hooks once, and keeps the card on the cursor (`doc.last.card`). It sends nothing and spends nothing, so it has no switch.
 - **The card** (`buildOutreachScorecard`). Texts sent 7 or more days ago (newer ones are counted as "left out", not as unanswered), grouped by text (its fingerprint, else its set and place, else "written by the model" or the GHL workflow), opening move, length, county, day sent, who sent it, follow-up step, and what a check-in named. Per group: sent, a useful reply in 3 and 7 days, a STOP within 72 hours, a real call within 14 days, a house named within 14 days, an offer (lead source hook or agent brought) whose number went out (`wasSent`, `shared/offer-stage.js`) within 30 days, dated when it went, and a deal still live or closed (never one that fell through; a draft or an unpriced row is not an offer, 2026-12-05). Each answer goes to the last text we sent them before it. A STOP is stopped, not replied. Groups under 30 sends are greyed.
-- **Where it shows.** Reports → Follow-up (follow-ups first) and Autopilot → Agents ("How these texts did", first texts first), from `GET /api/dashboard/outreach-scorecard`, which only reads the kept card.
+- **Where it shows.** Automation → Scheduled & sent (follow-ups first) and Automation → Agent texts ("How these texts did", first texts first), from `GET /api/dashboard/outreach-scorecard`, which only reads the kept card.
 Check: `GET /api/dashboard/outreach-scorecard` → `card.kinds.first_text.dims.template`.
 
 ## Contact record (the app is the system of record; GHL is the digest)
@@ -8954,7 +8982,7 @@ on the lean rows (`OFFER_LIST_FIELDS`).
   theirs is marked off-market, by the underwrite or by the route. Marking their last one listed by
   hand takes it off. It was a brand-new tag, so no workflow listened for it at launch.
 
-**Tracking.** Reports → Line → "Off-market vs listed": offers, in front of
+**Tracking.** Reports → Results → "Off-market vs listed": offers, in front of
 the agent, countered, price agreed, under contract, closed, and the share of
 offers that became contracts — last 90 days or all time, each house once —
 plus the agents who bring us off-market houses (`offMarketStats`).
@@ -9018,7 +9046,7 @@ It is derived on read from:
 Nothing is stored for old offers. The underwrite stamps
 `autoUnderwrite.leadSource` on new ones.
 
-Reports → Line → **"How deals came to us"** shows the funnel by source,
+Reports → Results → **"How deals came to us"** shows the funnel by source,
 including a new **Committed buyer** station (`funnelBy` `buyer`: deal stage
 buyer_found / assigned / closed). Below it is the list of agents who bring
 houses (`sourceAgents`), with how many days after our first text the first
@@ -10700,7 +10728,7 @@ Added 2026-10-26. This is a second supply line beside listing agents, using the 
 - `call_gatekeeper` (65): our email went `callAfterDays` ago (2) with no answer. It stays up to 10 days after the email, then the check-in is the next touch.
 - A connected call or your own text after the reason clears either row.
 
-**The Line.** `shared/lead-source.js` `gatekeeper_brought`: an offer on a contact we'd sent a gatekeeper note to before it. Reports → Line → "How deals came to us" has a "Gatekeeper brought it" column, the pilot's scorecard.
+**The Line.** `shared/lead-source.js` `gatekeeper_brought`: an offer on a contact we'd sent a gatekeeper note to before it. Reports → Results → "How deals came to us" has a "Gatekeeper brought it" column, the pilot's scorecard.
 
 **Not built:** a separate GHL Gatekeepers pipeline. The `gatekeeper-*` tags already segment them in GHL (a smart list); a pipeline waits until Matt creates one there.
 
@@ -11484,7 +11512,7 @@ None of the committed buyers had a price on file, and the fee lesson compared th
 - **What buyers said it's worth.** `PATCH /:id/deal { buyerRead: { arv, rehab, price, note } }`, typed in on the Terms tab. Money reads as people type it ("95k", "$480,000"). The scorecard shows it beside our ARV and rehab (`buyerRead.ourArvOverPct`, `ourRehabUnderPct`).
 - **The scorecard** (`dealScorecard`, `shared/post-mortem.js`). `askedPrice` is contract plus the deal's fee. For a deal that sold (Buyer found, Assigned, Closed), `buyerPrice` is what the buyer paid, from `realizedSale`: the outcome, then an assignment a person generated, then the committed buyer's agreed price, then a fee a person typed (`assignmentFeeSource: "you"`, stamped by the deal-texts work). The machine's own assignment draft at commit, and a fee with no source, are not prices: `buyerPrice` is null and the deal drops out of **What buyers paid** and the 70% lesson until somebody records one. A deal that died is still scored on what buyers were asked.
 - **`fee_reality`** uses `realizedFee` from sold deals only.
-- **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then keeps what buyers paid and the engine's % apart. The `ceiling_rule` title and rule give the engine's own % as the line to compute ("Contract price + fee must sit at or under the engine's 70% of ARV minus repairs"; "Before any counter, compute 70% × ARV − repairs, the engine's walk-away line."). Every evidence line still says the % that deal's ceiling was measured at ("against a 75% ceiling of …"; 75 on most). A median of those old ceilings (72.5 on 12-10) is no setting, so it is never the line. The digest's buyer sentence comes from the data: "Buyers paid about 74.8% of ARV all-in on the deals that sold.", then "The engine walks away at 70% of ARV less rehab and the fee." It sets the deals that fell through beside it ("; the deals that fell through asked 79% all-in") only when the `allInPctOfArv` metric `separates`. On 12-10 it does not: they asked 73.15% all-in, under the 74.8% the sold deals paid, and the comparison would read as "asking more sells" (the 2026-12-05 guard). It no longer says "Buyers pay at most about 70%": every sold deal on 12-10 paid more than 70% all-in. In the calculator's mode the rule and digest read as before. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Lessons shows it at the top. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
+- **Engine mode (audit 2026-12-10, ARC-02 / L9).** With `autoUnderwriteMode: "engine"` the machine prices with `pricingV2` (`maoPct`, `targetFee`, `minFee`), not `maoPctOfArv` / `wholesaleFee`. `lessons()` then keeps what buyers paid and the engine's % apart. The `ceiling_rule` title and rule give the engine's own % as the line to compute ("Contract price + fee must sit at or under the engine's 70% of ARV minus repairs"; "Before any counter, compute 70% × ARV − repairs, the engine's walk-away line."). Every evidence line still says the % that deal's ceiling was measured at ("against a 75% ceiling of …"; 75 on most). A median of those old ceilings (72.5 on 12-10) is no setting, so it is never the line. The digest's buyer sentence comes from the data: "Buyers paid about 74.8% of ARV all-in on the deals that sold.", then "The engine walks away at 70% of ARV less rehab and the fee." It sets the deals that fell through beside it ("; the deals that fell through asked 79% all-in") only when the `allInPctOfArv` metric `separates`. On 12-10 it does not: they asked 73.15% all-in, under the 74.8% the sold deals paid, and the comparison would read as "asking more sells" (the 2026-12-05 guard). It no longer says "Buyers pay at most about 70%": every sold deal on 12-10 paid more than 70% all-in. In the calculator's mode the rule and digest read as before. Every settings recommendation carries `affects` and `affectsNote`. `mao_pct`, `fee_reality` and `underwrite_mode` are `"hand"` in engine mode ("Hand pricing only": the engine doesn't read those dials, and Apply's confirm says so). The buyer-view checks and the calibration are `"all"`: they set the ARV and rehab before the engine prices. `engineLine` sets what buyers paid all-in on the deals that sold, and their fees, beside the engine's % and fees. Results shows it only while automatic pricing is on (`autoPricing.enabled`); off, the lessons talk about your own prices and leave the engine out. `current.engine` is `{ maoPct, targetFee, minFee }`. A read only: nothing in Lessons changes `pricingV2`. Which dial is canonical for machine pricing is Matt's call. Saving the digest is still Matt's press.
 
 #### The Deals page shows how each dispo is going (2026-11-23)
 
