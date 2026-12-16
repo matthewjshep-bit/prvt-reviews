@@ -21,7 +21,7 @@ const STANDING_CLS = {
   passed: "bg-red-100 text-red-700",
 };
 
-/** <StandingPill standing /> — a buyer's place on a deal: evaluating, committed… */
+/** <StandingPill standing /> — a buyer's place on a deal: deciding, buying it… */
 export function StandingPill({ standing }) {
   if (!standing?.status) return null;
   return <Pill small label={(INVESTOR_STATUS_LABEL[standing.status] || standing.status).toLowerCase()} cls={STANDING_CLS[standing.status] || "bg-blue-100 text-blue-800"} />;

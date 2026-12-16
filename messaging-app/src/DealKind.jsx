@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import { Home } from "lucide-react";
 import { ASSET_TYPES, ASSET_TYPE_LABELS, MH_LAND, MH_LAND_LABELS, normalizeAsset } from "@shared/asset-type.js";
 import { setOfferAsset } from "./api.js";
 
 /**
  * What kind of house the deal is (shared/asset-type.js): single family,
  * multi-family, or a manufactured home and whether the land comes with it.
- * The waves, the blast text, the buyer package and the bot all read it — a
+ * Buyer texts, the buyer page and automatic replies all read it: a
  * mobile home goes to the buyers who said they buy them. 1510 Maple Lane
  * (2026-10-01) had no kind and went to Kent flippers.
  */
@@ -45,9 +44,7 @@ export default function DealKind({ offer, onUpdated }) {
 
   return (
     <div className="space-y-2">
-      <span className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        <Home size={13} aria-hidden="true" /> Property type
-      </span>
+      <h3 className="mb-1 text-sm font-semibold text-slate-900">Property type</h3>
       <div className="space-y-3 rounded-lg border border-slate-200 p-3">
         <div role="radiogroup" aria-label="Property type" className="grid grid-cols-3 gap-1.5">
           {ASSET_TYPES.map((t) => (
@@ -62,7 +59,7 @@ export default function DealKind({ offer, onUpdated }) {
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" disabled={busy} checked={saved.lane === "luxury"}
               onChange={(e) => save({ type: "sfr", land: "", lane: e.target.checked ? "luxury" : "" })} />
-            Luxury lot — a teardown for builders, priced by the lot
+            Luxury lot: a teardown for builders, priced by the lot
           </label>
         )}
         {saved?.type === "manufactured" && (
@@ -83,7 +80,7 @@ export default function DealKind({ offer, onUpdated }) {
             : saved.by === "underwrite" ? "From Zillow. Pick one to make it yours."
             : saved.type === "manufactured" ? "Goes only to buyers who said they buy mobile homes."
             : saved.lane === "luxury" ? "Goes to the buyers who build, like land."
-            : "Yours. Waves and the blast text go by it."}
+            : "You picked this. Buyer texts go by it."}
         </p>
         {note && <p className="text-xs font-medium text-amber-800" role="status">{note}</p>}
         {error && <p className="text-xs text-rose-700">{error}</p>}

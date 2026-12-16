@@ -296,7 +296,7 @@ export const STATUS_HISTORY_PHRASE = {
 // buyers each time.
 export const INVESTOR_STATUSES = ["evaluating", "soft_commit", "committed", "passed"];
 export const INVESTOR_STATUS_LABEL = {
-  evaluating: "Evaluating", soft_commit: "Soft commit", committed: "Committed", passed: "Passed",
+  evaluating: "Deciding", soft_commit: "Says yes, not signed", committed: "Buying it", passed: "Passed",
 };
 // The one status that stands the Conversation AI down. "committed" is a
 // single person — the buyer who signs the assignment — and everything after

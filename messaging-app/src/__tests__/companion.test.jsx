@@ -121,7 +121,7 @@ test("the companion lists the deals a person is on with how they're on it, its s
   expect(html).toContain("Listing agent");
   expect(html).toContain("9 Closed Ct");
   expect(html).toContain("Buyer");
-  expect(html).toContain("committed");
+  expect(html).toContain("buying it");
   expect(html).toContain("deal_id=dealA");
   expect(html).toContain("deal_id=dealB");
   expect(html).not.toContain("1 No Deal St");

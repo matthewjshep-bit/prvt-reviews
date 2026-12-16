@@ -33,13 +33,13 @@ export default function DealAccess({ offer, onUpdated }) {
 
   return (
     <div className="space-y-2">
-      <span className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        <KeyRound size={13} aria-hidden="true" /> Access
-      </span>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+        <KeyRound size={13} aria-hidden="true" className="text-slate-500" /> Getting in
+      </h3>
       <div className="space-y-3 rounded-lg border border-slate-200 p-3">
         <div>
-          <span className="mb-1 block text-xs text-slate-500">Occupancy</span>
-          <div role="radiogroup" aria-label="Occupancy" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <span className="mb-1 block text-xs text-slate-600">Does anyone live there?</span>
+          <div role="radiogroup" aria-label="Occupancy" className="grid grid-cols-2 gap-1.5">
             {OCCUPANCY.map((o) => (
               <button key={o || "unset"} type="button" role="radio" aria-checked={a.occupancy === o} onClick={() => pick({ occupancy: o })}
                 className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${a.occupancy === o ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-600 hover:border-slate-300"}`}>
@@ -64,16 +64,16 @@ export default function DealAccess({ offer, onUpdated }) {
             </span>
           </label>
         </div>
-        <input className={inputCls} value={a.note} placeholder="Private: lockbox code, tenant's name, showing service…"
+        <input className={inputCls} value={a.note} aria-label="Private note on getting in" placeholder="Private: lockbox code, showing service"
           onChange={(e) => setA((x) => ({ ...x, note: e.target.value }))} onBlur={() => save()} />
         <p className="text-xs text-slate-500">
           {!a.occupancy && !a.method
-            ? "Not recorded, so the bot tells buyers you'll confirm access and never says it's open or vacant."
+            ? "Not set, so automatic replies say you'll confirm access and never that it's open or vacant."
             : lived
-              ? "The bot tells buyers someone lives there: no drive-bys, no knocking, only at a set time."
-              : "The bot says only what's set here. The private note is never shown to it."}
+              ? "Buyers are told someone lives there: no drive-bys, no knocking, only at a set time."
+              : "Automatic replies say only what's set here, and never the private note."}
         </p>
-        {(busy || savedAt) && <p className="text-[11px] text-slate-500" aria-live="polite">{busy ? "Saving…" : "Saved"}</p>}
+        {(busy || savedAt) && <p className="text-xs text-slate-500" aria-live="polite">{busy ? "Saving…" : "Saved"}</p>}
         {error && <p className="text-xs text-rose-700">{error}</p>}
       </div>
     </div>

@@ -11,8 +11,10 @@
 // checklist and is the deal's own from then on — tick, re-date, reassign,
 // delete, add.
 //
-// The gate is soft: moving a deal on with items open asks first, never
-// blocks. Deals are messy and the operator knows things the list doesn't.
+// The gate is soft and never blocks: deals are messy and the operator knows
+// things the list doesn't. Only a move to Assigned with the assignment not
+// signed asks first (DealModal.jsx); asking for every open item was a box to
+// click through (2026-12-16).
 //
 // Pure. `offer.deal.checklist` is `{ items: [...] }`; a deal with none reads
 // the template, and the template is written down the first time anything
@@ -23,8 +25,6 @@ import { OWNER_KEYS } from "./deal-parties.js";
 
 export const GATES = ["under_contract", "buyer_found", "assigned"];
 export const GATE_LABEL = { under_contract: "Under contract", buyer_found: "Buyer found", assigned: "Assigned", closed: "Closed" };
-// Where a deal goes once a gate is done — the stepper's last node is Closed.
-export const NEXT_STAGE = { under_contract: "buyer_found", buyer_found: "assigned", assigned: "closed" };
 export const RULE_FROM = ["contract", "inspection", "closing", "stage"];
 export const DUE_SOON_DAYS = 2;
 // The Deals page's Next shows nothing further out than this.
@@ -190,7 +190,6 @@ function walkthroughFacts(deal) {
 /**
  * resolveChecklist(deal, { docs, now }) → {
  *   items: [{ ...item, dueYmd, dueDays, state, gateLabel }],
- *   gates: { under_contract: { done, total }, ... },
  *   currentGate, open, next,
  * }
  *
@@ -231,10 +230,6 @@ export function resolveChecklist(deal = {}, { docs = [], now = Date.now() } = {}
     return { ...it, done: Boolean(done), dueYmd, dueDays, state, gateLabel: GATE_LABEL[it.gate] };
   });
 
-  const gates = Object.fromEntries(GATES.map((g) => {
-    const mine = out.filter((i) => i.gate === g);
-    return [g, { done: mine.filter((i) => i.done).length, total: mine.length }];
-  }));
   const open = out.filter((i) => !i.done && reached.includes(i.gate));
   const urgency = (i) => (i.state === "overdue" ? 0 : i.state === "due_soon" ? 1 : 2);
   const ranked = [...open].sort((a, b) => urgency(a) - urgency(b)
@@ -246,13 +241,15 @@ export function resolveChecklist(deal = {}, { docs = [], now = Date.now() } = {}
     && !(i.dueDays < -INSPECTION_LAPSED_DAYS && stage !== "under_contract");
   const near = ranked.filter((i) => i.dueDays != null && i.dueDays <= NEXT_WITHIN_DAYS);
   const next = near.find(decide) || near[0] || null;
-  return { items: out, gates, currentGate, open, next, urgent };
+  return { items: out, currentGate, open, next, urgent };
 }
 
-/** openItemsForGate(deal, gate, opts) → the gate's items not yet done (for the soft-gate confirm). */
-export function openItemsForGate(deal, gate, opts = {}) {
-  return resolveChecklist(deal, opts).items.filter((i) => i.gate === gate && !i.done);
-}
+/**
+ * plainItem(label) → the item as the screen says it. The assignment calls the
+ * buyer the Assignee, and so do the lists already stored on deals; everywhere
+ * else on the page they are the buyer, and the PSA is the signed contract.
+ */
+export const plainItem = (label) => String(label || "").replace(/\bAssignee\b/g, "Buyer").replace(/\bassignee\b/g, "buyer").replace(/\bPSA\b/g, "signed contract");
 
 /** dueWords(item) → "2d overdue" | "due today" | "due in 3d" | "Oct 3" | "". */
 export function dueWords(i) {

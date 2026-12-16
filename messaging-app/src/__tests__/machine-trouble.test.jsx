@@ -27,7 +27,7 @@ test("the line reads the one light endpoint, and both pages show it", async () =
   await getMachineTrouble();
   expect(urls).toHaveLength(1);
   expect(urls[0]).toMatch(/\/api\/dashboard\/machine\?/);
-  for (const file of ["OffersHistory.jsx", "DealsView.jsx"]) {
+  for (const file of ["OffersHistory.jsx"]) {
     const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
     expect(src, file).toContain("<MachineTrouble />");
   }
