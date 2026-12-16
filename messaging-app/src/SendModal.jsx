@@ -1,10 +1,11 @@
 // SendModal.jsx — send an offer's documents to the contact via text and/or
-// email through GHL. Compose (pick channels + documents, edit the message) →
-// Preview (server dry run shows exactly what each channel sends) → Confirm.
-// Live sends still require CARD_SENDS_ENABLED=true on the server.
+// email through GHL. One screen (2026-12-16): the message and the letter as
+// they'll go, checked by the server's dry run on opening and again after each
+// change. Send waits for the check of exactly what's on screen, and live sends
+// still require CARD_SENDS_ENABLED=true on the server.
 
-import React, { useEffect, useState } from "react";
-import { ArrowLeft, Check, FileText, Link2, Loader2, Mail, MessageSquare, Send, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Check, Link2, Loader2, Mail, MessageSquare, Send, X } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { offerMath, mathSentence } from "@shared/offer-breakdown.js";
 import { offerSendText } from "@shared/offer-send-text.js";
@@ -23,7 +24,7 @@ const DOC_OPTIONS = [
   { key: "scope", label: "Rehab scope of work", urlKey: "scopePdfUrl" },
   { key: "comps", label: "Comparable sales analysis", urlKey: "compsPdfUrl" },
   { key: "netsheet", label: "Seller net comparison", urlKey: "netSheetPdfUrl" },
-  { key: "image", label: "Offer letter (image)", urlKey: "imageUrl", caption: "goes out as the picture in the text" },
+  { key: "image", label: "Offer letter (image)", urlKey: "imageUrl" },
 ];
 
 export const CHANNEL_LABELS = { sms: "text", email: "email" };
@@ -51,43 +52,64 @@ const withLink = (text, url) =>
 const withoutLink = (text, url) =>
   !url ? text : text.split(url).join("").replace(/\n{3,}/g, "\n\n").replace(/\s+$/, "");
 
-// "a", "a and b", "a, b and c" — the text-channel hint lists whatever actually
-// travels with the message, and a stray "and" reads like a bug in a product
-// whose whole job is writing to other people.
+// "a", "a and b", "a, b and c".
 const sentenceList = (parts) =>
   parts.length < 2 ? parts[0] || "" : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 
+/**
+ * sendRequest({ message, emailSubject, channels, docs, available }) → what the server is asked to
+ * check, then to send. A text carries only the letter's picture, so on a text-only send the PDF
+ * rides in the request unseen: the server refuses a send that names no document.
+ */
+export function sendRequest({ message = "", emailSubject = "", channels = {}, docs = new Set(), available = [] }) {
+  const going = Object.keys(channels).filter((c) => channels[c]);
+  const ticked = available.filter((k) => docs.has(k));
+  const carrier = available.includes("pdf") ? "pdf" : available.find((k) => k !== "image");
+  return {
+    message, emailSubject, channels: going,
+    docs: channels.email ? ticked : [...ticked.filter((k) => k === "image"), ...(carrier ? [carrier] : [])],
+  };
+}
+
+/** checkProblem(check) → why nothing can go out, from the server's dry run; "" when at least one channel can. */
+export function checkProblem(check) {
+  if (!check) return "";
+  if (check.error) return `Couldn't check it: ${check.error}`;
+  const r = check.preview || {};
+  if (r.sendsEnabled === false) return "Sending is turned off, so nothing will go out.";
+  const ch = Object.values(r.previews || {});
+  return ch.length && ch.every((c) => c.error) ? ch.map((c) => c.error).join("; ") : "";
+}
+
 function ChannelChip({ icon: Icon, label, detail, active, disabled, onClick }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`flex-1 rounded-xl border px-3 py-2.5 text-left transition ${
+    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active && !disabled}
+      className={`min-w-0 flex-1 rounded-xl border px-3 py-2 text-left transition ${
         disabled
-          ? "cursor-not-allowed border-slate-200 opacity-50"
+          ? "cursor-not-allowed border-slate-200 opacity-60"
           : active
           ? "border-blue-600 bg-blue-600 text-white"
           : "border-slate-300 hover:bg-slate-50"
-      }`}
-    >
+      }`}>
       <span className="flex items-center gap-2 text-sm font-semibold">
         <Icon size={15} /> {label}
         {active && !disabled && <Check size={14} className="ml-auto" />}
       </span>
-      <span className={`mt-0.5 block truncate text-xs ${active && !disabled ? "text-slate-300" : "text-slate-500"}`}>
-        {detail}
-      </span>
+      <span className={`mt-0.5 block truncate text-xs ${active && !disabled ? "text-blue-50" : "text-slate-500"}`}>{detail}</span>
     </button>
   );
 }
 
+// Each check reads the contact in GHL, so it waits for the typing to stop.
+const CHECK_DELAY_MS = 800;
+const SENT_CLOSE_MS = 1800;
+
 export default function SendModal({ offer, onClose, onSent }) {
   const available = DOC_OPTIONS.filter((d) => offer[d.urlKey]);
+  const first = (offer.contactName || "").split(" ")[0] || "them";
 
   const [contact, setContact] = useState(null);
   const [contactLoading, setContactLoading] = useState(true);
-  const [contactErr, setContactErr] = useState("");
   const [channels, setChannels] = useState({ sms: true, email: false });
   const [docs, setDocs] = useState(() => new Set(available.filter((d) => d.key === "image" || d.key === "pdf").map((d) => d.key)));
   const [message, setMessage] = useState(() => defaultSendMessage(offer));
@@ -99,11 +121,11 @@ export default function SendModal({ offer, onClose, onSent }) {
   const [pageBusy, setPageBusy] = useState(false);
   const [includeLink, setIncludeLink] = useState(true);
   const [emailSubject, setEmailSubject] = useState(`Cash offer — ${offer.address || "your property"}`);
-  const [step, setStep] = useState("compose"); // compose | preview | sent
-  const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState(null);     // { key, preview, error }: the dry run, and what it was for
+  const [recheck, setRecheck] = useState(0);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState(null); // dry-run response
-  const [result, setResult] = useState(null); // live-send response
+  const [result, setResult] = useState(null);   // live-send response
 
   useEffect(() => {
     // An offer has at most one page; only a live one has a link worth sending.
@@ -124,12 +146,9 @@ export default function SendModal({ offer, onClose, onSent }) {
         // Steer toward a channel that can actually deliver.
         if (!c.phone) setChannels({ sms: false, email: Boolean(c.email) });
       })
-      .catch((e) => setContactErr(e.message))
+      .catch(() => { /* the check below reads the contact too, and says what's wrong */ })
       .finally(() => setContactLoading(false));
   }, [offer.contactId]);
-
-  const activeChannels = Object.keys(channels).filter((c) => channels[c]);
-  const canPreview = activeChannels.length > 0 && docs.size > 0 && !busy;
 
   const pageLink = page?.status === "active" ? page.shareLink || "" : "";
   const toggleLink = () => {
@@ -152,7 +171,7 @@ export default function SendModal({ offer, onClose, onSent }) {
       setPage(p);
       setIncludeLink(true);
       setMessage((m) => withLink(m, p.shareLink));
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(`The offer page wasn't built: ${e.message}`); }
     setPageBusy(false);
   }
 
@@ -163,284 +182,189 @@ export default function SendModal({ offer, onClose, onSent }) {
       return next;
     });
 
-  async function doPreview() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await sendOffer(offer.id, {
-        message, emailSubject, channels: activeChannels, docs: [...docs], dryRun: true,
-      });
-      setPreview(r);
-      setStep("preview");
-    } catch (e) { setError(e.message); }
-    setBusy(false);
-  }
+  const request = sendRequest({ message, emailSubject, channels, docs, available: available.map((d) => d.key) });
+  const key = JSON.stringify(request);
+  const missing = !request.channels.length ? "Pick text or email."
+    : !message.trim() ? "Write a message to send."
+    : !request.docs.length ? "Tick at least one attachment." : "";
+  const loading = contactLoading || pageLoading;
+  const checked = check?.key === key ? check : null;
 
-  async function doConfirm() {
-    setBusy(true);
+  useEffect(() => {
+    if (loading || missing || sending || result) return undefined;
+    let live = true;
+    const t = setTimeout(() => {
+      sendOffer(offer.id, { ...request, dryRun: true })
+        .then((preview) => { if (live) setCheck({ key, preview, error: "" }); })
+        .catch((e) => { if (live) setCheck({ key, preview: null, error: e.message }); });
+    }, check ? CHECK_DELAY_MS : 0);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, loading, missing, recheck]);
+
+  const problem = missing || checkProblem(checked);
+  const ready = Boolean(checked) && !problem && !sending;
+
+  async function send() {
+    if (!ready) return;
+    setSending(true);
     setError("");
     try {
-      const r = await sendOffer(offer.id, {
-        message, emailSubject, channels: activeChannels, docs: [...docs], dryRun: false,
-      });
+      const r = await sendOffer(offer.id, { ...request, dryRun: false });
       if (r.sent !== true) {
         // Server gate downgraded the send to a dry run — never claim success.
-        setPreview(r);
-        setError("Live sends are disabled on the server (CARD_SENDS_ENABLED) — nothing was sent.");
+        setError("Sending is turned off, so nothing went out.");
       } else {
         setResult(r);
-        setStep("sent");
         // A live send can also advance the offer's status server-side.
         onSent?.(offer.id, r.sends, { status: r.status, statusHistory: r.statusHistory });
       }
-    } catch (e) { setError(e.message); }
-    setBusy(false);
+    } catch (e) { setError(`Nothing was sent: ${e.message}`); }
+    setSending(false);
   }
 
-  const previewBlocked = preview && preview.sendsEnabled === false;
+  // Sent on every channel: say so and get out of the way. A channel that failed stays up to be read.
+  const outcomes = Object.entries(result?.results || {});
+  const allSent = Boolean(result) && outcomes.every(([, r]) => r.ok);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!allSent) return undefined;
+    const t = setTimeout(() => closeRef.current?.(), SENT_CLOSE_MS);
+    return () => clearTimeout(t);
+  }, [allSent]);
+
+  const image = docs.has("image") && offer.imageUrl ? offer.imageUrl : "";
+  const previews = checked?.preview?.previews || {};
+  const by = sentenceList(request.channels.map((c) => CHANNEL_LABELS[c]));
+  const riding = [
+    ...(channels.email ? available.filter((d) => docs.has(d.key)).map((d) => d.label) : image ? ["the letter as a picture"] : []),
+    ...(includeLink && pageLink ? ["the offer page link"] : []),
+  ];
 
   return (
-    <Dialog label="Send offer" onClose={onClose}>
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
-            <div className="text-lg font-bold">Send offer documents</div>
-            <div className="text-sm text-slate-500">
-              {offer.address || "Offer"} · {offer.contactName || offer.contactId} · {fmtMoney(offer.cashAmount)}
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
-            <X size={18} />
-          </button>
+    <Dialog label={`Send offer to ${first}`} onClose={onClose}>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold">Send offer to {first}</h2>
+          <div className="text-sm text-slate-600">{offer.address || "Offer"} · {fmtMoney(offer.cashAmount)}</div>
         </div>
+        <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
+          <X size={18} />
+        </button>
+      </div>
 
-        {error && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-        {contactErr && step === "compose" && (
-          <div className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Couldn't load contact details ({contactErr}) — you can still preview; delivery problems will show per channel.
+      {result ? (
+        <div className="space-y-2" role="status">
+          {outcomes.map(([ch, r]) => (
+            <div key={ch} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${r.ok ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-800"}`}>
+              {r.ok ? <Check size={15} className="mt-0.5 shrink-0" /> : <X size={15} className="mt-0.5 shrink-0" />}
+              <span>{r.ok ? `Sent to ${first} by ${CHANNEL_LABELS[ch]}` : `The ${CHANNEL_LABELS[ch]} didn't go: ${r.error}`}</span>
+            </div>
+          ))}
+          {!allSent && (
+            <div className="flex justify-end">
+              <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50">Close</button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex gap-2" role="group" aria-label="Send by">
+            <ChannelChip icon={MessageSquare} label="Text" active={channels.sms} disabled={contactLoading || (Boolean(contact) && !contact.phone)}
+              detail={contactLoading ? "…" : contact ? contact.phone || "no phone on file" : ""}
+              onClick={() => setChannels((ch) => ({ ...ch, sms: !ch.sms }))} />
+            <ChannelChip icon={Mail} label="Email" active={channels.email} disabled={contactLoading || (Boolean(contact) && !contact.email)}
+              detail={contactLoading ? "…" : contact ? contact.email || "no email on file" : ""}
+              onClick={() => setChannels((ch) => ({ ...ch, email: !ch.email }))} />
           </div>
-        )}
 
-        {step === "compose" && (
-          <div className="space-y-4">
-            <div>
-              <span className={LABEL_CLS}>Send via</span>
-              {contactLoading ? (
-                <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-sm text-slate-500">
-                  <Loader2 size={15} className="animate-spin" /> Loading contact…
-                </div>
-              ) : (
-                <div className="flex gap-2">
-                  <ChannelChip
-                    icon={MessageSquare}
-                    label="Text"
-                    detail={contact?.phone || "no phone on contact"}
-                    active={channels.sms}
-                    disabled={Boolean(contact) && !contact.phone}
-                    onClick={() => setChannels((ch) => ({ ...ch, sms: !ch.sms }))}
-                  />
-                  <ChannelChip
-                    icon={Mail}
-                    label="Email"
-                    detail={contact?.email || "no email on contact"}
-                    active={channels.email}
-                    disabled={Boolean(contact) && !contact.email}
-                    onClick={() => setChannels((ch) => ({ ...ch, email: !ch.email }))}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div>
-              <span className={LABEL_CLS}>Documents</span>
-              <div className="space-y-1.5 rounded-xl border border-slate-200 p-3">
-                {available.map((d) => (
-                  <label key={d.key} className="flex cursor-pointer items-start gap-2.5 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={docs.has(d.key)}
-                      onChange={() => toggleDoc(d.key)}
-                      className="mt-0.5 h-4 w-4 accent-blue-600"
-                    />
-                    <span>
-                      <span className="font-medium">{d.label}</span>
-                      {d.key === "image" && channels.sms && (
-                        <span className="block text-xs text-slate-500">{d.caption}</span>
-                      )}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {channels.sms && [...docs].some((k) => k !== "image") && (
-                <p className="mt-1 text-xs text-slate-500">
-                  PDFs go out on email only — the text sends {sentenceList([
-                    "the message",
-                    ...(docs.has("image") ? ["the offer image"] : []),
-                    ...(includeLink && pageLink ? ["the offer-page link"] : []),
-                  ])}.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <span className={LABEL_CLS}>Offer page</span>
-              <div className="rounded-xl border border-slate-200 p-3 text-sm">
-                {pageLoading ? (
-                  <span className="flex items-center gap-2 text-slate-500">
-                    <Loader2 size={14} className="animate-spin" /> Checking for an offer page…
-                  </span>
-                ) : pageLink ? (
-                  <label className="flex cursor-pointer items-start gap-2.5">
-                    <input type="checkbox" checked={includeLink} onChange={toggleLink}
-                      className="mt-0.5 h-4 w-4 accent-blue-600" />
-                    <span className="min-w-0">
-                      <span className="font-medium">Include the link to the offer page</span>
-                      <span className="block truncate text-xs text-slate-500">{pageLink}</span>
-                    </span>
-                  </label>
-                ) : page ? (
-                  <span className="text-slate-600">
-                    This offer's page is switched off — turn it back on from the offer window to send its link.
-                  </span>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-slate-600">
-                      No page yet — one link with the comps, the scope and what the seller nets.
-                    </span>
-                    <button type="button" className={BTN} disabled={pageBusy} onClick={buildPage}>
-                      {pageBusy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Build it
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div>
+          <div className={channels.sms && image ? "grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]" : ""}>
+            <label className="block">
               <span className={LABEL_CLS}>Message</span>
-              <textarea rows={6} value={message} onChange={(e) => setMessage(e.target.value)} className={INPUT_CLS} />
-            </div>
-
-            {channels.email && (
+              <textarea rows={8} value={message} onChange={(e) => setMessage(e.target.value)} className={INPUT_CLS} />
+            </label>
+            {channels.sms && image && (
               <div>
+                <span className={LABEL_CLS}>Letter, as a picture</span>
+                <a href={image} target="_blank" rel="noreferrer" title="Open the letter full size" className="block">
+                  <img src={image} alt="The offer letter" className="h-44 w-full rounded-lg border border-slate-200 object-cover object-top" />
+                </a>
+              </div>
+            )}
+          </div>
+          {/* The server sends what's typed; if it ever wouldn't, its version is the one to read. */}
+          {previews.sms?.message && previews.sms.message !== message && (
+            <div className="rounded-lg bg-slate-50 p-3 text-sm">
+              <span className={LABEL_CLS}>The text will say</span>
+              <p className="whitespace-pre-wrap">{previews.sms.message}</p>
+            </div>
+          )}
+          {!problem && Object.entries(previews).filter(([, p]) => p.error).map(([ch, p]) => (
+            <p key={ch} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">The {CHANNEL_LABELS[ch]} won't go: {p.error}.</p>
+          ))}
+
+          {channels.email && (
+            <div className="space-y-2">
+              <label className="block">
                 <span className={LABEL_CLS}>Email subject</span>
                 <input value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} className={INPUT_CLS} />
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={doPreview}
-                disabled={!canPreview}
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} Preview
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === "preview" && preview && (
-          <div className="space-y-3">
-            {previewBlocked && (
-              <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Live sends are disabled on the server (CARD_SENDS_ENABLED) — you can preview but not send.
-              </div>
-            )}
-            {preview.contactError && (
-              <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Contact lookup failed: {preview.contactError}
-              </div>
-            )}
-
-            {preview.previews?.sms && (
-              <div className="rounded-xl border border-slate-200 p-3">
-                <div className="mb-1.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <MessageSquare size={13} /> Text
-                  <span className="font-medium normal-case tracking-normal text-slate-400">
-                    to {preview.previews.sms.to || "—"}
-                  </span>
+              </label>
+              {previews.email && !previews.email.error && (
+                <div className="rounded-lg border border-slate-200 p-3 text-sm">
+                  <span className={LABEL_CLS}>The email as it will go</span>
+                  <div className="[&_a]:break-all [&_a]:underline [&_p]:mb-2 [&_ul]:list-inside [&_ul]:list-disc"
+                    /* HTML is composed server-side from escaped values — safe to render */
+                    dangerouslySetInnerHTML={{ __html: previews.email.html }} />
                 </div>
-                {preview.previews.sms.error ? (
-                  <div className="text-sm text-red-600">{preview.previews.sms.error}</div>
-                ) : (
-                  <>
-                    <p className="whitespace-pre-wrap rounded-lg bg-slate-50 p-2.5 text-sm">{preview.previews.sms.message}</p>
-                    {(preview.previews.sms.attachments || []).length > 0 && (
-                      <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-                        <FileText size={12} /> Offer image attached as the picture
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+              )}
+            </div>
+          )}
 
-            {preview.previews?.email && (
-              <div className="rounded-xl border border-slate-200 p-3">
-                <div className="mb-1.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <Mail size={13} /> Email
-                  <span className="font-medium normal-case tracking-normal text-slate-400">
-                    to {preview.previews.email.to || "—"}
-                  </span>
+          <details className="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+            <summary className="cursor-pointer select-none"><strong>Attachments:</strong> {riding.length ? sentenceList(riding) : "none"}</summary>
+            <div className="mt-2 space-y-2 border-t border-slate-100 pt-2">
+              {available.filter((d) => channels.email || d.key === "image").map((d) => (
+                <label key={d.key} className="flex cursor-pointer items-center gap-2.5">
+                  <input type="checkbox" checked={docs.has(d.key)} onChange={() => toggleDoc(d.key)} className="h-4 w-4 accent-blue-600" />
+                  {d.key === "image" && !channels.email ? "Attach the letter as a picture" : d.label}
+                </label>
+              ))}
+              {!channels.email && <p className="text-xs text-slate-600">PDFs only go by email.</p>}
+              {pageLink ? (
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input type="checkbox" checked={includeLink} onChange={toggleLink} className="mt-0.5 h-4 w-4 accent-blue-600" />
+                  <span className="min-w-0">Link to the offer page<span className="block truncate text-xs text-slate-500">{pageLink}</span></span>
+                </label>
+              ) : page ? (
+                <p className="text-slate-600">This offer's page is switched off. Turn it back on from the offer window to send its link.</p>
+              ) : !pageLoading && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-slate-600">No offer page yet. It's one link with the comps and what the seller nets.</span>
+                  <button type="button" className={BTN} disabled={pageBusy} onClick={buildPage}>
+                    {pageBusy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Build it
+                  </button>
                 </div>
-                {preview.previews.email.error ? (
-                  <div className="text-sm text-red-600">{preview.previews.email.error}</div>
-                ) : (
-                  <>
-                    <div className="mb-1.5 text-sm"><span className="text-slate-500">Subject:</span>{" "}
-                      <span className="font-medium">{preview.previews.email.subject}</span>
-                    </div>
-                    <div
-                      className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-sm [&_ul]:list-inside [&_ul]:list-disc"
-                      /* HTML is composed server-side from escaped values — safe to render */
-                      dangerouslySetInnerHTML={{ __html: preview.previews.email.html }}
-                    />
-                    {(preview.previews.email.docs || []).length > 0 && (
-                      <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-                        <FileText size={12} /> Attached: {preview.previews.email.docs.map((d) => d.label).join(", ")}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+              )}
+            </div>
+          </details>
 
-            <div className="flex items-center justify-between">
-              <button type="button" onClick={() => { setStep("compose"); setError(""); }}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-50">
-                <ArrowLeft size={14} /> Edit
-              </button>
-              <button
-                type="button"
-                onClick={doConfirm}
-                disabled={busy || previewBlocked}
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                Send {activeChannels.map((c) => CHANNEL_LABELS[c]).join(" + ")} now
+          <div className="sticky -bottom-2 -mx-4 -mb-4 rounded-b-2xl border-t border-slate-100 bg-white px-4 py-3 sm:-bottom-8 sm:-mx-5 sm:-mb-5 sm:px-5">
+            {error && <div role="alert" className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <span role="status" className="min-w-0 flex-1 text-sm text-slate-600">
+                {problem || (checked ? "" : "Checking it can go…")}
+                {checked?.error && <> <button type="button" onClick={() => { setCheck(null); setRecheck((n) => n + 1); }} className="font-semibold text-blue-700 underline">Check again</button></>}
+              </span>
+              <button type="button" onClick={send} disabled={!ready}
+                className="flex shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40">
+                {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                {sending ? "Sending…" : `Send ${by || "offer"}`}
               </button>
             </div>
           </div>
-        )}
-
-        {step === "sent" && result && (
-          <div className="space-y-3">
-            {Object.entries(result.results || {}).map(([ch, r]) => (
-              <div key={ch}
-                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${r.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}>
-                {r.ok ? <Check size={15} /> : <X size={15} />}
-                <span className="font-semibold capitalize">{CHANNEL_LABELS[ch]}</span>
-                {r.ok ? "sent ✓" : `failed — ${r.error}`}
-              </div>
-            ))}
-            <div className="flex justify-end">
-              <button type="button" onClick={onClose}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50">
-                Close
-              </button>
-            </div>
-          </div>
-        )}
+        </div>
+      )}
     </Dialog>
   );
 }
