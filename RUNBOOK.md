@@ -1008,37 +1008,27 @@ all read a page's name from it.
   the fold under Sellers, first, as "N worth a read".
 - Needs Matt on the rows: the Offers and Deals pages read
   `GET /api/dashboard/needs-matt` once on load (a cursor read, no GHL call)
-  and put the reason on the row it is about ("Needs you: price it · passes
-  Tue 9am", the runner's why line on hover). The pills show "Needs you · N"
-  when any of that page's rows are on the list; a click filters to them. It
-  is a filter over rows that already exist, not a queue, and never the
-  default tab (Today was retired 2026-10-20 for refilling).
-- **One count for "what needs me" (2026-12-10, audit UX10-F1).** The header
-  counts the chips itself from the Needs Matt list, so they read the same on
-  every page (Deals, Luxury, More), not only once Offers has opened. The
-  route now says where each item lands (`where: { offers, deals }`, the
-  pages' own rules in `shared/needs-where.js`), gives a `name`, and returns
-  `heldBuyers`: buyers' replies held on a live deal. **Offers · N** is the
-  items with an offer row plus the ones with no offer or deal anywhere (a
-  carrier-blocked answer, a draft with no offer); under **Needs you** one
-  line names those, "N more on Needs Matt with no offer here", and each name
-  opens the drawer. **Deals · N** counts the live deals waiting on you, agent
-  and luxury, each deal once: one a Needs Matt item marks
-  (`needs[].dealIds`), one a buyer's reply is held on (`heldBuyerDeals`), or
-  one whose inspection or closing date needs you (`dealsWaiting`, since
-  2026-12-16; `shared/needs-where.js dealsWaiting`, the same rule as the
-  row's next step, below). The route reads each listed agent's own rows (one
-  indexed read apiece, never the whole book) and the deals once, and keeps
-  the answer a minute a location (the
-  shell polls it every three minutes a tab). Display only. Check:
-  `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldBuyers`,
+  and put the reason on the row it is about. Since 2026-12-16 Offers opens on
+  that list ("The Offers page", below). It was kept off the front page when
+  Today was retired (2026-10-20) for refilling; it is a tab of rows that
+  already exist, and each leaves when its thing is done.
+- **One count for "what needs me" (2026-12-10, audit UX10-F1; 2026-12-16).**
+  **Offers · Needs you N** is the number on the Needs you tab, as that page
+  reported it. Until Offers has opened this session the header counts the two
+  lists alone: everyone on Needs Matt whose item isn't on a live deal, plus
+  everyone whose reply is held (`heldReplies`), each person once, so it can
+  read a few lower than the tab, which also has our own loose ends. **Deals ·
+  N** counts live deals waiting on you, each deal once: one a Needs Matt item
+  marks (`needs[].dealIds`), one a buyer's reply is held on
+  (`heldBuyerDeals`), one whose next step is yours (`dealsWaiting`). The rule
+  is `shellNeedCounts` in `needs-view.js`. Luxury
+  lots count on Deals, which shows both lanes, never on Offers, and a closed
+  or fallen-through deal is never marked. The route says where each item lands (`where: { offers, deals }`,
+  `shared/needs-where.js`), reads each listed agent's own rows (one indexed
+  read apiece, never the whole book) and the deals once, and keeps the answer a minute a location (the shell polls it every
+  three minutes a tab). Display only. Check:
+  `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldReplies`,
   `heldBuyerDeals`, `dealsWaiting`.
-- The Offers table: an agent with one house is one row (no fold); a folded
-  agent shows "a send failed"; documents, AI enrichment and Delete are in the
-  open offer's ⋯ (2026-12-16, "The open offer's pane"); Edit opens the offer in a sheet over the table, and
-  the tab and search ride in the URL (`?filter=`, `?q=`; not `?tab=`, which
-  is the deal window's). Another lane starts without them; Back brings them
-  back. On a phone the table is a list of cards.
 - The companion window keeps its `/contact` address: the shell never
   rewrites it (the extension finds the companion tab by that path).
 - It re-reads itself every three minutes while the tab shows (and on coming
@@ -2333,19 +2323,12 @@ Zillow scrapes dominate) and the webhook action would time out otherwise.
 
 **Watching it.** Three places, deliberately:
 
-- The **Auto-underwrites** strip at the top of History — live runs only, with
-  the phase and elapsed time; it disappears when nothing is running.
-- The **AI review** filter chip (violet, last in the row, hidden entirely until
-  the location has run one; since 2026-12-10 it is **Draft → Machine-made**,
-  the window's machine drafts, with older ones under Draft → Older). It held every auto-underwritten offer nobody has
-  acted on: held drafts *and* offers that were built but not sent. The chip
-  drains by itself — fix a draft and it becomes an offer, send an offer and it
-  moves to `sent` — so there is no "reviewed" flag to remember to set. Rows
-  carry an **Automatic** badge (amber `Automatic · check` when the run held), collapsed
-  agent rows show an `N AI` count, and hovering the badge gives the full audit
-  trail. Opening an offer shows a provenance panel: what address the run read,
-  with what confidence, how many renovated comps and photos it used, and the
-  ARV basis string. Typing `ai` in the search box works too.
+- The offer itself, on Offers (since 2026-12-16; it was a strip of live runs
+  and an **AI review** chip): under **Not sent yet** as "Needs a price" when the
+  run held, or "Check the price" until a person stands behind the number, and
+  under **Needs you** once the agent has waited. Opening an offer shows a
+  provenance panel: what address the run read, with what confidence, how many
+  renovated comps and photos it used, and the ARV basis string.
 - The agent's GHL contact record, moved through `uw-running` → `uw-done` /
   `uw-needs-review` / `uw-failed`, with a note at each end carrying the ARV,
   its basis, the comps used and the offer link.
@@ -3649,44 +3632,51 @@ context) on every load, on the one broker that also takes GHL's webhooks.
   follow-up, Last activity and Floated stamps as the whole one. Dropping any
   field the columns read fails it.
 
-**On the Offers tab:**
-- A sortable "Next follow-up" column. The group header shows the agent's
-  soonest follow-up, or their gap.
-- A "No follow-up" chip: live offers with nothing coming, or one that's late.
-  (2026-10-07: under "Closed / other" — see the three tabs below.)
-- **The Offers tabs — Draft · Sent · Responded (2026-10-13, Matt's diagram).**
-  The three stages of an offer (`shared/offer-stage.js` `offerStage`, derived
-  on read; the stored statuses are unchanged) in `messaging-app/src/offer-tabs.js`:
-  **Draft** (held drafts and priced offers whose number hasn't gone out;
-  newest first since 2026-12-10, every agent unfolded) · **Sent** (the written offer went, or
-  our number went by text — `floatSentAt`, stamped on the offer when a
-  `realm_check` draft actually sends; older floats get it from
-  `POST /api/offers/backfill/float-sent {apply:true}`, or `floatedAt` attached
-  by `?activity=1`) · **Responded**, with one chip per answer: 🔥 Hot ·
-  Countered · Accepted (a live or closed deal) · Passed (they passed, we
-  passed, gone, no reply after the follow-ups, or a deal that fell through —
-  Matt: no reply counts as passed). A row a newer one on the house replaced
-  is in no stage. All offers, Off-market, No follow-up and Needs you sit
-  under "Other". The page opens on Hot, or Draft when nothing is hot.
-  **Draft holds the last 14 days** (2026-12-10: 60 of 88 drafts were over
-  30 days old and sat on top): a draft priced, re-priced or floated in that
-  window (`draftedAt`: a send, revision, re-quote, float, Matt's approval, or
-  a held draft published, which keeps its old createdAt), and any on Needs
-  Matt whatever its age. A Draft row's age reads from that same moment
-  ("Priced 1d ago" over an older float). Under it,
-  two chips: **Older than 14 days** (the rest, nothing dropped) and
-  **Machine-made** (the auto-underwrite's drafts in the window; it was
-  Other → AI review, and `?filter=ai` still opens it, now showing only the
-  window: older machine drafts sit unmarked under Older). The Draft KPI tile
-  still counts every draft. Until
-  you click a column (2026-12-05, `defaultSortFor`), Draft and its chips read
-  the newest draft first, Hot the newest heat first (`offerHeat`'s `at`; the pill says how
-  long, "hot 6w"), and Needs you the house the bot passes soonest first
-  (`passAt`), then the longest on the list (`landedAt`). Display only. The
-  board's lanes sit under the same three headers. The agent's GHL card
-  follows the stage — see "The pipeline".
-- Changing a status in the table shows "updates on reload" rather than a
-  schedule worked out for the old status.
+**The Offers page (2026-12-16; the stages of 2026-10-13 underneath).** One
+list under four tabs. `messaging-app/src/offer-place.js` is the only place
+that decides a row's tab, status word and next step; `OfferList.jsx` draws it.
+Derived on read: no stored status, GHL card, follow-up or send changes.
+
+| Tab | What's in it | Order |
+|---|---|---|
+| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | the house that passes by itself soonest, then whoever has waited longest, then the loose ends |
+| **Not sent yet** | our number hasn't gone out, by letter or by text (`wasSent`) | newest first |
+| **Active** | they have our number and the next step is automatic, or yours on a later day | hot, countered, sent, then the soonest step |
+| **Done** | They passed, We passed, No longer available, No reply | newest first |
+
+- Every current offer that isn't a deal is in exactly one tab
+  (`offer-place.test.jsx`). A deal is on Deals and a replaced offer is in no
+  tab; search finds both. The page opens on Needs you, or Active when that is
+  empty.
+- **Nothing waiting on a person is missing.** `needsYou` puts each item once:
+  on the house it names, else on the agent's only open offer, else on a line
+  of the person's own, whose button opens the conversation (or the form, when
+  we know the house). An item on a live deal is the Deals page's.
+- **A row** is the house and the person, our number ("They want $655,000"
+  under it on a counter), one status word (Needs a price, Check the price,
+  Priced, Sent, Hot, Countered, or how it ended), and one next step: a button
+  when a person acts, "Automatic · follow-up text Thu" when it goes by itself.
+  "Check the price" is a number worked out automatically that nobody has stood
+  behind (`waitsForPerson`). A house to price also shows what the agent gave:
+  asking, ARV, repairs and their words. The buttons only open things; sending
+  and approving are inside.
+- **Not sent yet shows the last 14 days** (2026-12-10: 60 of 88 drafts were
+  over 30 days old and sat on top): priced, re-priced, published, approved or
+  texted in that window, or with an automatic step still coming. The rest are
+  under **Show N older**; nothing is dropped.
+- **Search** covers every offer, whichever tab you were on, then people in
+  GoHighLevel who match, offer or not. The column headings sort; a third click
+  goes back to the tab's order.
+- The tab and search ride in the URL (`?filter=`, `?q=`; not `?tab=`, which is
+  the deal window's). The old `?filter=` keys open the tab their rows are in
+  now (`tabFromKey`). Another lane starts without them; Back brings them back.
+- Changing a status shows "Updating…" rather than a schedule worked out for
+  the old status.
+- Luxury → Sellers → **All luxury offers** is the same list with search and no
+  tabs.
+- Gone with the table: grouping by agent, ticking rows to mark several at
+  once, the Full table, the queue tiles, the numbers strip and the GHL stage
+  strip. The reply rate is `offer-stats.js`, for Reports → Results.
 
 **Hot is not a yes (same day).** Four offers went hot when the agent said
 they would take our number to the seller (`signal: "presenting"`). The push
@@ -5446,11 +5436,10 @@ out. Rules: `shared/ghl-stages.js` (`targetStage`, `planCard`, `planStageMoves`)
   whose name says both "tier" and "nurture" ("Tier 2+3 nurture"). "Not Now
   Nurture" is a seller drip and doesn't count.
 - **Tier 1 Pass / Kick out** set the offer and hand the card to the rule.
-- **Report:** `GET /api/dashboard/ghl/pipeline` (Offers page strip): GHL
-  counts per stage, offer counts per stage, and what would move. Read-only.
+- **Report:** `GET /api/dashboard/ghl/pipeline` (no page shows it since
+  2026-12-16): GHL counts per stage, offer counts per stage, and what would move. Read-only.
   A card on Needs Matt counts as `needsMatt` (2026-12-05; it used to read as
-  "in old stages"), and the strip's Needs Matt cell opens the Needs you
-  filter. `old` is only the stages that go away.
+  "in old stages"). `old` is only the stages that go away.
 - **Switch:** Settings → Alerts → "GoHighLevel pipeline follows the offers"
   (`ghlStages.mode`, **off**). The old 7am report is the same plan.
 - The board finder (`acquisitionsPipeline`) needs only Tier 1 and Tier 2, so
@@ -6295,27 +6284,28 @@ thread, lessons and timeline are read ahead (`work-data.js`).
 **The same pane on Offers (2026-10-01).** Matt: getting context on an offer
 took two or three pages — the offer window had no conversation, and its agent
 name went out to GHL. Now a click on an offer row (not a draft — drafts still
-open the editor, except a draft on Needs Matt, which opens the split so the
+open the editor, except one somebody is waiting on, which opens the split so the
 thread sits beside the number; `opensInSplit`, 2026-12-10) opens **the split** (`OffersHistory.jsx`, `OfferRail.jsx`,
 `OfferPane.jsx`, `offers-split.js`):
 
-- The table shrinks to a **rail** of the rows it was showing, in its order:
-  street, agent, our number, status, next follow-up. The rail is frozen when
-  it opens (recording an outcome doesn't renumber it) and re-frozen when the
-  filter, search or sort changes. Chips and search stay; the KPI tiles, the
-  underwrite strip, the bulk bar and the table step aside.
+- The list shrinks to a **rail** of the rows it was showing, in its order:
+  street, agent, our number, status, next step. The rail is frozen when it
+  opens, so recording an outcome doesn't renumber it.
+- Above it is one thin row, "‹ Back to list · Needs you · offer 3 of 21". The
+  page's title, tabs, search and amber notice step aside (a red one stays),
+  and the pane fills the window so the reply box is on screen
+  (`offers-list.css`, 2026-12-16).
 - The **pane** is Today's (`PaneParts.jsx`): the person and the house with
   the strip, Status · Bot · Edit offer · Call · Coach · ⋯, the offer on the
   left, the conversation and a reply box on the right (their open draft comes
-  from `GET /automations/conversation?contact_id=`). Its own buttons: n of N,
-  ‹ ›, ✕ back to the table, **Details** (the full offer window: documents,
+  from `GET /automations/conversation?contact_id=`). Its own buttons:
+  ‹ ›, **Details** (the full offer window: documents,
   PSA, contract, assignment, net sheet) and **Send**.
 - Keys: J/K walk the rail, R the reply box, T feedback, O the editor, Esc back
-  to the table. Nothing fires while a window or menu is open over the page.
+  to the list. Nothing fires while a window or menu is open over the page.
 - The open offer is kept in `?offer=<id>` (not `?offer_id=`, the editor's
-  deep link). Opened from a link, an offer outside the current filter switches
-  the chips to All once. Back in the table, the agent's group is open and the
-  row is scrolled into view.
+  deep link). Opened from a link, it opens on that offer's own tab. Back in the
+  list, the row is scrolled into view.
 - A status, a send or a Bot press re-reads that person's rows (with their next
   follow-up) rather than the whole book; a deal opens in the Deals view.
 
@@ -8378,11 +8368,10 @@ still return it, the pages stopped saying it on 2026-12-16).
   did is on Scheduled & sent; the route's `followUps` reads the outbox rows that
   went (`followUpsFromOutbox`). The response says
   `eventsTruncated` when the replies were more than one read holds.
-- **The Offers page's tiles (2026-12-05).** Reply rate is answered
-  (countered, passed, accepted) of the current non-draft offers that
+- **The reply rate (2026-12-05; `offer-stats.js` since 2026-12-16).**
+  Answered (countered, passed, accepted) of the current non-draft offers that
   `wasSent`; it read 35% for 64% while it counted every house we passed on
-  before our number went. Live deals says the count and the fees on them,
-  "2 · $200K fees" (the sum Deals calls `potentialFees`).
+  before our number went.
 - **Each "waiting on you" says what it counts (2026-12-05).** Follow-up's
   tile is **Waiting for you**. Automation → On & off says **N replies are
   waiting for you** (outbox drafts waiting on a person) and how many are set to send
@@ -8390,9 +8379,7 @@ still return it, the pages stopped saying it on 2026-12-16).
   (`store.countReplyDrafts`, every row; the list still stops at 50 a status,
   and the line used to count the list). Its history tile is **Not sent yet ·
   30d**: it counts drafts, scheduled and sending replies, so it is not called
-  held. The Needs you chip counts agents on Needs Matt with a row on the page
-  (since 2026-12-10 the header counts it from the list itself; see "One count
-  for what needs me").
+  held. The Needs you chip: see "One count for what needs me".
 Check: `GET /api/dashboard/flow` → `countingChanged`, `stages[].you/them`;
 `GET /api/dashboard/funnel` → `funnel.passedUnsent`, `funnel.cohort`, `followUps[].stopped`;
 `GET /api/offers/automations/conversation` → `counts`.
