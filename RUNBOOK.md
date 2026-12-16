@@ -997,8 +997,8 @@ reports (Flow, Line, Follow-up, Lessons) and the Companion window.
   `GET /api/dashboard/needs-matt?fresh=1` → `needs[].where`, `heldBuyers`,
   `heldBuyerDeals`.
 - The Offers table: an agent with one house is one row (no fold); a folded
-  agent shows "a send failed"; documents, AI enrichment and Delete sit
-  behind each row's ⋯; Edit opens the offer in a sheet over the table, and
+  agent shows "a send failed"; documents, AI enrichment and Delete are in the
+  open offer's ⋯ (2026-12-16, "The open offer's pane"); Edit opens the offer in a sheet over the table, and
   the tab and search ride in the URL (`?filter=`, `?q=`; not `?tab=`, which
   is the deal window's). Another lane starts without them; Back brings them
   back. On a phone the table is a list of cards.
@@ -2268,7 +2268,7 @@ Zillow scrapes dominate) and the webhook action would time out otherwise.
   acted on: held drafts *and* offers that were built but not sent. The chip
   drains by itself — fix a draft and it becomes an offer, send an offer and it
   moves to `sent` — so there is no "reviewed" flag to remember to set. Rows
-  carry an **AI** badge (amber `AI · review` when the run held), collapsed
+  carry an **Automatic** badge (amber `Automatic · check` when the run held), collapsed
   agent rows show an `N AI` count, and hovering the badge gives the full audit
   trail. Opening an offer shows a provenance panel: what address the run read,
   with what confidence, how many renovated comps and photos it used, and the
@@ -3293,7 +3293,7 @@ Both halves live in `shared/number-stance.js` (pure).
     no, the silence and answer timers skip it, the pushback paper skips it,
     and the conversation's `sendOfferDocs` holds any send nobody pressed
     (`unattended`, `forRecord`, or an auto rule's `send_offer`) with a
-    "Paper held" banner. A person pressing Send has decided;
+    "Letter on hold" banner. A person pressing Send has decided;
   - the offer book tells the bot "RANGE ONLY until …": no firm number, no
     "our offer", no write-up ask.
   A person-made or published offer is firm. Matt's approval (below) clears it.
@@ -6235,6 +6235,34 @@ thread sits beside the number; `opensInSplit`, 2026-12-10) opens **the split** (
 - A status, a send or a Bot press re-reads that person's rows (with their next
   follow-up) rather than the whole book; a deal opens in the Deals view.
 
+**The open offer's pane (2026-12-16 simplification).** What it leads with, and
+the sentences before something starts, are pure rules in
+`messaging-app/src/pane-model.js`:
+
+- Under the name is **why it needs you**, the row's own `needsMatt` (the GHL
+  card's read when the row has none), and when it passes by itself. One line,
+  said once.
+- **One main button.** A draft's is "Price this house", "Check the price" (a
+  number worked out automatically) or "Review and send"; each opens the form,
+  the only place a draft is priced and sent. A draft has no Edit offer and no
+  number to type in the pane: it shows its saved ARV, repairs and asking, and
+  "Not priced yet" or the price, "not sent". Anything else has "Send offer", or "Send
+  terms" when they're waiting on the paper (`needsMatt.reason` writing_up,
+  quotes_terms, paper_ask).
+- **Mark under contract** is a button once they've said yes (the price is
+  agreed, or the row needs you as a yes), and always in the status menu (it
+  was "Accepted"). In the pane both ask first and say what starts: the deal,
+  the buyers' texts (`dispoAutopilot.autoBlastOnPromote`), the agent's
+  walkthrough text.
+- **⋯** has Details, AI enrichment and, last and in red, **Delete this
+  offer…**, which asks in the page. A draft's is in its form's header too. A
+  delete tells every open list and form (`offer-sync.js` `deleted`): the row
+  leaves, and an open form stops saving so it can't write the draft back.
+- The conversation scrolls in its own box and the **reply box stays at the
+  bottom of the pane**, on a phone too. The page never jumps to the newest
+  message.
+- Their other houses: the first three and the open one, then "+N more".
+
 **The hand reply** (`POST /api/contacts/:id/reply`, `ghl-broker/hand-reply.js`).
 This is the one new send, for a person typing when the bot has nothing open.
 
@@ -7991,7 +8019,7 @@ Matt's answers the same day kept it shorter:
     pass, so one the engine priced A or B since the read stays too. There is no
     one-tap send on the card: Matt opens the draft, where the engine's
     numbers (and grade B's lower one) are shown, and sets the price.
-  - The card's "the bot passes it …" date in the contact pane
+  - The "Passes automatically …" date in the contact pane
     (`GET /api/dashboard/ghl/card` `needsMatt.passAt`) uses the same clock,
     and is empty for a house the engine priced at grade A or B.
 
@@ -8536,11 +8564,13 @@ re-renders the GHL field without it.
 **The drawer.** Click any contact name — an outbox row, a deal's agent or
 buyer, an offer in History, an investor in the book — and their record
 slides in on either host; `?contact=<id>` deep-links to it. Facts wear a
-source chip: violet when the AI inferred them (a text, a call, the sweep),
+source chip: violet "automatic" when they were read from a text, a call or the sweep,
 slate when a person stated them or a record produced them. Add a fact there
 and it projects into GHL the same way. "Pull from GHL" re-reads the contact.
-Since 2026-12-10 (audit UX10-F5) the top of the drawer is the work pane's
-reply box, so a lot owner, a Needs Matt item with no offer, or a buyer
+Since 2026-12-16 the drawer opens on the conversation with the reply box under
+it, then their offers and deals (a click opens the offer here, Cmd-click a
+tab); everything else is folded under **Details and history**. The reply box
+(2026-12-10, audit UX10-F5) is the work pane's, so a lot owner, a Needs Matt item with no offer, or a buyer
 outside a deal can be answered without GHL: the bot's one open draft when it
 has one (Send, Dismiss, Hold, through the outbox), else a plain box that goes
 out as you (`POST /api/contacts/:id/reply`, the bot leaves the thread to you
@@ -8861,7 +8891,7 @@ The companion is a narrow app window that sits beside GoHighLevel and shows whoe
 
 - **Page:** `/contact?location_id=…&key=…` (`messaging-app/src/CompanionView.jsx`).
   - Top: the person's contact pane, the same as in the Offers split (the Desk it came from was retired 2026-10-20). It shows their current offer, the conversation and reply box, and the Status · Bot · Edit offer · Call buttons.
-  - Below that: their whole record (`ContactRecordBody` from `ContactDrawer.jsx`).
+  - Their name opens their record (`ContactDrawer.jsx`): offers and deals, details and history. It leaves the conversation out, since the pane behind already shows it.
   - `?contact=` keeps the person across a reload.
 - **How to open it:** **More → Companion window** (the header's More menu, since 2026-11-23) opens it as a popup window.
 - **Following GHL:** the Chrome extension in `companion-extension/` does this.
