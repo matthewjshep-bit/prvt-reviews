@@ -40,7 +40,7 @@ import OfferPageModal from "./OfferPageModal.jsx";
 import OfferDetailModal from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
-import { DRAFT_DELAY_MS, createAutosaver, hasPaper, namesAHouse, saveKindFor, restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
 import { onOfferChanged } from "./offer-sync.js";
 
 // Pick the best address from a contact's custom fields: prefer a
@@ -911,14 +911,14 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Settings load async on a fresh form — reseed the default rows once they
   // arrive, unless the rows came from a snapshot or were already edited.
   const termsTouchedRef = useRef(Boolean(snap?.letterTerms || snap?.terms));
-  // Not an edit: the save-as-you-type signature takes the reseeded rows as
-  // its starting point (rebaseline), so opening an older offer never
+  // Not an edit (createLetterWatch), so opening an older offer never
   // re-renders its letter.
-  const rebaseline = useRef(false);
+  const letterWatch = useRef(null);
   useEffect(() => {
     if (termsTouchedRef.current || !settings) return;
-    rebaseline.current = true;
-    setLetterTerms(defaultTermRows(settings));
+    const usual = defaultTermRows(settings);
+    if (letterWatch.current.reseed(letterTerms, usual)) setLetterTerms(usual);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
   const touchTerms = () => { termsTouchedRef.current = true; };
   const patchTerm = (id, p) => { touchTerms(); setLetterTerms((rows) => rows.map((r) => (r.id === id ? { ...r, ...p } : r))); };
@@ -1521,12 +1521,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Everything the letter prints, as one string: when it moves after you've
   // touched the form, that's an edit.
   const letterSig = JSON.stringify([mode, contact?.id || "", newContact, inputs, effSettings, scope, uwBody || null, assetPick || null]);
-  const lastSig = useRef(letterSig);
+  if (!letterWatch.current) letterWatch.current = createLetterWatch(letterSig);
   useEffect(() => {
-    if (letterSig === lastSig.current) return;
-    lastSig.current = letterSig;
-    if (rebaseline.current) { rebaseline.current = false; return; }
-    if (touchedRef.current) scheduleSave(true);
+    if (letterWatch.current.moved(letterSig) && touchedRef.current) scheduleSave(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [letterSig]);
 

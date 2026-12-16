@@ -9,7 +9,7 @@ vi.mock("react-leaflet", () => { const C = () => null; return { MapContainer: C,
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createAutosaver, namesAHouse, saveKindFor, DRAFT_DELAY_MS, LIVE_DELAY_MS, RETRY_MS, MAX_RETRIES,
-  restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, raiseAskFrom, sendWaitsLine } from "../offer-autosave.js";
+  restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, raiseAskFrom, sendWaitsLine, createLetterWatch } from "../offer-autosave.js";
 import { calculateOffers } from "@shared/offer-calc.js";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -114,6 +114,25 @@ test("moving to the house's own row drops what this form had pending", async () 
   await vi.advanceTimersByTimeAsync(DRAFT_DELAY_MS * 2);
   await saver.flush({ final: true });
   expect(run).not.toHaveBeenCalled();
+});
+
+// 2026-12-16: an offer the machine wrote has no saved letter terms, so the form opens on the usual
+// rows and the settings put the same rows back. That swallowed the first edit: the screen showed
+// $211,500, said "Saved", and Send went out at $221,500.
+const USUAL = [{ id: "tpl-0", label: "Financing", value: "Funded with cash or private loan" }, { id: "tpl-1", label: "Condition", value: "As-is" }];
+
+test("the first thing you change on an offer the machine wrote is saved", () => {
+  const watch = createLetterWatch("offer 221,500");
+  expect(watch.reseed(USUAL, USUAL.map((r, i) => ({ ...r, id: `t-${i}` })))).toBe(false);
+  expect(watch.moved("offer 211,500")).toBe(true);
+});
+
+test("opening an older offer still doesn't re-render its letter when the usual terms go in", () => {
+  const watch = createLetterWatch("built-in terms");
+  expect(watch.reseed(USUAL, [{ id: "tpl-0", label: "Financing", value: "Cash at close" }])).toBe(true);
+  expect(watch.moved("usual terms")).toBe(false);
+  expect(watch.moved("usual terms")).toBe(false);
+  expect(watch.moved("usual terms, new price")).toBe(true);
 });
 
 /* ---------- the editor's buttons ---------- */

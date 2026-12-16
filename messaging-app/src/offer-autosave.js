@@ -158,6 +158,33 @@ export function editorSettings({ settings = null, priced = null, underwriteMode 
   return s;
 }
 
+const sameRows = (a = [], b = []) => a.length === b.length && a.every((r, i) => r.label === b[i].label && r.value === b[i].value);
+
+/**
+ * createLetterWatch(signature) → { reseed, moved }: which changes to what the letter prints are yours.
+ *   reseed(rows, next)  your usual terms arrived and are going into the form. True when they change
+ *                       it; that one change isn't an edit, so opening an older offer saves nothing
+ *   moved(signature)    true when the letter moved and a person moved it
+ */
+export function createLetterWatch(signature = "") {
+  let last = signature;
+  let reseeding = false;
+  return {
+    reseed(rows, next) {
+      // The same rows move nothing: waiting for a change would swallow your first edit.
+      if (sameRows(rows, next)) return false;
+      reseeding = true;
+      return true;
+    },
+    moved(now) {
+      if (now === last) return false;
+      last = now;
+      if (reseeding) { reseeding = false; return false; }
+      return true;
+    },
+  };
+}
+
 /** raiseAskFrom(error) → { from, to, line } when the server refused a save as a raise on a sent offer. */
 export function raiseAskFrom(error) {
   if (!error || error.needsConfirm !== "raise") return null;
