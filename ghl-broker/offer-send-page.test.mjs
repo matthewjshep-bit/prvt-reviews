@@ -109,6 +109,21 @@ test("an unattended send carries the page link on both channels", async () => {
   assert.ok(r.json.previews.email.html.includes(`<a href="${link}">`), r.json.previews.email.html);
 });
 
+// 2026-12-16: the itemized rehab list left Create Offer, and the email still promised "the rehab
+// scope" at the link. It's named only when the offer carries one.
+test("the offer email promises a rehab scope only when the offer has one", async () => {
+  const bare = await mkOffer();
+  await ensureOfferPage({ store, locationId: LOC, offer: bare });
+  const without = await req("POST", `/api/offers/${bare.id}/send`, { channels: ["email"], docs: ["image"] });
+  assert.match(without.json.previews.email.html, /the comps and what your seller nets: </i);
+  assert.doesNotMatch(without.json.previews.email.html, /scope/i);
+
+  const itemized = await mkOffer({ scope: [{ label: "Roof replacement", cost: 12000 }] });
+  await ensureOfferPage({ store, locationId: LOC, offer: itemized });
+  const withOne = await req("POST", `/api/offers/${itemized.id}/send`, { channels: ["email"], docs: ["image"] });
+  assert.match(withOne.json.previews.email.html, /the comps, the rehab scope and what your seller nets: </i);
+});
+
 test("an operator's own message goes out as written — the link is theirs to leave out", async () => {
   const o = await mkOffer();
   const room = await ensureOfferPage({ store, locationId: LOC, offer: o });
