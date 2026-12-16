@@ -1579,6 +1579,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // waiting to save; otherwise say so and let you choose.
   useEffect(() => onOfferChanged((msg) => {
     const cur = rowRef.current;
+    // Deleted, here or in another window: what's waiting to save must not make it again.
+    if (msg.deleted && cur?.id === msg.id) { leavingRef.current = true; saver.current.cancel(); setError("This offer was deleted, so nothing here saves. Start a new one to keep working."); return; }
     if (!cur?.id || msg.local || msg.focus || msg.id !== cur.id) return;
     if (msg.updatedAt && cur.updatedAt && msg.updatedAt <= cur.updatedAt) return;
     if (!saver.current.idle()) { setOtherWindow(true); return; }

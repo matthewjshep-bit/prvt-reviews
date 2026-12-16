@@ -62,7 +62,7 @@ test("an offer opened from the list gets the same reply box a Today row would: t
   expect(t.party).toBe("agent");
 });
 
-test("the offer pane has the person, the house, Send and the way back to the table, and no timeline strip or Bot menu", () => {
+test("the offer pane has the person, the house, Send and the way back to the list, and no timeline strip or Bot menu", () => {
   const o = offer();
   const bodies = {
     offer: { ...o, arv: 560000, repairs: 60000 }, siblings: [o], thread: { messages: [], more: false }, coach: { proposals: [], taught: [] },
@@ -70,7 +70,7 @@ test("the offer pane has the person, the house, Send and the way back to the tab
     drafts: [], sendsEnabled: false,
   };
   const html = renderToStaticMarkup(<OfferPane offer={o} index={2} total={14} onPrev={() => {}} onNext={() => {}} onClose={() => {}} bodies={bodies} />);
-  for (const s of ["Dana Reyes", "· 12 Elm St", "3 of 14", "> Send</button>", 'aria-label="Back to the table"', "Edit offer", "Change status", 'aria-label="More"']) {
+  for (const s of ["Dana Reyes", "· 12 Elm St", "3 of 14", "> Send</button>", 'aria-label="Back to the list"', "Edit offer", "Change status", 'aria-label="More"']) {
     expect(html).toContain(s);
   }
   // Details is in ⋯ now (Matt, 2026-10-18); the strip and the Bot menu are gone.

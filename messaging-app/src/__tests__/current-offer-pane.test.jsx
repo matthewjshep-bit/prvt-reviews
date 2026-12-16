@@ -11,12 +11,13 @@ const aug = { id: "aug", contactId: "c1", address: A, cashAmount: 421556, status
   paperHeld: { at: "2026-09-25T02:07:34Z", reason: "we texted 400K on 2026-08-07 after this offer's $421,556", amount: 400000 } };
 const july = { id: "july", contactId: "c1", address: A, cashAmount: 416500, status: "countered", createdAt: "2026-07-27T22:35:00Z", sends: [{ ts: "2026-07-27T22:44:00Z" }] };
 
-test("the pane marks the current offer, calls the older one superseded, and offers the re-quote", () => {
+test("the pane marks the current offer, folds the older one, and says the letter is on hold with our number to use", () => {
   const html = renderToStaticMarkup(<OfferPanelBody offer={aug} siblings={[aug, july]} item={{ offerId: "aug" }} onRequote={() => {}} />);
   expect(html).toContain("current");
   expect(html).toContain("+1 older on this house");
-  expect(html).toContain("Paper held.");
-  expect(html).toContain("Re-quote at 400K");
+  expect(html).toContain("Letter on hold:");
+  expect(html).toContain("we texted $400,000, but this offer says $421,556.");
+  expect(html).toContain("Use $400,000");
 });
 
 test("a row that pointed at the older offer says it is showing the current one", () => {

@@ -7,10 +7,11 @@
 // needs a browser, so Today's server-rendered tests never load it.
 // The sheet sits under the editor's own windows (Send, PSA, …: z-40/50).
 
-import React, { Suspense, lazy, useEffect, useRef } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2, X } from "lucide-react";
 import { offerEditorUrl } from "./api.js";
 import { dealHref } from "./links.js";
+import { DeleteOfferConfirm } from "./DeleteOffer.jsx";
 
 const NewOffer = lazy(() => import("./NewOffer.jsx"));
 
@@ -24,6 +25,7 @@ const NewOffer = lazy(() => import("./NewOffer.jsx"));
  */
 export default function OfferEditorSheet({ offer, settings, contactId = null, address = "", onClose, onSaved, onOpenOffer, onDeal = null }) {
   const panel = useRef(null);
+  const [deleting, setDeleting] = useState(false);
   const opener = useRef(typeof document !== "undefined" ? document.activeElement : null);
   useEffect(() => {
     panel.current?.focus();
@@ -44,6 +46,7 @@ export default function OfferEditorSheet({ offer, settings, contactId = null, ad
         className="flex h-full w-full max-w-[1400px] flex-col bg-slate-50 shadow-2xl outline-none sm:w-[92vw]">
         <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
           <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-slate-900">{offer ? offer.address || "Offer" : "New offer"}</h2>
+          {offer?.status === "draft" && <button type="button" onClick={() => setDeleting(true)} className="text-xs text-slate-500 hover:text-red-700">Delete this draft…</button>}
           <a href={tabHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800">
             Open in a tab <ExternalLink size={11} />
           </a>
@@ -51,6 +54,7 @@ export default function OfferEditorSheet({ offer, settings, contactId = null, ad
             <X size={16} />
           </button>
         </div>
+        {deleting && <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-2.5"><DeleteOfferConfirm offer={offer} onClose={() => setDeleting(false)} onDeleted={onClose} /></div>}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
           {!settings ? (
             <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading your settings…</div>

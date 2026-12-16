@@ -1,0 +1,88 @@
+// pane-model.js — what the open offer's pane leads with, and the sentences it
+// says before something starts. Pure, so the buttons and the words are tested
+// without the page (OfferPane.jsx, ContactPane.jsx, OfferPanel.jsx, ui.jsx).
+
+import { fmtMoney } from "@shared/offer-calc.js";
+import { DEAD_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
+import { restoredInputs } from "./offer-autosave.js";
+
+const num = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
+const street = (o) => String(o?.address || "").split(",")[0].trim() || "this house";
+
+/**
+ * draftFigures(offer) → { arv, repairs, asking, ours }
+ * A draft's saved numbers, the ones the editor opens on (restoredInputs), so
+ * the pane and the editor never show two different ARVs. 0 when not given.
+ */
+export function draftFigures(offer) {
+  const f = restoredInputs({ restore: offer, snap: offer?.draft || null });
+  return { arv: num(f.arv), repairs: num(f.repairs), asking: num(f.askingPrice), ours: Number(offer?.cashAmount) || 0 };
+}
+
+/**
+ * draftButton(offer) → { label, title } | null
+ * A draft has one main button, and it opens the editor: the only place a
+ * house is priced and sent from. Null when it isn't a draft.
+ */
+export function draftButton(offer) {
+  if (offer?.status !== "draft") return null;
+  if (!(Number(offer.cashAmount) > 0)) return { label: "Price this house", title: "Open the offer form to price it (O)" };
+  if (offer.autoUnderwrite) return { label: "Check the price", title: "This number was worked out automatically. Open the offer form to check it and send it (O)" };
+  return { label: "Review and send", title: "Open the offer form: Send is there (O)" };
+}
+
+/**
+ * saidYes(offer, need) → whether they've said yes on this house: the price is
+ * agreed, or the row is on Needs you as a yes. Never a draft (nothing went
+ * out) or a deal (it's done).
+ */
+export function saidYes(offer, need = null) {
+  if (!offer || offer.deal || offer.status === "draft") return false;
+  return need?.kind === "yes" || (Boolean(priceAgreed(offer)) && !DEAD_STATUSES.has(effectiveStatus(offer)));
+}
+
+// The reasons a yes waits for the paper itself (shared/needs-matt.js needsMattReason).
+const WANTS_TERMS = new Set(["writing_up", "quotes_terms", "paper_ask"]);
+/** "Send terms" when what they're waiting for is the paper, else "Send offer" (the reply box has its own Send). */
+export const sendLabel = (need) => (WANTS_TERMS.has(need?.reason) ? "Send terms" : "Send offer");
+
+/**
+ * underContractLines(offer, settings) → the sentences under "Mark … under
+ * contract?": what pressing yes starts (routes/offers.js promoteToDeal and
+ * autoBlastOnPromote). `settings` null while they load: it says "if".
+ */
+export function underContractLines(offer, settings = null) {
+  const price = num(offer?.contract?.fields?.price) || num(offer?.cashAmount);
+  const auto = settings?.dispoAutopilot || {};
+  const lines = [`It becomes a deal${price ? ` at ${fmtMoney(price)}` : ""}. You check the price, our fee and the dates next.`];
+  if (!settings) lines.push("If deal texts are on, buyers who fit are queued a text about it, the first about 10 minutes later.");
+  else if (auto.autoBlastOnPromote === true) lines.push("Every buyer who fits is queued a text about it, the first about 10 minutes later. You can stop them on the deal.");
+  else lines.push("No buyer is texted until you press Find buyers on the deal.");
+  if (auto.showings?.askAgentOnPromote === true) lines.push("The agent is texted to ask for a walkthrough time.");
+  lines.push("Their GoHighLevel contact gets a tag and a note.");
+  return lines;
+}
+
+/** deleteLines(offer) → { title, text } for the delete confirm. A live deal says so first. */
+export function deleteLines(offer) {
+  const where = street(offer);
+  if (offer?.deal) return { title: `Delete the deal on ${where}?`, text: "This is a deal, not just an offer: its price, dates, buyers and documents go too. You can't undo it." };
+  if (offer?.status === "draft") return { title: `Delete the draft on ${where}?`, text: "Its numbers and comps go with it. You can't undo it." };
+  return { title: `Delete the offer on ${where}?`, text: "Its letter and documents go with it. You can't undo it. To close it and keep the record, use Status instead." };
+}
+
+/**
+ * letterHeldLine(offer, held) → the hold in plain words: "we texted 645K, but
+ * this offer says $590,000". `held` is paperHeldNow's answer; its reason is
+ * ours (shared/current-offer.js paperCheck), and one that doesn't read this
+ * way is shown as it is.
+ */
+export function letterHeldLine(offer, held) {
+  const texted = held?.amount > 0 ? fmtMoney(held.amount) : String(held?.reason || "").match(/\bwe (?:last )?texted (\$?\d[\d.,]*[KM]?)\b/i)?.[1] || "";
+  const ours = Number(offer?.cashAmount) || 0;
+  if (!texted || !ours) return held?.reason || "the number needs settling first.";
+  return `we texted ${texted}, but this offer says ${fmtMoney(ours)}.${held.amount > 0 ? "" : " It waits until you change our offer or send it yourself."}`;
+}
+
+/** A plain left click: the app takes it in place. Cmd, Ctrl, Shift or the middle button keeps the link. */
+export const isPlainClick = (e) => !e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;

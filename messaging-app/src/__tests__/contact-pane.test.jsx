@@ -35,7 +35,7 @@ test("the Offers split and the companion show one pane: the same name line, the 
   }
   // What's each page's own: the Offers split walks a list; the companion follows GHL.
   expect(panes.offers).toContain('aria-label="Next offer"');
-  expect(panes.offers).toContain('aria-label="Back to the table"');
+  expect(panes.offers).toContain('aria-label="Back to the list"');
   expect(panes.companion).not.toContain('aria-label="Next');
 });
 
