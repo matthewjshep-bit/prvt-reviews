@@ -1345,7 +1345,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           </label>
           <p className="mb-2 mt-1 text-xs text-slate-500">
             When Bricked is sure of its ARV, priced the repairs from what the agent said, and the number is under the list cap, the
-            draft becomes an offer and goes out the way a clean underwrite does (Automation → Bot replies → Playbooks: send the offer after a clean underwrite). It's priced at the
+            draft becomes an offer. It goes out by itself when "Send the written offer right away" is on (Automation → Bot replies → What it may send → Playbooks). It's priced at the
             share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
           </p>
           {(() => {

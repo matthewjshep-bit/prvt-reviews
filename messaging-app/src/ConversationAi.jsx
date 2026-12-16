@@ -14,7 +14,7 @@ import { VERDICT_LABEL, readSpanNote } from "@shared/graduation.js";
 import { outcomeRows, promptLine } from "@shared/reply-outcomes.js";
 import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings, listOffers, listWorkflows, saveConversationAi, setConversationEnabled } from "./api.js";
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
-import { fmtMoney } from "@shared/offer-calc.js";
+import { autoPricingOn, fmtMoney } from "@shared/offer-calc.js";
 import AskFirst from "./AskFirst.jsx";
 import Fold from "./GroupFold.jsx";
 import SaveBar from "./SaveBar.jsx";
@@ -256,7 +256,7 @@ export default function ConversationAi({ settings, onDirty = null }) {
         {askingOff && form.enabled && (
           <div className="mt-3">
             <AskFirst title="Turn the bot off?" no="Keep it on" yes="Turn it off" busy={toggling} onNo={() => setAskingOff(false)} onYes={() => setEnabled(false)}>
-              It stops writing replies, and every text set to send itself goes back to a draft. Turning it back on doesn't put those back: each one waits for your Send.
+              It stops writing replies, and every text set to send itself goes back to a draft. Turning it back on doesn't schedule those again: they wait for your Send, except that the nightly check may send a safe reply to someone who wrote to us in the last 3 days. This is the same switch as Pause on Automation → On &amp; off.
             </AskFirst>
           </div>
         )}
@@ -276,7 +276,7 @@ export default function ConversationAi({ settings, onDirty = null }) {
       </Fold>
 
       <Fold {...fold("send")} title="What it may send" hint="playbooks, follow-ups, hours and daily limit, counters, opt-outs">
-        <PartyPlaybooks {...card} workflows={workflows} />
+        <PartyPlaybooks {...card} workflows={workflows} pricingOn={autoPricingOn(settings)} />
         <FollowUpCard {...card} />
         <AutoSendCard {...card} version={version} />
         <CounterBandCard {...card} example={bandExample} />

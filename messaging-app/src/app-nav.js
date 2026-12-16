@@ -18,7 +18,7 @@
 
 export const PILLS = [
   { key: "offers", label: "Offers", lane: "agents", view: "history", about: "Houses we buy through listing agents." },
-  { key: "deals", label: "Deals", lane: "all", view: "deals" },
+  { key: "deals", label: "Deals", lane: "all", view: "deals", about: "Houses under contract: find the buyer, then get to closing." },
   { key: "luxury", label: "Luxury", lane: "luxury", view: "history", about: "Lots we buy from owners and sell to builders." },
 ];
 
@@ -49,10 +49,10 @@ export const GATEKEEPERS = { view: "gatekeepers", label: "Attorneys, title & esc
 
 // The More menu. "buyers" is Luxury → Builders, so the buyer list is "book".
 export const MORE = [
-  { view: "book", label: "Buyers" },
+  { view: "book", label: "Buyers", about: "Everyone who might buy our deals, and what they look for." },
   { view: "advanced", label: "Automation", about: "What the app does by itself. Work for you is on Offers, Deals and Luxury.", tabs: AUTOMATION_TABS, also: [GATEKEEPERS] },
-  { view: "flow", label: "Reports", tabs: REPORT_TABS },
-  { view: "settings", label: "Settings" },
+  { view: "flow", label: "Reports", about: "What came in, what went out, and what we made.", tabs: REPORT_TABS },
+  { view: "settings", label: "Settings", about: "Your company, pricing, contracts, alerts and connections." },
 ];
 export const COMPANION_LABEL = "Side window for GoHighLevel";
 

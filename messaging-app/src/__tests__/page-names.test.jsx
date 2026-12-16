@@ -17,3 +17,11 @@ test("nothing on screen or in Slack points at a page that was renamed", () => {
     .filter((f) => /(Autopilot|More|Machine|Autopilot settings) (→|&rarr;|->) ?[A-Z]/.test(said(fs.readFileSync(path.join(root, f), "utf8"))));
   expect(bad).toEqual([]);
 });
+
+// Sections that moved out of Settings, tabs that were renamed, and the block
+// the lessons used to sit in (2026-12-16).
+test("no page points at a section, tab or block that has gone", () => {
+  const gone = /Settings (→|&rarr;) ?(Agent Outreach|Dispositions|AI features|Auto-underwrite|Conversation AI|Luxury)|Offers (→|&rarr;) ?(Draft|New|Sent|Dead)\b|dashboard's Lessons|Reports (→|&rarr;) ?(Line|Flow|Funnel|Lessons)\b|Luxury (→|&rarr;) ?(Deals|Offers|Buyers|Owners)\b|the outreach page/;
+  const bad = [...files("messaging-app/src"), ...files("shared")].filter((f) => gone.test(said(fs.readFileSync(path.join(root, f), "utf8"))));
+  expect(bad).toEqual([]);
+});

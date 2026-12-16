@@ -15,6 +15,7 @@ import { BTN } from "./ui.jsx";
 import { isVcard } from "@shared/contact-card.js";
 import { contactCardUrl, sampleComposedCheckIns, getCheckInReport } from "./api.js";
 import VoiceNote from "./VoiceNote.jsx";
+import { appHref } from "./links.js";
 
 // What the pages call each kind of person. PARTY_LABEL stays "Investor": the
 // bot's prompts and the broker's reasons use it.
@@ -912,7 +913,7 @@ export function DeliveryWatchCard({ config, patch }) {
   const w = config.deliveryWatch || { enabled: false };
   return (
     <Section title="Delivery check"
-      intro="Every two hours it asks GoHighLevel whether the texts the app sent in the last day arrived. An answer to someone's text that the carrier blocked goes on Needs Matt and Slack #machine for a call or an email; it is never resent by itself. A number that came back dead or a landline (or unreachable twice) gets no more automatic texts; email and answers to their own texts still go. A buyer's dead number is tagged phone-dead in GoHighLevel.">
+      intro="Every two hours it asks GoHighLevel whether the texts the app sent in the last day arrived. An answer to someone's text that the carrier blocked goes on the Needs you list and Slack #machine for a call or an email; it is never resent by itself. A number that came back dead or a landline (or unreachable twice) gets no more automatic texts; email and answers to their own texts still go. A buyer's dead number is tagged phone-dead in GoHighLevel.">
       <Toggle checked={w.enabled} onChange={(v) => patch({ deliveryWatch: { ...w, enabled: v } })}>Check that our texts arrived</Toggle>
     </Section>
   );
@@ -923,15 +924,15 @@ export function DeliveryWatchCard({ config, patch }) {
 export function HeldToNeedsMattCard({ config, patch }) {
   const h = config.heldToNeedsMatt || { enabled: false, sentFlagged: false, stranded: false };
   return (
-    <Section title="Held replies to Needs Matt"
-      intro="A reply to an agent's text that the bot held for a person (the bot asked for one, or a check said it's your call) and still sits after 4 working hours puts their card on Needs Matt, as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off Needs Matt when their text turns two weeks old; the reply stays in their reply box. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
-      <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on Needs Matt</Toggle>
+    <Section title="Held replies on the Needs you list"
+      intro="A reply to an agent's text that the bot held for a person (the bot asked for one, or a check said it's your call) and still sits after 4 working hours puts their card on Offers → Needs you (the Needs Matt stage in GoHighLevel), as long as their text is under two weeks old. The card says why it was held, never what they wrote. It leaves once you text, email or talk to them, send or dismiss the reply, or they text again. Unanswered, it drops off the list when their text turns two weeks old; the reply stays in their reply box. Replies held only for their wording, counters, calls they asked for and buyers stay where they are. It never sends or holds anything.">
+      <Toggle checked={h.enabled === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, enabled: v } })}>Put held replies to agents on the Needs you list</Toggle>
       {h.enabled === true && (
         <div className="mt-2 pl-6">
-          <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent flagged for you on Needs Matt</Toggle>
-          <p className="mt-1 text-xs text-slate-500">A reply that went out while the bot asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents: the Needs Matt dry run shows how many first.</p>
+          <Toggle checked={h.sentFlagged === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, sentFlagged: v } })}>Also put replies the bot sent but flagged for you on the list</Toggle>
+          <p className="mt-1 text-xs text-slate-500">A reply that went out while the bot asked for a person, in the last week, until you text, email or talk to them or they text again. Nobody has counted these yet and it could be dozens of agents at once.</p>
           <div className="mt-2">
-            <Toggle checked={h.stranded === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, stranded: v } })}>Also put asks nobody is told about on Needs Matt</Toggle>
+            <Toggle checked={h.stranded === true} onChange={(v) => patch({ heldToNeedsMatt: { ...h, stranded: v } })}>Also put asks nobody is told about on the list</Toggle>
           </div>
           <p className="mt-1 text-xs text-slate-500">They asked for our offer in writing and there was none to send, they answered a text you typed yourself, or they asked a question or told us about a fixer and the bot's answer is held only for its wording. Also an agent who countered, called, and got no call back. Same wait and same two-week limit. These never start the pass clock.</p>
         </div>
@@ -1074,13 +1075,19 @@ export function ContactCardCard({ config, patch }) {
 
 /* ---------- per-party playbooks ---------- */
 
-export function PartyPlaybooks({ config, patch, workflows }) {
+// `pricingOn` is autoPricingOn(settings): with automatic pricing off a person
+// prices every house, and the words say who does what.
+export function PartyPlaybooks({ config, patch, workflows, pricingOn = false }) {
   const [party, setParty] = useState("agent");
   const pb = config.parties[party];
   const setPb = (next) => patch({ parties: { ...config.parties, [party]: { ...pb, ...next } } });
   // Matches the boxes actually drawn below, outbound intents included, so
   // "tick everything allowed" and the count never disagree with the list.
   const eligible = autoEligible(party);
+  const timers = config.driver?.timers || {};
+  const floatWhen = pricingOn ? "When the app prices a house, or some hours after you price one"
+    : timers.enabled ? `About ${timers.floatAfterHours ?? 4} hours after you price a house, or a day after for an offer you started yourself`
+      : "Once a house has a price";
   return (
     <Section title="Playbooks"
       intro="What it knows to do for each kind of contact. An agent is answered about your offers; a buyer about your deals and their buy box.">
@@ -1118,13 +1125,13 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.outreach?.enabled} onChange={(v) => setPb({ outreach: { enabled: v } })}>
                 <span className="font-semibold">First text to new agents</span>
               </Toggle>
-              <p className={HINT}>When the outreach page (or its daily sweep) imports an agent, draft the first text from their hook listing: saw it, we buy as-is for cash, got anything that needs work? Replaces the GoHighLevel workflow template. Tick "first text about their listing" below to let it go by itself.</p>
+              <p className={HINT}>When a new agent is added on Agent texts, by you or by the daily sweep, draft the first text from their listing: saw it, we buy as-is for cash, got anything that needs work? Replaces the GoHighLevel workflow template. Tick "first text about their listing" below to let it go by itself.</p>
             </div>
             <div>
               <Toggle checked={pb.realmCheck?.enabled} onChange={(v) => setPb({ realmCheck: { ...(pb.realmCheck || {}), enabled: v } })}>
-                <span className="font-semibold">Realm check when numbers land</span>
+                <span className="font-semibold">Text our number before the written offer</span>
               </Toggle>
-              <p className={HINT}>When an auto-underwrite creates an offer for an agent, draft a text that floats the number as a soft one and asks if it's in the realm before the formal offer goes. It waits in their reply box like any reply; tick "floated our number" on the auto-send list to let it go by itself.</p>
+              <p className={HINT}>{floatWhen}, draft a text that gives our number as a soft one and asks if it's in the realm, before the formal offer goes. Not if you have texted or talked to them since. It waits in their reply box like any reply; tick "floated our number" on the auto-send list to let it go by itself.</p>
               {pb.realmCheck?.enabled && (() => {
                 const rc = pb.realmCheck || {};
                 const setRc = (next) => setPb({ realmCheck: { ...rc, ...next } });
@@ -1133,7 +1140,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                 return (
                   <div className="mt-2 grid gap-1.5 border-l-2 border-slate-200 pl-3" data-testid="realm-check-float">
                     <Toggle checked={rc.leadWhenConfident !== false} onChange={(v) => setRc({ leadWhenConfident: v })}>
-                      Lead with our number when the underwrite is confident
+                      Lead with our number when the price is a confident one
                     </Toggle>
                     <Toggle checked={rc.withMath} onChange={(v) => setRc({ withMath: v })}>
                       Say how we got there first
@@ -1193,15 +1200,15 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                     % of theirs
                   </label>
                 )}
-                <p className={HINT}>On a listed house the first text floats our read and asks what the seller is hoping to get. When ours is far under their number (or the list price), no number goes: a polite "doesn't fit, send me other fixers", and the offer stays in Offers → Draft so you can price it by hand. Never marked passed.</p>
+                <p className={HINT}>On a listed house the first text floats our read and asks what the seller is hoping to get. When ours is far under their number (or the list price), no number goes: a polite "doesn't fit, send me other fixers", and the offer stays in Offers → Not sent yet so you can price it by hand. Never marked passed.</p>
               </div>
             )}
             {party === "agent" && (
               <div>
                 <Toggle checked={pb.qualifyFirst?.enabled} onChange={(v) => setPb({ qualifyFirst: { enabled: v } })}>
-                  <span className="font-semibold">Qualify the first-text house before underwriting</span>
+                  <span className="font-semibold">Ask about the first-text house before pricing it</span>
                 </Toggle>
-                <p className={HINT}>The house our first text names is an icebreaker. "It's a project" or "cosmetic fixer" about it gets one short question (big repairs or a refresh, and why the seller's selling) instead of an underwrite. A vague answer gets a polite pass and an ask for anything distressed, on market or off. Specific trouble (foundation, hoarder, estate, two big repairs) underwrites right away, and so does any house they bring up themselves.</p>
+                <p className={HINT}>The house our first text names is an icebreaker. "It's a project" or "cosmetic fixer" about it gets one short question (big repairs or a refresh, and why the seller's selling) {pricingOn ? "instead of a price" : "instead of going on your price list"}. A vague answer gets a polite pass and an ask for anything distressed, on market or off. Specific trouble (foundation, hoarder, estate, two big repairs) {pricingOn ? "is priced right away" : "goes on your price list right away"}, and so does any house they bring up themselves.</p>
               </div>
             )}
             {party === "agent" && (
@@ -1216,14 +1223,22 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.takeCheck?.enabled} onChange={(v) => setPb({ takeCheck: { enabled: v } })}>
                 <span className="font-semibold">Float our read first</span>
               </Toggle>
-              <p className={HINT}>When numbers land and the agent hasn't given their own ARV and rehab yet, draft "just did a quick underwrite, I'm thinking $850K ARV and $200K+ of rehab, what do you think?" — their read before our price. The realm check follows once they answer. Tick "floated our read" on the auto-send list to let it go by itself.</p>
+              <p className={HINT}>When a house has a price and the agent hasn't given their own ARV and rehab yet, draft "just did a quick underwrite, I'm thinking $850K ARV and $200K+ of rehab, what do you think?" — their read before our price. Our number follows once they answer. Tick "floated our read" on the auto-send list to let it go by itself.</p>
             </div>
             <div>
               <Toggle checked={pb.sendOffer?.onClearUnderwrite} onChange={(v) => setPb({ sendOffer: { ...(pb.sendOffer || {}), onClearUnderwrite: v } })}>
-                <span className="font-semibold">Send the offer after a clean underwrite</span>
+                <span className="font-semibold">Send the written offer right away</span>
               </Toggle>
-              <p className={HINT}>Send during working hours to agents who have replied. The number-first rule still applies unless the direct letter option below is on.</p>
-              {party === "agent" && pb.sendOffer?.onClearUnderwrite && <>
+              <p className={HINT}>{pricingOn ? <>When the app prices a house and every check passes, or you press "Let the bot send it" on one you priced</> : <>When you price a house from your price list and press "Let the bot send it"</>}: it goes during working hours, to agents who have replied. If the bot is set to text our number first, the number still goes first{pricingOn ? ", unless the direct option below is on" : ""}.</p>
+              {/* Only a house the app priced itself can go this way
+                  (ghl-broker/direct-letter.js). A saved choice is kept and said. */}
+              {party === "agent" && pb.sendOffer?.onClearUnderwrite && !pricingOn && pb.sendOffer.directGradeAFrom && (
+                <p className={HINT} data-testid="direct-letters-wait">
+                  "Send new Grade A offers immediately" is on{pb.sendOffer.directGradeBFrom ? ", Grade B too" : ""}, but it only works on houses the app prices by itself, and automatic pricing is off.
+                  While it is set, the bot texts our number on a house you priced instead of sending the written offer. <a className="font-semibold text-blue-700 hover:underline" href={`${appHref("/", "settings")}&section=auto-pricing`}>Automatic pricing</a>
+                </p>
+              )}
+              {party === "agent" && pb.sendOffer?.onClearUnderwrite && pricingOn && <>
                 <Toggle checked={Boolean(pb.sendOffer.directGradeAFrom)}
                   onChange={(v) => setPb({ sendOffer: { ...pb.sendOffer, directGradeBFrom: null, directGradeAFrom: v ? new Date().toISOString() : null } })}>
                   <span className="font-semibold">Send new hot or workable Grade A offers immediately</span>
@@ -1244,7 +1259,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                   onChange={(v) => setPb({ sendOffer: { ...(pb.sendOffer || {}), afterFloat: { ...(pb.sendOffer?.afterFloat || {}), enabled: v } } })}>
                   <span className="font-semibold">Send the written offer after a quiet float</span>
                 </Toggle>
-                <p className={HINT}>When we've floated our number by text and the agent hasn't answered for {pb.sendOffer?.afterFloat?.silenceHours || 24} working hours (weekends don't count), the letter goes by text and email "so you have it on file". Once per offer, only a number we'd put in writing (a clean underwrite, or one you priced or published), never to someone who answered, unsubscribed or that you stopped the bot on. At most {pb.sendOffer?.afterFloat?.dailyCap || 20} a day.</p>
+                <p className={HINT}>When we've floated our number by text and the agent hasn't answered for {pb.sendOffer?.afterFloat?.silenceHours || 24} working hours (weekends don't count), the letter goes by text and email "so you have it on file". Once per offer, only a number we'd put in writing {pricingOn ? "(a price the app was sure of, or one you approved)" : "(one you priced or approved)"}, never to someone who answered, unsubscribed or that you stopped the bot on. At most {pb.sendOffer?.afterFloat?.dailyCap || 20} a day.</p>
               </div>
             )}
             {party === "agent" && (
@@ -1284,7 +1299,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
               <Toggle checked={pb.lessons?.enabled} onChange={(v) => setPb({ lessons: { ...(pb.lessons || {}), enabled: v } })}>
                 <span className="font-semibold">Carry the lessons</span>
               </Toggle>
-              <p className={HINT}>Put the post-mortem digest from our own fell-through deals in front of it during a negotiation — the buyer line, "never past the ceiling", "a seller's break-even is not our number". Percentages only, never a dollar figure. The digest is the one saved on the dashboard's Lessons block; nothing here until a person saves one.</p>
+              <p className={HINT}>Put the post-mortem digest from our own fell-through deals in front of it during a negotiation — the buyer line, "never past the ceiling", "a seller's break-even is not our number". Percentages only, never a dollar figure. The digest is the one saved under Reports → Results → Suggested pricing changes; nothing here until a person saves one.</p>
             </div>
           </div>
         )}
@@ -1323,7 +1338,7 @@ export function PartyPlaybooks({ config, patch, workflows }) {
                         onChange={(e) => setPb({ autoSend: { ...pb.autoSend, intents: e.target.checked ? [...pb.autoSend.intents, intent] : pb.autoSend.intents.filter((x) => x !== intent) } })} />}
                   <span>
                     <span className="font-medium">{INTENT_LABEL[party][intent] || intent}</span>
-                    <span className="block text-xs text-slate-500">{INTENT_GLOSS[party][intent] || (intent === "realm_check" ? "the text it starts when an underwrite lands: floats our number, asks if it's in the realm" : "")}</span>
+                    <span className="block text-xs text-slate-500">{INTENT_GLOSS[party][intent] || (intent === "realm_check" ? "the text that gives our number once a house has a price, and asks if it's in the realm" : "")}</span>
                   </span>
                 </label>
               );

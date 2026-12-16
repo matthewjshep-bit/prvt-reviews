@@ -5,6 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AUTOMATION_TABS, LUXURY_TABS, MORE, PILLS, REPORT_TABS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, pageOf, resolveView, routeOf, startOf, urlFor } from "../app-nav.js";
 import { movedTo } from "../links.js";
+import { dealUrl } from "../CompanionDeals.jsx";
 import { NeedsChip } from "../ui.jsx";
 import { Workspace } from "../Desk.jsx";
 
@@ -143,6 +144,16 @@ test("the link on a GHL note opens that offer in the editor, and a blank form's 
 test("an offer id left in the address never reopens the editor over another page", () => {
   expect(startOf("/deals", "?view=deals&offer_id=o1").offerId).toBe("");
   expect(startOf("/", "?view=history&offer_id=o1").offerId).toBe("");
+});
+
+// The side window's "Deal" link names the offer, the page and the deal at once.
+test("the Deal link in the side window opens that deal on Deals, never the offer form", () => {
+  const u = new URL(dealUrl("d1"), "http://app.test");
+  const start = startOf(u.pathname, u.search);
+  expect(start).toMatchObject({ route: { lane: "all", view: "deals" }, offerId: "", drawerId: "" });
+  const at = new URL(historyUrl(start.route, { pathname: u.pathname, search: u.search }), "http://app.test");
+  expect(at.pathname).toBe("/deals");
+  expect(at.searchParams.get("deal_id")).toBe("d1");
 });
 
 test("Offers leaves luxury lots out, Luxury shows only them, and /deals shows every kind", () => {
