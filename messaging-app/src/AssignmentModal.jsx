@@ -1,7 +1,6 @@
 // AssignmentModal.jsx — fill in the blanks of the Assignment of Contract
-// agreement for one offer and render it as a text PDF on the server. This is
-// the DISPOSITIONS document: it goes to the end buyer (Assignee), never the
-// seller. Clause wording is edited in Settings → Assignment contract.
+// agreement for one offer and render it as a text PDF on the server. It goes
+// to the buyer (the Assignee), never the seller. Clause wording is edited in Settings → Assignment contract.
 // Regenerating rehydrates the last-used fields from offer.assignment.fields.
 
 import React, { useState } from "react";
@@ -10,19 +9,19 @@ import { generateAssignment } from "./api.js";
 
 const INPUT_CLS =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
-const LABEL_CLS = "mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500";
+const LABEL_CLS = "mb-1 block text-xs font-semibold text-slate-600";
 
 const ymd = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 // Defined outside the modal so the input keeps its identity (and focus)
 // across parent re-renders.
-function Field({ label, value, onChange, type = "text", span, placeholder }) {
+function Field({ label, value, onChange, type = "text", placeholder }) {
   return (
-    <div className={span ? "sm:col-span-2" : ""}>
+    <label className="block">
       <span className={LABEL_CLS}>{label}</span>
       <input type={type} className={INPUT_CLS} value={value} onChange={onChange} placeholder={placeholder} />
-    </div>
+    </label>
   );
 }
 
@@ -84,15 +83,15 @@ export default function AssignmentModal({ offer, settings, onClose, onGenerated 
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Assignment of contract" className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <div className="text-lg font-bold">Assignment of contract</div>
-            <div className="text-sm text-slate-500">
-              {offer.address || "Offer"} · for the end buyer (dispositions) — not the seller
+            <h2 className="text-lg font-bold">Assignment of contract</h2>
+            <div className="text-sm text-slate-600">
+              {offer.address || "Offer"} · for the buyer, not the seller
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -104,30 +103,30 @@ export default function AssignmentModal({ offer, settings, onClose, onGenerated 
           <Field label="Property address" value={fields.address} onChange={patch("address")} />
           <Field label="Assignor (you)" value={fields.assignorName} onChange={patch("assignorName")} placeholder="Your name" />
           <Field label="Assignor company" value={fields.assignorCompany} onChange={patch("assignorCompany")} placeholder="Your LLC" />
-          <Field label="Assignee / buyer" value={fields.assigneeName} onChange={patch("assigneeName")} placeholder="End buyer's name" />
+          <Field label="Assignee (the buyer)" value={fields.assigneeName} onChange={patch("assigneeName")} placeholder="The buyer's name" />
           <Field label="Assignee company" value={fields.assigneeCompany} onChange={patch("assigneeCompany")} placeholder="Buyer's LLC" />
-          <Field label="Total purchase price" value={fields.totalPrice} onChange={patch("totalPrice")}
-            placeholder="$ — contract price + your fee" />
+          <Field label="Buyer pays, in all" value={fields.totalPrice} onChange={patch("totalPrice")}
+            placeholder="$, contract price plus our fee" />
           <Field label="Deposit (non-refundable)" value={fields.deposit} onChange={patch("deposit")} placeholder="$" />
           <Field label="Deposit due on or before" type="date" value={fields.depositDueDate} onChange={patch("depositDueDate")} />
           <Field label="Closing on or before" type="date" value={fields.closingDate} onChange={patch("closingDate")} />
         </div>
 
-        <div className="mt-2 text-xs text-slate-500">
-          The total price includes the original contract price plus your assignment fee. Empty fields print
-          as blank lines to fill in by hand. Clause wording is edited in Settings → Assignment contract.
+        <div className="mt-2 text-xs text-slate-600">
+          What the buyer pays in all is our contract price plus our fee. Empty fields print as blank lines to
+          fill in by hand. Making it sends nothing. The wording is edited in Settings → Assignment contract.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button type="button" onClick={doGenerate} disabled={busy}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-            {pdfUrl ? "Regenerate assignment" : "Generate assignment"}
+            {pdfUrl ? "Make it again" : "Make the assignment"}
           </button>
           {pdfUrl && !busy && (
             <a href={pdfUrl} target="_blank" rel="noreferrer"
               className="flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">
-              <FileText size={16} /> Open assignment PDF
+              <FileText size={16} /> Open the PDF
             </a>
           )}
         </div>

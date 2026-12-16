@@ -37,7 +37,10 @@ test("the post-mortem page shows the gap, the seller's number, the buyer's words
   expect(html).toContain("ARV is 1.7-1.9M");
   expect(html).toContain("Buyers passed on price");
   expect(html).toContain("Run the line before answering a named price.");
-  expect(html).toContain("reading by session");
+  expect(html).toContain("Most a flipper would pay");
+  expect(html).toContain("Why it died");
+  // A deal that sold has nothing to explain away.
+  expect(renderToStaticMarkup(<PostMortemBody pm={pm} sold />)).toContain("How it went");
 });
 
 test("the lessons block renders the recommendations with their evidence and an Apply button per settings delta", () => {
