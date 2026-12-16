@@ -84,8 +84,8 @@ export default function FunnelView({ days = 30, end = "" }) {
       {data.eventsTruncated ? <ErrorBar>There was more activity in this period than one read holds, so some counts are low. Pick a shorter period.</ErrorBar> : null}
       <KpiRow items={funnelKpis(f)} />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="mb-1 text-sm font-bold">Where they go</h3>
           <p className="mb-3 text-xs text-slate-500">
             Each offer counts once a step, on the day it got there. An offer sent before this period can be in here, so
@@ -94,7 +94,7 @@ export default function FunnelView({ days = 30, end = "" }) {
           <FunnelBars f={f} />
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="mb-1 text-sm font-bold">How far apart we are</h3>
           <p className="mb-3 text-xs text-slate-500">
             When an agent counters: how much over our number, and what happened next.
@@ -137,7 +137,7 @@ export default function FunnelView({ days = 30, end = "" }) {
         </section>
       </div>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold">Why buyers said no</h3>
