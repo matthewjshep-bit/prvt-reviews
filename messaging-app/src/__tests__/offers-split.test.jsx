@@ -61,21 +61,22 @@ test("an offer opened from the list gets the same reply box a Today row would: t
   expect(t.party).toBe("agent");
 });
 
-test("the offer pane has the person, the house, Send and the way back to the list, and no timeline strip or Bot menu", () => {
+test("the offer pane has the person, the house and Send, and no arrows, timeline strip or Bot menu", () => {
   const o = offer();
   const bodies = {
     offer: { ...o, arv: 560000, repairs: 60000 }, siblings: [o], thread: { messages: [], more: false }, coach: { proposals: [], taught: [] },
     timeline: { moments: [{ at: "2026-09-12T18:00:00Z", kind: "sent", label: "offer sent", who: "us" }], total: 1, next: o.nextFollowUp, bot: { held: false, pace: "normal", conversationEnabled: true } },
     drafts: [], sendsEnabled: false,
   };
-  const html = renderToStaticMarkup(<OfferPane offer={o} index={2} total={14} onPrev={() => {}} onNext={() => {}} onClose={() => {}} bodies={bodies} />);
-  for (const s of ["Dana Reyes", "· 12 Elm St", "3 of 14", "> Send</button>", 'aria-label="Back to the list"', "Edit offer", "Change status", 'aria-label="More"']) {
+  const html = renderToStaticMarkup(<OfferPane offer={o} bodies={bodies} />);
+  for (const s of ["Dana Reyes", "· 12 Elm St", "> Send</button>", "Edit offer", "Change status", 'aria-label="More"']) {
     expect(html).toContain(s);
   }
   // Details is in ⋯ now (Matt, 2026-10-18); the strip and the Bot menu are gone.
   expect(html).not.toMatch(/>\s*Details\s*</);
   expect(html).not.toContain("offer sent");
   expect(html).not.toContain('aria-label="Bot:');
+  expect(html).not.toMatch(/aria-label="(?:Next|Previous) offer"|\d+ of \d+/);
   expect(html).toContain("The bot has nothing drafted");   // the reply box, as on Today
 });
 

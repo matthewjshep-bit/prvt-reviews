@@ -5,6 +5,8 @@
 import { fmtMoney } from "@shared/offer-calc.js";
 import { DEAD_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
 import { restoredInputs } from "./offer-autosave.js";
+import { needLabel } from "./needs-view.js";
+import { statusWord } from "./offer-place.js";
 
 const num = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
 const street = (o) => String(o?.address || "").split(",")[0].trim() || "this house";
@@ -20,14 +22,18 @@ export function draftFigures(offer) {
 }
 
 /**
- * draftButton(offer) → { label, title } | null
- * A draft has one main button, and it opens the editor: the only place a
- * house is priced and sent from. Null when it isn't a draft.
+ * draftButton(offer, settings) → { label, title } | null
+ * A draft, and an offer whose number nobody has approved, have one main
+ * button, and it opens the editor: the only place a house is priced and
+ * checked. Null when there's nothing to price or check. Goes by the list's own
+ * status word, so the row and the open offer never disagree.
  */
-export function draftButton(offer) {
-  if (offer?.status !== "draft") return null;
-  if (!(Number(offer.cashAmount) > 0)) return { label: "Price this house", title: "Open the offer form to price it (O)" };
-  if (offer.autoUnderwrite) return { label: "Check the price", title: "This number was worked out automatically. Open the offer form to check it and send it (O)" };
+export function draftButton(offer, settings = null) {
+  if (!offer || offer.deal) return null;
+  const word = statusWord({ ...offer, supersededBy: null }, { settings });
+  if (word.key === "check") return { label: word.label, title: `${word.title}. Open the offer form to check it and send it (O)` };
+  if (offer.status !== "draft") return null;
+  if (word.key === "needs_price") return { label: "Price this house", title: "Open the offer form to price it (O)" };
   return { label: "Review and send", title: "Open the offer form: Send is there (O)" };
 }
 
@@ -41,10 +47,8 @@ export function saidYes(offer, need = null) {
   return need?.kind === "yes" || (Boolean(priceAgreed(offer)) && !DEAD_STATUSES.has(effectiveStatus(offer)));
 }
 
-// The reasons a yes waits for the paper itself (shared/needs-matt.js needsMattReason).
-const WANTS_TERMS = new Set(["writing_up", "quotes_terms", "paper_ask"]);
-/** "Send terms" when what they're waiting for is the paper, else "Send offer" (the reply box has its own Send). */
-export const sendLabel = (need) => (WANTS_TERMS.has(need?.reason) ? "Send terms" : "Send offer");
+/** "Send terms" when what they're waiting for is the paper, as the row says it, else "Send offer" (the reply box has its own Send). */
+export const sendLabel = (need) => (need && needLabel(need) === "Send terms" ? "Send terms" : "Send offer");
 
 /**
  * underContractLines(offer, settings) → the sentences under "Mark … under

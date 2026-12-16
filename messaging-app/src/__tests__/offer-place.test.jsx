@@ -2,7 +2,8 @@
 // one next step, and who needs a person (offer-place.js). Names invented.
 import { test, expect } from "vitest";
 import { annotateCurrent } from "@shared/current-offer.js";
-import { ALL, TABS, askOf, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed } from "../offer-place.js";
+import { ALL, TABS, askOf, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed, doneSince } from "../offer-place.js";
+import { draftButton } from "../pane-model.js";
 
 // Tuesday 2026-12-15, 10am Pacific.
 const NOW = Date.parse("2026-12-15T18:00:00Z");
@@ -106,6 +107,27 @@ test("a number worked out automatically says Check the price until a person stan
   const hot = { ...auto, hot: { at: ago(1), by: "operator", reason: "agent is writing it up" } };
   expect(nextStep(hot, ctx)).toMatchObject({ label: "Check the price", action: "price" });
   expect(nextStep(hot, ctx).why).toContain("our number hasn't gone out");
+});
+
+// 2026-12-16: the row said Priced and Price it, and the same offer opened on Check the price.
+test("a draft the app priced by itself says Check the price in the list and when it's open, until someone approves it", () => {
+  const draft = row({ status: "draft", cashAmount: 545000, ...AI });
+  for (const o of [draft, { ...draft, needsMatt: { kind: "price", why: "Price it: the agent has waited 2 days for our number", at: ago(2) } }]) {
+    expect(statusWord(o, ctx).label).toBe("Check the price");
+    expect(nextStep(o, ctx)).toMatchObject({ label: "Check the price", action: "price" });
+    expect(draftButton(o).label).toBe("Check the price");
+  }
+  const approved = { ...draft, approved: { amount: 545000, at: ago(0), by: "operator" } };
+  expect([statusWord(approved, ctx).label, nextStep(approved, ctx).label, draftButton(approved).label]).toEqual(["Priced", "Review and send", "Review and send"]);
+  // A row made with nothing looked up: the price on it is a person's.
+  const bare = row({ status: "draft", cashAmount: 545000, autoUnderwrite: { ...AI.autoUnderwrite, skeleton: true } });
+  expect([statusWord(bare, ctx).label, nextStep(bare, ctx).label, draftButton(bare).label]).toEqual(["Priced", "Review and send", "Review and send"]);
+});
+
+test("no terms go out on a price nobody has checked, even when they said yes", () => {
+  const yes = row({ status: "new", ...AI, needsMatt: { kind: "yes", reason: "writing_up", why: "They're writing it up", at: ago(1) } });
+  expect(nextStep(yes, ctx)).toMatchObject({ label: "Check the price", action: "price", rank: 0 });
+  expect(nextStep(out({ needsMatt: yes.needsMatt }), ctx).label).toBe("Send terms");
 });
 
 test("a row that isn't sent has one button: price it, look it over, or send it", () => {
@@ -217,16 +239,23 @@ test("an agent who already has our number is owed an answer, not a price", () =>
   expect(nextStep(rows[0], ctx)).toMatchObject({ label: "Reply", action: "reply", why: "They named 600K", passes: "Passes automatically Thu 10am" });
 });
 
-test("Needs you reads the house that passes soonest first, then whoever has waited longest, then our own loose ends", () => {
-  const need = (kind, landed, passAt) => ({ needsMatt: { kind, landedAt: ago(landed), passAt, why: "x" } });
+// 2026-12-16: a fresh "they're writing it up" sat 24th of 38, under every older question.
+test("Needs you reads anyone who said yes first, then a house passing within a day, then whoever has waited longest, then our own loose ends", () => {
+  const need = (kind, waited, more = {}) => ({ needsMatt: { kind, at: ago(waited), landedAt: ago(0), why: "x", ...more } });
   const rows = [
-    out({ id: "no-pass-new", ...need("yes", 1) }), out({ id: "our-own", nextFollowUp: { kind: "none", at: null } }),
-    row({ id: "passes-later", status: "draft", ...need("price", 2, inDays(1.2)) }), out({ id: "no-pass-old", ...need("paper", 5) }),
-    row({ id: "passes-soon", status: "draft", ...need("price", 3, inDays(0.1)) }),
+    out({ id: "question", ...need("paper", 5) }), out({ id: "our-own", nextFollowUp: { kind: "none", at: null } }),
+    row({ id: "unpriced", status: "draft", cashAmount: 0, ...need("price", 9, { passAt: inDays(1.2) }) }),
+    row({ id: "passes-today", status: "draft", cashAmount: 0, ...need("price", 3, { passAt: inDays(0.4) }) }), row({ id: "passes-now", status: "draft", cashAmount: 0, ...need("price", 2, { passAt: inDays(0.1) }) }),
+    out({ id: "held", heldReply: { contactId: "q", at: ago(1), text: "When can you close?" } }),
+    out({ id: "yes-today", ...need("yes", 0, { reason: "writing_up" }) }), out({ id: "yes-before", ...need("yes", 1, { reason: "approve" }) }),
+    out({ id: "accepted", status: "accepted", statusAt: ago(2) }),
+    // Their question is held, and they've already agreed our price.
+    out({ id: "agreed", agreed: { amount: 300000, at: ago(1), via: "acceptance" }, heldReply: { contactId: "r", at: ago(0.5), text: "What's next?" } }),
   ];
-  const want = ["passes-soon", "passes-later", "no-pass-old", "no-pass-new", "our-own"];
+  const want = ["accepted", "yes-before", "agreed", "yes-today", "passes-now", "passes-today", "unpriced", "question", "held", "our-own"];
   expect([...rows].sort(orderOf("needs", ctx)).map((o) => o.id)).toEqual(want);
   expect([...rows].sort((a, b) => byNeed(askOf(a, ctx), askOf(b, ctx))).map((o) => o.id)).toEqual(want);
+  expect(TABS[0].hint).toMatch(/said yes is first/);
 });
 
 test("Not sent yet and Done read newest first; Active reads hot, countered, then the soonest step", () => {
@@ -235,6 +264,50 @@ test("Not sent yet and Done read newest first; Active reads hot, countered, then
   expect(ids("done", [row({ id: "before", status: "passed", statusAt: ago(5) }), row({ id: "today", status: "we_passed", statusAt: ago(0) })])).toEqual(["today", "before"]);
   const at = (d) => ({ nextFollowUp: { who: "machine", kind: "offer_nudge", at: inDays(d) } });
   expect(ids("active", [out({ id: "late", ...at(5) }), out({ id: "soon", ...at(1) }), out({ id: "counter", status: "countered", ...at(9) }), out({ id: "hot", hot: { at: ago(1), by: "operator" }, ...at(8) })])).toEqual(["hot", "counter", "soon", "late"]);
+});
+
+/* ---------- what you just did ---------- */
+
+test("a row you just answered leaves Needs you at once, and comes back only if the list still has it later", () => {
+  const readAt = ago(0.005);   // seven minutes ago
+  const book = [out({ id: "asks", contactId: "a" }), out({ id: "waits", contactId: "b" }), row({ id: "unpriced", contactId: "c", status: "draft", cashAmount: 0 })];
+  const needs = [
+    { contactId: "a", kind: "paper", offerId: "asks", why: "They asked for proof of funds", at: ago(1), readAt },
+    { contactId: "c", kind: "price", offerId: "unpriced", why: "Price it", at: ago(1), readAt },
+  ];
+  const held = [{ draftId: "d", contactId: "b", address: null, at: ago(1), text: "Which house?" }];
+  const left = (replied, now = NOW, list = needs) => needsYou(annotateCurrent(book), list, held, { replied: new Map(replied), now }).rows.filter((o) => o.needsMatt || o.heldReply).map((o) => o.id);
+  expect(left([])).toEqual(["asks", "waits", "unpriced"]);
+  expect(left([["a", { at: NOW, sent: true }]])).toEqual(["waits", "unpriced"]);
+  expect(left([["b", { at: NOW, sent: true }]])).toEqual(["asks", "unpriced"]);
+  // Binning the bot's words answers the held reply, not what they asked for.
+  expect(left([["a", { at: NOW, sent: false }], ["b", { at: NOW, sent: false }]])).toEqual(["asks", "unpriced"]);
+  // A text isn't a price: they're still waiting for our number.
+  expect(left([["c", { at: NOW, sent: true }]])).toEqual(["asks", "waits", "unpriced"]);
+  // The list was read again after the reply and still has them: believe it.
+  const later = NOW + 20 * 60000;
+  expect(left([["a", { at: NOW, sent: true }]], later, needs.map((n) => ({ ...n, readAt: new Date(later).toISOString() })))).toContain("asks");
+});
+
+test("approving the number, sending it or closing the house settles its line at once; a text doesn't approve a number", () => {
+  const readAt = ago(0.005), now = new Date(NOW).toISOString();
+  const approve = { kind: "yes", reason: "approve", readAt };
+  const agreed = out({ agreed: { amount: 300000, at: ago(1), via: "acceptance" } });
+  expect(doneSince(approve, agreed, { at: NOW, sent: true }, NOW)).toBe(false);
+  expect(doneSince(approve, { ...agreed, approved: { amount: 300000, at: now, by: "operator" } }, null, NOW)).toBe(true);
+  const price = { kind: "price", readAt };
+  expect(doneSince(price, row({ status: "new" }), null, NOW)).toBe(false);
+  expect(doneSince(price, out({ sends: [{ ts: now, channels: ["sms"], results: { sms: { ok: true } } }] }), null, NOW)).toBe(true);
+  expect(doneSince(price, row({ status: "we_passed", statusAt: now }), null, NOW)).toBe(true);
+  expect(doneSince(price, row({ status: "we_passed", statusAt: ago(3) }), null, NOW)).toBe(false);
+});
+
+test("a held reply says what they wrote and, in plain words, why ours didn't go", () => {
+  const { rows } = placed([out({ id: "h", contactId: "a" })], [], [{ draftId: "d", contactId: "a", address: null, at: ago(1), text: "Which house?", reason: "asked if this is a bot" }]);
+  const step = nextStep(rows[0], ctx);
+  expect(step.why).toBe("They wrote: “Which house?”");
+  expect(step.note).toBe("The bot wrote a reply but didn't send it: they asked if they're talking to a bot.");
+  expect(step.title).toBe("asked if this is a bot");
 });
 
 /* ---------- small things ---------- */

@@ -11,7 +11,8 @@
 // scroll off the top makes you hunt for the button you opened it for.
 //
 // It owns no state that matters: every action is a callback, so the parent
-// keeps being the one place an offer is mutated.
+// keeps being the one place an offer is mutated. The one thing it asks first
+// is "Mark under contract": UnderContract.jsx says what that starts.
 
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -23,6 +24,7 @@ import { PROPERTY_DETAIL_FIELDS, propertyDossier, addressKey } from "@shared/con
 import { getContactProfile, ghlContactUrl, zillowUrl } from "./api.js";
 import { CHANNEL_LABELS } from "./SendModal.jsx";
 import { AttachWarning, ChecksLine, CurrentPill, PaperHeldBanner, StagePill, StatusMenu, StatusPill } from "./ui.jsx";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent } from "@shared/current-offer.js";
 
 const CARD = "rounded-xl border border-slate-200 bg-white p-3.5";
@@ -267,8 +269,11 @@ export default function OfferDetailModal({
   offer, siblings = [], contactName, queue = null, queueLabel = "",
   onClose, onSelect, onEdit, onSend, onPsa, onContract, onAssignment, onNetSheet,
   onPromote, onDealNav, onOfferPage, onStatus, statusBusy = false,
-  onRequote = null, requoting = false,
+  onRequote = null, requoting = false, settings = null,
 }) {
+  // What a yes does once he's read what it starts: { id, run }, or null.
+  const [signing, setSigning] = useState(null);
+  const asking = signing?.id === offer.id && !offer.deal;
   const { cash, sellerFinance: sf, leaseOption: lo } = offer.calc?.offers || {};
   const history = offer.statusHistory || [];
   const sends = offer.sends || [];
@@ -305,14 +310,15 @@ export default function OfferDetailModal({
       // A dropdown open inside the window (the status menu) owns the keyboard
       // while it's up: Escape closes the menu, not the window behind it.
       if (document.querySelector('[role="menu"]')) return;
-      if (e.key === "Escape") { onClose?.(); return; }
+      // The question under the header closes first, then the window.
+      if (e.key === "Escape") { if (asking) setSigning(null); else onClose?.(); return; }
       if (!canNavigate || e.target.closest?.("input, textarea, select")) return;
       if (e.key === "ArrowLeft" && prev) onSelect(prev);
       if (e.key === "ArrowRight" && next) onSelect(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onSelect, canNavigate, prev, next]);
+  }, [onClose, onSelect, canNavigate, prev, next, asking]);
 
   const navBtn = "rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-30";
 
@@ -368,9 +374,9 @@ export default function OfferDetailModal({
                     no outcome to set (the server rejects one), so it stays a
                     label until the offer is created. */}
                 {onStatus && !draft
-                  ? <StatusMenu offer={menuOffer} busy={statusBusy} onDealNav={onDealNav}
-                      onSelect={(status) => onStatus(offer, status)} />
-                  : <StatusPill offer={offer} small />}
+                  ? <StatusMenu offer={menuOffer} busy={statusBusy} onDealNav={onDealNav} settings={settings}
+                      onSelect={(status) => (status === "accepted" ? setSigning({ id: offer.id, run: () => onStatus(offer, status) }) : onStatus(offer, status))} />
+                  : <StatusPill offer={offer} settings={settings} small />}
                 <AttachWarning offer={offer} />
                 {canNavigate && index >= 0 && (
                   <>
@@ -398,9 +404,9 @@ export default function OfferDetailModal({
           </div>
           <div className="flex items-center gap-2">
             {!draft && !offer.deal && onPromote && (
-              <button type="button" onClick={() => onPromote(offer)}
+              <button type="button" onClick={() => setSigning({ id: offer.id, run: () => onPromote(offer) })}
                 className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800 hover:bg-amber-100"
-                title="Accepted offer — start tracking it as an active deal">
+                title="Both sides signed: make it a deal. It says what starts first.">
                 <Briefcase size={14} /> Mark under contract
               </button>
             )}
@@ -426,6 +432,12 @@ export default function OfferDetailModal({
               <X size={18} />
             </button>
           </div>
+          {asking && (
+            <div className="w-full">
+              <UnderContractConfirm offer={offer} settings={settings} busy={statusBusy} onClose={() => setSigning(null)}
+                onYes={() => { setSigning(null); signing.run(); }} />
+            </div>
+          )}
         </div>
 
         {/* Three lanes: the document, the numbers, the paperwork. Below xl they

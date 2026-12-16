@@ -3,26 +3,26 @@
 // 2026-10-18: "it should be a simple, really good, easy UI that's all the
 // same across the board").
 //
-//   ┌ Bill Sauneuf · 5426 S Lawrence St  [GHL: Offer Out ▾]     1 of 59 ‹ › ┐
+//   ┌ Bill Sauneuf · 5426 S Lawrence St  [GHL: Offer Out ▾]               ┐
 //   │ Needs you: why, in one line                                          │
 //   │ [what to do next]     Status ▾ · Edit offer · Call · Coach · ⋯       │
 //   ├ the offer                  │ the conversation + the reply box        ┤
 //   └                            │                                         ┘
 //
-// A page says only what is its own, through slots: `nav` (n of N ‹ › ✕),
-// `need` (why the row needs him), `why` (anything else under the name),
+// A page says only what is its own, through slots: `need` and `held` (why the
+// row needs him: the list's item, or the bot's reply waiting on him), `why` (anything else under the name),
 // `lead` (its button), `moreItems` (anything else, in ⋯) and `panel` (a
-// question one of those asks). A draft always leads with the editor, and a
-// yes with "Mark under contract" (pane-model.js). The parts are PaneParts.jsx.
+// question one of those asks). Stepping to the next offer is the list's own row
+// above the pane (OffersHistory.jsx). A draft, and a number nobody has
+// approved, lead with the editor, and a yes with "Mark under contract" (pane-model.js). The parts are PaneParts.jsx.
 
 import React, { useState } from "react";
-import { ChevronLeft, ChevronRight, FileSignature, Loader2, Pencil, UserPlus, X } from "lucide-react";
-import { PaneActions, PaneBody, PaneHeading, UnderContractConfirm, useStatusChange } from "./PaneParts.jsx";
+import { FileSignature, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { PaneActions, PaneBody, PaneHeading, useStatusChange } from "./PaneParts.jsx";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 import { addToBuyers } from "./api.js";
 import { draftButton, saidYes } from "./pane-model.js";
 import { BTN, BTN_PRIMARY } from "./ui.jsx";
-
-const NAV = "rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-50 disabled:cursor-default disabled:opacity-40";
 
 /**
  * <AddToBuyersForm contactId onClose /> — an agent who buys, into the buyer
@@ -64,35 +64,16 @@ export function AddToBuyersForm({ contactId, onClose }) {
 }
 
 /**
- * <PaneNav index total onPrev onNext onClose noun picker>{children}</PaneNav>
- * "3 of 12" ‹ › and, on a page with a table behind it, ✕.
- *   noun      what J/K step through: "row" (the Desk) or "offer"
- *   children  anything that hangs off the nav (the Desk's key help)
- */
-export function PaneNav({ index, total, onPrev, onNext, onClose = null, noun = "row", picker = null, children = null }) {
-  return (
-    <div className="relative flex shrink-0 items-center gap-1.5">
-      {picker && <span className="hidden md:contents">{picker}</span>}
-      {total > 0 && index >= 0 && <span className="mr-auto text-xs tabular-nums text-slate-600 md:mr-0">{index + 1} of {total}</span>}
-      <button type="button" className={NAV} onClick={onPrev} disabled={!onPrev} title={`Previous ${noun} (K)`} aria-label={`Previous ${noun}`}><ChevronLeft size={16} /></button>
-      <button type="button" className={NAV} onClick={onNext} disabled={!onNext} title={`Next ${noun} (J)`} aria-label={`Next ${noun}`}><ChevronRight size={16} /></button>
-      {onClose && <button type="button" className={NAV} onClick={onClose} title="Back to the list (Esc)" aria-label="Back to the list"><X size={16} /></button>}
-      {children}
-    </div>
-  );
-}
-
-/**
  * <ContactPane … />
  *   pane, item, targets, convo   usePane's answer and what it read (PaneParts.jsx)
  *   label                        the section's aria-label
- *   nav, need, why, lead, moreItems, panel   the page's own slots (above)
+ *   need, held, why, lead, moreItems, panel   the page's own slots (above)
  *   rowOfferId, onStatusChanged, onDeal   PaneActions' and the editor's
  *   defaultTab                   below laptop width: "conversation" or "offer"
  *   className                    the box's height, where the page sets one
  */
 export default function ContactPane({
-  pane, item, targets, convo, label = "Their offer and conversation", nav = null, need = null, why = null, lead = null, moreItems = [], panel = null,
+  pane, item, targets, convo, label = "Their offer and conversation", need = null, held = null, why = null, lead = null, moreItems = [], panel = null,
   rowOfferId = null, onStatusChanged, onDeal = null, defaultTab = "conversation", settings = null, bodies = null, onDone, className = "flex-1",
 }) {
   // An agent who buys goes into the buyer book on a press (2026-11-09): a
@@ -109,17 +90,13 @@ export default function ContactPane({
   // "Mark under contract" was pressed on this offer: say what starts first.
   const [signingId, setSigningId] = useState(null);
   const signing = Boolean(shown) && !shown.deal && signingId === shown.id;
-  const price = draftButton(shown);
+  const price = draftButton(shown, settings);
   return (
     <section aria-label={label} className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white ${className}`}>
       <div className="shrink-0 space-y-2 border-b border-slate-200 px-4 py-3">
-        {/* On a phone the arrows sit above the name, so it gets the full width. */}
-        <div className="flex flex-col-reverse gap-x-3 gap-y-1.5 md:flex-row md:items-start">
-          <div className="min-w-0 flex-1">
-            <PaneHeading item={item} targets={targets} pane={pane} need={need} fallback={String(item.address || item.title || "")} />
-            {why}
-          </div>
-          {nav}
+        <div className="min-w-0">
+          <PaneHeading item={item} targets={targets} pane={pane} need={need} held={held} fallback={String(item.address || item.title || "")} />
+          {why}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {price && <button type="button" className={BTN_PRIMARY} onClick={() => pane.edit(shown)} title={price.title}><Pencil size={13} /> {price.label}</button>}
@@ -132,7 +109,7 @@ export default function ContactPane({
               <UserPlus size={12} /> Add to buyers
             </button>
           )}
-          <PaneActions pane={pane} item={item} targets={targets} rowOfferId={rowOfferId} status={status} onUnderContract={() => setSigningId(shown?.id || null)} onDealNav={onDeal} moreItems={more} />
+          <PaneActions pane={pane} item={item} targets={targets} rowOfferId={rowOfferId} status={status} settings={settings} onUnderContract={() => setSigningId(shown?.id || null)} onDealNav={onDeal} moreItems={more} />
         </div>
         {signing && (
           <UnderContractConfirm offer={shown} settings={settings} busy={status.busy} onClose={() => setSigningId(null)}

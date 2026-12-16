@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ, shellNeedCounts, offersChipTitle, dealsChipTitle, needLabel, needWhy } from "../needs-view.js";
+import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ, shellNeedCounts, offersChipTitle, dealsChipTitle, needLabel, needWhy, holdWords, passesLine } from "../needs-view.js";
 import { NeedsPill, HeldBuyerPill } from "../ui.jsx";
 
 const NOW = Date.parse("2026-11-23T18:00:00Z"); // a Monday, 10am Pacific
@@ -156,6 +156,19 @@ test("the reason drops what the button and the row already say", () => {
   expect(needWhy({ why: "Price it on 12 Elm St: the agent has waited 6 days for our number" })).toBe("The agent has waited 6 days for our number");
   expect(needWhy({ why: "They named 600K on 12 Elm St: price it or pass" })).toBe("They named 600K on 12 Elm St");
   expect(needWhy({ why: "" })).toBe("On GoHighLevel's Needs Matt list");
+});
+
+test("why the bot held its reply reads in plain words, whichever gate held it", () => {
+  for (const [reason, words] of [
+    ["asked if this is a bot", "they asked if they're talking to a bot"],
+    ["reads like a machine wrote it", "it doesn't sound like a person wrote it"],
+    ["counter is for you", "it's about the price, and that's for you to decide"],
+    ["", "it wants a person to read it first"],
+    ["something the code never said", "it wants a person to read it first"],
+  ]) expect(holdWords(reason), reason).toBe(words);
+  expect(needWhy({ why: "Their text on 12 Elm St is held for you: asked if this is a bot" })).toBe("The bot wrote a reply but didn't send it: they asked if they're talking to a bot.");
+  expect(passesLine("2026-11-24T17:00:00Z", NOW)).toBe("Passes automatically Tue 9am");
+  expect(passesLine(null, NOW)).toBe("");
 });
 
 // 2026-12-05 review of UX-2: the outbox's list stops at the newest 50 drafts

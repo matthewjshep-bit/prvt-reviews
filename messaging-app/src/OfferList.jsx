@@ -57,6 +57,7 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, busy = false }) {
       {(ask || pricing) && (
         <span className="sf-why">
           {ask && <span title={ask.title || undefined}>{ask.why}</span>}
+          {ask?.note && <span className="sf-given">{ask.note}</span>}
           {pricing && <Given offer={o} />}
         </span>
       )}
@@ -79,7 +80,7 @@ export function PersonRow({ person: p, onOpen, onAct }) {
         <strong>{name}</strong>
         <small>{[street || (p.houses > 1 ? `${p.houses} open offers` : p.houses === 1 ? "1 open offer" : "No open offer"), waitLine(p.ask)].filter(Boolean).join(" · ")}</small>
       </button>
-      <span className="sf-why"><span title={p.ask.title || undefined}>{p.ask.why}</span></span>
+      <span className="sf-why"><span title={p.ask.title || undefined}>{p.ask.why}</span>{p.ask.note && <span className="sf-given">{p.ask.note}</span>}</span>
       <span className="sf-next" onClick={own}><NextStep step={{ ...p.ask, who: "you", label, passes }} onAct={() => (toForm ? onAct(p) : onOpen())} subject={name} /></span>
     </li>
   );

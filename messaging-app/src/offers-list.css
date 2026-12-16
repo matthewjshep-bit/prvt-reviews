@@ -57,6 +57,10 @@
 .sf-back{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-bottom:8px;font-size:13px;color:#486067}
 .sf-back button{display:inline-flex;align-items:center;gap:4px;font-weight:650;color:#006957;padding:4px 8px 4px 2px}
 .sf-back button:hover{text-decoration:underline;text-underline-offset:3px}
+.sf-step{display:inline-flex;gap:6px;margin-left:auto}
+.sf-step button{justify-content:center;width:34px;height:30px;padding:0;border:1px solid #b9c9cb;border-radius:8px;background:#fff}
+.sf-step button:hover:not(:disabled){background:#f1f9f7}
+.sf-step button:disabled{color:#64748b;background:transparent;text-decoration:none;cursor:default}
 .sf-both{position:relative;flex:1;min-height:0;display:flex;gap:12px}
 
 @media(max-width:1000px){.sf-row{grid-template-columns:minmax(0,1fr) 8rem 8.5rem 11rem;column-gap:12px;padding-inline:14px}}

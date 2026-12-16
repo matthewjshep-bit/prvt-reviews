@@ -37,6 +37,7 @@ import EnrichModal from "./EnrichModal.jsx";
 import OfferPageModal from "./OfferPageModal.jsx";
 import OfferDetailModal, { RehabScope } from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
 import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
 import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
@@ -1072,6 +1073,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // in exactly one place, so a status set from here is indistinguishable from
   // one set from the table. "accepted" promotes to a deal server-side and comes
   // back flagged, which is why this can land you on the Deals tab.
+  const [signingId, setSigningId] = useState(null);   // "Mark under contract" was picked: the offer it asks about
   async function changeOfferStatus(o, status) {
     if (!o?.id || statusBusy) return;
     setStatusBusy(true);
@@ -1555,8 +1557,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
           {statusOffer && (
             <span className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm">
               <span className="text-xs font-medium text-slate-500">Status</span>
-              <StatusMenu offer={statusOffer} busy={statusBusy} onDealNav={onDeal}
-                onSelect={(status) => changeOfferStatus(statusOffer, status)} />
+              <StatusMenu offer={statusOffer} busy={statusBusy} onDealNav={onDeal} settings={effSettings}
+                onSelect={(status) => (status === "accepted" ? setSigningId(statusOffer.id) : changeOfferStatus(statusOffer, status))} />
             </span>
           )}
           {/* The editor shows the working copy; this is the offer as it went
@@ -1572,6 +1574,11 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
         </div>
       </div>
 
+      {/* Under contract starts things: it says what before it does them. */}
+      {signingId && statusOffer?.id === signingId && !statusOffer.deal && (
+        <UnderContractConfirm offer={statusOffer} settings={effSettings} busy={statusBusy} onClose={() => setSigningId(null)}
+          onYes={async () => { await changeOfferStatus(statusOffer, "accepted"); setSigningId(null); }} />
+      )}
       {openedNote && (
         <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">{openedNote}</div>
       )}
@@ -1985,7 +1992,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
         onPromote={onDeal ? promoteFromPeek : undefined}
         onStatus={changeOfferStatus}
         onRequote={requote} requoting={requoting}
-        statusBusy={statusBusy}
+        statusBusy={statusBusy} settings={effSettings}
         onDealNav={onDeal} />
     )}
     {/* Sending the offer that's open in the form (Send makes a draft the

@@ -3,18 +3,20 @@
 // priced where you read about it, a yes had no button, and one menu pick
 // queued texts to every buyer without saying so). People and houses invented.
 import { test, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import OfferPane from "../OfferPane.jsx";
 import { OfferPanelBody } from "../OfferPanel.jsx";
-import { UnderContractConfirm } from "../PaneParts.jsx";
+import { UnderContractConfirm } from "../UnderContract.jsx";
 import { DeleteOfferConfirm } from "../DeleteOffer.jsx";
-import { statusItems } from "../ui.jsx";
+import { StatusPill, statusItems } from "../ui.jsx";
 import { deleteLines, draftButton, draftFigures, isPlainClick, letterHeldLine, saidYes, sendLabel, underContractLines } from "../pane-model.js";
 
 const sent = (over = {}) => ({ id: "o1", contactId: "c1", contactName: "Dana Reyes", address: "12 Elm St, Renton, WA", cashAmount: 410000, status: "sent", createdAt: "2026-09-12T00:00:00Z", sends: [{ ts: "2026-09-12T18:00:00Z" }], ...over });
 const draft = (over = {}) => sent({ status: "draft", cashAmount: null, sends: [], draft: { inputs: { arv: "543,000", repairs: "70,000", askingPrice: "399,000", address: "12 Elm St" } }, ...over });
-const pane = (offer, props = {}) => renderToStaticMarkup(<OfferPane offer={offer} index={0} total={3} onClose={() => {}} {...props}
+const pane = (offer, props = {}) => renderToStaticMarkup(<OfferPane offer={offer} {...props}
   bodies={{ offer, siblings: [offer], thread: { messages: [], more: false }, coach: { proposals: [], taught: [] }, timeline: null, drafts: [], sendsEnabled: false }} />);
 const buttons = (html) => [...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs)].map((m) => m[1].replace(/<[^>]+>/g, "").trim()).filter(Boolean);
 
@@ -44,10 +46,12 @@ test("a draft's button says whether the number is missing, automatic or yours", 
 
 test("the open offer says why it needs you from its own row, and when it passes by itself", () => {
   const html = pane(draft(), { need: { kind: "price", why: "Price it on 12 Elm St: the agent has waited 8 days for our number", passAt: "2030-01-03T08:00:00Z" } });
-  expect(html).toContain("the agent has waited 8 days for our number");
+  expect(html).toContain("The agent has waited 8 days for our number");
   expect(html).toMatch(/Passes automatically .+ unless you price it/);
   // The list puts it on the row (offer.needsMatt) without passing anything.
   expect(pane(sent({ needsMatt: { kind: "paper", why: "They asked for proof of funds" } }))).toContain("They asked for proof of funds");
+  // A held reply says why ours didn't go.
+  expect(pane(sent({ heldReply: { contactId: "c1", reason: "repeats us", text: "Any update?" } }))).toContain("it says something we already sent them");
 });
 
 test("a yes leads with the terms and has a Mark under contract button; an offer still out has neither", () => {
@@ -75,6 +79,24 @@ test("before a house is marked under contract, it says buyers will be texted whe
   expect(says({})).toContain("$410,000");
   const html = renderToStaticMarkup(<UnderContractConfirm offer={sent()} settings={{ dispoAutopilot: { autoBlastOnPromote: true } }} onYes={() => {}} onClose={() => {}} />);
   expect(buttons(html)).toEqual(["Yes, mark under contract", "Not yet"]);
+});
+
+// 2026-12-16: only the open offer asked. The Details window, the offer form and the bot's suggestion went straight ahead.
+test("every place that can mark a house under contract asks first, with the same words", () => {
+  for (const file of ["ContactPane.jsx", "OfferDetailModal.jsx", "NewOffer.jsx", "Composer.jsx"]) {
+    expect(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), file).toContain("<UnderContractConfirm");
+  }
+  const details = fs.readFileSync(path.join(__dirname, "..", "OfferDetailModal.jsx"), "utf8");
+  expect(details).not.toMatch(/onClick=\{\(\) => onPromote\(/);
+});
+
+test("the open offer's status says what the list says: needs a price, check the price, priced", () => {
+  const label = (o) => renderToStaticMarkup(<StatusPill offer={o} small />).replace(/<[^>]+>/g, "");
+  expect(label(draft())).toBe("Needs a price");
+  expect(label(draft({ cashAmount: 280000, autoUnderwrite: { finishedAt: "2026-12-01T00:00:00Z" } }))).toBe("Check the price");
+  expect(label(draft({ cashAmount: 280000 }))).toBe("Priced");
+  expect(label(sent({ status: "new", sends: [], floatSentAt: "2026-12-01T00:00:00Z" }))).toBe("Sent");
+  expect(label(sent())).toBe("Sent");
 });
 
 test("the status menu calls it Mark under contract, the same as the button", () => {

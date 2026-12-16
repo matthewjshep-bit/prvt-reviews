@@ -21,6 +21,7 @@ import { PaneFeedback } from "./RowFeedback.jsx";
 import { ThreadBox, lastInboundAt } from "./ThreadView.jsx";
 import { BTN_PRIMARY } from "./ui.jsx";
 import { useLoad } from "./work-data.js";
+import { announceReply } from "./offer-sync.js";
 import { AnswerBox } from "./RowOps.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
 import { optOutVia } from "@shared/opt-out.js";
@@ -68,6 +69,7 @@ export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, text
       if (r.dryRun) { setNote({ tone: "amber", text: previewNote(r) }); return; }
       setText("");
       setNote({ tone: "green", text: r.standAside ? "Sent. The bot's draft stood aside, and it leaves this thread to you for three days." : "Sent. The bot leaves this thread to you for three days." });
+      announceReply(contactId);
       onSent?.();
     } catch (e) {
       setNote({ tone: "red", text: e.message || "That didn't send." });
@@ -120,7 +122,8 @@ export function ConversationPanelBody({
   const name = item.contactName || targets.draft?.contactName || "";
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
+      {/* Not on a phone: the tab above says Conversation, GHL is in the pane's ⋯, and their words need the room. */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2 max-sm:hidden">
         <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Conversation</span>
         <PartyPill party={targets.party} />
         <span className="ml-auto flex items-center gap-1">

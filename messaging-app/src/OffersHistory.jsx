@@ -7,14 +7,15 @@
 // person were "2-3 separate pages"): the list shrinks to a rail of the rows
 // it was showing, and the offer is worked in the same pane everywhere: the
 // offer on the left, the conversation and a reply box on the right
-// (OfferPane.jsx). J/K walk the rail, Esc goes back to the list, Details
-// opens the full offer window. The open offer is kept in `?offer=<id>`.
+// (OfferPane.jsx). The row above them is the one way to move: Back to list
+// (Esc), and the arrows (K and J) through the rail's rows. Details opens the
+// full offer window. The open offer is kept in `?offer=<id>`.
 //
 // Luxury mounts it too: its sellers (LuxuryDirectory.jsx), with every luxury
 // offer as a plain searchable list behind "All luxury offers".
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { annotateCurrent, houseKey } from "@shared/current-offer.js";
 import { effectiveStatus, toListOffer } from "@shared/offer-status.js";
 import {
@@ -36,7 +37,7 @@ import { REPLY_BOX_ID } from "./ConversationPanel.jsx";
 import { runPaneKey } from "./PaneParts.jsx";
 import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
-import { onOfferChanged } from "./offer-sync.js";
+import { onOfferChanged, onReplied, repliesHere } from "./offer-sync.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
 import { useLightPoll } from "./light-poll.js";
 import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
@@ -119,6 +120,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const [statusBusy, setStatusBusy] = useState(null);
   const [promoting, setPromoting] = useState(null);
   const [requoting, setRequoting] = useState(false);
+  const [answered, setAnswered] = useState(repliesHere);   // who you just replied to: their row is settled (offer-sync.js)
 
   // Every offer for the location, as lean rows (~1KB each, so the whole book
   // fits). A fat field is fetched on demand by hydrate().
@@ -137,7 +139,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const book = useMemo(() => {
     if (!offers) return null;
     const scoped = annotateCurrent(typeof only === "function" ? offers.filter(only) : offers);
-    const { rows, people } = needsYou(scoped, needs, heldReplies);
+    const { rows, people } = needsYou(scoped, needs, heldReplies, { replied: answered, now: ctx.now });
     const lines = rows.map((offer) => ({ key: offer.id, offer, place: placeOf(offer, ctx), ask: askOf(offer, ctx) }));
     const asks = people.map((person) => ({ key: `p:${person.contactId}`, person, place: "needs", ask: person.ask }));
     const of = (place) => lines.filter((l) => l.place === place).sort((a, b) => orderOf(place, ctx)(a.offer, b.offer));
@@ -148,7 +150,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
       notsent: drafts.filter((l) => isRecent(l.offer, ctx)), older: drafts.filter((l) => !isRecent(l.offer, ctx)),
       active: of("active"), done: of("done"),
     };
-  }, [offers, needs, heldReplies, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needsCount = book ? book.needs.length : null;
   useEffect(() => { if (needsCount != null) onNeedsCount?.({ offers: needsCount }); }, [needsCount]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -201,6 +203,15 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
     }
     setRailIds(listedIds);
   }, [book, openId, railIds, listed]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Who needs a person is read after the book, so a link opened before that
+  // knew only some of Needs you ("offer 2 of 10"). Once, when it arrives and
+  // you haven't moved: which tab, and the rail, again.
+  const linked = useRef(Boolean(openId));
+  useEffect(() => {
+    if (!linked.current || !(needs.length || heldReplies.length)) return;
+    linked.current = false;
+    setRailIds(null);
+  }, [needs, heldReplies]);
   // Back in the list: the row you left from, in view.
   useEffect(() => {
     if (!closedId || openId) return;
@@ -284,8 +295,13 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   // lands in its agent's rows as it happens.
   useEffect(() => onOfferChanged((msg) => {
     if (msg.deleted) setOffers((list) => list && list.filter((o) => o.id !== msg.id));
-    if (msg.contactId) refreshRef.current(msg.contactId);
+    // A send announces the offer alone: its row here knows whose it is.
+    const whose = msg.contactId || offersRef.current?.find((o) => o.id === msg.id)?.contactId;
+    if (whose) refreshRef.current(whose);
   }), []);
+  // A reply sent or dismissed, here or in the window beside GHL: their line
+  // leaves Needs you now (offer-place.js needsYou), and their rows are re-read.
+  useEffect(() => onReplied((contactId) => { setAnswered(repliesHere()); refreshRef.current(contactId); }), []);
 
   // One patcher for every copy of an offer we're holding. The list keeps the
   // lean row it was loaded with; whatever is open keeps the whole document.
@@ -407,8 +423,8 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const openSplit = (o) => { setRailIds(listedIds.includes(o.id) ? listedIds : null); setOpenId(o.id); setClosedId(null); writeOfferParam(o.id); };
   const railRows = (railIds || listedIds).map((id) => byId.get(id)).filter(Boolean);
   const railIndex = openOffer ? railRows.findIndex((o) => o.id === openId) : -1;
-  const goTo = (id) => { if (id) { setOpenId(id); writeOfferParam(id); } };
-  const closeSplit = () => { setClosedId(openId); setOpenId(null); setRailIds(null); setReplyTo(null); writeOfferParam(null); };
+  const goTo = (id) => { if (id) { linked.current = false; setOpenId(id); writeOfferParam(id); } };
+  const closeSplit = () => { linked.current = false; setClosedId(openId); setOpenId(null); setRailIds(null); setReplyTo(null); writeOfferParam(null); };
   splitNav.current = openOffer ? {
     go: (dir) => goTo(railStep(railRows, openId, dir)),
     close: closeSplit,
@@ -457,7 +473,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
           onPromote={(o) => { setSelected(null); promote(o); }}
           onStatus={changeStatus}
           onRequote={requote} requoting={requoting}
-          statusBusy={statusBusy === selected.id}
+          statusBusy={statusBusy === selected.id} settings={settings}
           onDealNav={onDeal} />
       )}
       {sending && <SendModal offer={sending} onClose={() => setSending(null)} onSent={handleSent} />}
@@ -495,15 +511,20 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
         <div className="sf-back">
           <button type="button" onClick={closeSplit} title="Back to the list (Esc)"><ChevronLeft size={15} aria-hidden="true" /> Back to list</button>
           <span aria-live="polite">{needle ? "Search results" : tabLabel}{railIndex >= 0 && ` · offer ${railIndex + 1} of ${railRows.length}`}</span>
+          {/* The one way to step through the list, at every width. */}
+          {railRows.length > 1 && (
+            <span className="sf-step">
+              <button type="button" aria-label="Previous offer" title="Previous offer (K)" disabled={!prevId} onClick={() => goTo(prevId)}><ChevronLeft size={16} aria-hidden="true" /></button>
+              <button type="button" aria-label="Next offer" title="Next offer (J)" disabled={!nextId} onClick={() => goTo(nextId)}><ChevronRight size={16} aria-hidden="true" /></button>
+            </span>
+          )}
         </div>
         {notes}
         <div className="sf-both">
           <div className="hidden w-80 shrink-0 lg:block">
             <OfferRail rows={railRows} selectedId={openId} onSelect={goTo} ctx={ctx} />
           </div>
-          {/* The place in the list is in the row above, so the pane is told none. */}
-          <OfferPane key={openId} offer={openOffer} index={-1} total={0}
-            onPrev={prevId ? () => goTo(prevId) : null} onNext={nextId ? () => goTo(nextId) : null}
+          <OfferPane key={openId} offer={openOffer}
             onDeleted={closeSplit} onDetails={openDetail} onSend={(o) => setSending(o)}
             onChanged={(o) => refreshContact(o?.contactId)}
             onStatusChanged={(r) => { if (r?.offer) patchOffer(r.offer); if (r?.promoted) onDeal?.(r.offer, { fresh: true, warnings: r.warnings || [] }); }}

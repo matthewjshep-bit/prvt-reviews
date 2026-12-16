@@ -92,3 +92,10 @@ test("Luxury keeps its sellers first, with no tabs of its own", () => {
   expect(html).toContain("All luxury offers");
   expect(html).not.toContain("Needs you");
 });
+
+// 2026-12-16: the pane had its own arrows under the page's "offer 3 of 21".
+test("an open offer has one way to step through the list: the row with Back to list", () => {
+  const html = at("?offer=oak&filter=active", () => render());
+  expect(html).toContain("Back to list");
+  for (const s of ['aria-label="Previous offer"', 'aria-label="Next offer"']) expect(html.split(s)).toHaveLength(2);
+});

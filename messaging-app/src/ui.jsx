@@ -25,6 +25,7 @@ import {
 } from "@shared/offer-status.js";
 import { needLabel, needTitle, passWhen } from "./needs-view.js";
 import { letterHeldLine } from "./pane-model.js";
+import { statusWord } from "./offer-place.js";
 
 /* ---------- button class strings ---------- */
 // Hoisted rather than repeated inline, the same way SendModal.jsx does it.
@@ -64,11 +65,20 @@ export function StagePill({ stage, small }) {
   return <Pill label={s.label} cls={s.cls} small={small} />;
 }
 
+const UNSENT_CLS = { needs_price: OFFER_STATUS.draft.cls, check: "bg-amber-100 text-amber-800", priced: OFFER_STATUS.new.cls };
+
 // Offer outcome. When the offer is a deal the deal stage is the truer label —
 // "Accepted" and "Under contract" are the same fact, and the stage says more.
-export function StatusPill({ offer, small }) {
+export function StatusPill({ offer, small, settings = null }) {
   if (offer.deal) return <StagePill stage={offer.deal.stage} small={small} />;
   const key = effectiveStatus(offer);
+  // A number that hasn't gone out says what the Offers list says of it (Needs
+  // a price, Check the price, Priced), and one we texted says Sent.
+  if (key === "draft" || key === "new") {
+    const word = statusWord({ ...offer, supersededBy: null }, { settings });
+    // Hot is a flag beside the status here (HotPill), not the status.
+    return UNSENT_CLS[word.key] ? <Pill label={word.label} cls={UNSENT_CLS[word.key]} small={small} /> : <Pill label={OFFER_STATUS.sent.label} cls={OFFER_STATUS.sent.cls} small={small} />;
+  }
   const s = OFFER_STATUS[key] || { label: key, cls: "bg-slate-100 text-slate-600" };
   // Why we passed, when he said: "We passed · Rural".
   const why = key === "we_passed" ? wePassReasonOf(offer) : null;
@@ -260,7 +270,7 @@ export function passNoteLine(r) {
   return "";
 }
 
-export function StatusMenu({ offer, onSelect, busy, onDealNav }) {
+export function StatusMenu({ offer, onSelect, busy, onDealNav, settings = null }) {
   // A promoted offer's outcome is settled; the pill becomes a link to the deal.
   if (offer.deal) {
     return (
@@ -296,7 +306,7 @@ export function StatusMenu({ offer, onSelect, busy, onDealNav }) {
       items={items}
       trigger={
         <span className="inline-flex items-center gap-0.5">
-          {busy ? <Pill label="…" small /> : <StatusPill offer={offer} small />}
+          {busy ? <Pill label="…" small /> : <StatusPill offer={offer} settings={settings} small />}
           {heat && !busy && <HotPill heat={heat} />}
           {!busy && <OffMarketPill offer={offer} />}
           {!busy && <CurrentPill offer={offer} />}

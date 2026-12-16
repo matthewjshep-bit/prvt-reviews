@@ -1,9 +1,9 @@
 // OfferPane.jsx — one offer, worked in the Offers split and on Tier 1 in the
 // same pane as a Desk row (ContactPane.jsx).
 //
-// What's the Offers page's own: "n of N" and ‹ › walk the rail, ✕ (Esc)
-// goes back to the list, the row's reason sits under the name, and Send
-// texts or emails the offer. In ⋯: Details (the full offer window:
+// What's the Offers page's own: the row's reason sits under the name, and
+// Send texts or emails the offer. The way back and to the next offer is the
+// page's one row above this (OffersHistory.jsx). In ⋯: Details (the full offer window:
 // documents, PSA, contract, assignment, net sheet), AI enrichment (their GHL
 // fields, from the conversation) and Delete this offer. Their open draft
 // comes from GET /automations/conversation?contact_id= — the box is that
@@ -15,9 +15,9 @@ import { getReplyDrafts } from "./api.js";
 import { BTN, BTN_PRIMARY } from "./ui.jsx";
 import EnrichModal from "./EnrichModal.jsx";
 import { DeleteOfferConfirm } from "./DeleteOffer.jsx";
-import { saidYes, sendLabel } from "./pane-model.js";
+import { draftButton, saidYes, sendLabel } from "./pane-model.js";
 import { usePane } from "./PaneParts.jsx";
-import ContactPane, { PaneNav } from "./ContactPane.jsx";
+import ContactPane from "./ContactPane.jsx";
 import { forget, useLoad } from "./work-data.js";
 import { rowTargets } from "./work-queue.js";
 import { offerPaneItem } from "./offers-split.js";
@@ -26,15 +26,15 @@ export const draftsKey = (contactId) => (contactId ? `drafts-of:${contactId}` : 
 export const loadDrafts = (contactId) => () => getReplyDrafts({ contactId });
 
 /**
- * <OfferPane offer need index total onPrev onNext onClose onDetails onSend onDeleted onChanged onStatusChanged onDeal settings picker bodies />
+ * <OfferPane offer need onDetails onSend onDeleted onChanged onStatusChanged onDeal settings bodies />
  *   offer            the lean list row (the full document is read by the pane)
  *   need             why it needs him: the row's own needsMatt unless the page passes another
- *   onDeleted(offer) it was deleted (default: back to the list)
+ *   onDeleted(offer) it was deleted: back to the list
  *   onChanged()      something about this person moved (a send, the Bot menu): re-read their rows
  *   onStatusChanged(r) the status menu's answer, to patch the table's copy
  *   bodies           tests only: { offer, siblings, thread, coach, timeline, drafts }
  */
-export default function OfferPane({ offer, need = offer.needsMatt || null, index, total, onPrev, onNext, onClose, onDetails, onSend, onDeleted = null, onChanged, onStatusChanged, onDeal = null, settings = null, picker = null, bodies = null }) {
+export default function OfferPane({ offer, need = offer.needsMatt || null, onDetails, onSend, onDeleted = null, onChanged, onStatusChanged, onDeal = null, settings = null, bodies = null }) {
   const item = useMemo(() => offerPaneItem(offer), [offer.id, offer.contactId, offer.contactName, offer.address]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dl = useLoad(bodies ? null : draftsKey(offer.contactId), loadDrafts(offer.contactId), { maxAgeMs: 30000 });
   const data = bodies ? { drafts: bodies.drafts || [], sendsEnabled: Boolean(bodies.sendsEnabled), now: null } : dl.data;
@@ -51,8 +51,7 @@ export default function OfferPane({ offer, need = offer.needsMatt || null, index
     setDeletingId(null);
     // Another of their offers went: back to the row's own.
     if (o.id !== offer.id) pane.setOfferId(offer.id);
-    else if (onDeleted) onDeleted(o);
-    else onClose?.();
+    else onDeleted?.(o);
   };
   return (
     <>
@@ -60,9 +59,9 @@ export default function OfferPane({ offer, need = offer.needsMatt || null, index
         // Below laptop width the page around it may not set a height: never taller than the screen, so the thread scrolls and the reply box stays.
         className="flex-1 max-lg:max-h-[calc(100dvh-8rem)]"
         onStatusChanged={onStatusChanged} onDeal={onDeal} settings={settings} bodies={bodies} onDone={done}
-        nav={<PaneNav index={index} total={total} onPrev={onPrev} onNext={onNext} onClose={onClose} noun="offer" picker={picker} />}
-        need={need}
-        lead={offer.contactId && shown.status !== "draft" && (
+        need={need} held={offer.heldReply || null}
+        // Not beside "Check the price" or "Price this house": Send is in the form they open.
+        lead={offer.contactId && !draftButton(shown, settings) && (
           <button type="button" className={yes ? BTN_PRIMARY : BTN} onClick={() => onSend?.(shown)} title="Text or email the offer documents">
             <Send size={13} /> {sendLabel(need)}
           </button>

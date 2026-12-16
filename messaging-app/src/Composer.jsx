@@ -19,6 +19,8 @@ import { applyDraftAction, dismissReplyDraft, holdReplyDraft, sendReplyDraft } f
 import { actionLabel, ago, countdown, money } from "./ConversationOutbox.jsx";
 import { BTN, BTN_PRIMARY, Pill } from "./ui.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
+import { announceReply } from "./offer-sync.js";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 
 /**
  * draftReason(fb) → { code, note } | null — the draft's own why, from the
@@ -38,6 +40,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
+  const [signing, setSigning] = useState(null);   // the "Mark under contract" suggestion he pressed
   const [, tick] = useState(0);
   const scheduled = d.status === "scheduled" && d.sendAt;
 
@@ -75,6 +78,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   const dismiss = () => run("dismiss", async () => {
     await fb?.commit();
     await dismissReplyDraft(d.id, reason());
+    announceReply(d.contactId, { sent: false });
   });
   const send = async () => {
     if (busy || !text.trim()) return;
@@ -83,6 +87,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
       await fb?.commit();
       const r = await sendReplyDraft(d.id, text, edited ? reason() : null);
       if (r.dryRun) { setPreview(true); setBusy(""); return; }
+      announceReply(d.contactId);
       onDone?.();
     } catch (e) { setError(e.message); setBusy(""); }
   };
@@ -128,12 +133,18 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-slate-500">The bot suggests</span>
           {pending.map((a) => (
-            <button key={a.id} type="button" disabled={Boolean(busy)} onClick={() => run(a.id, () => applyDraftAction(d.id, a.id))}
+            <button key={a.id} type="button" disabled={Boolean(busy)} onClick={() => (a.type === "promote_to_deal" ? setSigning(a) : run(a.id, () => applyDraftAction(d.id, a.id)))}
               className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-100 disabled:opacity-40"
-              title="Click to apply">
+              title={a.type === "promote_to_deal" ? "It says what starts first" : "Click to apply"}>
               <Play size={11} /> {busy === a.id ? "Applying…" : actionLabel(a)}
             </button>
           ))}
+        </div>
+      )}
+      {signing && pending.includes(signing) && (
+        <div className="mt-1.5">
+          <UnderContractConfirm offer={{ address: d.propertyAddress }} busy={Boolean(busy)} onClose={() => setSigning(null)}
+            onYes={async () => { await run(signing.id, () => applyDraftAction(d.id, signing.id)); setSigning(null); }} />
         </div>
       )}
       {(d.actions || []).some((a) => a.status === "failed") && (

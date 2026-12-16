@@ -19,11 +19,10 @@
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
 import { floatedAt, offerStage, sendWorked, wasSent } from "@shared/offer-stage.js";
-import { effectiveStatus, isAiGenerated, isHot, numberApproved, offerHeat, wePassReasonOf } from "@shared/offer-status.js";
-import * as offerStatus from "@shared/offer-status.js";
+import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
 import { houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
-import { needLabel, needWhy, passWhen } from "./needs-view.js";
+import { heldLine, needLabel, needWhy, passesLine } from "./needs-view.js";
 
 const DAY_MS = 86400000;
 const TZ = "America/Los_Angeles";
@@ -70,11 +69,14 @@ const hasNumber = (o) => Number(o?.cashAmount) > 0;
 // Written paper to send: a draft has none yet, so Send has nothing to attach.
 const hasPaper = (o) => o.status !== "draft" && Boolean(o.pdfUrl || o.imageUrl);
 
-// An automatic number nobody has looked at. The broker's own gate
-// (shared/offer-status.js waitsForPerson) decides when it's there.
-const unseenNumber = (o, settings) => (offerStatus.waitsForPerson
-  ? Boolean(offerStatus.waitsForPerson(o, settings))
-  : o.status !== "draft" && isAiGenerated(o) && !o.autoUnderwrite.publishedAt && !numberApproved(o) && !wasSent(o));
+// A number nobody has approved. On an offer the broker's own gate decides
+// (shared/offer-status.js waitsForPerson). That gate leaves drafts out, so a
+// draft goes by where its comps and repairs came from: an automatic run's, and
+// the price on it needs a look, however it was saved. A bare row (isSkeleton)
+// had nothing looked up, so a price on one is a person's.
+const unseenNumber = (o, settings) => (o.status === "draft"
+  ? isAiGenerated(o) && !isSkeleton(o) && !numberApproved(o)
+  : Boolean(waitsForPerson(o, settings)));
 
 // When a draft last moved: priced, re-priced, published, approved or texted.
 function draftedAt(o) {
@@ -93,10 +95,19 @@ export function isRecent(o, { now = Date.now() } = {}) {
   return at != null && now - at <= FRESH_DAYS * DAY_MS;
 }
 
+// A number that hasn't gone out: look it over, or send it. The same button on
+// the row, in the rail and in the open offer (pane-model.js draftButton).
+function sendStep(o, ctx) {
+  if (unseenNumber(o, ctx?.settings)) return { label: "Check the price", action: "price" };
+  return hasPaper(o) ? { label: "Send", action: "send" } : { label: "Review and send", action: "price" };
+}
+
 /** Their number on a countered offer, or 0. */
 export const theirNumber = (o) => (effectiveStatus(o) === "countered" ? Math.round(Number(o.counter?.amount) || 0) : 0);
 
 /* ---------- what a person must do ---------- */
+
+const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // the order itself is byNeed, below
 
 // The house number a hold names, in words: "we texted 500K on 2026-11-24 after
 // this offer's $567,480.72 — re-quote it…" is the broker's own sentence.
@@ -155,37 +166,48 @@ function followUpAsk(o, now) {
  * the cursor in the box, "open" the offer beside it, "deal" the under-contract
  * step. None of them sends or approves by itself. First match wins.
  *   o.needsMatt, o.heldReply   put there by needsYou()
+ *   rank                       where it reads in Needs you (byNeed)
  */
 export function askOf(o, ctx = {}) {
   const now = clock(ctx);
-  if (o.needsMatt) return needAsk(o.needsMatt, o);
-  if (o.heldReply) return replyAsk(o.heldReply);
-  if (effectiveStatus(o) === "accepted") return { label: "Mark under contract", action: "deal", why: "They accepted and it isn't a deal yet", since: ms(o.statusAt), rank: 1 };
+  if (o.needsMatt) return needAsk(o.needsMatt, o, ctx);
+  if (o.heldReply) return { ...replyAsk(o.heldReply), ...(yesOn(o) ? { rank: RANK.yes } : {}) };
+  if (effectiveStatus(o) === "accepted") return { label: "Mark under contract", action: "deal", why: "They accepted and it isn't a deal yet", since: ms(o.statusAt), rank: RANK.yes };
   if (over(o)) return null;
   const letter = letterAsk(o);
-  if (letter) return { ...letter, rank: 2 };
+  if (letter) return { ...letter, rank: RANK.ours };
   if (!numberOut(o) && effectiveStatus(o) === "new" && isHot(o)) {
-    const [label, action] = unseenNumber(o, ctx.settings) ? ["Check the price", "price"] : hasPaper(o) ? ["Send", "send"] : ["Review and send", "price"];
-    return { label, action, why: `Hot, and our number hasn't gone out: ${offerHeat(o)?.reason || "they're close to a yes"}`, since: ms(offerHeat(o)?.at), rank: 1 };
+    return { ...sendStep(o, ctx), why: `Hot, and our number hasn't gone out: ${offerHeat(o)?.reason || "they're close to a yes"}`, since: ms(offerHeat(o)?.at), rank: yesOn(o) ? RANK.yes : RANK.waiting };
   }
   const follow = followUpAsk(o, now);
-  return follow && { ...follow, rank: OWED[o.nextFollowUp.kind] ? 1 : 2 };
+  return follow && { ...follow, rank: OWED[o.nextFollowUp.kind] ? RANK.waiting : RANK.ours };
 }
 
+// They've said yes on this house: a price is agreed, or they're writing it up.
+const yesOn = (o) => !over(o) && ((Boolean(priceAgreed(o)) && !agreedAboveOurNumber(o)) || offerHeat(o)?.signal === "writing_up");
+
 const NEED_ACTION = { "Price it": "price", "Approve price": "open", "Send terms": "open" };
-const needAsk = (n, o = null) => {
+const needAsk = (n, o = null, ctx = {}) => {
+  let label = needLabel(n);
+  let action = NEED_ACTION[label] || "reply";
   // They have our number already: what they're waiting for is an answer.
-  const label = n.kind === "price" && o && numberOut(o) ? "Reply" : needLabel(n);
+  if (n.kind === "price" && o && numberOut(o)) [label, action] = ["Reply", "reply"];
+  // There is a price on it, and it hasn't gone out: not "Price it" again, and
+  // no terms on a number nobody has checked.
+  else if (o && !numberOut(o) && hasNumber(o) && (n.kind === "price" || (label === "Send terms" && unseenNumber(o, ctx.settings)))) ({ label, action } = sendStep(o, ctx));
+  const passSoon = n.passAt && ms(n.passAt) - clock(ctx) < DAY_MS;
   // The row names the house, so its reason doesn't have to.
   const street = String(o?.address || "").split(",")[0].trim();
-  return { label, action: NEED_ACTION[label] || "reply", why: street ? needWhy(n).replace(` on ${street}`, "") : needWhy(n), since: ms(n.landedAt) ?? ms(n.at), passAt: n.passAt || null, rank: n.passAt ? 0 : 1 };
+  return { label, action, why: street ? needWhy(n).replace(` on ${street}`, "") : needWhy(n), since: ms(n.at) ?? ms(n.landedAt), passAt: n.passAt || null,
+    rank: n.kind === "yes" || (o && yesOn(o)) ? RANK.yes : passSoon ? RANK.passing : RANK.waiting };
 };
-const replyAsk = (h) => ({ label: "Reply", action: "reply", why: h.text ? `They wrote: “${h.text}”` : "The bot wrote a reply and is holding it for you", title: h.reason || "", since: ms(h.at), rank: 1 });
+// Their words, then why ours didn't go (`note`); with no words, just the why.
+const replyAsk = (h) => ({ label: "Reply", action: "reply", why: h.text ? `They wrote: “${h.text}”` : heldLine(h), note: h.text ? heldLine(h) : "", title: h.reason || "", since: ms(h.at), rank: RANK.waiting });
 
 /* ---------- the tabs ---------- */
 
 export const TABS = [
-  { key: "needs", label: "Needs you", hint: "Only a person can do these. Soonest deadline first, then whoever has waited longest." },
+  { key: "needs", label: "Needs you", hint: "Only a person can do these. Anyone who said yes is first, then a house about to pass by itself, then whoever has waited longest." },
   { key: "notsent", label: "Not sent yet", hint: "Our number hasn't gone out. Newest first." },
   { key: "active", label: "Active", hint: "They have our number. Follow-up goes by itself, and anything that needs you moves to Needs you." },
   { key: "done", label: "Done", hint: "Passed, gone, or no answer. Newest first." },
@@ -234,7 +256,7 @@ export function statusWord(o, { settings = null } = {}) {
     return status === "countered" ? is("countered", "Countered") : is("sent", "Sent");
   }
   if (!hasNumber(o)) return is("needs_price", "Needs a price");
-  if (unseenNumber(o, settings)) return is("check", "Check the price", "This number was worked out automatically and nobody has looked at it");
+  if (unseenNumber(o, settings)) return is("check", "Check the price", "The app worked on this price by itself, and nobody has approved it yet");
   return is("priced", "Priced");
 }
 
@@ -283,35 +305,33 @@ export function nextStep(o, ctx = {}) {
   const place = placeOf(o, ctx);
   if (place === "needs") {
     const ask = askOf(o, ctx);
-    return { who: "you", title: "", ...ask, passes: ask.passAt ? passesText(ask.passAt, now) : "" };
+    return { who: "you", title: "", ...ask, passes: passesLine(ask.passAt, now) };
   }
   if (place === "done") return null;
   if (place === "active") return { who: "auto", ...(automaticText(o, now) || { text: "", title: "" }) };
   const step = (label, action) => ({ who: "you", label, action, why: "", title: "", passes: "" });
   const word = statusWord(o, ctx).key;
   if (word === "needs_price") return step("Price it", "price");
-  if (word === "check") return step("Check the price", "price");
+  const { label, action } = sendStep(o, ctx);
+  if (word === "check") return step(label, action);
   const n = o.nextFollowUp;
   if (n?.who === "machine" && (n.stale || ms(n.at) > now || n.kind === "queued")) return { who: "auto", ...automaticText(o, now) };
-  return hasPaper(o) ? step("Send", "send") : step("Review and send", "price");
+  return step(label, action);
 }
-
-const passesText = (at, now) => {
-  const when = passWhen(at, now);
-  return `Passes automatically ${when === "now" ? "soon" : when}`;
-};
 
 /* ---------- who needs you ---------- */
 
 const LIVE_DEAL = new Set(["under_contract", "buyer_found", "assigned"]);
 
 /**
- * needsYou(rows, needs, heldReplies) → { rows, people }
+ * needsYou(rows, needs, heldReplies, { replied, now }) → { rows, people }
  *
  * Puts each thing waiting on a person in one place, once.
  *   rows         the book, annotated by current-offer.js
  *   needs        GHL's Needs Matt list (one item per agent)
  *   heldReplies  agents' texts whose drafted answer is held for a person
+ *   replied      who you answered just now (offer-sync.js repliesHere): what
+ *                that settled is left out at once (doneSince, heldDone)
  *
  *   rows    → the same rows; the one an item is about carries `needsMatt` or
  *             `heldReply`
@@ -323,7 +343,7 @@ const LIVE_DEAL = new Set(["under_contract", "buyer_found", "assigned"]);
  * a house would put their words on the wrong one. An item on a live deal is the
  * Deals page's.
  */
-export function needsYou(rows = [], needs = [], heldReplies = []) {
+export function needsYou(rows = [], needs = [], heldReplies = [], { replied = new Map(), now = Date.now() } = {}) {
   const mine = new Map();
   const byId = new Map();
   for (const o of rows) {
@@ -357,6 +377,7 @@ export function needsYou(rows = [], needs = [], heldReplies = []) {
       else if (!open.length && list(n.contactId).some((o) => LIVE_DEAL.has(o.deal?.stage))) continue;
     }
     if (LIVE_DEAL.has(row?.deal?.stage)) continue;
+    if (doneSince(n, row, replied.get(n.contactId), now)) continue;
     listed.add(n.contactId);
     if (row && !row.deal) marks.set(row.id, { needsMatt: n });
     else person(n.contactId, n.name, n.address, needAsk(n));
@@ -367,7 +388,7 @@ export function needsYou(rows = [], needs = [], heldReplies = []) {
   const fromRows = rows.filter((o) => o.contactId && !o.supersededBy && !o.deal && o.nextFollowUp?.kind === "reply_owed" && !o.nextFollowUp.stale && !told.has(o.contactId))
     .map((o) => ({ contactId: o.contactId, name: o.contactName, address: null, at: o.nextFollowUp.at, text: "", reason: "" }));
   for (const h of [...(heldReplies || []), ...fromRows]) {
-    if (!h?.contactId) continue;
+    if (!h?.contactId || heldDone(h, replied.get(h.contactId), now)) continue;
     const here = at(h.contactId, h.address);
     if (here && !here.deal) {
       // The same house as their Needs Matt item: one line says both.
@@ -386,11 +407,47 @@ export function needsYou(rows = [], needs = [], heldReplies = []) {
   return { rows: marks.size ? rows.map((o) => (marks.has(o.id) ? { ...o, ...marks.get(o.id) } : o)) : rows, people };
 }
 
+/* ---------- what you just did ---------- */
+
+// The two lists lag what you press: the broker re-reads Needs Matt every 15
+// minutes and the page re-reads both every three. So a thing done after the
+// list was read is taken off here, and the next read is believed over this.
+// Nothing is stored, and a list that still has it after that puts it back.
+const NEED_CATCHES_UP_MS = 30 * 60000;   // for a broker that doesn't say when it read the list
+const HELD_CATCHES_UP_MS = 5 * 60000;
+
+/**
+ * doneSince(need, row, reply, now) → whether you dealt with this item after the
+ * list was read (`need.readAt`): you approved the number, closed the house,
+ * sent our number, or texted them. A text doesn't price a house they're still
+ * waiting on a number for, and doesn't approve one.
+ */
+export function doneSince(n, o, reply = null, now = Date.now()) {
+  const read = ms(n.readAt) ?? now - NEED_CATCHES_UP_MS;
+  const since = (t) => t != null && t > read;
+  if (o && (over(o) || o.deal) && since(ms(o.statusAt))) return true;
+  const label = needLabel(n);
+  if (label === "Approve price") return Boolean(o) && numberApproved(o) && since(ms(o.approved?.at));
+  const sentNow = Boolean(o) && [...(o.sends || []).filter(sendWorked).map((s) => ms(s.ts)), ms(floatedAt(o))].some(since);
+  if (sentNow && (n.kind === "price" || label === "Send terms")) return true;
+  if (n.kind === "price" && !(o && numberOut(o))) return false;
+  return Boolean(reply?.sent) && since(reply.at);
+}
+// A held reply you sent or dismissed. A text of theirs that came after has its own.
+const heldDone = (h, reply, now) => Boolean(reply) && now - reply.at < HELD_CATCHES_UP_MS && !((ms(h.at) ?? 0) > reply.at);
+
 /* ---------- the order ---------- */
 
 const asc = (a, b) => (a ?? Infinity) - (b ?? Infinity) || 0;
-/** Needs you: the house that passes soonest, then whoever has waited longest, then our own loose ends. */
-export const byNeed = (a, b) => a.rank - b.rank || (a.rank === 0 ? asc(ms(a.passAt), ms(b.passAt)) : asc(a.since, b.since));
+/**
+ * The order Needs you reads in:
+ *   1. anyone who said yes: accepted, agreed our price, or writing it up
+ *   2. a house that passes by itself within a day, soonest first
+ *   3. everyone else waiting on us, whoever has waited longest first
+ *   4. our own loose ends: a letter that didn't go, nothing scheduled
+ * Within 1 and 4, longest waiting first too.
+ */
+export const byNeed = (a, b) => a.rank - b.rank || (a.rank === RANK.passing ? asc(ms(a.passAt), ms(b.passAt)) : asc(a.since, b.since));
 
 const WORD_ORDER = { hot: 0, countered: 1, sent: 2 };
 /** orderOf(tab, ctx) → the comparator a tab's offers read in until a heading is clicked. */

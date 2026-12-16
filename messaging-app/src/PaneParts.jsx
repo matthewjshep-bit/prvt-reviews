@@ -8,7 +8,6 @@
 //                 and under it why they're in Needs Matt (NeedsMattLine)
 //   PaneActions   the app's own buttons: Status ▾ · Edit offer · Call ·
 //                 Coach · ⋯ (Feedback, their record, GHL, and the page's own)
-//   UnderContractConfirm   what "Mark under contract" starts, before it does
 //   PaneBody      the offer on the left, the conversation and the reply box
 //                 on the right (two tabs below laptop width), and the full
 //                 editor over it when asked for
@@ -23,9 +22,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, Ellipsis, ExternalLink, History, Loader2, MessageSquareWarning, Pencil } from "lucide-react";
 import { CARD_STAGES, CARD_STAGE_LABEL } from "@shared/ghl-stages.js";
 import { annotateCurrent } from "@shared/current-offer.js";
-import { BTN, BTN_PRIMARY, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
-import { passWhen } from "./needs-view.js";
-import { underContractLines } from "./pane-model.js";
+import { BTN, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
+import { heldLine, needWhy, passesLine } from "./needs-view.js";
+import { draftButton } from "./pane-model.js";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { getContactTimeline, getGhlCard, ghlContactUrl, setGhlCardStage, setOfferStatus } from "./api.js";
@@ -224,28 +223,32 @@ export function GhlStageMenu({ contactId, party, card = undefined }) {
  * without GHL (2026-12-16); where there is no row (the companion), it comes
  * from the same GHL read as the stage pill.
  *   need  the row's own (offer.needsMatt)
+ *   held  the bot's reply waiting on this person (offer.heldReply): why it
+ *         didn't go, when nothing else says why the row is here
  *   card  tests only: the card as GET /api/dashboard/ghl/card answers
  */
-export function NeedsMattLine({ contactId, party, need: rows = null, card = undefined }) {
+export function NeedsMattLine({ contactId, party, need: rows = null, held = null, card = undefined }) {
   const on = Boolean(contactId) && party !== "investor";
   const loaded = useLoad(on && card === undefined ? ghlCardKey(contactId) : null, () => getGhlCard(contactId), { maxAgeMs: 120000 });
   if (!on) return null;
   const data = card !== undefined ? card : loaded.data;
   const need = rows?.why ? rows : data?.needsMatt;
+  if (!need?.why && held) return <p className="mt-1 text-sm leading-snug text-rose-800"><span className="font-semibold">Needs you:</span> {heldLine(held)}</p>;
   if (!need?.why && !(data?.key === "needsMatt" && data?.status === "open")) return null;
   if (!need?.why) return <p className="mt-0.5 text-xs text-slate-500">Nothing open for you on file: what needed you is done, or the card was moved here by hand.</p>;
-  const landed = ago(need.landedAt);
+  const why = needWhy(need);
+  const landed = /waited/.test(why) ? "" : ago(need.at || need.landedAt);   // since when, as the row counts it
   return (
     <p className="mt-1 text-sm leading-snug text-rose-800">
-      <span className="font-semibold">Needs you:</span> {need.why}
+      <span className="font-semibold">Needs you:</span> {why}
       {landed ? <span className="text-slate-600"> · {landed}</span> : null}
-      {need.passAt ? <span className="text-slate-600"> · Passes automatically {passWhen(need.passAt)} unless you price it</span> : null}
+      {need.passAt ? <span className="text-slate-600"> · {passesLine(need.passAt)} unless you price it</span> : null}
     </p>
   );
 }
 
 /** The person (their name opens their record) · the house, whole address · their GHL stage, and why it needs him. */
-export function PaneHeading({ item, targets, pane, fallback = "", need = null }) {
+export function PaneHeading({ item, targets, pane, fallback = "", need = null, held = null }) {
   const street = String(item.address || pane.side.offer?.address || "").trim();
   const name = pane.name;
   return (
@@ -255,7 +258,7 @@ export function PaneHeading({ item, targets, pane, fallback = "", need = null })
           ? <><ContactLink contactId={targets.contactId} name={name} party={targets.party} className="font-bold">{name}</ContactLink>{street ? <span> · {street}</span> : null}<GhlStageMenu contactId={targets.contactId} party={targets.party} /></>
           : (fallback || street || name || "Untitled")}
       </h2>
-      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} need={need} /> : null}
+      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} need={need} held={held} /> : null}
     </>
   );
 }
@@ -307,51 +310,33 @@ export function useStatusChange({ pane, onStatusChanged }) {
 }
 
 /**
- * <UnderContractConfirm offer settings busy onYes onClose /> — what marking
- * it under contract starts, said before it does (2026-12-16: one menu pick
- * queued texts to every buyer, and nothing on screen said so).
- */
-export function UnderContractConfirm({ offer, settings = null, busy = false, onYes, onClose }) {
-  const where = String(offer.address || "").split(",")[0] || "this house";
-  return (
-    <div role="group" aria-label={`Mark ${where} under contract`} className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-800">
-      <div className="font-semibold text-slate-900">Is {where} under contract, signed by both sides?</div>
-      <ul className="mt-1 list-inside list-disc space-y-0.5">{underContractLines(offer, settings).map((l) => <li key={l}>{l}</li>)}</ul>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={onYes}>{busy ? "Marking it…" : "Yes, mark under contract"}</button>
-        <button type="button" className={BTN} disabled={busy} onClick={onClose}>Not yet</button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * <PaneActions pane item targets rowOfferId status onUnderContract onDealNav moreItems />
+ * <PaneActions pane item targets rowOfferId status settings onUnderContract onDealNav moreItems />
  * The app's own buttons on the person and the offer the left side shows.
  *   status             useStatusChange's answer
  *   onUnderContract()  "Mark under contract" was picked: ask first
  *   onDealNav()        the Deals view, for a row that is a deal
  *   moreItems          the page's own ⋯ items (Menu items), on top; `danger` ones last
- * A draft has no Edit offer here: its one main button is the editor
+ * No Edit offer beside a main button that already opens the editor
  * (ContactPane, pane-model.js draftButton).
  */
-export function PaneActions({ pane, item, targets, rowOfferId = null, status, onUnderContract, onDealNav = null, moreItems = [] }) {
+export function PaneActions({ pane, item, targets, rowOfferId = null, status, settings = null, onUnderContract, onDealNav = null, moreItems = [] }) {
   const { busy, note } = status;
   const offer = pane.side.offer;
   const menuOffer = menuOfferOf(offer, pane.side.siblings);
   const onStatus = (key) => (key === "accepted" ? onUnderContract() : status.change(key));
   const goDeals = onDealNav || ((x, extra) => { window.location.href = dealHref(x, extra); });
   return (
-    <div className="flex flex-wrap items-center gap-1.5 md:ml-auto md:justify-end">
+    // On a phone the buttons run on from the main one, a row shorter.
+    <div className="contents md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1.5">
       {note && <span className={`text-xs ${note.tone === "red" ? "text-red-700" : note.tone === "amber" ? "text-amber-700" : "text-emerald-700"}`}>{note.text}</span>}
       {menuOffer && (
         <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1" title="Status, Hot and Current for this offer">
           {/* Another of their offers is showing: say which one the menu changes. */}
           <span className="max-w-[12rem] truncate text-xs text-slate-500">{rowOfferId && offer.id !== rowOfferId && offer.address ? `${offer.address.split(",")[0]} ·` : "Status"}</span>
-          <StatusMenu offer={menuOffer} busy={busy} onSelect={onStatus} onDealNav={goDeals} />
+          <StatusMenu offer={menuOffer} busy={busy} onSelect={onStatus} onDealNav={goDeals} settings={settings} />
         </span>
       )}
-      {(offer || pane.offerId) && offer?.status !== "draft" && <button type="button" className={BTN} disabled={!offer} onClick={() => pane.edit(offer)} title="The full offer (O)"><Pencil size={12} /> Edit offer</button>}
+      {(offer || pane.offerId) && !draftButton(offer, settings) && <button type="button" className={BTN} disabled={!offer} onClick={() => pane.edit(offer)} title="The full offer (O)"><Pencil size={12} /> Edit offer</button>}
       <CallButton contactId={targets.contactId} name={pane.name} party={targets.party} offerId={offer?.id || pane.offerId || null} address={offer?.address || item.address || ""} />
       <CoachIdeas coach={pane.coach} onChanged={pane.coachReload} />
       <PaneMore pane={pane} contactId={targets.contactId} extra={moreItems} />
@@ -392,7 +377,7 @@ export function PaneBody({ pane, item, targets, convo, settings = null, bodies =
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className={`${tab === "offer" ? "block" : "hidden"} min-h-0 overflow-y-auto lg:block lg:border-r lg:border-slate-200`}>
           <OfferPanelBody offer={side.offer} siblings={side.siblings} item={{ ...item, offerId: pane.offerId }} loading={side.loading || pane.theirs.loading} error={side.error}
-            replaced={side.replaced} onRequote={pane.requote} requoting={pane.requoting} onSelectOffer={pane.setOfferId} onEdit={pane.edit} />
+            replaced={side.replaced} onRequote={pane.requote} requoting={pane.requoting} onSelectOffer={pane.setOfferId} onEdit={pane.edit} settings={settings} />
         </div>
         <div className={`${tab === "conversation" ? "flex" : "hidden"} min-h-0 min-w-0 flex-col lg:flex`}>
           {bodies

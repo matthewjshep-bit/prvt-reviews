@@ -76,9 +76,17 @@ export function ThreadBox({ thread = null, error = "", who = "", className = "" 
     seen.observe(box.current);
     return () => seen.disconnect();
   }, []);
+  // Only moving up leaves the end. The reply box can grow before the browser
+  // reports our own scroll, and that read as "scrolled up" and left their last
+  // message cut off (2026-12-16, on a phone).
+  const top = useRef(0);
   const onScroll = (e) => {
     const b = e.currentTarget;
-    if (b.clientHeight > 0) atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+    if (!(b.clientHeight > 0)) return;
+    const near = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+    if (near) atEnd.current = true;
+    else if (b.scrollTop < top.current) atEnd.current = false;
+    top.current = b.scrollTop;
   };
   return (
     <div ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label="Messages" className={`overflow-y-auto bg-slate-50 px-3 py-3 ${className}`}>

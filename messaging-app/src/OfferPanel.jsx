@@ -19,7 +19,7 @@ import { annotateCurrent, foldHouses } from "@shared/current-offer.js";
 import { BTN, BTN_DANGER, BTN_PRIMARY, ChecksLine, CurrentPill, HotPill, Menu, PaperHeldBanner, StagePill, StatusPill } from "./ui.jsx";
 import { AiProvenance, RehabScope } from "./OfferDetailModal.jsx";
 import { forget, useLoad } from "./work-data.js";
-import { concerns, onOfferChanged } from "./offer-sync.js";
+import { announceOffer, concerns, onOfferChanged } from "./offer-sync.js";
 import { allInPct, allInTone, composeInReplyBox } from "./work-queue.js";
 import { draftFigures } from "./pane-model.js";
 
@@ -228,7 +228,7 @@ function CounterAnswers({ offer, onMeet }) {
 // (or its newest draft), our number, where it stands. Older versions and
 // leftover drafts on a house fold under it (Matt, 2026-10-26: "one offer per
 // address"). Picking one shows it here.
-function OfferRow({ o, on, rowOfferId, onSelect, older = false }) {
+function OfferRow({ o, on, rowOfferId, onSelect, older = false, settings = null }) {
   return (
     <button type="button" onClick={() => onSelect?.(o.id)} aria-current={on ? "true" : undefined}
       className={`flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 py-1.5 text-left text-sm ${older ? "pl-6 pr-3" : "px-3"} ${on ? "bg-blue-50" : "hover:bg-slate-50"}`}>
@@ -237,14 +237,14 @@ function OfferRow({ o, on, rowOfferId, onSelect, older = false }) {
         {o.id === rowOfferId && !on && <span className="ml-1 text-xs font-normal text-slate-500">· this row</span>}
       </span>
       <span className={`tabular-nums font-semibold ${older ? "text-slate-500" : "text-slate-700"}`}>{money(o.cashAmount)}</span>
-      <StatusPill offer={o} small />
+      <StatusPill offer={o} settings={settings} small />
       {!older && <HotPill heat={offerHeat(o)} />}
       <CurrentPill offer={o} />
     </button>
   );
 }
 
-function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = null }) {
+function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = null, settings = null }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(() => new Set());
   const houses = foldHouses(book);
@@ -262,7 +262,7 @@ function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = 
           const expanded = open.has(top.id) || older.some((o) => o.id === selectedId);
           return (
             <li key={top.id}>
-              <OfferRow o={top} on={top.id === selectedId} rowOfferId={rowOfferId} onSelect={onSelect} />
+              <OfferRow o={top} on={top.id === selectedId} rowOfferId={rowOfferId} onSelect={onSelect} settings={settings} />
               {older.length > 0 && !expanded && (
                 <button type="button" className="block w-full pb-1.5 pl-6 text-left text-xs text-slate-500 hover:text-slate-800"
                   onClick={() => setOpen((s) => new Set([...s, top.id]))}>
@@ -270,7 +270,7 @@ function OfferSwitcher({ book, selectedId, rowOfferId, name, onSelect, newBtn = 
                 </button>
               )}
               {expanded && older.map((o) => (
-                <OfferRow key={o.id} o={o} older on={o.id === selectedId} rowOfferId={rowOfferId} onSelect={onSelect} />
+                <OfferRow key={o.id} o={o} older on={o.id === selectedId} rowOfferId={rowOfferId} onSelect={onSelect} settings={settings} />
               ))}
             </li>
           );
@@ -302,7 +302,7 @@ function ApproveAgreed({ offer }) {
   const amount = Math.round(Number(offer.cashAmount) || 0);
   const approve = async () => {
     setState({ busy: true, done: false, error: "" });
-    try { await approveNumber(offer.id, amount); setState({ busy: false, done: true, error: "" }); }
+    try { await approveNumber(offer.id, amount); setState({ busy: false, done: true, error: "" }); announceOffer({ id: offer.id, contactId: offer.contactId }); }
     catch (e) { setState({ busy: false, done: false, error: e.message || "That didn't save." }); }
   };
   return (
@@ -323,7 +323,7 @@ function ApproveAgreed({ offer }) {
  *   onEdit(offer | null)     open the full editor (null: start a new one)
  *   onRequote(offer, amount) → { error? }
  */
-export function OfferPanelBody({ offer, siblings = [], item = {}, loading = false, error = "", replaced = null, onRequote = null, requoting = false, onSelectOffer = null, onEdit = null }) {
+export function OfferPanelBody({ offer, siblings = [], item = {}, loading = false, error = "", replaced = null, onRequote = null, requoting = false, onSelectOffer = null, onEdit = null, settings = null }) {
   const [meet, setMeet] = useState(null);   // Meet's seed for our number's re-quote: { amount, cap, nonce }
   // Still looking for their offers (a row that names none): not "none" yet.
   if (!item.offerId && !offer && !loading) {
@@ -369,7 +369,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
   return (
     <div className="space-y-4 p-4">
-      <OfferSwitcher book={book} selectedId={offer.id} rowOfferId={replaced ? replaced.id : item.offerId} name={first} onSelect={onSelectOffer} newBtn={newBtn} />
+      <OfferSwitcher book={book} selectedId={offer.id} rowOfferId={replaced ? replaced.id : item.offerId} name={first} onSelect={onSelectOffer} newBtn={newBtn} settings={settings} />
 
       <div>
         <div className="flex items-center justify-between gap-2">

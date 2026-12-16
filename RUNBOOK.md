@@ -3671,7 +3671,7 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
 
 | Tab | What's in it | Order |
 |---|---|---|
-| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | the house that passes by itself soonest, then whoever has waited longest, then the loose ends |
+| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | anyone who said yes, then a house that passes by itself within a day, then whoever has waited longest, then the loose ends (`byNeed`) |
 | **Not sent yet** | our number hasn't gone out, by letter or by text (`wasSent`) | newest first |
 | **Active** | they have our number and the next step is automatic, or yours on a later day | hot, countered, sent, then the soonest step |
 | **Done** | They passed, We passed, No longer available, No reply | newest first |
@@ -3689,9 +3689,20 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
   Priced, Sent, Hot, Countered, or how it ended), and one next step: a button
   when a person acts, "Automatic · follow-up text Thu" when it goes by itself.
   "Check the price" is a number worked out automatically that nobody has stood
-  behind (`waitsForPerson`). A house to price also shows what the agent gave:
+  behind: `waitsForPerson` on an offer, and the same for a draft an automatic
+  run priced. The row, the open offer's button and its status all say it, and
+  no row says "Send terms" on one. A house to price also shows what the agent gave:
   asking, ARV, repairs and their words. The buttons only open things; sending
   and approving are inside.
+- **A held reply** shows their words, then why the bot's answer didn't go, in
+  plain words (`holdWords` in `needs-view.js`; the stored reason is the
+  hover and is never changed). Agents only: a buyer's is on its live deal, a lot
+  owner's is Luxury's.
+- **What you just did leaves Needs you at once**: a reply sent or dismissed
+  (`announceReply` in `offer-sync.js`), a number approved or sent, a house
+  closed. The lists still refresh every three minutes and win: an item still
+  on a list read after that (`needs[].readAt`) comes back. A text doesn't
+  settle a house they want a price on, or a number waiting for approval.
 - **Not sent yet shows the last 14 days** (2026-12-10: 60 of 88 drafts were
   over 30 days old and sat on top): priced, re-priced, published, approved or
   texted in that window, or with an automatic step still coming. The rest are
@@ -6350,15 +6361,15 @@ thread sits beside the number; `opensInSplit`, 2026-12-10) opens **the split** (
 - The list shrinks to a **rail** of the rows it was showing, in its order:
   street, agent, our number, status, next step. The rail is frozen when it
   opens, so recording an outcome doesn't renumber it.
-- Above it is one thin row, "‹ Back to list · Needs you · offer 3 of 21". The
-  page's title, tabs, search and amber notice step aside (a red one stays),
+- Above it is one thin row, "‹ Back to list · Needs you · offer 3 of 21",
+  with the ‹ › arrows at its end: the one way to step, at every width. The page's title, tabs, search and amber notice step aside (a red one stays),
   and the pane fills the window so the reply box is on screen
   (`offers-list.css`, 2026-12-16).
 - The **pane** is Today's (`PaneParts.jsx`): the person and the house with
   the strip, Status · Bot · Edit offer · Call · Coach · ⋯, the offer on the
   left, the conversation and a reply box on the right (their open draft comes
   from `GET /automations/conversation?contact_id=`). Its own buttons:
-  ‹ ›, **Details** (the full offer window: documents,
+  **Details** (the full offer window: documents,
   PSA, contract, assignment, net sheet) and **Send**.
 - Keys: J/K walk the rail, R the reply box, T feedback, O the editor, Esc back
   to the list. Nothing fires while a window or menu is open over the page.
@@ -6384,7 +6395,9 @@ the sentences before something starts, are pure rules in
   quotes_terms, paper_ask).
 - **Mark under contract** is a button once they've said yes (the price is
   agreed, or the row needs you as a yes), and always in the status menu (it
-  was "Accepted"). In the pane both ask first and say what starts: the deal,
+  was "Accepted"). Everywhere it is (the pane, Details, the offer form, the
+  bot's suggestion above the reply box) it asks first and says what starts
+  (`UnderContract.jsx`): the deal,
   the buyers' texts (`dispoAutopilot.autoBlastOnPromote`), the agent's
   walkthrough text.
 - **⋯** has Details, AI enrichment and, last and in red, **Delete this
@@ -8212,7 +8225,7 @@ Matt drags out stays where he put it. Rules: `shared/needs-matt.js`; runner:
 `ghl-broker/needs-matt.js` (every tick, 7am–9pm PT, cursor `needsMatt`);
 the move: `shared/ghl-stages.js` planCard `needsMatt`.
 `GET /api/dashboard/needs-matt` lists who's in it (ids and kinds, the house each one
-is about and the `reason`) and `heldReplies`, the replies to agents that wait for you,
+is about, the `reason`, and `readAt`, when the list was read) and `heldReplies`, the replies to agents that wait for you,
 newest first: their words, the house and why ours didn't go;
 `POST /api/dashboard/needs-matt/run` is a dry run by default.
 

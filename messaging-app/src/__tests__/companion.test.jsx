@@ -98,8 +98,9 @@ test("a card in Needs Matt says under their name why it's there, and when the bo
   const inNeeds = { stage: "Needs Matt", key: "needsMatt", name: "Needs Matt", status: "open", open: 1,
     needsMatt: { kind: "price", why: "Price it on Lincoln St: the agent has waited 2 days for our number", landedAt: new Date(Date.now() - 3 * 3600000).toISOString(), passAt: "2026-11-01T22:00:00.000Z" } };
   const html = renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={inNeeds} />);
-  expect(html).toContain("Price it on Lincoln St: the agent has waited 2 days for our number");
-  expect(html).toContain("3h ago");
+  expect(html).toContain("The agent has waited 2 days for our number");
+  expect(html).not.toContain("3h ago");   // the sentence says how long already
+  expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ ...inNeeds, needsMatt: { ...inNeeds.needsMatt, kind: "paper", why: "They asked for proof of funds" } }} />)).toContain("3h ago");
   expect(html).toMatch(/Passes automatically .+ unless you price it/);
   expect(cardNote(inNeeds)).not.toMatch(/old stage/);
   // The list's row says it without GHL, and once when both do (2026-12-16).
