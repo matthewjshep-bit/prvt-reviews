@@ -1083,7 +1083,8 @@ all read a page's name from it.
   (`GET /api/offers/:id/hold`, never above what we sent) in the reply box;
   **Meet…** opens our number's re-quote pre-filled halfway, never above
   their counter or the house's walk-away, and nothing changes until Re-quote;
-  **Walk** marks we passed with a reason. None of them sends anything.
+  **Walk** marks we passed with a reason. None of them sends anything. Once a
+  price is agreed they're gone: the pane shows Agreed instead.
 
 Netlify auto-builds from `main` via the root `netlify.toml`. The API base
 defaults to the live broker; override with `VITE_API_BASE` in Netlify env if

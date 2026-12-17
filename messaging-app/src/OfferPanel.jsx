@@ -406,7 +406,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
           : <OurOffer key={offer.id} offer={offer} onRequote={onRequote} seed={meet?.offerId === offer.id ? meet : null} />}
         <Figure label="Asking" value={money(asking)} strong />
         {counter && <Figure label="Their counter" value={money(counter.amount)} tone="text-violet-800" />}
-        {counter && !offer.deal && onRequote && !DEAD_STATUSES.has(effectiveStatus(offer)) && (
+        {counter && !agreed && !offer.deal && onRequote && !DEAD_STATUSES.has(effectiveStatus(offer)) && (
           <CounterAnswers offer={offer} onMeet={(seed) => setMeet({ ...seed, offerId: offer.id, nonce: (meet?.nonce || 0) + 1 })} />
         )}
         {agreed && <Figure label="Agreed" value={money(agreed.amount)} tone="text-emerald-700" />}
