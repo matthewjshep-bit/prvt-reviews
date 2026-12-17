@@ -696,9 +696,23 @@ export function numberApproved(offer) {
   return personAt > 0 && personAt >= machineAt;
 }
 
+/**
+ * revisionMovedNumber(r) → boolean
+ *
+ * A revision that moved the price, or the ARV or repairs it comes from. A save
+ * that only fixed a letter term or removed the itemized list leaves all three
+ * where they were: the person was working the paper, not the price
+ * (2026-12-16, review #7).
+ */
+export function revisionMovedNumber(r) {
+  if (!r) return false;
+  if (Math.round(Number(r.from) || 0) !== Math.round(Number(r.to) || 0)) return true;
+  return ["arv", "repairs"].some((k) => Array.isArray(r[k]) && Math.round(Number(r[k][0]) || 0) !== Math.round(Number(r[k][1]) || 0));
+}
+
 // A person set this number: approved at or over it, or a publish, a pin or a
-// hand revision after the machine last moved it. Unlike numberApproved, the
-// engine's own grade-A send is not a person.
+// hand revision that moved it after the machine last did. Unlike
+// numberApproved, the engine's own grade-A send is not a person.
 function personBehindNumber(offer, amount) {
   if (Math.round(Number(offer.approved?.amount) || 0) >= amount) return true;
   const byMachine = (r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway";
@@ -710,7 +724,7 @@ function personBehindNumber(offer, amount) {
     offer.pin?.off ? 0 : tsOf(offer.pin?.at),
     // A re-quote you pressed: the app did the sum, you chose the number.
     ...(offer.requotes || []).filter((r) => r?.by === "you").map((r) => tsOf(r?.ts)),
-    ...(offer.revisions || []).filter((r) => !byMachine(r)).map((r) => tsOf(r?.ts)));
+    ...(offer.revisions || []).filter((r) => !byMachine(r) && revisionMovedNumber(r)).map((r) => tsOf(r?.ts)));
   return personAt > 0 && personAt >= machineAt;
 }
 

@@ -643,6 +643,15 @@ test("a number a person stands behind does not wait", () => {
   assert.equal(waitsForPerson(engineOffer({ pin: { at }, requotes: [{ ts: "2026-12-12T10:00:00.000Z", to: 300000 }] }), {}), true, "the machine moved it after");
 });
 
+test("changing a letter term on a Check the price offer is not a person standing behind the app's number", () => {
+  const at = "2026-12-11T10:00:00.000Z";
+  const termOnly = { ts: at, from: 300000, to: 300000, by: "you", live: true, arv: [500000, 500000], repairs: [60000, 60000] };
+  assert.equal(waitsForPerson(engineOffer({ revisions: [termOnly] }), {}), true, "the number and what it comes from didn't move");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ts: at, from: 300000, to: 300000, by: "you" }] }), {}), true, "an itemized list removed, price untouched");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ...termOnly, repairs: [60000, 70000] }] }), {}), false, "the repairs moved: someone worked the number");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ...termOnly, from: 290000 }] }), {}), false, "the price moved");
+});
+
 test("a number the agent already has carries on", () => {
   const at = "2026-12-11T10:00:00.000Z";
   for (const over of [

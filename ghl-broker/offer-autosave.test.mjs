@@ -403,4 +403,58 @@ test("typing on a deal's offer never moves the letter off the contract price", a
   assert.equal(after.calc.inputs.arv, 610000, "the figures you typed are kept beside it");
 });
 
+// 2026-12-16: with pricing by hand, "Check the price" holds a number the app
+// made until a person stands behind it. Fixing a letter term, or removing the
+// itemized list, saved the form and stamped the app's number approved, so the
+// row left "Check the price" with nobody having looked at the price.
+const { appNumberUnchecked } = await import("./shared/offer-status.js");
+const appPriced = async (address) => {
+  const made = await req("POST", "/api/offers", { contactId: "contact-1", inputs: inputsAt(address), settings: SETTINGS });
+  assert.equal(made.status, 200, JSON.stringify(made.json).slice(0, 300));
+  const row = await store.getOffer(made.json.offer.id);
+  Object.assign(row, { status: "new", sends: [], revisions: [], approved: undefined, createdAt: new Date(Date.now() - 3600000).toISOString(),
+    autoUnderwrite: { jobId: "j-test", startedAt: new Date(Date.now() - 3600000).toISOString() } });
+  await store.updateOffer(row.id, row);
+  return row;
+};
+const termEdit = (row, address, over = {}) => req("PUT", `/api/offers/${row.id}`, { contactId: "contact-1", settings: SETTINGS, live: true,
+  inputs: inputsAt(address), snapshot: { letterTerms: [{ label: "Inspection Period", value: "10 days" }] }, ...over });
+
+test("changing the inspection days on a Check the price offer does not approve the app's number", async () => {
+  const address = "4410 Cedar Gulch Ln, Tacoma, WA 98404";
+  const row = await appPriced(address);
+  const saved = await store.getOfferSettings(LOC);
+  assert.equal(appNumberUnchecked(await store.getOffer(row.id), saved), true, "it starts as Check the price");
+
+  const r = await termEdit(row, address);
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+  const after = await store.getOffer(row.id);
+  assert.equal(after.cashAmount, row.cashAmount, "the price didn't move");
+  assert.equal(after.approved, undefined, "a term is not an approval of the price");
+  assert.equal(appNumberUnchecked(after, saved), true, "still Check the price");
+
+  // Moving the number is a person working it: that does approve it.
+  const moved = await termEdit(row, address, { inputs: inputsAt(address, { repairs: 70000 }) });
+  assert.equal(moved.status, 200, JSON.stringify(moved.json).slice(0, 300));
+  const priced = await store.getOffer(row.id);
+  assert.equal(priced.approved?.by, "revise");
+  assert.equal(priced.approved?.amount, priced.cashAmount);
+  assert.equal(appNumberUnchecked(priced, saved), false);
+});
+
+test("with automatic pricing on, fixing a term approves the number on the letter, as it always did", async () => {
+  const address = "77 Larchmont Terrace, Tacoma, WA 98405";
+  const row = await appPriced(address);
+  const was = await store.getOfferSettings(LOC);
+  await store.saveOfferSettings(LOC, { ...(was || {}), autoPricing: { enabled: true } });
+  try {
+    const r = await termEdit(row, address);
+    assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300));
+    const after = await store.getOffer(row.id);
+    assert.equal(after.approved?.by, "revise");
+    assert.equal(after.approved?.amount, row.cashAmount);
+    assert.deepEqual(after.revisions.map((x) => [x.by, x.from, x.to]), [["you", row.cashAmount, row.cashAmount]]);
+  } finally { await store.saveOfferSettings(LOC, was || {}); }
+});
+
 test.after(() => { server.close(); cardServer.close(); });
