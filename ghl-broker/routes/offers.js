@@ -6012,6 +6012,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     return move;
   }
 
+  // A mark or a re-issue the machine makes on its own: none of them on a number
+  // the app made that nobody approved and the agent never had (manual pricing,
+  // 2026-12-16). Each would make that number read as theirs, and the letter
+  // would follow. A person's press, and any number they have, go as before.
+  const machineMayMark = async ({ client, locationId, saved, contactId, offer }) => {
+    const fresh = (await store.getOfferSettings(locationId)) || saved || {};
+    if (!await numberWaits({ client, store, locationId, saved: fresh, contactId, offer })) return null;
+    return { ok: false, waitsForYou: true, address: offer.address, reason: `${String(offer.address || "").split(",")[0].trim()}: our number never went out to them, ${WAITS_FOR_PERSON_LINE}` };
+  };
   const conversationDeps = ({ client, locationId, saved }) => ({
     // GHL drips picked by hand as replaced by the agent check-in, while it's
     // on: a rule's add_to_workflow keeps agents out of these.
@@ -6187,6 +6196,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!offer) return { ok: false, reason: "more than one open offer and no address named" };
       const full = await store.getOffer(offer.id);
       if (!full) return { ok: false, reason: "offer vanished" };
+      if (by !== "you") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const revived = !OPEN_STATUSES.has(effectiveStatus(full));
       const out = await createOfferFromRequest({
         locationId, client, existing: full, revisedBy: by === "you" ? "you" : by === "walkaway" ? "walkaway" : "counter_band",
@@ -6353,11 +6363,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     },
     // "In the realm": remembered on the offer, so the book says so next time
     // and History can show which offers are cleared to send.
-    setOfferRealm: async ({ contactId, addressHint, answer, note = "" }) => {
+    setOfferRealm: async ({ contactId, addressHint, answer, note = "", machine = false }) => {
       const offer = pickOfferForStatus(await currentOffersFor(locationId, contactId), addressHint, "realm");
       if (!offer?.id) return { ok: false, reason: offer?.reason || "no open offer to note" };
       const full = await store.getOffer(offer.id);
       if (!full) return { ok: false, reason: "offer vanished" };
+      if (machine && answer === "yes") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const ts = new Date().toISOString();
       full.realm = { answer: answer === "yes" ? "yes" : "no", ts, note: dealStr(note, 200) };
       // "That number works": the price is agreed and locked from here.
@@ -6374,10 +6385,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // (hot_push) picks the offer up. `acceptanceSignal` is what the acceptance
     // band's once-per-offer check reads — until 2026-09-29 nothing wrote it.
     // Only the reply agent injects this, after acceptanceAtOurNumber passed.
-    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "" }) => {
+    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "", machine = false }) => {
       const full = offerId ? await store.getOffer(offerId) : null;
       if (!full || full.locationId !== locationId || full.contactId !== contactId) return { ok: false, reason: "no such offer" };
       if (full.deal) return { ok: false, reason: "it is already a deal" };
+      if (machine) { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const status = effectiveStatus(full);
       if (status === "we_passed" || status === "draft") return { ok: false, reason: `the offer is ${status.replace(/_/g, " ")}` };
       const amount = Math.round(Number(full.cashAmount) || 0);

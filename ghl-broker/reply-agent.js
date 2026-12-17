@@ -3652,6 +3652,8 @@ export async function machineMayStartFor({ store, locationId, contactId, kind, w
 
 // The texts that say our number, our ARV or our repairs, or lean on "our
 // offer". A take check says our ARV even when its question is the seller's number.
+// What a text held at send time says on its row: nothing is wrong with it, it waits for your Send.
+const HELD_FOR_SEND = `${WAITS_FOR_PERSON_LINE}, so it waits for your Send`;
 const SAYS_OUR_NUMBER = new Set(["realm_check", "take_check", "hot_push", "price_drop", "offer_nudge", "second_look"]);
 /**
  * numberWaits({ …, offer, transcript, kind }) → "" | "waits" | "unread"
@@ -8718,17 +8720,30 @@ export async function sendReplyDraft({ client, store, locationId, draftId, text,
   // Our number, queued while the machine could price by itself and not yet
   // checked by anyone: it waits for your Send, like every other exit it has
   // (waitsForPerson). One a person floated, or one already said, goes.
-  if (auto && SAYS_OUR_NUMBER.has(d.outbound?.kind) && d.outbound.offerId && !d.outbound.checked) {
-    const offer = await store.getOffer?.(d.outbound.offerId).catch(() => null);
-    const saved = (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
-    if (offer && await uncheckedNumber({ client, store, locationId, saved, contactId: d.contactId, kind: d.outbound.kind, offer })) {
-      const ts = new Date(now).toISOString();
+  // A reply to them written before the deploy, while the number was still in
+  // the bot's book, is asked the same when it names that number. Nothing on a
+  // row says whether a person pressed it, so one they did waits for Send too.
+  if (auto) {
+    const ts = new Date(now).toISOString();
+    const hold = async () => {
       await store.updateReplyDraft(d.id, {
         ...d, status: "draft", sendAt: null, sendingAt: null, heldAt: ts, updatedAt: ts,
         flags: [...(d.flags || []), `held: ${WAITS_FOR_PERSON_LINE}`],
-        autoSend: { ...(d.autoSend || {}), decided: false, reason: WAITS_FOR_PERSON_LINE },
+        autoSend: { ...(d.autoSend || {}), decided: false, reason: HELD_FOR_SEND },
       });
       return { ok: true, skipped: WAITS_FOR_PERSON_LINE, held: true };
+    };
+    if (SAYS_OUR_NUMBER.has(d.outbound?.kind) && d.outbound.offerId && !d.outbound.checked) {
+      const offer = await store.getOffer?.(d.outbound.offerId).catch(() => null);
+      const saved = (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
+      if (offer && await uncheckedNumber({ client, store, locationId, saved, contactId: d.contactId, kind: d.outbound.kind, offer })) return hold();
+    } else if (!d.outbound?.kind && d.party !== "investor" && String(d.inbound || "").trim()) {
+      const offers = (await Promise.resolve(store.listOffers?.(locationId, { contactId: d.contactId, limit: 50, lean: true })).catch(() => [])) || [];
+      const saved = offers.length ? (await store.getOfferSettings?.(locationId).catch(() => null)) || {} : {};
+      const line = `[${ts.slice(0, 16).replace("T", " ")}] US sms: ${body.replace(/\s+/g, " ")}`;
+      for (const offer of offers.filter((o) => waitsForPerson(o, saved) && numberGiven(o, line, { offers, exact: true }))) {
+        if (await numberWaits({ client, store, locationId, saved, contactId: d.contactId, offer })) return hold();
+      }
     }
   }
 

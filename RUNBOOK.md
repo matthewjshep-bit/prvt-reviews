@@ -1071,6 +1071,14 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
 - **Their yes on a house whose number they never had.** "In the realm" and "the seller accepted" no longer mark the offer agreed or
   send the letter there: the marks made the number read as theirs, and the letter left with it. The yes waits for you with both
   actions on the row (`paperHold`, `ghl-broker/reply-agent.js`). A yes to a number they have goes on as before.
+- Under the reply agent, the marks themselves check too: run by the machine, a re-issue at their counter or a walk-away step
+  (`reviseOfferToCounter`), "in the realm" (`setOfferRealm`) and "the seller accepted" (`markOfferAgreed`) refuse such a number
+  and say "waiting for you to approve the number". Pressed by you, they go (`ghl-broker/routes/offers.js` `machineMayMark`).
+- A text that was already counting down when the deploy landed is checked as it leaves: a float or take check (as above), and a
+  reply that names such a number. Nothing on a row says whether you pressed it, so one you pressed waits too; its row reads
+  "waiting for you to approve the number, so it waits for your Send". Press Send and it goes.
+- Drafts the review-only recovery made (`autoUnderwrite.reviewOnly`) stay off the pass clock, as they always were; with pricing off
+  no new ones are made.
 - A row the old machine priced before engine mode keeps its own line, "not sent: being re-priced": its number was already kept
   from the bot, so manual pricing changes nothing on it (`heldBackAlready`, `ghl-broker/conversation-context.js`).
 - The pass note is a plain pass: no number of the engine's, no "couldn't get it to a number".
