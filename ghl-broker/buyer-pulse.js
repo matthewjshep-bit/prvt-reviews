@@ -240,7 +240,7 @@ export function startBuyerPulse({ client, locationId, saved = {}, store = defaul
       const r = await start({
         client, locationId, saved, store, contactId: p.contactId, kind: "buyer_pulse", offer: null, subject: p.subject,
         sendsEnabled: live,
-        deps: { ...deps, releaseHeld: plan.settings.autoSend, releaseReason: "the pulse check may send itself (Automation → Buyer texts)",
+        deps: { ...deps, releaseHeld: plan.settings.autoSend, releaseReason: "the pulse check may send itself (Settings → Dispositions)",
           onSettled: (j) => { if (!j?.draftId) voidClaim(j?.heldReason || j?.error || "nothing was drafted"); } },
       }).catch((e) => ({ skipped: String(e?.message || e).slice(0, 160) }));
       if (r?.skipped) { await voidClaim(r.skipped); job.skipped++; job.results.push({ contactId: p.contactId, group: p.group, status: "skipped", reason: r.skipped }); }
