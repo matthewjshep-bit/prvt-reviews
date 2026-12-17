@@ -51,7 +51,8 @@ test("each text says whether it sends itself, waits as a draft, or is off", () =
   assert.equal(off.find((s) => s.id === "first").status, "off");
   assert.equal(off.find((s) => s.id === "follow-0").status, "off");
   assert.equal(off.find((s) => s.id === "checkin").status, "off");
-  assert.equal(FLOW_STATUS_LABEL.drafting, "Drafts for you");
+  assert.equal(FLOW_STATUS_LABEL.on, "Sends by itself");
+  assert.equal(FLOW_STATUS_LABEL.drafting, "Waits for you");
 });
 
 test("a first text GHL sends says so, and shows no wording of ours", () => {
@@ -59,7 +60,7 @@ test("a first text GHL sends says so, and shows no wording of ours", () => {
   const first = agents.find((s) => s.id === "first");
   assert.equal(first.status, "ghl");
   assert.equal(first.texts, undefined);
-  assert.match(first.detail, /GHL/);
+  assert.match(first.detail, /GoHighLevel/);
 });
 
 test("the agent check-in sends itself only with its own auto-send and the broker's sends on", () => {
@@ -67,6 +68,15 @@ test("the agent check-in sends itself only with its own auto-send and the broker
   assert.equal(pulse({ enabled: true }), "drafting");
   assert.equal(pulse({ enabled: true, autoSend: true }), "on");
   assert.equal(pulse({ enabled: true, autoSend: true }, false), "drafting");
+});
+
+test("a kind of text that stopped itself says so on its own step", () => {
+  const config = normalizeConversationAi(LIVE);
+  const { switches } = autopilotSummary({ config, sendsEnabled: true, trips: new Map([["outreach_nudge", { why: "4 of the last 50 got a STOP" }]]) });
+  const steps = agentFlow({ config, switches });
+  assert.equal(steps.find((s) => s.id === "follow-0").status, "stopped");
+  assert.equal(steps.find((s) => s.id === "first").status, "on");
+  assert.equal(FLOW_STATUS_LABEL.stopped, "Stopped itself");
 });
 
 // Matt, 2026-10-21: no waves — everyone who buys there, at once, then a
@@ -107,7 +117,9 @@ test("the agent chart: first text → day 2 follow-up → check in every 14 days
   const { agents } = flow({ settings, raw: LIVE });
   assert.deepEqual(agents.map((s) => s.id), ["found", "first", "wait-0", "follow-0", "repeat", "reply", "checkin"], "a saved email switch draws nothing");
   assert.equal(agents.find((s) => s.id === "wait-0").title, "Wait until day 2");
-  assert.match(agents.find((s) => s.id === "repeat").title, /every 14 days/);
+  // Both were called "check in every N days" and read as one step drawn twice.
+  assert.equal(agents.find((s) => s.id === "repeat").title, "If they never reply: check in every 14 days");
+  assert.match(agents.find((s) => s.id === "checkin").title, /^If they have replied before: check in every \d+ days$/);
   assert.match(agents.find((s) => s.id === "repeat").detail, /day 58/);
   assert.deepEqual(agents.find((s) => s.id === "repeat").texts, DEFAULT_CHECK_IN_TEXTS);
   assert.ok(!agents.some((s) => s.type === "email"), "no email anywhere on the agent chart");

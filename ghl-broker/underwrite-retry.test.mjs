@@ -15,7 +15,7 @@ import { needsMattPassDue } from "./shared/needs-matt.js";
 
 const NOW = Date.parse("2026-11-19T18:05:00Z");   // Thursday 10:05am Pacific
 const ago = (h) => new Date(NOW - h * 3600000).toISOString();
-const saved = { aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: true } } }) };
+const saved = { autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: true } } }) };
 const APIFY_401 = "stopped early — Zillow comps lookup failed (Apify 401)";
 const stopped = (over = {}) => ({ id: "d1", locationId: "LOC", contactId: "c1", address: "18 Larch Ln, Kent, WA 98031", status: "draft", cashAmount: null, sends: [],
   createdAt: ago(5 * 24), autoUnderwrite: { jobId: "j-old", held: [APIFY_401], finishedAt: ago(5 * 24) }, ...over });
@@ -117,4 +117,27 @@ test("an in-memory run that died on a rejected key is retried once the key is go
   const dead = spy();
   await run(fakeStore({ offers: [], keyHealth: keysDead }), { ...dead.deps, listUnderwriteJobs: () => [job] });
   assert.equal(dead.calls.length, 0, "the key still rejected: not yet");
+});
+
+// The key is read once a morning. Until 2026-12-12 a run refused at noon was
+// retried minutes later on that morning's good read, refused again, and the
+// one retry the house gets was gone.
+test("a good key read from before the failure doesn't use up the one retry", async () => {
+  const refusedAfter = stopped({ createdAt: ago(0.5), autoUnderwrite: { held: [APIFY_401], finishedAt: ago(0.5) } });
+  const s = spy();
+  const early = fakeStore({ offers: [refusedAfter] });   // keysGood was read an hour ago
+  await run(early, s.deps);
+  assert.equal(s.calls.length, 0);
+  assert.equal(early.book.get("d1").autoUnderwrite.retriedAt, undefined, "its retry is still there");
+  await run(fakeStore({ offers: [refusedAfter], keyHealth: { keys: { apify: { ok: true, checkedAt: ago(0.1) } } } }), s.deps);
+  assert.equal(s.calls.length, 1, "a good read since the failure sends it round again");
+});
+
+test("a good key with its month used up doesn't use up the one retry", async () => {
+  const s = spy();
+  const spent = (pct) => ({ keys: { apify: { ok: true, checkedAt: ago(1), usage: { pct } } } });
+  await run(fakeStore({ offers: [stopped()], keyHealth: spent(100) }), s.deps);
+  assert.equal(s.calls.length, 0);
+  await run(fakeStore({ offers: [stopped()], keyHealth: spent(62) }), s.deps);
+  assert.equal(s.calls.length, 1);
 });

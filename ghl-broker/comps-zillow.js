@@ -20,6 +20,7 @@
 //
 // Same ToS caveat as fetchZillowPhotos: unofficial scraper, acknowledged.
 
+import { newBuild, completedRemodel } from "./renovated-sales.js";
 import { milesBetween, remodelSignal } from "./shared/comp-match.js";
 
 const ACTOR = "maxcopell~zillow-scraper";
@@ -311,6 +312,8 @@ export function normalizeRow(r) {
     // Absent from every row of a live 78-comp pull. The match scorecard
     // abstains on unknowns rather than penalising them, so era simply stops
     // being one of the criteria on this source.
+    ...(r.isNewConstruction || home.isNewConstruction || r.newConstruction || home.newConstruction ||
+      newBuild({description:r.description || home.description}) ? {isNewConstruction:true} : {}),
     yearBuilt: num(r.yearBuilt ?? home.yearBuilt),
     homeType: r.homeType ?? home.homeType ?? null,
     stories: null,
@@ -354,6 +357,8 @@ export function mergeFacts(comps = [], facts = new Map()) {
       garage: typeof c.garage === "boolean" ? c.garage : (typeof f.garage === "boolean" ? f.garage : null),
       // What its listing said about the finish (2026-11-04): the words beat the $/sqft guess.
       remodel: c.remodel ?? remodelSignal(f.description),
+      ...(newBuild({...f, saleDate:c.saleDate}) ? {isNewConstruction:true} : {}),
+      ...(remodelSignal(f.description)==="renovated" && completedRemodel(f.description) ? {verifiedRemodel:true} : {}),
       factsSource: "zillow-detail",
     };
   });
@@ -443,7 +448,7 @@ export async function pullZillowComps({
 export async function searchRows(url, limit, apifyToken, what) {
   const hit = cachedRows(url, limit);
   if (hit) return hit;
-  const r = await fetch(
+  const run = () => fetch(
     `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}&timeout=180`,
     {
       method: "POST",
@@ -460,10 +465,18 @@ export async function searchRows(url, limit, apifyToken, what) {
       signal: AbortSignal.timeout(200000),
     }
   );
+  let r = await run();
+  // Retry only an explicitly rate-limited submission. A timeout or gateway
+  // failure could already have started a billable actor.
+  const seconds = Number(r.headers?.get?.("retry-after") ?? 2);
+  if (r.status === 429 && Number.isFinite(seconds) && seconds >= 0 && seconds <= 10) {
+    await new Promise(resolve => setTimeout(resolve, Math.max(1,seconds)*1000));
+    r = await run();
+  }
   if (!r.ok) {
     const detail = (await r.text()).slice(0, 300);
     throw Object.assign(new Error(`${what} failed (Apify ${r.status})`), {
-      http: r.status === 401 || r.status === 403 ? 400 : 502,
+      providerStatus: r.status, http: r.status === 401 || r.status === 403 ? 400 : 502,
       detail,
     });
   }

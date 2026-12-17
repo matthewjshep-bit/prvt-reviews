@@ -28,9 +28,11 @@ import { listPipelines, searchOpportunities, updateOpportunity, createOpportunit
 import { acquisitionsPipeline, pipelinesFor } from "./ghl-mirror.js";
 import { listAcquisitionOpportunities, syncAgentCard } from "./tier-check.js";
 import { recordEvent } from "./contact-record.js";
+import {planReviews,startReview} from "./review-recovery.js";
 import { mapPool } from "./map-pool.js";
 import { isTurnkeyReply } from "./reply-agent.js";
 import { stageKeys, normalizeGhlStages } from "./shared/ghl-stages.js";
+import { autoPricingOn } from "./shared/offer-calc.js";
 import { pickHouse, screenTierOne, cardMove, autoKickPlan, autoUnderwritePlan, normalizeTierOne } from "./shared/tier-one.js";
 import { localHour } from "./promise-sweep.js";
 import { annotateCurrent } from "./shared/current-offer.js";
@@ -309,29 +311,45 @@ const UW_GAP_MS = 3600 * 1000;
 const UW_STALE_MS = 30 * 60 * 1000;
 const UW_MAX_TRIES = 12;
 
-export async function maybeUnderwriteTierOne({ client, locationId, saved = {}, store = defaultStore, deps = {}, now = Date.now() }) {
+export async function maybeUnderwriteTierOne({ operator=false, client, locationId, saved = {}, store = defaultStore, deps = {}, now = Date.now() }) {
   const cfg = normalizeTierOne(saved?.tierOne);
-  if (!cfg.autoUnderwrite || typeof deps.startUnderwrite !== "function") return null;
+  if (!autoPricingOn(saved) || !cfg.autoUnderwrite || typeof deps.startUnderwrite !== "function") return null;
   const hour = localHour(now);
-  if (hour < UW_HOURS[0] || hour >= UW_HOURS[1]) return null;
+  if (!operator && (hour < UW_HOURS[0] || hour >= UW_HOURS[1])) return null;
   const day = new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-  const cur = await store.getJobCursor?.(locationId, TIER1_UW_CURSOR).catch(() => null);
+  const cur = await store.getJobCursor(locationId, TIER1_UW_CURSOR);
   const doc = cur?.doc?.day === day ? cur.doc : { day, started: 0, tries: 0 };
   const at = Date.parse(cur?.at || "") || 0;
   if (doc.running && now - at < UW_STALE_MS) return null;
   if (!doc.running && now - at < UW_GAP_MS) return null;
-  if (doc.started >= cfg.underwriteMax || doc.tries >= UW_MAX_TRIES) return null;
+  const remaining = cfg.underwriteUnlimited ? 10 : cfg.underwriteMax - doc.started;
+  if (remaining <= 0 || doc.tries >= UW_MAX_TRIES) return null;
   const tries = doc.tries + 1;
-  await store.setJobCursor?.(locationId, TIER1_UW_CURSOR, { at: new Date(now).toISOString(), doc: { ...doc, tries, running: true } });
+  // Reserve capacity before starting paid work. A crash can leave unused
+  // slots reserved for the day, but a second worker cannot spend them again.
+  let lease = cur;
+  async function claim(nextDoc) {
+    const next = { at: new Date(now).toISOString(), doc: nextDoc };
+    if (store.compareJobCursor) {
+      if (!await store.compareJobCursor(locationId,TIER1_UW_CURSOR,lease,next)) return false;
+    } else await store.setJobCursor(locationId,TIER1_UW_CURSOR,next);
+    lease = next;
+    return true;
+  }
+  if (!await claim({ ...doc, tries, running: true })) return null;
   const last = { considered: 0, planned: 0, started: 0, skipped: [] };
   let started = doc.started;
   try {
     const list = await loadTierOne({ client, locationId, saved, store, deps: { ...deps, skipBelongs: true }, now });
-    const plan = autoUnderwritePlan({ rows: list.rows || [], max: cfg.underwriteMax - started });
+    const review = deps.reviewOnly===true;
+    const plan = review ? await planReviews({store,locationId,rows:list.rows||[],now,operator,max:remaining}) : autoUnderwritePlan({ rows: list.rows || [], max: remaining });
     last.considered = (list.rows || []).length;
     last.planned = plan.length;
+    if (plan.length && !await claim({ ...doc, tries, running:true, started: started+plan.length })) return null;
     for (const p of plan) {
-      const r = await deps.startUnderwrite({ contactId: p.contactId, message: "", address: p.address }).catch((e) => ({ skipped: String(e?.message || e).slice(0, 120) }));
+      const r = await (review ? startReview({item:p,client,store,locationId,start:deps.startUnderwrite,day}) :
+        deps.startUnderwrite({ contactId: p.contactId, message: "", address: p.address })).catch((e) => ({ skipped: String(e?.message || e).slice(0, 120) }));
+      if (review && (r?.deduped || !r?.job) && !r?.skipped) {last.skipped.push({why:"Already running"});continue;}
       if (r?.skipped) { last.skipped.push({ contactId: p.contactId, why: String(r.skipped).slice(0, 120) }); continue; }
       started++; last.started++;
       await recordEvent({ store, locationId, contactId: p.contactId, party: "agent", type: "tier1_underwrite", address: p.address, source: "tier_one",
@@ -340,6 +358,6 @@ export async function maybeUnderwriteTierOne({ client, locationId, saved = {}, s
     console.log(`tier-one underwrite loc=${locationId} considered=${last.considered} planned=${last.planned} started=${last.started}`);
     return last;
   } finally {
-    await store.setJobCursor?.(locationId, TIER1_UW_CURSOR, { at: new Date(now).toISOString(), doc: { day, started, tries, running: false, last } }).catch(() => {});
+    await claim({ day, started, tries, running: false, last });
   }
 }

@@ -2,7 +2,7 @@
 //
 // Matt, 2026-10-20: no Today. Paperwork to sign, an agreed number to approve,
 // a closing task, a buyer's agreed price, a partner's question only he can
-// answer: each lives on its own page (Offers → Hot, Deals) and pings him
+// answer: each lives on its own page (Offers → Needs you, Deals) and pings him
 // once. GHL's API can't send Matt a notification, but a workflow step can
 // ("Internal notification"), so he keeps one workflow ("App: needs Matt")
 // and the app adds the contact to it, with the why in contact.app_ping_why
@@ -41,7 +41,7 @@ export const GHL_PING_EVENT_TYPES = ["ghl_ping_sent", "ghl_ping_failed"];
 
 // Where each one lives now that Today is gone.
 const WHERE = {
-  paper_to_sign: "Offers → Hot", approve_number: "Offers → Hot", handoff: "the contact's offer",
+  paper_to_sign: "Offers → Needs you", approve_number: "Offers → Needs you", handoff: "the contact's offer",
   investor_price_agreed: "Deals", pre_contract: "the offer's Before you sign", closing_soon: "Deals", closing_task_due: "Deals",
   showing_no_window: "Deals", deal_no_dataroom: "Deals", referral: "their contact record", email_check: "their contact record",
   promise_owed: "their thread in GHL",

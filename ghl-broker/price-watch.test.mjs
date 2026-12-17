@@ -310,3 +310,56 @@ test("a house we passed on over the numbers is watched for coming off the market
   const t = await runPriceWatch({ locationId: "LOC", saved: LOST_SAVED, store: turnkey, now: NOW, deps: { ...s, fetchListings: listings([["10511 Moller Dr, Gig Harbor, WA", { listPrice: 715000, status: "OFF_MARKET" }]]) } });
   assert.equal(t.watched, 0);
 });
+
+/* ---------- a number nobody checked, while you price by hand (2026-12-16) ---------- */
+
+// The drop was claimed for good before the text was asked for, and the text
+// was refused because nobody had checked the app's number: once you had, the
+// drop was never texted. Asked first now, and nothing claimed.
+const unchecked = (over = {}) => lisa({ autoUnderwrite: { jobId: "uw1", startedAt: new Date(NOW - 31 * DAY).toISOString() }, ...over });
+const PRICING_ON = { ...SAVED, autoPricing: { enabled: true, since: "2026-01-01T00:00:00.000Z" } };
+
+test("a price drop on a house whose number nobody checked was claimed, then never texted once you approved the number", async () => {
+  const store = withDrafts(fakeStore([unchecked({ priceWatch: { listPrice: 715000, status: "FOR_SALE", checkedAt: new Date(NOW - DAY).toISOString() } })]));
+  const s = starter();
+  const fetch = listings([["10511 Moller Dr, Gig Harbor, WA", { listPrice: 675000, status: "FOR_SALE" }]]);
+  const first = await runPriceWatch({ locationId: "LOC", saved: SAVED, store, now: NOW, deps: { ...s, fetchListings: fetch } });
+  assert.equal(s.calls.length, 0, "no text at a number nobody checked");
+  assert.ok(!store.events.some((e) => e.type === "price_dropped"), "and nothing claimed");
+  assert.match(first.results[0].reason, /kept for later: waiting for you to approve the number/);
+  assert.equal(store.map.get("o1").priceWatch.dropOwed.from, 715000);
+
+  store.map.get("o1").approved = { amount: 571621, at: new Date(NOW + DAY / 2).toISOString() };
+  await runPriceWatch({ locationId: "LOC", saved: SAVED, store, now: NOW + DAY, deps: { ...s, fetchListings: fetch } });
+  assert.equal(s.calls.length, 1, "it goes once you've approved the number");
+  assert.equal(s.calls[0].subject.from, 715000, "measured from the price before the drop");
+  assert.ok(store.events.some((e) => e.type === "price_dropped"));
+});
+
+test("a price drop with automatic pricing on, or on a number you stand behind, goes as it always did", async () => {
+  for (const [why, row, saved] of [["pricing on", unchecked(), PRICING_ON], ["approved", unchecked({ approved: { amount: 571621, at: new Date(NOW - 2 * DAY).toISOString() } }), SAVED], ["a person's number", lisa(), SAVED]]) {
+    const store = withDrafts(fakeStore([{ ...row, priceWatch: { listPrice: 715000, status: "FOR_SALE", checkedAt: new Date(NOW - DAY).toISOString() } }]));
+    const s = starter();
+    await runPriceWatch({ locationId: "LOC", saved, store, now: NOW, deps: { ...s, fetchListings: listings([["10511 Moller Dr, Gig Harbor, WA", { listPrice: 675000, status: "FOR_SALE" }]]) } });
+    assert.equal(s.calls.length, 1, why);
+    assert.ok(store.events.some((e) => e.type === "price_dropped"), why);
+  }
+});
+
+test("a lost house's one second look was spent on a number nobody checked, and never went once you approved it", async () => {
+  const row = unchecked({ proactive: { realmCheckAt: new Date(NOW - 21 * DAY).toISOString() }, priceWatch: { listPrice: 715000, status: "FOR_SALE" } });
+  const store = withDrafts(fakeStore([row]));
+  const s = starter();
+  const fetchListings = listings([["10511 Moller Dr, Gig Harbor, WA", { listPrice: 715000, status: "OFF_MARKET" }]]);
+  const first = await runPriceWatch({ locationId: "LOC", saved: LOST_SAVED, store, now: NOW, deps: { ...s, fetchListings } });
+  assert.equal(s.calls.length, 0, JSON.stringify(first.results));
+  assert.ok(!store.events.some((e) => e.type === "lost_house_reopened"), "nothing claimed");
+  // Still off the market the next day, and you've approved the number since.
+  store.map.get("o1").approved = { amount: 571621, at: new Date(NOW + DAY / 2).toISOString() };
+  await runPriceWatch({ locationId: "LOC", saved: LOST_SAVED, store, now: NOW + DAY, deps: { ...s, fetchListings } });
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].kind, "second_look");
+  assert.equal(store.map.get("o1").priceWatch.lostOwed, undefined);
+  await runPriceWatch({ locationId: "LOC", saved: LOST_SAVED, store, now: NOW + 2 * DAY, deps: { ...s, fetchListings } });
+  assert.equal(s.calls.length, 1, "once");
+});

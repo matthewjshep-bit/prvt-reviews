@@ -7,6 +7,7 @@ import React, { useState } from "react";
 import { answerNamesMoney } from "@shared/promise-resolver.js";
 import { BTN_PRIMARY } from "./ui.jsx";
 import { answerPartnerQuestion, forgetStandingAnswer } from "./api.js";
+import { pageWords } from "./page-words.js";
 
 // What the Teach control needs to know about a row — ids only, plus the
 // title and detail as a fallback for rows with no draft behind them.
@@ -28,7 +29,7 @@ export function AnswerBox({ item, onDone, textareaId }) {
     setBusy(true); setNote("");
     try {
       const r = await answerPartnerQuestion({ contactId: item.contactId, draftId: item.fromDraftId, address: item.address, question: item.question, answer: text, saveAsFact: keep });
-      if (!r.started) { setNote(`Didn't draft it: ${r.skipped}`); return; }
+      if (!r.started) { setNote(`Didn't draft it: ${pageWords(r.skipped)}`); return; }
       setDone(r);
       onDone?.();
     } catch (e) {

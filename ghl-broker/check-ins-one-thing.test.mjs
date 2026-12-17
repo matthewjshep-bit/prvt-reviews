@@ -269,6 +269,37 @@ test("an agent who called about her market is asked about that, and the check-in
   assert.equal(d.outbound.checkIn.detailKind, "a call");
 });
 
+test("a buyer with nothing new gets the standard check-in once Matt says so, instead of waiting two weeks", async () => {
+  const loc = "loc-buyer-fallback";
+  const subject = { dealsSent: 0, conversed: false, cities: ["Halden"], missing: ["price range"], pastHouses: [], touch: 0, variant: 0 };
+  const thread = (id) => ({ [id]: [[40, "US", "Hey, still buying in Halden?"]] });
+  // Switch off (today): the buyer waits, nothing on the Desk, no model call.
+  _resetJobs();
+  const { client: c1 } = ghl({ "c-ash": { firstName: "Ash", tags: ["investor"] } }, thread("c-ash"));
+  const r1 = await startProactive({ client: c1, locationId: loc, saved: withCheckIns({ composer: "on" }), store, contactId: "c-ash", kind: "buyer_pulse", sendsEnabled: false, subject, deps: NO_MODEL });
+  assert.ok(r1.job, r1.skipped);
+  await done(r1.job);
+  assert.equal(r1.job.heldReason, "waits, not sent: nothing real to say");
+  assert.equal((await draftsOf(loc, "c-ash")).length, 0);
+  // Switch on: the standard buyer check-in is written and goes on the Desk.
+  _resetJobs();
+  const asked = [];
+  const { client: c2, sent } = ghl({ "c-bay": { firstName: "Bay", tags: ["investor"] } }, thread("c-bay"));
+  const r2 = await startProactive({ client: c2, locationId: loc, saved: withCheckIns({ composer: "on", buyerFallback: true }), store, contactId: "c-bay", kind: "buyer_pulse", sendsEnabled: false, subject,
+    deps: { draft: async (args) => { asked.push(args); return said("It's Matt. What price range are you buying in around Halden right now?", { intent: "buyer_pulse" }); } } });
+  assert.ok(r2.job, r2.skipped);
+  await done(r2.job);
+  assert.notEqual(r2.job.status, "held", r2.job.heldReason || r2.job.error);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].oneThing ?? null, null, "nothing invented to name");
+  const [d] = await draftsOf(loc, "c-bay");
+  assert.ok(d, "on the Desk");
+  assert.match(d.reply, /price range/);
+  assert.equal(d.outbound.checkIn?.arm, "model");
+  assert.equal(sent.length, 0, "sends stay off in this test");
+  assert.equal((await skipsOf(loc, "c-bay")).length, 0, "no two-week wait");
+});
+
 test("a buyer pulse never names a deal we sent them", async () => {
   const loc = "loc-buyer-house";
   _resetJobs();

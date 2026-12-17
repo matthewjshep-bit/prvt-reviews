@@ -20,7 +20,8 @@
 
 import { store as defaultStore } from "./store.js";
 import { triageHeldUnderwrite, retireNote, knownCitiesFrom, passReasonInWords, askOutElsewhere } from "./shared/held-underwrites.js";
-import { aiHoldReasons, isAiGenerated, effectiveStatus } from "./shared/offer-status.js";
+import { machineMayPrice } from "./shared/offer-calc.js";
+import { aiHoldReasons, isAiGenerated, effectiveStatus, startedByPerson } from "./shared/offer-status.js";
 import { auditDedupeKey } from "./shared/conversation-audit.js";
 import { conversationConfig, startProactive as defaultStartProactive, stopMachineTextsForOffer, machineMayStartFor } from "./reply-agent.js";
 import { recordEvent } from "./contact-record.js";
@@ -65,6 +66,9 @@ export function heldFinding(o, t, now = Date.now()) {
  */
 export async function carryOutHeldVerdict({ client, locationId, saved = {}, store = defaultStore, sendsEnabled = false, deps = {}, offer: o, triage: t, now = Date.now() }) {
   if (t?.action !== "rerun" && t?.action !== "ask") return { status: "skipped", reason: `nothing to carry out for "${t?.action}"`, jobId: null };
+  // Its numbers are the agent's, and the house is a person's to price: not
+  // claimed, so a rerun is still there if automatic pricing comes back on.
+  if (t.action === "rerun" && !machineMayPrice(saved, o.createdAt)) return { status: "skipped", reason: "automatic pricing is off: yours to price", jobId: null };
   const f = heldFinding(o, t, now);
   const contactId = o.contactId || "";
   // The ask is a text the machine starts: it waits, unclaimed, while their
@@ -195,7 +199,7 @@ export async function sweepHeldUnderwrites({
   const stale = await retireStaleUnsent({ client, locationId, saved, store, offers, now, dryRun: !may }).catch(() => ({ retired: 0, findings: [], acted: [] }));
   findings.push(...stale.findings);
   acted.push(...stale.acted);
-  const held = offers.filter((o) => o && effectiveStatus(o) === "draft" && isAiGenerated(o) && aiHoldReasons(o).length > 0);
+  const held = offers.filter((o) => o && effectiveStatus(o) === "draft" && !o.autoUnderwrite?.reviewOnly && isAiGenerated(o) && aiHoldReasons(o).length > 0);
   counts.held = held.length;
   if (!held.length) return { findings, acted, counts, reason: "" };
 
@@ -252,11 +256,13 @@ export async function sweepHeldUnderwrites({
       acted.push(row);
       try {
         if (t.action === "drop") {
+          if (startedByPerson(await store.getOffer?.(o.id).catch(() => null))) { row.status = "skipped"; row.reason = "someone has started pricing it"; continue; }
           await store.deleteOffer(o.id);
           row.status = "dropped"; counts.dropped++; closed++;
         } else if (t.action === "retire") {
           const full = (await store.getOffer?.(o.id).catch(() => null)) || o;
           if (effectiveStatus(full) !== "draft") { row.status = "skipped"; row.reason = `the row is ${effectiveStatus(full)} now`; continue; }
+          if (startedByPerson(full)) { row.status = "skipped"; row.reason = "someone has started pricing it"; continue; }
           const ts = iso(now);
           const note = retireNote(o, t);
           // A quiet close on a house nothing went out on (2026-10-22): the

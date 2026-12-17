@@ -6,7 +6,7 @@ import { releasableHeld } from "./shared/conversation-audit.js";
 
 const NOW = Date.parse("2026-09-17T02:00:00Z");
 const ago = (d) => new Date(NOW - d * 86400000).toISOString();
-const SAVED = { aiApiKey: "k", conversationAi: { version: 2, enabled: true, parties: { agent: { followUp: { enabled: true } } } } };
+const SAVED = { autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: { version: 2, enabled: true, parties: { agent: { followUp: { enabled: true } } } } };
 const THIN = "only 1 priced comps — the price proxy needs 6 to have a top tier";
 const PHOTOS = "only 5 listing photos to scan — 8 required for a scope of work";
 const held = (over = {}) => ({ id: "h1", locationId: "L", contactId: "c1", contactName: "Helen Hendricks", address: "2500 Alder St, Milton, WA 98354", status: "draft",

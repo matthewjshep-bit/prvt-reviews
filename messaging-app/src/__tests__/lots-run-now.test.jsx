@@ -4,7 +4,7 @@
 // starts the run, polls the light GET /api/lot-finder/job, and reads the
 // result off `last`.
 import { test, expect, vi, afterEach } from "vitest";
-import { waitForLotRun, lotRunMessage } from "../LotsTab.jsx";
+import { waitForLotRun, lotRunMessage, lotFinderTrouble } from "../LotsTab.jsx";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; vi.restoreAllMocks(); });
@@ -38,7 +38,7 @@ test("the tab polls until this run is done and its result is saved", async () =>
   expect(i).toBe(3);
   expect(sleeps.length).toBe(2);
   expect(info.last.id).toBe("lot-1");
-  expect(lotRunMessage(info.last)).toMatch(/^Ran — hillcrest: 40 parcels\. Traced 4 \(3 with a cell\); owners imported 2; builders imported 0; texts 0 scheduled, 2 waiting for you\.$/);
+  expect(lotRunMessage(info.last)).toBe("Read hillcrest 40 lots. Looked up 4 owners (3 with a cell). Added 2 owners and 0 builders to GoHighLevel. 0 texts scheduled, 2 waiting for your Send.");
 });
 
 test("a broker that dropped the run, or a dropped poll, doesn't hang the tab", async () => {
@@ -55,13 +55,21 @@ test("a broker that dropped the run, or a dropped poll, doesn't hang the tab", a
   expect(long.job.status).toBe("running");
 });
 
-test("a dry run's message says what it would do", () => {
-  expect(lotRunMessage({ dryRun: true, pockets: [{ id: "hillcrest", parcels: 40 }], traced: { would: 10 }, imported: { would: 8 }, texts: { would: 8 } }))
-    .toBe("Dry run — hillcrest: 40 parcels. Would trace 10, would import 8, would text 8.");
+test("a test run's message says what it would do, with the neighborhood's name", () => {
+  expect(lotRunMessage({ dryRun: true, pockets: [{ id: "hillcrest", parcels: 40 }], traced: { would: 10 }, imported: { would: 8 }, texts: { would: 8 } }, () => "Hillcrest"))
+    .toBe("Test run. Found Hillcrest 40 lots. Would look up 10 owners, add 8 to GoHighLevel and write 8 texts.");
 });
 
-test("a builders-first run says how many scheduled owner texts went back to waiting", () => {
-  const r = { dryRun: false, focus: "builders", pockets: [{ id: "hillcrest", skipped: "owners paused: builders first" }], traced: { looked: 0, stopped: "owners paused: builders first" }, imported: { created: 0 }, builders: { created: 3 }, texts: { scheduled: 0, drafted: 0, paused: 2 } };
-  expect(lotRunMessage(r)).toBe("Ran — hillcrest: ? parcels (owners paused: builders first). Traced 0 (0 with a cell; owners paused: builders first); owners imported 0; builders imported 3; texts 0 scheduled, 0 waiting for you. Owners paused: 2 scheduled owner texts put back to waiting.");
-  expect(lotRunMessage({ ...r, texts: { scheduled: 0, drafted: 0, paused: 0 } })).not.toMatch(/Owners paused/);
+test("a run with owners paused says it once, and how many scheduled owner texts went back to drafts", () => {
+  const r = { dryRun: false, pockets: [{ id: "hillcrest", skipped: "owners paused: builders first" }, { id: "lakeside", skipped: "owners paused: builders first", error: "Zillow 402" }],
+    traced: { looked: 0, stopped: "owners paused: builders first" }, imported: { created: 0 }, builders: { created: 3 }, texts: { scheduled: 0, drafted: 0, paused: 2 } };
+  expect(lotRunMessage(r)).toBe("Added 3 builders to GoHighLevel. Owners are paused, so nobody was looked up or texted. 2 scheduled owner texts went back to a draft. Trouble: lakeside: Zillow 402.");
+  expect(lotRunMessage({ ...r, texts: { scheduled: 0, drafted: 0, paused: 0 } })).not.toMatch(/went back/);
+});
+
+test("the page mentions a server switch or a key only when it stops something", () => {
+  const all = { apifyToken: true, traceKey: true, imports: true, ownerSms: true, sends: true };
+  expect(lotFinderTrouble({ focus: "both", parcelSource: "county" }, all)).toEqual([]);
+  expect(lotFinderTrouble({ focus: "both", parcelSource: "county" }, { ...all, ownerSms: false }).join()).toMatch(/Sending owner texts is off on the server/);
+  expect(lotFinderTrouble({ focus: "builders", parcelSource: "county" }, { ...all, ownerSms: false })).toEqual([]);
 });

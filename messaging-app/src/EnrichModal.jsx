@@ -5,11 +5,12 @@
 
 import React, { useState } from "react";
 import { Check, ExternalLink, Loader2, Sparkles, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import { applyEnrichment, enrichContact, ghlContactUrl } from "./api.js";
 
 const TYPES = [
   { key: "agent", label: "Listing agent" },
-  { key: "investor", label: "Investor" },
+  { key: "investor", label: "Buyer" },
 ];
 
 const CONF_CLS = {
@@ -30,6 +31,7 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
   const [summary, setSummary] = useState("");
   const [saveNote, setSaveNote] = useState(true);
   const [applied, setApplied] = useState(null); // { warnings }
+
 
   async function analyze(t = type) {
     setBusy(true);
@@ -97,8 +99,7 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
   const inputCls = "w-full rounded-md border border-slate-300 px-2 py-1 text-sm focus:border-blue-500 focus:outline-none";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="AI enrichment" onClose={onClose} width="max-w-3xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-lg font-bold">
@@ -108,7 +109,7 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
               {contactName || contactId} — summarize the conversation and fill in CRM fields. Nothing is written until you apply.
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -291,7 +292,6 @@ export default function EnrichModal({ contactId, contactName, defaultType, onClo
             )}
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

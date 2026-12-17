@@ -281,9 +281,10 @@ test("a clean run saves the draft, tags the contact, and leaves the draft in a n
   // what the model was given
   assert.equal(seen.contact.name, "Dana Reyes");
   assert.equal(seen.signer, "Matt");
-  // The saved playbook, then the fixed letter-of-intent rule every agent draft carries.
-  assert.ok(seen.instructions.startsWith("Sign as Matt."));
-  assert.match(seen.instructions, /LETTER OF INTENT[\s\S]*NWMLS forms/);
+  // The saved playbook as Matt's notes; the fixed letter-of-intent rule every
+  // agent draft carries is in the system message (2026-12-10).
+  assert.equal(seen.instructions, "Sign as Matt.");
+  assert.match(promptFor(seen).system, /LETTER OF INTENT[\s\S]*NWMLS forms/);
   assert.equal(seen.offers.count, 3);
   assert.match(seen.offers.text, /12 Elm St/);
   // what was saved
@@ -1279,6 +1280,8 @@ test("the classifier is wired through the same API shape as the drafter", () => 
 import { mergeFacts, lastOutbound, humanHasThread, applyProfileUpdates, countTodayForContact } from "./reply-agent.js";
 
 const STARTER_NOW = STARTER_SAVED;
+// Automatic pricing on (it is off until a person turns it on).
+const PRICING_ON = { ...STARTER_SAVED, autoPricing: { enabled: true } };
 
 test("a contact carrying the bot-off tag is left alone: no draft, no note", async () => {
   _resetJobs();
@@ -1517,7 +1520,7 @@ test("a run files the profile and the note says what it learned", async () => {
   const { client, notes } = ghlStubFor(["agent"]);
   const store = fakeStore();
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1", message: "back from surgery, still got 7 Pine if you want it",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", message: "back from surgery, still got 7 Pine if you want it",
     deps: { draft: async () => ({ ...DRAFT, intent: "deal_available", reply: "Hope the recovery's going well. Yes on 7 Pine, let me run it by underwriting today.", propertyAddress: "7 Pine Ct",
       profile: { personalDetails: "recovering from surgery", marketAreas: "", dealHistoryLine: "7 Pine Ct | sent us the listing", nextAction: "", priceMin: 0, priceMax: 0, propertyTypes: "", rehabAppetite: "", exclusions: "" } }) },
   });
@@ -1900,7 +1903,7 @@ test("an agent's own ARV and rehab are kept as theirs, recorded on the property,
   const { client } = ghlStubFor(["agent"]);
   const store = fakeStore();
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1",
     message: "12703 Vernon Ave SW — I'd say 715 done, maybe 40k of work, mostly cosmetic",
     deps: { draft: async () => ({ ...DRAFT, intent: "new_property", propertyAddress: "12703 Vernon Ave SW, Lakewood, WA",
       reply: "715 done and about 40k of work. Running it by underwriting today.", agentArv: 715000, agentRehab: 40000, agentTakeNote: "715 done, ~40k mostly cosmetic" }) },
@@ -2196,7 +2199,7 @@ test("a new Subject Property fires the tier-1 rule and the underwrite, whatever 
   const store = fakeStore();
   const calls = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_NOW, store, contactId: "c1", sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", sendsEnabled: true,
     message: "Ok sounds good. Here is the Auburn home. Address is 311 R st NE Auburn. Seller is a flipper, needs finishes, ADU not started.",
     deps: {
       // A burst like this often reads as a check-in, at medium confidence.
@@ -2619,7 +2622,7 @@ test("switching re-quoting on is enough — it does not also need a rule wired b
   const { client } = ghlStubFor(["agent"]);
   const store = fakeStore();
   store.listOffers = async () => [{ id: "o1", ...OFFERS[0] }];   // a counter on a house we offered on
-  const saved = { ...SAVED, conversationAi: normalizeConversationAi({
+  const saved = { ...SAVED, autoPricing: { enabled: true }, conversationAi: normalizeConversationAi({
     enabled: true, parties: { agent: { requote: { enabled: true } } },
   }) };
   let ran = null;
@@ -3108,13 +3111,34 @@ test("a no that brings a new number of ours holds the offer open: re-quote first
     requoteFromAgentNumbers: async () => { order.push("requote"); return { ok: true, address: offer.address, from: 300000, to: 320000, floated: true }; },
     setOfferStatus: async ({ status }) => { order.push(`status:${status}`); return { ok: true, address: offer.address, status }; },
   };
-  const { job } = await startReply({ client, locationId: "LOC", saved: requoteSaved(), store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
+  const { job } = await startReply({ client, locationId: "LOC", saved: { ...requoteSaved(), autoPricing: { enabled: true } }, store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
   await settle();
   const d = await store.getReplyDraft(job.draftId);
   assert.equal(order[0], "requote", `the re-quote runs before anything that closes the offer: ${order}`);
   assert.ok(!order.includes("status:passed"), `not filed dead while our new number is out: ${order}`);
   assert.equal(d.actions.find((a) => a.type === "mark_offer_passed")?.status, "skipped");
   assert.ok(!d.actions.some((a) => a.status === "done" && (a.tags || []).includes("tier-3")), "not tagged Tier 3");
+});
+
+test("with automatic pricing off, a no with their numbers in it leaves the offer open and the re-quote for you to press", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const offer = { ...NEGOTIATION_OFFER, declinedOnce: { at: "2026-09-14T19:00:00Z" } };
+  const store = negotiationStore(offer);
+  const order = [];
+  const deps = {
+    draft: async () => ({ ...DRAFT, intent: "rejection", confidence: "high", propertyAddress: "12 Elm St", reply: "Understood, thanks.", agentRehab: 30000 }),
+    requoteFromAgentNumbers: async ({ byPerson }) => { order.push(byPerson ? "requote" : "asked"); return { ok: false, waitsForYou: true, reason: "on their numbers it comes to $320,000 (ours is $300,000): re-quote it if you agree" }; },
+    setOfferStatus: async ({ status }) => { order.push(`status:${status}`); return { ok: true, address: offer.address, status }; },
+  };
+  const { job } = await startReply({ client, locationId: "LOC", saved: requoteSaved(), store, contactId: "c1", message: "even at 30 in repairs you're well under", deps });
+  await settle();
+  const d = await store.getReplyDraft(job.draftId);
+  assert.deepEqual(order, ["asked"], "nothing re-priced, nothing closed");
+  const requote = d.actions.find((a) => a.type === "requote_from_agent_numbers");
+  assert.equal(requote.mode, "ask");
+  assert.match(requote.why, /\$320,000/);
+  assert.equal(d.actions.find((a) => a.type === "mark_offer_passed")?.status, "skipped");
 });
 
 test("a no with nothing to re-quote on still closes the offer", async () => {
@@ -3327,7 +3351,9 @@ test("a contact with an offer in our book is an agent even with no agent tag", a
   const { job } = await startReply({
     client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1",
     message: "Hey Matt, just wanted to see if this one might come together. Thanks!",
-    deps: { draft: async () => ({ ...DRAFT, intent: "status_check", confidence: "high", propertyAddress: "12 Elm St", reply: "Still on it." }) },
+    // Exercise the offer-book fallback without depending on a live classifier.
+    deps: { classify: async () => ({ party: "unknown", confidence: "low" }),
+      draft: async () => ({ ...DRAFT, intent: "status_check", confidence: "high", propertyAddress: "12 Elm St", reply: "Still on it." }) },
   });
   for (let i = 0; i < 40 && job.status === "running"; i++) await settle();
   assert.equal(job.status, "done", `${job.error || ""} ${JSON.stringify({ phase: job.phase, party: job.party, partySource: job.partySource })}`);
@@ -3345,17 +3371,16 @@ const HOLD_SAVED = (on = true) => ({
     counterHold: { enabled: on, checkIns: 2 } } } },
 });
 const HELD_OFFER = { ...NEGOTIATION_OFFER, status: "countered", sends: [{ ts: new Date(Date.now() - 5 * 86400000).toISOString(), results: { sms: { ok: true } } }] };
-const holdRun = async ({ message, draft, on = true }) => {
+const holdRun = async ({ message, draft, on = true, offer = { ...HELD_OFFER } }) => {
   _resetJobs();
   const { client } = ghlStubFor(["agent"]);
-  const offer = { ...HELD_OFFER };
   const store = negotiationStore(offer);
   const marks = [];
   const statuses = [];
   const { job } = await startReply({
     client, locationId: "LOC", saved: HOLD_SAVED(on), store, contactId: "c1", message, sendsEnabled: true,
     deps: {
-      draft: async () => ({ ...DRAFT, confidence: "high", propertyAddress: "12 Elm St", ...draft }),
+      draft: async (args) => ({ ...DRAFT, confidence: "high", propertyAddress: "12 Elm St", ...(typeof draft === "function" ? draft(args) : draft) }),
       setOfferStatus: async ({ status }) => { statuses.push(status); return { ok: true, address: offer.address, status }; },
       markCounterHold: async (a) => { marks.push(a); return { ok: true }; },
     },
@@ -3585,7 +3610,7 @@ test("an invitation to make an appointment on a project we haven't priced gets '
   const store = fakeStore();
   const uw = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", sendsEnabled: true,
     message: "Feel free to make an appointment to see it.",
     deps: {
       draft: async () => ({ ...DRAFT, intent: "scheduling", confidence: "high", needsHuman: true, propertyAddress: "450 Overlake Dr E, Medina, WA 98039",
@@ -3766,7 +3791,7 @@ test("new details after a held underwrite run it again, replacing the held draft
   const store = heldDraftStore();
   const uw = [];
   const { job } = await startReply({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1",
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1",
     message: "Closer to 1.6-1.8. Depends if you tore the garage down",
     deps: {
       draft: async () => ({ ...DRAFT, intent: "deal_available", confidence: "high", propertyAddress: "5016 7th Ave NE, Seattle, WA 98105",
@@ -3971,7 +3996,7 @@ test("a confident underwrite floats our number without waiting for their read, i
   store.listOffers = async () => [offer];
   let seen;
   const { job, skipped } = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
     deps: { draft: async (args) => { seen = args; return { ...DRAFT, intent: "realm_check", reply: "Based on our analysis we can likely do around 445ish on 12 Elm St. Would that work for the seller?", summary: "Floats 445k." }; } },
   });
   assert.ok(job, `started (skipped: ${skipped})`);
@@ -4014,7 +4039,8 @@ test("'I'll run it by them and get back to you' is thanked on its own and a chec
   assert.equal(sends.length, 1, "the written offer goes to them");
   assert.deepEqual(sends[0].channels, ["sms", "email"]);
   assert.ok(!(d.flags || []).some((f) => /offer didn't go/.test(f)));
-  assert.match(d.reply, /Sent our letter of intent over by text and email/);
+  assert.match(d.reply, /I sent the letter of intent/);
+  assert.doesNotMatch(d.reply, /by text and email/);
 });
 
 test("our own offer text in the thread is the app, not a person taking over", async () => {
@@ -5614,7 +5640,7 @@ test("no number floats by itself on a house the agent said is not a project", as
     data: { condition: "great home, large sq ft, waterfront with dock", workNeeded: "none, not a project" } }]);
   let drafted = false;
   const r = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer: walker, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer: walker, sendsEnabled: true,
     deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "We'd land in the 760s to 810." }; } },
   });
   assert.equal(r.job, null);
@@ -8511,12 +8537,14 @@ test("the write-up gate reads the house's number from the book", () => {
 
 /* ---------- 2026-10-15: agents work for us ---------- */
 
-test("the agent rules say we'd love them to represent us on the purchase, never beside a number", async () => {
-  const { AGENT_GOAL_RULE, REPRESENT_US_LINE } = await import("./shared/conversation-ai.js");
-  assert.match(AGENT_GOAL_RULE, /AGENTS WORK FOR US/);
-  assert.ok(AGENT_GOAL_RULE.includes(REPRESENT_US_LINE));
-  assert.match(AGENT_GOAL_RULE, /never in the same text as a number of ours/);
-  assert.equal(asksWriteUp(`Thanks! If anything rough comes up, ${REPRESENT_US_LINE}.`), false, "the line itself never trips the write-up gate");
+// 2026-12-10 replay: "when it fits" had the bot pitch the buyer side to agents
+// who hadn't asked. Representing us is the write-up step (AGENT_REPRESENT_RULE).
+test("the agent rules keep asking them to represent us for the write-up step, and a passing wish is not a write-up ask", async () => {
+  const { AGENT_GOAL_RULE } = await import("./shared/conversation-ai.js");
+  assert.match(AGENT_GOAL_RULE, /REPRESENTING US IS THE WRITE-UP STEP/);
+  assert.doesNotMatch(AGENT_GOAL_RULE, /AGENTS WORK FOR US: when it fits/);
+  assert.equal(asksWriteUp("Thanks! If anything rough comes up, we'd love to have you represent us on the purchase, so you'd earn the buyer side too."), false,
+    "the write-up gate still reads only a write-up ask");
 });
 
 /* ---------- a house the agent brings us gets the screen too (qualifyFirst.brought) ---------- */
@@ -8799,7 +8827,7 @@ test("a float that was queued but never sent is not a number we mentioned", () =
 // "skeleton" the conversation starts one for every house they name with a
 // full address — not only the one the rule would have underwritten — and
 // the underwriter makes it a skeleton (auto-underwrite-draft-only.test.mjs).
-const SKELETON_SAVED = { ...QUALIFY_SAVED, autoUnderwriteMode: "skeleton" };
+const SKELETON_SAVED = { ...QUALIFY_SAVED, autoPricing: { enabled: true }, autoUnderwriteMode: "skeleton" };
 const ASKED = "Give me a call about 1412 Pine St in Kent and 88 Alder St over there too, both rentals the owner is tired of";
 const KENT = [{ address: "1412 Pine St, Kent, WA 98031" }, { address: "88 Alder St, Kent, WA 98031" }];
 
@@ -8810,11 +8838,23 @@ test("with skeleton on, every house they name is started as a skeleton for you t
     reply: "We do buy in Kent. Let me take a look at both." });
   assert.deepEqual(uw.map((u) => u.address).sort(), ["1412 Pine St, Kent, WA 98031", "88 Alder St, Kent, WA 98031"], "the call is yours; the houses are still skeletons");
   // Without skeleton on, a call ask starts nothing (the rule underwrites a house only on a lead).
-  const off = await replyTo(ASKED, { intent: "wants_call", address: "", houses: KENT,
+  const off = await replyTo(ASKED, { saved: { ...QUALIFY_SAVED, autoPricing: { enabled: true } }, intent: "wants_call", address: "", houses: KENT,
     lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
     sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
     reply: "We do buy in Kent. Let me take a look at both." });
   assert.equal(off.uw.length, 0);
+});
+
+test("with automatic pricing off, every house they name goes on your list to price, and the bot still asks its one question first", async () => {
+  // The live account's settings, with no autoPricing key saved.
+  const LIVE = { ...QUALIFY_SAVED, autoUnderwriteMode: "engine", pricingV2: { liveA: true, liveB: "live" }, brickedOnDrafts: true, brickedSendsConfident: true };
+  const { uw, d } = await replyTo(ASKED.replace("Give me a call about", "I have"), { saved: LIVE, intent: "investor_open", address: "", houses: KENT,
+    lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
+    sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
+    reply: "We do buy in Kent. What would the seller take?" });
+  assert.deepEqual(uw.map((u) => u.address).sort(), ["1412 Pine St, Kent, WA 98031", "88 Alder St, Kent, WA 98031"]);
+  assert.ok(d.actions.filter((a) => a.type === "start_underwrite").some((a) => /yours to price/.test(a.why || "")), JSON.stringify(d.actions.map((a) => a.why)));
+  assert.equal((await replyTo("Cosmetic fixer", { saved: LIVE })).uw.length, 0);
 });
 
 test("with skeleton on, the first-text house we're still asking our one question about gets no skeleton", async () => {
@@ -8834,7 +8874,7 @@ test("with skeleton on, houses named on a lead the rule underwrites one of are a
 // mode prices every house they name on our own comps and photo scope, the same houses skeleton
 // mode would have drafted (engine-mode.test.mjs has the run itself).
 test("with our own underwrite on, every house they name is priced, the same houses a skeleton would have been", async () => {
-  const ENGINE_SAVED = { ...QUALIFY_SAVED, autoUnderwriteMode: "engine" };
+  const ENGINE_SAVED = { ...QUALIFY_SAVED, autoPricing: { enabled: true }, autoUnderwriteMode: "engine" };
   const opts = { intent: "wants_call", address: "", houses: KENT,
     lines: [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]],
     sent: [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }],
@@ -9092,6 +9132,71 @@ test("with the walk-away switch off, too low steps nothing up", async () => {
   assert.equal(d.intent, "rejection");
 });
 
+/* ---------- 2026-12-16: pricing by hand, and an agent names a number before they ever had ours ---------- */
+// The walk-away and the counter hold answer their number with ours. On a house
+// the engine priced and nobody sent, checked or said, "310k works for us" and
+// "we're going to hold at 300,000" were the first the agent heard of it.
+
+const UNSENT = { ...WALK_OFFER, status: "new", sends: [], statusHistory: [] };
+
+test("the bot took an agent's number on a house whose price nobody had checked or sent, because it was under the app's own walk-away", async () => {
+  const { d, order } = await walkRun({ offer: UNSENT, message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(order, [], "no new price and no letter");
+  assert.ok(!["scheduled", "sent"].includes(d.status), `${d.status}: ${d.autoSend?.reason}`);
+  assert.doesNotMatch(d.reply, /works for us/);
+  assert.match(d.autoSend?.reason || "", /waiting for you to approve the number/);
+});
+
+test("the bot came up on a price the agent had never been given", async () => {
+  for (const draft of [{ intent: "rejection", counterAmount: 0 }, { intent: "counter", counterAmount: 0 }]) {
+    const { d, order } = await walkRun({ offer: UNSENT, message: "That's way too low for the seller on 12 Elm, can you come up?", draft });
+    assert.deepEqual(order, [], draft.intent);
+    assert.doesNotMatch(d.reply, /come up to/, d.reply);
+  }
+});
+
+test("a number the agent has still steps up to the walk-away, however they got it", async () => {
+  const texted = await walkRun({ message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(texted.order, [["revise", 310000], ["send", true]]);
+  const approved = await walkRun({ offer: { ...UNSENT, approved: { amount: 300000, at: new Date().toISOString(), by: "needs_matt" } },
+    message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(approved.order, [["revise", 310000], ["send", true]], "you approved the number");
+});
+
+test("the bot said it was holding at a price the agent had never been given", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  const { d, marks } = await holdRun({ offer: unsent, message: "Seller says 335 and not a dollar less",
+    draft: { intent: "counter", counterAmount: 335000, reply: "Let me run that by my partner and get back to you." } });
+  assert.equal(marks.length, 0, "no hold, so no check-in says the number later");
+  assert.ok(!["scheduled", "sent"].includes(d.status), `${d.status}: ${d.autoSend?.reason}`);
+  assert.doesNotMatch(d.reply, /300,000/, d.reply);
+  assert.deepEqual(d.unsentCounter, { offerId: "o1", theirs: 335000, ours: 300000 }, "it is a price for you to settle");
+  // Closed on our side, and they never had the number either.
+  const closed = await holdRun({ offer: { ...unsent, status: "we_passed", statusAt: new Date().toISOString() }, message: "Seller says 335 on 12 Elm",
+    draft: { intent: "counter", counterAmount: 335000, reply: "Let me look." } });
+  assert.doesNotMatch(closed.d.reply, /300,000/, closed.d.reply);
+  assert.ok(!["scheduled", "sent"].includes(closed.d.status), `${closed.d.status}: ${closed.d.autoSend?.reason}`);
+});
+
+test("a hold on a price they never had was rewritten without the number and still left by itself, and the check-ins named it later", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  const again = await holdRun({ offer: unsent, message: "Seller says 335 and not a dollar less",
+    draft: (args) => ({ intent: "counter", counterAmount: 335000, reply: args?.fix ? "That's a fair bit above where we'd be. Any room on their side?" : "Let me look." }) });
+  assert.equal(again.marks.length, 0);
+  assert.ok(!["scheduled", "sent"].includes(again.d.status), `${again.d.status}: ${again.d.autoSend?.reason}`);
+});
+
+test("a number you approved, or one the agent has, is still held at by itself", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  for (const over of [{ approved: { amount: 300000, at: new Date().toISOString(), by: "needs_matt" } }, { floatSentAt: new Date(Date.now() - 86400000).toISOString() }]) {
+    const { d, marks } = await holdRun({ offer: { ...unsent, ...over }, message: "Seller says 335 and not a dollar less",
+      draft: { intent: "counter", counterAmount: 335000, reply: "Let me look." } });
+    assert.match(d.reply, /hold at 300,000/, JSON.stringify(Object.keys(over)));
+    assert.equal(d.status, "scheduled", d.autoSend?.reason);
+    assert.equal(marks.length, 1);
+  }
+});
+
 /* ---------- 2026-11-09: the bot's numbers never top the seller's or drift from ours ---------- */
 
 // Rough numbers the money gate never saw: the bot's own "likely 450ish",
@@ -9190,7 +9295,7 @@ test("a second agent on the same house isn't floated a different number than the
     const store = withTheirTake(fakeStore());
     store.listOffers = async () => [offer, matts];
     let drafted = false;
-    const r = await startProactive({ client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true, ...extra,
+    const r = await startProactive({ client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true, ...extra,
       deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: `We'd likely land around ${Math.round(offer.cashAmount / 1000)}k on 310 Quarry Ave.` }; } } });
     await settle();
     return { r, drafted };
@@ -9224,12 +9329,12 @@ test("an unsent pre-engine row with rehab under the age floor isn't floated", as
     await settle();
     return { r, drafted, priced };
   };
-  const engine = await float({ ...STARTER_SAVED, autoUnderwriteMode: "engine" });
+  const engine = await float({ ...PRICING_ON, autoUnderwriteMode: "engine" });
   assert.equal(engine.r.job, null);
   assert.match(engine.r.skipped, /342 Wren St: a number the old machine priced before engine mode, never sent — it's being re-priced; nothing floats on it/);
   assert.equal(engine.drafted, false);
   assert.equal(engine.priced.length, 1, "the touch re-prices the house in the engine");
-  const legacy = await float(STARTER_SAVED);
+  const legacy = await float(PRICING_ON);
   assert.ok(legacy.r.job, legacy.r.skipped);
 });
 
@@ -9268,7 +9373,7 @@ test("an engine number the agent put more work on after we priced it isn't float
     const store = withTheirTake(fakeStore());
     store.listOffers = async () => [ENGINE];
     let drafted = false;
-    const r = await startProactive({ client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer: ENGINE, sendsEnabled: true, ...extra,
+    const r = await startProactive({ client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer: ENGINE, sendsEnabled: true, ...extra,
       deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "Ran 12 Elm. We'd likely land around 410k cash, as-is. Is that in the realm for your seller?" }; } } });
     await settle();
     return { r, drafted };
@@ -9719,11 +9824,13 @@ test("an agent who asks what we buy hears single-family that needs real work und
   });
   await settle();
   assert.equal(job.status, "done", job.error);
-  assert.match(seen.instructions, /WHAT WE BUY: single-family houses that need work, under about a million, in King and Thurston counties in Washington and around Bend \(Deschutes County\) in Oregon\. The work has to be real, more than a refresh\./);
-  assert.match(seen.instructions, /We pass on mobile homes, short sales, bank-owned, wholesaler deals and condos/);
-  assert.match(seen.instructions, /rural lots of 2\+ acres are usually out/);
-  assert.match(seen.instructions, /Never say we take anything else/);
-  assert.ok(seen.instructions.indexOf("WHAT WE BUY:") > seen.instructions.indexOf("THE GOAL, IN ORDER"), "it follows the goal rule");
+  // In the system message, where it reaches the model whole (2026-12-10).
+  const { system } = promptFor(seen);
+  assert.match(system, /WHAT WE BUY: single-family houses that need work, under about a million, in King and Thurston counties in Washington and around Bend \(Deschutes County\) in Oregon\. The work has to be real, more than a refresh\./);
+  assert.match(system, /We pass on mobile homes, short sales, bank-owned, wholesaler deals and condos/);
+  assert.match(system, /rural houses on 2\+ acres are usually out/);
+  assert.match(system, /Never say we take any other kind of house/);
+  assert.ok(system.indexOf("WHAT WE BUY:") > system.indexOf("THE GOAL, IN ORDER"), "it follows the goal rule");
 });
 
 // Matt's desk-first rule (2026-11-04) said "is the number we sent in the
@@ -9907,6 +10014,26 @@ test("a lot owner's answer is recorded with the street our first text asked abou
   assert.equal(replied.length, 1);
   assert.equal(replied[0].address, "4 Fenwick Ln");
   assert.equal(JSON.stringify(replied[0]).includes("depends on the number"), false, "never their words");
+  assert.equal(replied[0].data.read, "price", "but what it amounts to, for the seller board");
+});
+
+// 2026-12-14: a list uploaded to GHL by hand has no text of ours on record,
+// so its owners showed on the Luxury page with no house beside them.
+test("an owner uploaded by hand answers with the street on their contact", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["lot-owner"]);
+  const stub = client.call;
+  client.call = async (path, opts = {}) => (/^\/contacts\/c1$/.test(path) && !opts.method
+    ? { contact: { id: "c1", firstName: "Sam", lastName: "Lee", tags: ["lot-owner"], address1: "7 Alder St" } } : stub(path, opts));
+  const store = fakeStore();
+  const { job } = await startReply({
+    client, locationId: "LOC", saved: { ...SAVED, lotFinder: { bot: "draft" } }, store, contactId: "c1", message: "Not for sale", channel: "sms",
+    deps: { draft: async () => ({ ...DRAFT, intent: "rejection", propertyAddress: "", reply: "Understood, thanks for letting me know." }) },
+  });
+  await settle(); await settle();
+  assert.equal(job.status, "done", job.error);
+  const replied = (await store.listContactEvents("LOC", "c1")).filter((e) => e.type === "lot_owner_replied");
+  assert.deepEqual(replied.map((e) => [e.address, e.data.read]), [["7 Alder St", "no"]]);
 });
 
 
@@ -9976,7 +10103,7 @@ const tryFloat = async (drafts) => {
   store.listOffers = async () => [offer];
   let drafted = false;
   const r = await startProactive({
-    client, locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
+    client, locationId: "LOC", saved: PRICING_ON, store, contactId: "c1", kind: "realm_check", offer, sendsEnabled: true,
     deps: { draft: async () => { drafted = true; return { ...DRAFT, intent: "realm_check", reply: "We'd likely land around 265k as-is." }; } },
   });
   return { r, drafted };
@@ -10356,6 +10483,12 @@ test("an agent who says no to 'should I take you off my list' is taken off, with
   const d = await store.getReplyDraft(job.draftId);
   assert.equal(d.reply, "");
   assert.ok(tags.some(([m, t]) => m === "POST" && t.includes("dnc")));
+  // Recorded as theirs (2026-12-11): still an opt-out everywhere, but the
+  // lane breaker doesn't read it as a carrier STOP.
+  const ev = await store.listContactEvents("LOC", "c1", { types: ["unsubscribed"], limit: 5 });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].data.via, "last_word_no");
+  assert.ok(await optedOutFor({ store, locationId: "LOC", contactId: "c1" }), "the machine starts nothing more for them");
 });
 
 test("an agent who says no to any other text of ours isn't taken off for it", async () => {
@@ -10428,4 +10561,422 @@ test("an agent who says we have the wrong person for that one and points us else
   }
   const { job, store } = await wrongPersonRun("Not the wrong person, I just need a day to look");
   assert.notEqual((await store.getReplyDraft(job.draftId)).optOutMaybe, true, "'not the wrong person' is not held as a maybe");
+});
+
+/* ---------- the fixed rules reach the model (the 2026-12-10 audit, BOT-1) ---------- */
+
+// The fixed agent rules (goal, buy box, paper, clarify, honesty, promises)
+// rode in the user turn behind the saved playbook, and the user turn cuts that
+// block at 4,000 characters. The live playbook is 3,498, so 6,577 of the
+// 10,577 characters never reached the model: "any price range" and "I'll get
+// you proof of funds … today" went out with no rule against them in front of
+// the model. These read what draftReply actually sends (promptFor).
+import { promptFor } from "./reply-agent.js";
+import { PROMISE_RULE as PROMISE_RULE_FIXED, AGENT_GOAL_RULE as GOAL_RULE_FIXED, AGENT_PAPER_RULE as PAPER_RULE_FIXED,
+  CLARIFY_RULE as CLARIFY_RULE_FIXED, AGENT_HONESTY_RULE as HONESTY_RULE_FIXED, buyBoxRule as buyBoxRuleOf } from "./shared/conversation-ai.js";
+import { agentFocusRule as focusRuleOf } from "./shared/asset-type.js";
+
+const LONG_PLAYBOOK = ("PRICING: when they ask what we can do, give the number from the book as a rough figure and ask whether it works for the seller. " +
+  "Keep it short and plain, one question at a time, and never argue the math. ").repeat(30).slice(0, 3990).trim();
+const longPlaybookSaved = (over = {}) => ({
+  ...STARTER_SAVED,
+  outreachAutopilot: { counties: ["King, WA", "Deschutes, OR"] },
+  conversationAi: { ...STARTER_SAVED.conversationAi, parties: { ...STARTER_RAW.parties, agent: { ...STARTER_RAW.parties.agent, instructions: LONG_PLAYBOOK } } },
+  ...over,
+});
+async function promptOfAReply({ saved, tags = ["agent"], message = "Any update on a number for 12 Elm?", store = fakeStore() } = {}) {
+  _resetJobs();
+  const { client } = ghlStubFor(tags);
+  let seen;
+  const { job } = await startReply({
+    client, locationId: "LOC", saved, store, contactId: "c1", message,
+    deps: { draft: async (args) => { seen = args; return DRAFT; } },
+  });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  return { seen, ...promptFor(seen) };
+}
+
+test("the promise rule reaches the model when the saved playbook is long", async () => {
+  const { system, user } = await promptOfAReply({ saved: longPlaybookSaved() });
+  const reaches = (rule) => system.includes(rule) || user.includes(rule);
+  assert.ok(reaches(PROMISE_RULE_FIXED), "PROMISES reaches the model whole");
+  assert.ok(reaches(GOAL_RULE_FIXED), "THE GOAL, IN ORDER reaches the model whole");
+  assert.ok(reaches(buyBoxRuleOf(longPlaybookSaved())), "WHAT WE BUY reaches the model whole");
+  assert.ok(reaches(PAPER_RULE_FIXED), "OUR PAPER reaches the model whole");
+  assert.ok(reaches(CLARIFY_RULE_FIXED), "TALKING PAST EACH OTHER reaches the model whole");
+  assert.ok(reaches(HONESTY_RULE_FIXED), "WHAT YOU CAN'T DO reaches the model whole");
+  assert.ok(reaches(focusRuleOf(undefined)), "WHAT WE BUY RIGHT NOW reaches the model whole");
+  assert.ok(user.includes(LONG_PLAYBOOK), "and Matt's saved notes still reach it whole");
+});
+
+test("the fixed agent rules are in the system message, and Matt's saved notes ride in the user turn under a heading that says the system message wins", async () => {
+  const { system, user, seen } = await promptOfAReply({ saved: longPlaybookSaved() });
+  for (const rule of [GOAL_RULE_FIXED, PAPER_RULE_FIXED, CLARIFY_RULE_FIXED, HONESTY_RULE_FIXED, PROMISE_RULE_FIXED]) {
+    assert.ok(system.includes(rule), rule.slice(0, 40));
+    assert.equal(user.includes(rule), false, `${rule.slice(0, 40)} is said once, in the system message`);
+  }
+  assert.match(system, /WHAT WE BUY: single-family houses that need work, under about a million, in King County in Washington and around Bend \(Deschutes County\) in Oregon\./);
+  assert.ok(system.indexOf("PROMISES:") > system.indexOf("COMMITMENTS:"), "after the commitments");
+  assert.match(user, /MATT'S SAVED NOTES \(follow them; where one disagrees with a rule in the system message, the system message wins\):\nPRICING:/);
+  assert.doesNotMatch(user, /OPERATOR'S STANDING INSTRUCTIONS/);
+  assert.equal(seen.instructions, LONG_PLAYBOOK, "the drafter is handed Matt's notes, nothing appended to them");
+  // The same system message for every agent at this location, so it caches.
+  const other = await promptOfAReply({ saved: longPlaybookSaved(), message: "What's your buy box?" });
+  assert.equal(other.system, system);
+});
+
+test("an owner on a lot gets the paper, clarify, honesty and promise rules in the system message, and never the agent goal or the buy box", async () => {
+  const saved = longPlaybookSaved({ lotFinder: { bot: "draft", ownerPlaybook: "Matt's owner words." } });
+  const { system, user } = await promptOfAReply({ saved, tags: ["lot-owner"], message: "What would you pay for the lot?" });
+  for (const rule of [PAPER_RULE_FIXED, CLARIFY_RULE_FIXED, HONESTY_RULE_FIXED, PROMISE_RULE_FIXED]) assert.ok(system.includes(rule), rule.slice(0, 40));
+  assert.equal(system.includes(GOAL_RULE_FIXED), false);
+  assert.doesNotMatch(system + user, /WHAT WE BUY/);
+  assert.match(user, /MATT'S SAVED NOTES[^\n]*\nMatt's owner words\./);
+});
+
+test("a buyer gets the clarify rule in the system message, and the investor playbook as Matt's notes", async () => {
+  const { system, user, seen } = await promptOfAReply({ saved: longPlaybookSaved(), tags: ["investor"], message: "what's the price on 54th?" });
+  assert.ok(system.includes(CLARIFY_RULE_FIXED));
+  assert.equal(user.includes(CLARIFY_RULE_FIXED), false);
+  assert.equal(system.includes(PROMISE_RULE_FIXED), false, "the agent rules stay with agents");
+  assert.equal(seen.instructions, STARTER_RAW.parties.investor.instructions);
+});
+
+// D1 (the 2026-12-05 eval): with the focus rule reaching the model, "land —
+// don't promise numbers on it: say kindly that we're only buying single-family
+// houses" would have the bot turn lots away, and lane-holds.js holds every
+// such reply for Matt (land is his to look at; asset-type.js sends land to
+// the builders). So land comes off that list and the model is told what the
+// gate already enforces.
+test("an agent with land or a lot is never turned away: the bot asks the lot size and what the seller wants", async () => {
+  const { system, user } = await promptOfAReply({ saved: longPlaybookSaved(), message: "I have a vacant lot in Kent, interested?" });
+  const focus = focusRuleOf(undefined);
+  assert.ok(user.includes(focus));
+  assert.doesNotMatch(focus, /multi-family, land/);
+  assert.match(system, /We also look at lots, land and teardowns\. Never turn one away: ask the lot size and what the seller wants, and set needsHuman\./);
+  assert.doesNotMatch(system, /Never say we take anything else/);
+  assert.match(system, /rural houses on 2\+ acres are usually out/);
+});
+
+/* ---------- no scripted stalls (the 2026-12-10 audit, BOT-3) ---------- */
+
+// "Working through the numbers on it myself", "still working through comps…
+// as soon as it's ready": the code told the bot to say it was working on a
+// number nobody was working on. 240 of 406 stall texts were followed by no
+// number and no pass in 7 days. The honest state is that there is no number
+// yet; the useful question is what the seller would take.
+import { MATT_PRICES_LINE as MATT_PRICES_LINE_NOW } from "./conversation-context.js";
+
+test("a house with no number yet never tells the bot to say it's looking at it or running the numbers", async () => {
+  assert.doesNotMatch(MATT_PRICES_LINE_NOW, /Say you'll take a look/);
+  assert.match(MATT_PRICES_LINE_NOW, /Don't say what you'll do with it\. Ask what the seller would take and how soon they need to move\./);
+  const { buildUserContext: userOf } = await import("./conversation-prompt.js");
+  const u = userOf({ party: "agent", contact: { name: "Sam" }, signer: "Matt", message: "any update?", underwriting: ["12 Elm St"] });
+  assert.doesNotMatch(u, /you may say you're working on it/);
+  assert.match(u, /never a figure or a time for it, and don't say you're working on it\./);
+});
+
+/* ---------- paper waits for Matt (the 2026-12-10 audit, BOT-5) ---------- */
+
+// "I'll get you proof of funds, lender contact, and answers on the rest of
+// these today" went out labelled a question; "Got the disclosures, thanks.
+// I'll pull up the offer and get it signed today" as other; "pulling it up
+// now to review before signing" as a status check. proof_of_funds is a
+// person's call, but only when the model files it that way. Paper is read
+// from the words, whatever the label.
+test("an agent's proof-of-funds ask labelled a question waits for Matt", () => {
+  const g = gate({ intent: "question", reply: "I'll get you proof of funds and the lender contact today." },
+    { inboundMessage: "Can you send proof of funds and your lender's contact?" });
+  assert.equal(g.ok, false);
+  assert.match(g.flags.join(";"), /proof of funds/);
+  assert.equal(g.locked, null, "not the intent lock a guard may open");
+});
+
+test("a reply that says it will sign today waits for Matt, even as a status check", () => {
+  for (const [intent, reply, inbound] of [
+    ["status_check", "Pulling it up now to review before signing. Will get back to you shortly.", "Sent you the counter to sign"],
+    ["question", "Got the disclosures, thanks. I'll pull up the offer and get it signed today.", "Here are the disclosures"],
+    ["status_check", "Sounds good, send over the addendum.", "I'll draft an addendum for the inspection days"],
+    ["question", "Yes, we can do that on the PSA.", "Can you do 7 days on the PSA?"],
+    ["question", "What's the seller hoping to get on it?", "Seller wants us to sign a buyer agency agreement first"],
+  ]) {
+    const g = gate({ intent, reply }, { inboundMessage: inbound });
+    assert.equal(g.ok, false, reply);
+    assert.ok(g.flags.some((f) => /^paper is yours/.test(f)), `${reply}: ${g.flags.join(";")}`);
+  }
+});
+
+test("our ask for them to write it up on NWMLS forms for us to sign is not held as paper", () => {
+  const g = gate({ intent: "question", reply: "Would you be open to representing us and writing it up on NWMLS forms at 410 for us to sign?" },
+    { inboundMessage: "410 might work for them" });
+  assert.equal(g.flags.some((f) => /^paper is yours/.test(f)), false, g.flags.join(";"));
+  const plain = gate({ intent: "status_check", reply: "Any word from the seller on 12 Elm?" }, { inboundMessage: "It's under contract with someone else, sorry" });
+  assert.equal(plain.flags.some((f) => /^paper is yours/.test(f)), false, "under contract is the house's status, not paper");
+});
+
+test("a reply held for paper is never written again into one that sends", async () => {
+  const { redraftOnGate } = await import("./reply-agent.js");
+  const draft = { ...DRAFT, intent: "question", reply: "I'll get you proof of funds today." };
+  const gateFor = (d) => evaluateReplyGates({ draft: d, allowedAmounts: [410000], inboundMessage: "Do you have proof of funds?" });
+  let asked = false;
+  const r = await redraftOnGate({ draft, gate: gateFor(draft), gateFor, redraft: async () => { asked = true; return { reply: "Sure thing." }; } });
+  assert.equal(asked, false, "no second call");
+  assert.equal(r.gate.ok, false);
+  assert.equal(r.draft.reply, draft.reply);
+});
+
+/* ---------- the write-up ask waits for the write-up step (the 2026-12-10 replay) ---------- */
+
+// pr03: "They are open to back up offers", no number of ours on the house, and
+// the draft asked them to write a backup on NWMLS forms "for us to sign" and
+// represent us. Nothing held it: no number, so the write-up gate had nothing
+// to check, and the paper gate took "for us to sign" out of our reply.
+test("a reply that asks them to write a backup up for us to sign, when they only said the seller takes backups, waits for Matt", () => {
+  const reply = "Good to hear. We're not agents and don't have one on this, so if we go backup, would you write it up on NWMLS forms for us to sign? Happy to have you represent us.";
+  const g = gate({ intent: "deal_available", confidence: "high", needsHuman: false, reply }, { inboundMessage: "They are open to back up offers", allowedAmounts: [] });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /^paper is yours to answer: .*the draft asks them to write it up for us to sign/.test(f)), g.flags.join(" · "));
+});
+
+test("the write-up ask at an approved number of ours, or once they're warm on it, is not held as paper", () => {
+  const reply = "Great, could you write it up on NWMLS forms at 410 for us to sign?";
+  const approved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: true });
+  assert.equal(approved.flags.some((f) => /^paper is yours/.test(f)), false, approved.flags.join(" · "));
+  const unapproved = gate({ intent: "question", reply }, { inboundMessage: "ok", ourAmount: 410000, writeUpOk: false });
+  assert.ok(unapproved.flags.some((f) => /haven't approved/.test(f)), "the write-up gate still holds an unapproved number");
+  const hot = gate({ intent: "hot_push", reply }, { inboundMessage: "", ourAmount: 410000, writeUpOk: true });
+  assert.equal(hot.flags.some((f) => /^paper is yours/.test(f)), false, hot.flags.join(" · "));
+});
+
+/* ---------- nobody is working on it (the 2026-12-10 replay, round 2) ---------- */
+
+// st04: the seller's counter sat unanswered, and "I have the seller's counter
+// and terms and I'm working through them on my side" would have gone out.
+// Nobody was working on it. Held the way "running numbers" is, on a priced
+// house too, and written once more without the claim when it can be.
+test("a reply that says it's working through a counter nobody is working on doesn't go out", () => {
+  const reply = "Yes, still interested. Sorry for the slow reply. I have the seller's counter and terms and I'm working through them on my side. Call me whenever, or text here.";
+  const g = gate({ intent: "status_check", reply }, { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(g.ok, false);
+  assert.ok(g.flags.some((f) => /nobody is working on it/.test(f)), g.flags.join(" · "));
+  assert.equal(g.locked, null, "not the intent lock a guard may open");
+  const plain = gate({ intent: "status_check", reply: "Still very interested. I have his counter in front of me, the net and the terms both. Call me whenever, or text here." },
+    { inboundMessage: "Let me know if you are still interested", ourAmount: 410000 });
+  assert.equal(plain.flags.some((f) => /nobody is working on it/.test(f)), false, plain.flags.join(" · "));
+});
+
+test("a reply caught saying it's working on it is written once more, and the clean rewrite is the one that goes", async () => {
+  const { redraftOnGate } = await import("./reply-agent.js");
+  const draft = { ...DRAFT, intent: "status_check", reply: "Still interested, I have the counter and I'm working through it on my side." };
+  const gateFor = (d) => evaluateReplyGates({ draft: d, allowedAmounts: [410000], inboundMessage: "Let me know if you are still interested" });
+  let fixes = null;
+  const r = await redraftOnGate({ draft, gate: gateFor(draft), gateFor,
+    redraft: async (fix) => { fixes = fix; return { reply: "Still interested, and I have his counter. What's driving the shorter inspection window for him?" }; } });
+  assert.ok(fixes?.some((f) => /nobody is working on it/.test(f)), String(fixes));
+  assert.equal(r.gate.ok, true, (r.gate.flags || []).join(" · "));
+  assert.match(r.draft.reply, /What's driving/);
+});
+
+/* ---------- their paper holds the reply, whatever it says (the 2026-12-10 replay, round 3) ---------- */
+
+// pa07: "Those docs expire today !" and three fresh drafts ("On it now …",
+// "Looking at them now so they don't lapse", "I'm on them today") went past
+// every gate: none said sign, review or docs. The hold now keys on their text.
+test("documents due today hold the reply, however the bot words it", () => {
+  for (const reply of ["On it now, I'll get them back to you before they expire.", "Looking at them now so they don't lapse.", "I'm on them today."]) {
+    const g = gate({ intent: "status_check", reply }, { inboundMessage: "Those docs expire today!" });
+    assert.equal(g.ok, false, reply);
+    assert.ok(g.flags.some((f) => /^paper is yours to answer: their text is about documents/.test(f)), `${reply}: ${g.flags.join(" · ")}`);
+    assert.equal(g.locked, null, "not the intent lock a guard may open");
+  }
+  const status = gate({ intent: "status_check", reply: "Got it. Have anything else that needs work?" }, { inboundMessage: "It's already under contract" });
+  assert.equal(status.flags.some((f) => /^paper is yours/.test(f)), false, "under contract is the house's status, not paper");
+});
+
+test("a 'thanks' after their docs text still waits for Matt: the texts since our last one are read", async () => {
+  const { d } = await replyTo("Thanks", {
+    intent: "status_check", reply: "On it now, you'll have them back before they expire.",
+    lines: [["outbound", OPENER], ["inbound", "Those docs expire today!"], ["inbound", "Thanks"]],
+  });
+  assert.equal(d.autoSendable, false);
+  assert.ok((d.flags || []).some((f) => /^paper is yours to answer: their text is about documents/.test(f)), JSON.stringify(d.flags));
+});
+
+/* ---------- which prompt wrote it (audit 2026-12-10, BOT-9) ---------- */
+
+import { draftReply } from "./reply-agent.js";
+import { promptVersionOf } from "./shared/reply-outcomes.js";
+
+// Every draft was stamped promptVersion 3 whatever prompt wrote it, so what
+// happened after a prompt change could not be told from what happened before.
+test("a draft says which prompt wrote it, so a prompt change can be measured — every draft said 3", async () => {
+  const response = { stop_reason: "end_turn", model: "claude-sonnet-5", usage: { input_tokens: 10, output_tokens: 10 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "question", confidence: "high", reply: "Still here, yes.", summary: "asks if we are still interested", propertyAddress: "", counterAmount: 0, needsHuman: false, humanReason: "" }) }] };
+  const run = async (config) => {
+    let params;
+    const d = await draftReply({ message: "still interested?", aiApiKey: "k", config, batch: { enqueue: async (p) => { params = p; return response; } } });
+    return { d, system: params.system[0].text };
+  };
+  const plain = normalizeConversationAi(null);
+  const a = await run(plain);
+  assert.equal(a.d.promptVersion, promptVersionOf(a.system, { channel: "sms" }));
+  assert.equal(a.d.promptVersion, promptVersionOf(buildSystemPrompt({ config: plain, party: "agent", channel: "sms" }), { channel: "sms" }));
+  assert.match(a.d.promptVersion, /^p[0-9a-z]+\/sms$/);
+  const again = await run(plain);
+  assert.equal(again.d.promptVersion, a.d.promptVersion, "the same prompt, the same version");
+  const edited = await run(normalizeConversationAi({ persona: { voice: "Short and plain." } }));
+  assert.notEqual(edited.d.promptVersion, a.d.promptVersion, "a changed prompt is a new version");
+
+  // And it is what the saved draft carries.
+  _resetJobs();
+  const { client } = ghlStub();
+  const store = fakeStore();
+  store.listOffers = async () => OFFERS;
+  const { job } = await startReply({ client, locationId: "LOC", saved: SAVED, store, contactId: "c1", message: "still interested in 12 Elm?", channel: "sms",
+    deps: { draft: async () => ({ ...DRAFT, promptVersion: a.d.promptVersion }) } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.equal((await store.getReplyDraft(job.draftId)).promptVersion, a.d.promptVersion);
+});
+
+// Review, 2026-12-10: only the system prompt was fingerprinted, and most of
+// the rules (the goal, the buy box, honesty, promises, the owner and builder
+// playbooks, Matt's own instructions) ride in the user message, so a change
+// to one of them kept the old version.
+test("a change to a rule in the user message is a new prompt version, and a contact's own lines are not", async () => {
+  const response = { stop_reason: "end_turn", model: "claude-sonnet-5", usage: { input_tokens: 10, output_tokens: 10 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "question", confidence: "high", reply: "Still here, yes.", summary: "asks if we are still interested", propertyAddress: "", counterAmount: 0, needsHuman: false, humanReason: "" }) }] };
+  const run = async (args) => (await draftReply({ message: "still interested?", aiApiKey: "k", config: normalizeConversationAi(null), batch: { enqueue: async () => response }, ...args })).promptVersion;
+  const ruleA = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family houses only." });
+  const ruleB = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family and multi-family houses only." });
+  assert.notEqual(ruleA, ruleB, "a changed rule block is a new version");
+  const perContact = await run({ instructions: "WHAT WE BUY RIGHT NOW: single-family houses only. EXCEPT: we chose to price 12 Elm St anyway.",
+    instructionsStatic: "WHAT WE BUY RIGHT NOW: single-family houses only." });
+  assert.equal(perContact, ruleA, "the houses we priced anyway for one contact are not a new prompt");
+  assert.match(await run({ instructions: "x", channel: "email" }), /^p[0-9a-z]+\/email$/, "an email's prompt says it is the email's");
+  assert.match(await run({ instructions: "x", context: { text: "", lane: "owner" } }), /^p[0-9a-z]+\/sms\/owner$/, "the owner lane says so");
+});
+
+// A context's rules, without the one contact's houses, are what a draft's
+// prompt version is made from.
+test("the reply job hands the drafter the rules without the contact's own houses", async () => {
+  _resetJobs();
+  const { client } = ghlStub();
+  const store = fakeStore();
+  store.listOffers = async () => OFFERS;
+  let args = null;
+  const { job } = await startReply({ client, locationId: "LOC", saved: SAVED, store, contactId: "c1", message: "still interested in 12 Elm?", channel: "sms",
+    deps: { draft: async (a) => { args = a; return { ...DRAFT }; } } });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  assert.equal(typeof args.instructionsStatic, "string");
+  assert.match(args.instructionsStatic, /WHAT WE BUY RIGHT NOW/);
+  assert.doesNotMatch(args.instructionsStatic, /we chose to price/);
+});
+
+// The desk-first reply is the code's fixed words in place of the model's, so
+// the model's prompt version on it would credit the prompt with them.
+test("a fixed reply the code wrote in place of the model's does not carry the model's prompt version", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const store = fakeStore();
+  const { job } = await startReply({
+    client, locationId: "LOC", saved: { ...STARTER_SAVED, autoUnderwriteMode: "draft" }, store, contactId: "c1", sendsEnabled: true,
+    message: "Feel free to make an appointment to see it.",
+    deps: {
+      draft: async () => ({ ...DRAFT, intent: "scheduling", confidence: "high", needsHuman: true, propertyAddress: "450 Overlake Dr E, Medina, WA 98039",
+        reply: "Thanks, what work does it need?", promptVersion: "pabc123/sms" }),
+      startUnderwrite: async () => ({ job: { id: "uw-11" } }),
+    },
+  });
+  await settle();
+  assert.equal(job.status, "done", job.error);
+  const d = await store.getReplyDraft(job.draftId);
+  assert.equal(d.deskFirst, "unpriced");
+  assert.equal(d.promptVersion, 3, "a fixed text no prompt wrote");
+});
+
+/* ---------- our word (the 2026-12-12 audit) ---------- */
+
+// Read off what the bot sent by itself in two days. Every name, street and
+// word here is invented; the shapes are the audit's.
+
+test("the bot never tells an agent to secure a house for us: it waits for Matt and is not written again", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, intent: "deal_available", propertyAddress: "", reply: "Yes please, lock it up for us with an inspection period." },
+    { ...DRAFT, reply: "What's the address?" },
+  ], { offers: [], message: "I can get us in early, want me to lock it up?" });
+  assert.equal(calls.length, 1, "a rewrite would hide the ask from Matt");
+  assert.equal(d.status, "draft");
+  assert.match(d.flags.join(" · "), /commits us to the house .* yours to say/);
+});
+
+test("the bot never says it will call a company for the seller", async () => {
+  const { d, calls } = await claimRun([{ ...DRAFT, reply: "Sorry to hear that. I'll call Acme Alarm this afternoon and have the service cancelled." }],
+    { offers: OFFERS, message: "The seller needs you to cancel the alarm service" });
+  assert.equal(calls.length, 1);
+  assert.equal(d.status, "draft");
+  assert.match(d.flags.join(" · "), /takes on a job .* yours to do/);
+});
+
+test("an agent with a house and no address is asked for the address, and no number is promised", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, intent: "deal_available", propertyAddress: "Alder Lake", reply: "Early next week is tight. Let me push to get our number finished ahead of your listing date." },
+    { ...DRAFT, intent: "deal_available", propertyAddress: "Alder Lake", reply: "Early next week is tight. What's the full address on the lake place?" },
+  ], { offers: OFFERS, message: "I have my own lake house going on the market early next week" });
+  assert.equal(calls.length, 2, "one redraft");
+  assert.match(calls[1].fix.join(" · "), /ask for the full address/);
+  assert.equal(d.reply, "Early next week is tight. What's the full address on the lake place?");
+  assert.deepEqual(d.flags, []);
+});
+
+test("a question they just answered is written again without it", async () => {
+  const { d, calls } = await claimRun([
+    { ...DRAFT, reply: "What's the seller hoping to get on 12 Elm?" },
+    { ...DRAFT, reply: "Is there any room under that for a quick close on 12 Elm?" },
+  ], { offers: OFFERS, message: "He'd take 430k on Elm" });
+  assert.equal(calls.length, 2, "one redraft");
+  assert.match(calls[1].fix.join(" · "), /already told us/);
+  assert.equal(d.reply, "Is there any room under that for a quick close on 12 Elm?");
+});
+
+test("an owner on a lot is never read against the agent's thread checks: the luxury lane keeps its own script", async () => {
+  const { threadGateFor } = await import("./reply-agent.js");
+  const args = { party: "agent", transcript: "[2026-12-12 17:50] THEM sms: I have a house there", message: "I have a house there" };
+  assert.equal(threadGateFor({ ...args, lane: "owner" }), null);
+  assert.equal(threadGateFor({ ...args, isCall: true }), null);
+  assert.equal(threadGateFor({ ...args, party: "investor" }), null);
+  assert.equal(threadGateFor(args).inbound, "I have a house there");
+});
+
+test("a Grade B repair gap is a first pass by SMS, never a confident commitment", async () => {
+  const {outboundDescriptor} = await import("./reply-agent.js");
+  const {outboundOpening} = await import("./conversation-prompt.js");
+  const offer = {address:"1 Main St",cashAmount:310000,autoUnderwrite:{passed:true}, pricing:{live:true,grade:"B",misses:["rehab"]}};
+  const out = outboundDescriptor({kind:"realm_check",offer,saved:{},dossier:{have:{}}});
+  assert.equal(out.confident,false);
+  assert.equal(out.uncertainRepairs,true);
+  assert.match(outboundOpening(out), /preliminary number|first pass/i);
+  const known = outboundDescriptor({kind:"realm_check",offer,saved:{},dossier:{have:{workNeeded:{value:"roof"}}}});
+  assert.equal(known.uncertainRepairs,undefined);
+});
+
+test("would consider our number never tags a seller accepted or queues paper",async()=>{
+  _resetJobs();
+  const {client}=ghlStubFor(["agent"]);
+  const store=negotiationStore(NEGOTIATION_OFFER);
+  const agreed=[];
+  const {job}=await startReply({client,locationId:"LOC",saved:STARTER_SAVED,store,contactId:"c1",sendsEnabled:true,
+    message:"If you came in at $300 the owners would consider it",
+    deps:{draft:yesDraft(),markOfferAgreed:async args=>{agreed.push(args);return {ok:true}}}});
+  await settle();
+  assert.equal(job.status,"done",job.error);
+  const d=await store.getReplyDraft(job.draftId);
+  assert.equal(d.conditionalPrice,true);
+  assert.equal(d.status,"draft");
+  assert.equal(d.intent,"other");
+  assert.equal(d.reply,"");
+  assert.equal(agreed.length,0);
+  assert.ok(!d.actions.some(a=>a.tags?.includes("seller-accepted")||a.type==="send_offer_docs"));
 });

@@ -65,7 +65,7 @@ const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { 
 const ghl = () => { const sent = []; return { sent, client: { call: async (...a) => { sent.push(JSON.stringify(a)); return {}; } } }; };
 const noOffer = { createOffer: async () => { throw new Error("a draft makes no offer"); },
   onOfferCreated: async () => { throw new Error("a draft floats nothing"); } };
-const base = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk-123", brickedOnDrafts: true };
+const base = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk-123", brickedOnDrafts: true };
 const settle = (job) => until(() => ["held", "done", "error"].includes(job.status));
 
 test("Bricked is on only with the switch and a key both saved", () => {
@@ -158,6 +158,30 @@ test("when Bricked fails the draft is still made, and the run says why", async (
     const draft = await store.getOffer(job.offerId);
     assert.equal(draft.draft.inputs.arv, 0);
     assert.ok(sent.some((s) => s.includes("No comps were pulled")), "the plain draft note");
+  } finally { restore(); }
+});
+
+// 2026-12-10 audit R2: Bricked answered 402 from about 11-27 and the only
+// trace was a warning on the in-memory job, gone at the next deploy.
+test("a Bricked refusal is kept on the offer and where the machine strip reads it, not only on the job", async () => {
+  _resetJobs();
+  const { restore } = stubFetch({ bricked: { status: 402, body: { error: "An active subscription is required." } } });
+  const { client } = ghl();
+  try {
+    const { job } = await startUnderwrite({ client, locationId: "LOC-bk-kept", saved: { ...base, autoUnderwriteMode: "skeleton" }, store,
+      contactId: "agent-b9", address: ADDRESS, deps: noOffer });
+    assert.ok(await settle(job), `still ${job.status}/${job.phase}`);
+    const draft = await store.getOffer(job.offerId);
+    assert.equal(draft.autoUnderwrite.providerFailed, "Bricked 402");
+    let errs = [];
+    for (let i = 0; i < 50 && !errs.length; i++) {
+      errs = await store.listAppErrorsSince("LOC-bk-kept", new Date(Date.now() - 600000).toISOString());
+      if (!errs.length) await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(errs.length, 1);
+    assert.equal(errs[0].area, "underwrite-provider");
+    assert.equal(errs[0].message, "Bricked 402: An active subscription is required.");
+    assert.equal(errs[0].context.jobId, job.id);
   } finally { restore(); }
 });
 

@@ -41,6 +41,7 @@ import { isTapback, isAutoReply, cadenceRequest, ourCheckBack } from "./brush-of
 import { checkInRequested, detectLeadTiming } from "./follow-up.js";
 import { isPlainNo } from "./conversation-audit.js";
 import { openerVariant } from "./outreach-opener.js";
+import { houseKey } from "./current-offer.js";
 import { streetMentions } from "./mentioned-houses.js";
 import { parseUsAddress } from "./us-address.js";
 import { WA_CITY_COORDS } from "./wa-city-coords.js";
@@ -462,7 +463,10 @@ export function goesByOf(facts = {}) {
 // arm), the rest the control. `skipEmpty` (with the composer on only): a
 // check-in with nothing real to name waits `skipDays` instead of sending a
 // general line. `personal`: a detail they shared may be the one thing.
-export const CHECK_IN_COMPOSER_DEFAULTS = Object.freeze({ composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true });
+// `buyerFallback` (Matt, 2026-12-11): a buyer pulse with nothing real to name
+// gets the standard buyer check-in (confirm the buy box, or ask for it)
+// instead of waiting. Agents still wait. Ships off.
+export const CHECK_IN_COMPOSER_DEFAULTS = Object.freeze({ composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, buyerFallback: false });
 export const COMPOSER_MODES = Object.freeze(["off", "shadow", "on"]);
 export function normalizeCheckInComposer(v = {}) {
   const o = v && typeof v === "object" ? v : {};
@@ -474,6 +478,7 @@ export function normalizeCheckInComposer(v = {}) {
     skipEmpty: bool(o.skipEmpty, D.skipEmpty),
     skipDays: clamp(o.skipDays, D.skipDays, 7, 60),
     personal: bool(o.personal, D.personal),
+    buyerFallback: bool(o.buyerFallback, D.buyerFallback),
   };
 }
 
@@ -620,6 +625,19 @@ function oneThings({ lines = [], theirLast = null, ourLast = [], subject = {}, c
       theirWords = { text: clip(t.text, 240), at: t.at, daysAgo: daysAgo(t.at), channel: t.channel || "sms" };
     }
   }
+  // A short acknowledgment can hide a useful market update. Only look
+  // one inbound back and keep the original date, cooldown and spent key.
+  if (context.party === "agent" && t?.read === "other" && ACK_RX.test(t.text) && t.channel === "sms") {
+    const prev = lines.filter(l => l.who === "THEM" && l.text && !isTapback(l.text)).at(-2);
+    const text = prev?.text || "";
+    if (prev?.channel === "sms" && within(prev.at, WORDS_HOOK_DAYS) && text.length >= 20 && text.length <= 240
+      && /\b(?:market|inventory|listings|fixers|fixer uppers|off.market|flips|distressed)\b/i.test(text)
+      && !/[?0-9@$]/.test(text) && !/\b(?:no|none|nothing|not|stop|quit|unsubscribe|remove|don't|later|never|wrong|pass|sold|pending|under contract)\b/i.test(text)
+      && !plainNo(text) && !AI_COMPLAINT_RX.test(text) && !isAutoReply(text) && !namesAHouse(text)
+      && !laterFromTheirs(text, prev.at)) {
+      theirWords = { text, at:prev.at, daysAgo:daysAgo(prev.at), channel:"sms" };
+    }
+  }
   const theirNo = t?.read === "no" && t.daysAgo >= s.afterNoDays ? { text: clip(t.text, 120), at: t.at, daysAgo: t.daysAgo } : null;
 
   // The newest call we really had, by its topic: the sentences of its
@@ -694,9 +712,14 @@ function oneThings({ lines = [], theirLast = null, ourLast = [], subject = {}, c
       anchor: "", from: "their text" });
     if (question) add({ kind: "question", key: keyOf("question", question.at), at: question.at, daysAgo: question.daysAgo,
       line: `they asked us ${dayWord(question.daysAgo)} and never got a real answer: "${question.text}"`, anchor: "", from: "their text" });
+    // Keep promised leads and open questions first. Prefer a more recent
+    // written market update to an older call recap, without recycling a hook.
+    const recentMarket = words && call && theirWords.channel === "sms" && ms(words.at)>ms(call.at)
+      && /\b(?:inventory|market|fixers?|listings?|off.market|distressed|flips?)\b/i.test(theirWords.text);
+    if (recentMarket) add(words);
     if (call) add({ kind: "call", key: keyOf("call", call.at), at: call.at, daysAgo: call.daysAgo,
       line: `on a call ${dayWord(call.daysAgo)}: ${call.line}`, anchor: anchorOf(call.line, { skip: skipNames }), from: "a call" });
-    add(words);
+    if (!recentMarket) add(words);
     add(personalHook);
     if (theirNo) add({ kind: "their_no", key: keyOf("their_no", theirNo.at), at: theirNo.at, daysAgo: theirNo.daysAgo,
       line: `${dayWord(theirNo.daysAgo)} they told us nothing was in the works`, anchor: "", from: "their text" });
@@ -756,7 +779,8 @@ export const composerArm = (contactId = "", share = 100) => (openerVariant(Strin
  *   control   the contact is in the control arm: today's text, stamped
  *   model     the model writes it from hooks[0] (a dated check-in they asked
  *             for is written whether or not there's a hook)
- *   fallback  the model's arm with nothing to name and skipEmpty off: today's text
+ *   fallback  the model's arm with nothing to name and skipEmpty off (or a
+ *             buyer pulse with `buyerFallback` on): today's text
  *   skip      the model's arm with nothing to name: waits `skipDays` (a week
  *             for the weekly deal-source check-in), never on the Desk
  *
@@ -771,6 +795,7 @@ export function composeRoute({ pack = {}, kind = "", sourceKind = "", reason = "
   const arm = composerArm(contactId, s.composerShare);
   if (arm === "control") return { mode: "control", arm, hook, critical };
   if (hook || (kind === "checkin_due" && critical)) return { mode: "model", arm, hook, critical };
+  if (kind === "buyer_pulse" && s.buyerFallback) return { mode: "fallback", arm, hook: null, critical };
   if (s.skipEmpty && !critical) {
     const days = kind === "checkin_due" && sourceKind === "source" ? 7 : s.skipDays;
     return { mode: "skip", arm, hook: null, critical, why: sourceKind === "source" ? "nothing new since last week's check-in" : "nothing real to say", until: iso(now + days * DAY_MS) };
@@ -873,9 +898,42 @@ export function spentHookKeys(events = []) {
  * waited. `events` are agent_pulse_texted, pulse_texted, checkin_skipped,
  * text_summary and unsubscribed rows. Counts only.
  */
-export const CHECK_IN_REPORT_TYPES = Object.freeze(["agent_pulse_texted", "pulse_texted", "checkin_skipped", "text_summary", "unsubscribed"]);
+export const CHECK_IN_REPORT_TYPES = Object.freeze(["agent_pulse_texted", "pulse_texted", "checkin_skipped", "text_summary", "unsubscribed", "house_mentioned", "offer_sent"]);
 export function checkInReport(events = [], { days = 30, now = Date.now() } = {}) {
   const since = now - Math.max(1, Number(days) || 30) * DAY_MS;
+  // Count completed seven-day windows separately for agents. Attribute
+  // each outcome to the closest preceding check-in for that contact.
+  const agentResults = {};
+  const lastMention = new Map();
+  const last = new Map();
+  for (const e of [...(events || [])].filter(e => e?.contactId && ms(e.at) >= since - 7*DAY_MS && ms(e.at) <= now)
+    .sort((a,b) => ms(a.at) - ms(b.at))) {
+    const at = ms(e.at);
+    const address = e.type==="house_mentioned" && e.address && parseUsAddress(e.address).houseNo ? houseKey(e.address) : "";
+    const fresh = address && (!lastMention.has(address) || at-lastMention.get(address)>7*DAY_MS);
+    if (address) lastMention.set(address,at);
+    if (at < since) continue;
+    if (e.type === "agent_pulse_texted") {
+      const ci = e.data?.checkIn;
+      const key = ci?.arm === "model" && ci.hook ? String(ci.hook) : "other";
+      if (now - at < 7 * DAY_MS) { last.delete(e.contactId); continue; }
+      if (!Object.hasOwn(agentResults,key)) Object.defineProperty(agentResults,key,{enumerable:true,value:{sent:0,replies:0,properties:0,fresh:0,offers:0,stops:0}});
+      const row = agentResults[key];
+      row.sent++;
+      last.set(e.contactId,{at,row,seen:new Set()});
+      continue;
+    }
+    const check = last.get(e.contactId);
+    if (!check || at <= check.at || at - check.at > 7 * DAY_MS) continue;
+    const field = e.type === "text_summary" && e.data?.inbound ? "replies" :
+      e.type === "house_mentioned" && e.address && e.data?.heard === "text" ? "properties" :
+      e.type === "offer_sent" ? "offers" : e.type === "unsubscribed" ? "stops" : null;
+    if (field==="properties" && fresh && !check.seen.has("fresh")) {
+      check.row.fresh++;
+      check.seen.add("fresh");
+    }
+    if (field && !check.seen.has(field)) { check.row[field]++; check.seen.add(field); }
+  }
   const replies = new Map();
   const stops = new Map();
   for (const e of events || []) {
@@ -902,5 +960,5 @@ export function checkInReport(events = [], { days = 30, now = Date.now() } = {})
     if (after(stops, e.contactId, t)) { arms[arm].stops++; if (hook) hooks[hook].stops++; }
   }
   const rate = (o) => { for (const v of Object.values(o)) v.replyRate = v.sent ? Math.round((v.replied / v.sent) * 1000) / 10 : 0; return o; };
-  return { days: Math.max(1, Number(days) || 30), arms: rate(arms), hooks: rate(hooks), skips };
+  return { days: Math.max(1, Number(days) || 30), arms: rate(arms), hooks: rate(hooks), skips, agentResults };
 }

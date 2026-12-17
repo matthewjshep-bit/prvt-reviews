@@ -29,6 +29,18 @@ const OPEN = ["draft", "scheduled"];
 const idish = (v) => String(v == null ? "" : v).trim().slice(0, 64);
 
 /**
+ * answeredDraft(open) → the id of the reply your own text answered in its place.
+ *
+ * The newest one written to something they said (a check-in of ours isn't an
+ * answer). Your words are kept on that draft, beside theirs and the bot's, as
+ * `answeredWith`: until 2026-12-12 the nightly coach saw that you'd answered
+ * and never what you said. Kept and deleted with the draft (retentionDays).
+ */
+export const ANSWERED_WITH_MAX = 600;
+export const answeredDraft = (open = []) => [...open].filter((d) => !d.outbound && String(d.inbound || "").trim())
+  .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0]?.id || null;
+
+/**
  * sendHandReply({ client, store, locationId, contactId, text, offerId, live, deps, now })
  *   → { ok, dryRun, preview? , standAside, messageId? }
  *
@@ -57,10 +69,12 @@ export async function sendHandReply({ client = null, store, locationId, contactI
 
   const ts = new Date(now).toISOString();
   const open = await store.listReplyDrafts(locationId, { contactId: who, status: OPEN, limit: 50 }).catch(() => []);
+  const answered = answeredDraft(open);
   for (const d of open) {
     await store.updateReplyDraft(d.id, {
       ...d, status: "dismissed", answeredBy: "you", sendAt: null, sendingAt: null, dismissedAt: ts, updatedAt: ts,
       flags: [...(d.flags || []), "you answered it yourself — the bot stood aside"],
+      ...(d.id === answered ? { answeredWith: body.slice(0, ANSWERED_WITH_MAX) } : {}),
     });
   }
   if (open.length) await removeContactTags(client, who, [RA_TAGS.draft]).catch(() => {});

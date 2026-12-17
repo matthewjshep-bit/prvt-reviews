@@ -109,6 +109,11 @@ test("the Autopilot tabs load without reading the whole pipeline", async () => {
     assert.ok(Array.isArray(r.autopilot.switches), "the switch pills");
     assert.equal(typeof r.autopilot.mode, "string");
     assert.equal(r.conversationEnabled, true);
+    for (const key of ["scheduled", "replies", "dailyMax"]) assert.equal(typeof r[key], "number", key);
+    assert.equal(typeof r.sendsEnabled, "boolean");
+    const jobs = await get("/api/dashboard/jobs");
+    assert.ok(jobs.jobs.length > 10 && jobs.jobs.every((j) => j.label), "the background jobs, by name");
+    assert.ok(Array.isArray(jobs.errors));
   });
   assert.deepEqual(n, { listOffers: 0, listInvestors: 0, listContactEventsSince: 0 });
 });
@@ -244,4 +249,59 @@ test("a memo joins a compute in flight, keeps a result, forgets a failure, and a
   assert.equal(memo.peek("bad"), null, "a page past its time isn't held once another is made");
   assert.notEqual(settingsSig({ a: 1 }), settingsSig({ a: 2 }));
   assert.equal(settingsSig(null), settingsSig({}));
+});
+
+// 2026-12-10 review of PR #40: GET /needs-matt is the shell's light poll,
+// every three minutes a tab. While a buyer's reply was held (it can be held
+// for days) each poll read the whole deal book and each listed agent's rows.
+// Kept a minute a location now, like Line. Names invented.
+test("polling the Needs Matt list while a buyer's reply is held doesn't read the deal book every time", async () => {
+  const draft = await store.createReplyDraft({ locationId: LOC, contactId: "buyer-heavy", party: "investor", status: "draft", intent: "question" });
+  try {
+    const n = await counting(["listDeals"], async () => {
+      for (let i = 0; i < 3; i++) await get("/api/dashboard/needs-matt");
+    });
+    assert.equal(n.listDeals, 1, "the deal book read once for three polls");
+  } finally {
+    await store.updateReplyDraft(draft.id, { ...draft, status: "dismissed" });
+  }
+});
+
+test("the Automation page shows a kind of text that stopped itself, and counts what waits for you", async () => {
+  const saved = await store.getOfferSettings(LOC);
+  await store.saveOfferSettings(LOC, { ...saved, conversationAi: { enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { outreach_nudge: { enabled: true } } } } } } });
+  const before = await get("/api/dashboard/autopilot");
+  await store.setJobCursor(LOC, "laneBreaker", { doc: { trips: { outreach_nudge: { at: ago(1), why: "4 of the last 50 got a STOP", rule: "stops" } } } });
+  const draft = { locationId: LOC, party: "agent", intent: "question", channel: "sms", body: "ok" };
+  await store.createReplyDraft({ ...draft, id: "wait-1", contactId: "agent-w1", status: "draft" });
+  await store.createReplyDraft({ ...draft, id: "clock-1", contactId: "agent-w2", status: "scheduled", sendAt: ago(-1) });
+  const after = await get("/api/dashboard/autopilot");
+  const row = (r) => r.autopilot.switches.find((s) => s.key === "ladder:outreach_nudge");
+  assert.equal(row(before).state, "drafting");
+  assert.equal(row(after).state, "stopped");
+  assert.match(row(after).note, /got a STOP/);
+  assert.equal(after.replies, before.replies + 1);
+  assert.equal(after.scheduled, before.scheduled + 1);
+  await store.saveOfferSettings(LOC, saved);
+});
+
+// 2026-12-16 review: Automation said "19 replies waiting for you" and linked
+// to Offers, which lists agents only (18). The 19th was a lot owner's reply,
+// on Luxury; a buyer's is on its deal. Each is counted where it lives.
+test("Automation counts the replies Offers lists, and says how many wait on Deals and Luxury", async () => {
+  const before = await get("/api/dashboard/autopilot");
+  const draft = { locationId: LOC, intent: "question", channel: "sms", body: "ok", status: "draft" };
+  const made = [
+    await store.createReplyDraft({ ...draft, id: "lane-agent", contactId: "agent-l1", party: "agent" }),
+    await store.createReplyDraft({ ...draft, id: "lane-buyer", contactId: "buyer-l1", party: "investor" }),
+    await store.createReplyDraft({ ...draft, id: "lane-owner", contactId: "owner-l1", party: "agent", partySource: "lot_owner" }),
+    await store.createReplyDraft({ ...draft, id: "lane-machine", contactId: "agent-l2", party: "agent", outbound: { kind: "offer_nudge" } }),
+  ];
+  try {
+    const after = await get("/api/dashboard/autopilot");
+    assert.equal(after.replies, before.replies + 1, "only the agent's reply is on Offers");
+    assert.deepEqual(after.repliesElsewhere, { deals: (before.repliesElsewhere?.deals ?? 0) + 1, luxury: (before.repliesElsewhere?.luxury ?? 0) + 1 });
+  } finally {
+    for (const d of made) await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
+  }
 });

@@ -756,3 +756,25 @@ test("an agent with a dead number is not planned for a check-in", async () => {
   const later = await planAgentPulse({ locationId: loc, saved: savedWith(), store, now: Date.now() + 2 * DAY });
   assert.ok(later.picks.some((p) => p.contactId === "ag-d1"), JSON.stringify(later.counts.stopped));
 });
+
+// Audit 2026-12-10 LX-7: the reply agent files a lot owner's texts as an
+// agent's (the owner playbook), so 22 of 105 agent Tier 1 rows were owners
+// who sent us their own lot.
+test("a lot owner who sent us their own lot is not on the agent Tier 1 list", async () => {
+  const { agentRoster } = await import("./agent-pulse.js");
+  const loc = "loc-ap-lot-owner-tiers";
+  const sentUs = async (id, address) => {
+    await store.upsertContactProfile(loc, id, { party: "agent", name: "Someone" });
+    await recordEvent({ store, locationId: loc, contactId: id, party: "agent", type: "subject_property_set", at: new Date(Date.now() - 2 * DAY).toISOString(),
+      source: "conversation", dedupeKey: `sps:${id}`, address });
+  };
+  await sentUs("lo-agent", "10 Test Ave, Bellevue, WA 98004");
+  await sentUs("lo-owner", "20 Test Ave, Bellevue, WA 98004");
+  await store.upsertLotOwners(loc, [{ ownerKey: "k-owner", pocketId: "p1", doc: {} }]);
+  await store.setLotOwner(loc, "k-owner", { status: "imported", contactId: "lo-owner" });
+  const roster = await agentRoster({ locationId: loc, saved: savedWith(), store });
+  const ids = roster.rows.map((r) => r.contactId);
+  assert.ok(ids.includes("lo-agent"), JSON.stringify(roster.rows));
+  assert.ok(!ids.includes("lo-owner"), "a lot owner is the Luxury page's, not an agent's tier");
+  assert.equal(roster.counts.t1, 1);
+});

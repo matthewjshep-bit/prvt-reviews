@@ -1,3 +1,5 @@
+import { flipMargin } from "./shared/flip-margin.js";
+import { machineMayPrice } from "./shared/offer-calc.js";
 // pass-note.js — the runner for shared/pass-note.js.
 //
 // Matt, 2026-10-19: mark a house an agent sent "We passed: <reason>" and the
@@ -14,7 +16,7 @@ import { passNoteHouses, passNoteNotBefore, PASS_NOTE_KEEP_MS, broughtBy, BROUGH
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { WE_PASS_REASON } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
-import { normalizePricingV2, gradeBOpen } from "./shared/price-engine.js";
+import { normalizePricingV2, gradeBOpen, valueHold } from "./shared/price-engine.js";
 
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; };
@@ -37,7 +39,7 @@ async function stamp(store, offerId, patch) {
  */
 export async function startPassNote({ client, locationId, saved = {}, store = defaultStore, contactId, sendsEnabled = false, startProactive, deps = {}, now = Date.now() }) {
   if (!contactId) return { skipped: "no contact" };
-  if (!switchedOn(saved)) return { skipped: "the pass note is off (Conversation AI → agent playbook)" };
+  if (!switchedOn(saved)) return { skipped: "the pass note is off (Automation → Bot replies → Playbooks)" };
   const offers = await store.listOffers(locationId, { contactId, limit: 100 }).catch(() => []);
   // A quiet pass says "we couldn't get it to a number" only when an
   // underwrite made one: the offer's own, or the engine's on the house's
@@ -51,12 +53,17 @@ export async function startPassNote({ client, locationId, saved = {}, store = de
   for (const o of passNoteHouses(offers, { now })) {
     const full = offers.find((x) => x.id === o.offerId);
     if (!WE_PASS_REASON[o.code]?.unpriced || Number(full?.cashAmount) > 0 || typeof store.getHousePricing !== "function") continue;
+    // A number nobody approved is never said, nor hinted at ("couldn't get it
+    // to a number"): with automatic pricing off it's a plain pass.
+    if (!machineMayPrice(saved, full?.createdAt)) continue;
     const rec = await store.getHousePricing(locationId, houseKey(o.address)).catch(() => null);
     const v2 = rec?.doc?.v2 || null;
     const w = Math.round(Number(v2?.walkAway) || 0);
     if (w > 0) walkAways.set(o.offerId, w);
-    if (!pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
+    if (valueHold(v2, pricing.requireVerifiedValue) || !pricing.passSaysNumber || (full?.sends || []).length || full?.floatSentAt) continue;
     const said = v2?.grade === "A" ? Math.round(Number(v2.open) || 0) : v2?.grade === "B" ? gradeBOpen(v2, pricing) : 0;
+    if (pricing.maoPct === 75 && pricing.targetFee === 15000 &&
+        !(flipMargin({ arv: v2?.arv, rehab: v2?.rehab, offer: said, fee: pricing.targetFee }, saved)?.downside > 0)) continue;
     if (said > 0) numbers.set(o.offerId, said);
   }
   // Whose house each was: one our own text asked about is never thanked

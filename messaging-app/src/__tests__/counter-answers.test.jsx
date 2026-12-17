@@ -28,6 +28,14 @@ test("no answers on a deal, or with no counter on the house", () => {
   expect(renderToStaticMarkup(<OfferPanelBody offer={offer({ deal: { stage: "under_contract" } })} item={{ offerId: "o1" }} onRequote={() => ({})} />)).not.toContain("Hold ours");
 });
 
+// 2026-12-16 walk (W4): agreed at $322,000, the pane still offered Hold ours, Meet and Walk on their old counter.
+test("once a price is agreed, the counter has no Hold, Meet or Walk", () => {
+  const html = renderToStaticMarkup(<OfferPanelBody offer={offer({ cashAmount: 322000, agreed: { amount: 322000, at: "2026-11-23T18:00:00Z", via: "acceptance" } })} item={{ offerId: "o1" }} onRequote={() => ({})} />);
+  expect(html).toContain("Agreed");
+  expect(html).not.toContain("Hold ours");
+  expect(html).not.toContain("Meet…");
+});
+
 test("Meet only pre-fills, never above their counter or the walk-away on the house, never below ours", () => {
   // Halfway, rounded down to the thousand.
   expect(meetSeed(offer())).toEqual({ amount: 320000, cap: 340000 });

@@ -44,6 +44,7 @@ import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { normalizeSlack, slackOn, streamOn } from "./shared/slack-notify.js";
 import { deliveryVerdict } from "./shared/delivery.js";
 import { answersInbound } from "./shared/follow-up.js";
+import { ownersPaused } from "./shared/lot-finder.js";
 import { spreadAcrossDay, machineHours } from "./conversation-scheduler.js";
 import {
   LANE_BREAKER_CURSOR, LANE_MAX_READS, LANE_MIN_AGE_MS, LANE_MAX_AGE_MS,
@@ -280,7 +281,7 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
 }
 
 /**
- * clearLane({ store, locationId, kind, now, backOnClock, saved, random }) → { cleared, kind, released, rescheduled }
+ * clearLane({ store, locationId, kind, now, backOnClock, includeStale, saved, random }) → { cleared, kind, released, rescheduled }
  *
  * Matt's click: the kind may send by itself again, and it is judged afresh
  * from now (the sends that tripped it no longer count). The drafts it held
@@ -288,12 +289,13 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
  * again"), each one held in the last four days goes back to "scheduled",
  * spread across the machine's day the way the dial's undo spreads them
  * (spreadAcrossDay, its hours, weekends and days off): the send loop still
- * runs every check of its own when each comes due. Older ones, and every one
- * without `backOnClock` (the strip's "keep them as drafts"), stay drafts. A
+ * runs every check of its own when each comes due. With `includeStale` too
+ * (2026-12-11), the older ones go back on their clock as well. Otherwise older
+ * ones, and every one without `backOnClock` (the strip's "keep them as drafts"), stay drafts. A
  * lane that redrafts its own unsent texts (the lot finder's first text)
  * picks a draft up on its next run. Nothing is sent from here.
  */
-export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, saved = null, random = Math.random }) {
+export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, includeStale = false, saved = null, random = Math.random }) {
   let was = null;
   await patchDoc(store, locationId, (d) => {
     const trips = { ...(d.trips || {}) };
@@ -312,7 +314,11 @@ export async function clearLane({ store = defaultStore, locationId, kind, now = 
   const drafts = await store.listReplyDrafts(locationId, { status: "draft", limit: 5000 }).catch(() => []);
   for (const d of drafts) {
     if (d?.laneHold?.kind !== kind) continue;
-    const clock = a && goesBackOnClock(d, now);
+    // `includeStale` (Matt, 2026-12-11: "follow up with every single one that
+    // has been held"): every held text goes back on its clock, not only the
+    // ones held under four days. The send loop still runs every check of its
+    // own when each comes due.
+    const clock = a && (includeStale || goesBackOnClock(d, now));
     const next = clock
       ? backOnClockDraft(d, spreadAcrossDay({ now, quietHours: machineHours(a), hours: a.nudgeSpreadHours ?? 8, random, weekends: a.weekends || "all", offDays: a.offDays || [] }), now)
       : releasedDraft(d, now);
@@ -337,7 +343,7 @@ export async function laneBreakerStatus({ store = defaultStore, locationId, save
   const trips = Object.entries(doc.trips || {}).filter(([, t]) => t?.at)
     .map(([kind, t]) => ({ kind, label: laneLabel(kind), at: t.at, rule: t.rule || "", why: t.why || "", held: Number(t.held) || 0, counts: t.counts || null }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  return { enabled: cfg.enabled, trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
+  return { enabled: cfg.enabled, ownersPaused: ownersPaused(saved?.lotFinder), trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
 }
 
 /* ---------- the tick ---------- */

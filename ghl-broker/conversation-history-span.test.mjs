@@ -66,6 +66,29 @@ test("the Conversation AI history says when 1,000 drafts covered only the last f
   });
 });
 
+// 2026-12-10 audit (L1, ARC-10): graduation counts Matt's verdicts and he
+// sends no drafts from the app, so the table beside it said nothing about
+// whether a reply that sent itself worked. The history now carries the
+// nightly read of what came of each one, and the days that read covers.
+test("the Conversation AI history shows what came of the bot's texts beside the graduation, and which days that covers", async () => {
+  await store.saveOfferSettings(LOC, { conversationAi: { enabled: true } });
+  const off = await withDrafts({ perDay: 20, days: 2 }, () => get("/api/offers/automations/conversation/history?days=30"));
+  assert.equal(off.outcomes.on, false, "it ships off");
+  assert.equal(off.outcomes.card, undefined);
+
+  await store.saveOfferSettings(LOC, { conversationAi: { enabled: true, outcomes: { enabled: true } } });
+  const card = { n: 40, from: "2026-11-12T13:00:00.000Z", through: "2026-12-07T13:00:00.000Z", windowHours: 72, days: 28, capped: false,
+    totals: { n: 40 }, byParty: { agent: { question: { n: 40, useful: 8, stop: 1, override: 3, replied: 2, silence: 26, rates: { useful: 20, stop: 2.5, override: 7.5, silence: 65 }, small: false } } }, byPrompt: [] };
+  const history = Array.from({ length: 28 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, out: { all: [10, 2, 0, 1, 0], byIntent: {} }, machine: 9, person: 0, hand: 1, numbersOut: 1, held: 5 }));
+  await store.setJobCursor(LOC, "replyOutcomes", { doc: { history, last: { at: "2026-12-10T13:00:00.000Z", finishedAt: "2026-12-10T13:01:00.000Z", status: "done", card } } });
+  const h = await withDrafts({ perDay: 20, days: 2 }, () => get("/api/offers/automations/conversation/history?days=30"));
+  assert.equal(h.outcomes.on, true);
+  assert.equal(h.outcomes.card.byParty.agent.question.rates.useful, 20);
+  assert.equal(h.outcomes.note, "texts sent Nov 12 to Dec 7, each given 72 hours: 40 scored");
+  assert.match(h.outcomes.trend.line, /^4 weeks to Nov 28, oldest first: useful answer 20% → 20% → 20% → 20%/);
+  assert.equal(h.drafts.length, 40, "the drafts read is the same as before");
+});
+
 test("the autopilot card's ready count says when its 14 days were really a few", async () => {
   await store.saveOfferSettings(LOC, { conversationAi: { enabled: true } });
   await withDrafts({ perDay: 300, days: 20 }, async () => {

@@ -27,6 +27,10 @@
 // precisely so a crash loop can't reset them.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { resaleSample } from "./resale-check.js";
+import { recoverSubject } from "./subject-recovery.js";
+import { newBuild, evidenceGap, saleRange, supportedSales, verifyBorderline, supportedValue } from "./renovated-sales.js";
+import { recoverSearch, secondRead } from "./offer-evidence.js";
 import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
 import { pullZillowComps, pullZillowActives, filterByUnits, streetKey, mergeFacts } from "./comps-zillow.js";
@@ -36,7 +40,8 @@ import { withAllowance } from "./shared/rehab-checks.js";
 import { calibrate } from "./shared/calibration.js";
 import { gradeComps } from "./comps-grade.js";
 import { recordError } from "./app-errors.js";
-import { fetchZillowPhotos, fetchListingPhotos, fetchZillowFacts, MAX_FACT_LOOKUPS, scanRehabFromPhotos, anthropicErrorToHttp } from "./rehab-scan.js";
+import { providerFailureOf, providerFailed, PROVIDER_FAILURE_AREA } from "./shared/machine-health.js";
+import { gradeCompConditions, fetchZillowPhotos, fetchListingPhotos, fetchZillowFacts, MAX_FACT_LOOKUPS, scanRehabFromPhotos, anthropicErrorToHttp } from "./rehab-scan.js";
 import { kindHold, ruralHold } from "./shared/asset-type.js";
 import { normalizeLotFinder, pocketFor, lotHold, LOT_OWNER_TAG_PATTERNS } from "./shared/lot-finder.js";
 import { lotDealFromSubject } from "./shared/lot-underwrite.js";
@@ -45,15 +50,15 @@ import { deriveArv, timeTrend, SIZE_TOLERANCE_PCT } from "./shared/arv.js";
 import { scoreComp, similarity, inPool, compareByMatch, milesBetween, markRenovatedByPrice, PRICE_PROXY_MIN_POOL } from "./shared/comp-match.js";
 import { seedRoomCounts, applyScanSuggestion, priceScope } from "./shared/rehab-scope.js";
 import { rehabBand, heavyCeiling, gutRehab, gutSignal, GUT_PER_SQFT } from "./shared/rehab-catalog.js";
-import { fmtMoney, calculateOffers, underwriteMode } from "./shared/offer-calc.js";
+import { fmtMoney, autoPricingOn, calculateOffers, machineMayPrice, savedUnderwriteMode, underwriteMode } from "./shared/offer-calc.js";
 import { offMarketSignals, OFF_MARKET_TAG } from "./shared/off-market.js";
-import { agentRuledOut } from "./shared/held-underwrites.js";
+import { agentRuledOut, reopensOnTheirNumbers } from "./shared/held-underwrites.js";
 import { threadPassed } from "./shared/flip-read.js";
 import { leadSourceOf, theirNumberCheck } from "./shared/lead-source.js";
-import { buyerCeiling } from "./shared/post-mortem.js";
+import { buyerCeiling, amountsIn } from "./shared/post-mortem.js";
 import { markSides, sameSideFirst, isAcross, acrossLabel } from "./shared/same-side.js";
 import { addressKey, completeAddress, sameStreet, sameStreetLoose, sameHouse, parseUsAddress, oneAgentsHouse } from "./shared/us-address.js";
-import { effectiveStatus as offerStatusOf, DEAD_STATUSES, priceAgreed, DRAFT_ONLY_HOLD, SKELETON_HOLD } from "./shared/offer-status.js";
+import { effectiveStatus as offerStatusOf, DEAD_STATUSES, priceAgreed, DRAFT_ONLY_HOLD, OPEN_STATUSES, PRICE_IT_HOLD, SKELETON_HOLD, startedByPerson } from "./shared/offer-status.js";
 import { expandListingLinks } from "./listing-links.js";
 import { photoMarkers } from "./photo-addresses.js";
 import { buildTranscript } from "./enrich.js";
@@ -68,6 +73,7 @@ import { propertyDossier } from "./shared/contact-record.js";
 import { VALUE_HOLD, WORK_HOLD, STRUCTURAL_HOLD } from "./shared/held-underwrites.js";
 import { mostRecentlyMentioned } from "./shared/us-address.js";
 import { otherStreetIn } from "./shared/mentioned-houses.js";
+import { addressConflicts, rehabConflicts, askConflict, zillowPlaces } from "./shared/evidence-conflicts.js";
 import { usageOf } from "./shared/ai-cost.js";
 import { meterAi } from "./ai-spend.js";
 import { pricedByHand, underwriteModel } from "./shared/underwrite-model.js";
@@ -75,7 +81,8 @@ import { brickedProperty, isRenovatedComp } from "./price-bricked.js";
 import { shadowPrice, engineLive, recordGradeB } from "./price-v2.js";
 import { ENGINE_HOLD } from "./shared/offer-status.js";
 import { houseKey } from "./shared/current-offer.js";
-import { normalizePricingV2, gradeBOpen } from "./shared/price-engine.js";
+import { flipMargin } from "./shared/flip-margin.js";
+import { normalizePricingV2, gradeBOpen, valueHold } from "./shared/price-engine.js";
 
 /* ---------- the dials ---------- */
 
@@ -398,7 +405,13 @@ export async function findOfferOut({ store, locationId, contactId, address, igno
   return null;
 }
 
-export async function findRecent({ store, locationId, contactId, address, ignoreId = null, now = Date.now(), windowMs = 24 * 3600 * 1000 }) {
+// A number the machine already made for this agent's house is good for a week
+// (2026-12-12: one house priced twice in two days for one agent, 4 comps and
+// 39 photos read again, the same $458,750 both times, two live rows). Only a
+// row with a number nobody has sent, and only for a run the conversation
+// started: a person's run looks back a day, as before.
+export const REUSE_PRICED_MS = 7 * 24 * 3600 * 1000;
+export async function findRecent({ store, locationId, contactId, address, ignoreId = null, now = Date.now(), windowMs = 24 * 3600 * 1000, pricedMs = 0 }) {
   const key = addressKey(address);
   if (!key) return null;
   const rows = await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => []);
@@ -412,6 +425,7 @@ export async function findRecent({ store, locationId, contactId, address, ignore
     if (!onTheirHouse(o, { contactId, key, address })) continue;
     const ts = Date.parse(o.createdAt || o.autoUnderwrite.startedAt || "");
     if (Number.isFinite(ts) && now - ts <= windowMs) return o;
+    if (Number.isFinite(ts) && now - ts <= pricedMs && Number(o.cashAmount) > 0 && o.autoUnderwrite?.jobId && !DEAD_STATUSES.has(offerStatusOf(o))) return o;
   }
   return null;
 }
@@ -487,7 +501,7 @@ export async function drainUnderwriteQueue({ store, locationId, saved = {}, star
   const droppedItems = all.filter((i) => !fresh.includes(i))
     .map((i) => ({ contactId: i.contactId, address: i.address || "", at: i.at, reason: `waited more than ${QUEUE_MAX_DAYS} days past the daily cap` }));
   let dropped = droppedItems.length;
-  const cap = underwriteDailyCap(saved);
+  const cap = autoPricingOn(saved) ? underwriteDailyCap(saved) : Infinity;
   let room = cap === Infinity ? Infinity : cap - (await countToday({ store, locationId, now }));
   const left = [];
   let started = 0;
@@ -505,6 +519,7 @@ export async function drainUnderwriteQueue({ store, locationId, saved = {}, star
     try {
       const r = await start(item);
       if (r?.skipped && /daily cap/.test(r.skipped)) { left.push(item); room = 0; continue; }
+      if (r?.skipped === ALREADY_LISTED) continue;
       if (r?.skipped) { dropped++; droppedItems.push({ contactId: item.contactId, address: item.address || "", at: item.at, reason: String(r.skipped).slice(0, 160) }); continue; }
       if (r?.deduped) { left.push(item); continue; }
       started++; room--; startedFor.add(item.contactId);
@@ -633,7 +648,7 @@ export function nearbyComps({ compsData, subjectFacts, subjectAddress = "", radi
       return { ...withDist, match: scoreComp(subjectFacts, withDist), similarity: similarity(subjectFacts, withDist, { radiusMiles }) };
     })
     .filter((c) => c.distance != null && c.distance <= radiusMiles)
-    .filter((c) => !isSelf(c))
+    .filter((c) => !isSelf(c) && !newBuild(c))
     .filter(keep)
     .sort(compareByMatch);
 }
@@ -1270,24 +1285,47 @@ export async function startUnderwrite({
   // The buyer-view checks (shared/underwrite-checks.js): `forceChecks` runs
   // them whatever the saved switch says (the backtest); `declined` is what a
   // person removed on the editor; `quiet` is the backtest's no-trace mode.
-  forceChecks = false, declined = null, quiet = false,
+  forceChecks = false, declined = null, quiet = false, reviewOnly=false, prior=null,
+  // When the house came in, for a start that happens later (the queue, a run a
+  // deploy killed): automatic pricing never reaches back past the moment it
+  // was turned on.
+  namedAt = null,
 }) {
+  if (reviewOnly) {
+    if (underwriteMode(saved)!=="engine" || !AUTO_UNDERWRITE_ENABLED) return {skipped:"Engine is off"};
+    if (prior && !machineMayPrice(saved, prior.createdAt)) return {skipped:"this house came in before automatic pricing was turned on"};
+    dryRun=true;
+    queueIfCapped=false;
+    client=quietClient(client);
+    deps={};
+  }
   if (quiet) {
     fill = true;
     client = quietClient(client);
     store = quietStore(store);
     deps = { ...(deps || {}), onHeld: undefined, onOfferCreated: undefined, createOffer: undefined };
   }
+  // Automatic pricing (shared/offer-calc.js autoPricingOn), asked once for every
+  // door into here. Off, whatever started the run and whoever pressed it, the
+  // house becomes a row for a person to price: no key needed, nothing bought,
+  // no cap spent. Only the offer form's own lookup (fill, quiet) still runs.
+  const pressed = Boolean(full || anyKind || origin === "operator");
+  const manual = !reviewOnly && !fill
+    && !(pressed ? autoPricingOn(saved) : await mayPriceHouse({ store, locationId, saved, contactId, address, replaceOfferId, namedAt }));
+  if (manual) {
+    const listed = await onPriceList({ store, locationId, contactId, address, replaceOfferId, pressed });
+    if (listed) return { skipped: ALREADY_LISTED, offerId: listed.id, job: null };
+  }
   const aiApiKey = String(saved?.aiApiKey || "").trim();
-  if (!aiApiKey) throw Object.assign(new Error("Anthropic API key required (Settings)"), { http: 400 });
-  const compsApiKey = String(saved?.compsApiKey || saved?.rentcastApiKey || "").trim();
+  if (!aiApiKey && !manual) throw Object.assign(new Error("Anthropic API key required (Settings)"), { http: 400 });
+  const compsApiKey = String(saved?.compsApiKey || "").trim();
   // Zillow is the default comps source and needs no RealEstateAPI key at all —
   // Apify covers both the sold-comp search and the subject's listing.
-  if (saved?.compsSource === "realestateapi" && !compsApiKey) {
+  if (saved?.compsSource === "realestateapi" && !compsApiKey && !manual) {
     throw Object.assign(new Error("RealEstateAPI key required (Settings) — or switch the comps source to Zillow"), { http: 400 });
   }
   const apifyToken = String(saved?.apifyToken || "").trim();
-  if (!apifyToken) throw Object.assign(new Error("Apify token required (Settings) for comps and listing photos"), { http: 400 });
+  if (!apifyToken && !manual) throw Object.assign(new Error("Apify token required (Settings) for comps and listing photos"), { http: 400 });
 
   // One run at a time per contact per house. The stored-offer dedupe
   // (findRecent) only sees a run once it has FINISHED, and a run takes
@@ -1308,8 +1346,8 @@ export async function startUnderwrite({
 
   // A skeleton buys nothing (1b below), so the day's cap on runs is not spent
   // on it — unless Bricked is on, which is a paid lookup per house.
-  const skeleton = underwriteMode(saved) === "skeleton" && !full && !fill && !anyKind && !quiet && origin !== "operator" && !brickedOn(saved);
-  const cap = skeleton ? Infinity : underwriteDailyCap(saved);
+  const skeleton = savedUnderwriteMode(saved) === "skeleton" && !full && !fill && !anyKind && !quiet && origin !== "operator" && !brickedOn(saved);
+  const cap = skeleton || manual ? Infinity : underwriteDailyCap(saved);
   const usedToday = cap === Infinity ? 0 : await countToday({ store, locationId });
   if (usedToday >= cap) {
     // From the conversation, an address past the cap waits in line instead
@@ -1359,6 +1397,9 @@ export async function startUnderwrite({
     brickedHeld: "",
     forceChecks: Boolean(forceChecks),
     quiet: Boolean(quiet),
+    // Automatic pricing is off for this house: the run ends as a Price it row.
+    manual,
+    ...(reviewOnly?{reviewOnly:true}:{}),
     declined: declined && typeof declined === "object" ? declined : null,
     // What the checks did (the summary kept on the offer) and the numbers
     // before them — a backtest reads both off one run.
@@ -1400,7 +1441,7 @@ export async function startUnderwrite({
   jobs.set(job.id, job);
 
   runOnLane(locationId, () =>
-    runUnderwrite(job, { client, locationId, saved, store, aiApiKey, compsApiKey, apifyToken, deps })
+    runUnderwrite(job, { prior, client, locationId, saved, store, aiApiKey, compsApiKey, apifyToken, deps })
       .then(async () => {
         // A stop is a deliberate act by someone who is looking at the screen,
         // so it clears the uw-* tags outright rather than leaving a
@@ -1444,9 +1485,35 @@ export async function startUnderwrite({
             job.warnings);
         }
       })
+      // A provider that refused this run, kept where the machine strip reads
+      // it (shared/machine-health.js providerTroubles), done or failed.
+      .then(() => recordProviderFailures(job, { store, locationId }))
   );
 
   return { skipped: null, job };
+}
+
+/**
+ * recordProviderFailures(job, { store, locationId }) → the rows kept
+ *
+ * Each paid provider that refused this run (Bricked's 402, Apify's 403: a
+ * warning, not a failed run) as one app error under PROVIDER_FAILURE_AREA:
+ * the provider, its status and its own words, the job's id, never the house
+ * or the agent's text. Not a stopper area, so #machine tells it once as a new
+ * error and the strip shows it from the second refusal (2026-12-10 audit R2).
+ */
+export async function recordProviderFailures(job = {}, { store, locationId } = {}) {
+  const seen = new Set();
+  const kept = [];
+  // A run that threw is already an app error of its own (area "underwrite").
+  for (const w of job?.warnings || []) {
+    const f = providerFailureOf(w);
+    if (!f || seen.has(f.provider)) continue;
+    seen.add(f.provider);
+    const row = await recordError(store, { locationId, area: PROVIDER_FAILURE_AREA, err: f.message, context: { jobId: job?.id || null } });
+    if (row) kept.push(row);
+  }
+  return kept;
 }
 
 // Two at a time per location. Apify runs take ~90s each and cost credits;
@@ -1486,6 +1553,14 @@ export function siblingRun(job, all = jobs) {
     && (startedAt(j) < startedAt(job) || (startedAt(j) === startedAt(job) && String(j.id) < String(job.id)))
     && [j.address, j.suppliedAddress].some(same)) || null;
 }
+
+// A person pressed something: the form's fill, Re-run, Retry, "Underwrite
+// anyway", or an address typed in. Those see a conflict as a note, not a hold.
+// (The engine's own send still holds on one, whoever started the run.)
+const personStarted = (job) => Boolean(job.fill || job.full || job.anyKind || job.origin === "operator");
+// Their text carries a figure, or the run was handed one: a number we made
+// before it is out of date.
+const newNumberIn = (job) => Number(job.suppliedAskingPrice) > 0 || amountsIn(job.message || "").length > 0;
 
 const canceled = (job) => {
   if (!job.cancelRequested) return false;
@@ -1550,7 +1625,7 @@ async function runUnderwrite(job, ctx) {
   // is named outright too, and never in the thread's words, so the referee
   // below would always find some older house mentioned later than it.
   const fromPhoto = Boolean(job.suppliedAddress) && photoMarkers(job.message).some((x) => addressKey(x) === addressKey(job.suppliedAddress));
-  const pinned = job.origin === "operator" || job.anyKind || fromPhoto;
+  const pinned = job.reviewOnly || job.origin === "operator" || job.anyKind || fromPhoto;
   let linked = null;
   if (!pinned && job.message) {
     const x = await expandListingLinks(job.message).catch(() => ({ links: [] }));
@@ -1638,6 +1713,9 @@ async function runUnderwrite(job, ctx) {
       note: "Address from the contact's Subject Property field.",
       source: "subject_property",
     };
+  } else if (job.manual) {
+    // Reading the thread for an address is a model call: nothing is bought.
+    extraction = { address: "", askingPrice: job.suppliedAskingPrice, confidence: "low", note: "No address in the message or on the contact.", source: "conversation" };
   } else {
     let transcript = "";
     try {
@@ -1754,9 +1832,10 @@ async function runUnderwrite(job, ctx) {
   }
 
   // Announce only once we know what we're working on — a note that says
-  // "started" with no address is noise on the contact record.
-  await setTag(client, job.contactId, UW_TAGS.running, warnings);
-  await note(client, job.contactId,
+  // "started" with no address is noise on the contact record. A house for a
+  // person to price has nothing to announce: its one note is the row's.
+  if (!job.manual) await setTag(client, job.contactId, UW_TAGS.running, warnings);
+  if (!job.manual) await note(client, job.contactId,
     `Auto-underwrite started for ${extraction.address}` +
     (extraction.typedAddress ? ` (resolved from "${extraction.typedAddress}")` : "") +
     (extraction.source === "conversation" ? " (read from the conversation)" : "") + "." +
@@ -1764,12 +1843,31 @@ async function runUnderwrite(job, ctx) {
     warnings);
   // From here on the contact wears a uw-* tag, so any exit — including a crash
   // — owes it a terminal one. See the catch in startUnderwrite.
-  job.announced = true;
+  job.announced = !job.manual;
 
   // Only when this run knows better than the field does. Re-writing the same
   // value would churn the contact's audit trail for nothing.
-  if (extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
+  if (!job.reviewOnly && extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
     await writeSubjectProperty(client, locationId, job.contactId, extraction.address, warnings, { store, jobId: job.id, from: fieldAddress || "" });
+  }
+
+  // Someone is pricing this house in the app, or it is already on their list:
+  // the machine leaves that row as it is (draftToWriteOver is the last guard,
+  // this one is before anything is bought).
+  if (!job.fill && !job.reviewOnly) {
+    const theirs = job.manual
+      ? await onPriceList({ store, locationId, contactId: job.contactId, address: extraction.address, replaceOfferId: job.replaceOfferId, pressed: personStarted(job) })
+      : await startedRowOn(job, ctx, extraction.address);
+    if (theirs) {
+      job.status = "done";
+      job.phase = "";
+      job.offerId = theirs.id;
+      job.duplicateOf = theirs.id;
+      job.finishedAt = new Date().toISOString();
+      if (job.announced) await setTag(client, job.contactId, UW_TAGS.review, warnings);
+      warnings.push(job.manual ? ALREADY_LISTED : "someone is already pricing this house in the app — left as it is");
+      return;
+    }
   }
 
   // A house we have already put a number in front of this agent on is not
@@ -1798,6 +1896,7 @@ async function runUnderwrite(job, ctx) {
   // pointing them at yesterday's offer is not an answer to that.
   const dupe = job.fill ? null : await findRecent({
     store, locationId, contactId: job.contactId, address: extraction.address, ignoreId: job.replaceOfferId,
+    pricedMs: personStarted(job) || newNumberIn(job) ? 0 : REUSE_PRICED_MS,
   });
   if (dupe) {
     job.status = "done";
@@ -1809,7 +1908,7 @@ async function runUnderwrite(job, ctx) {
     job.finishedAt = new Date().toISOString();
     await setTag(client, job.contactId, UW_TAGS.done, warnings);
     await note(client, job.contactId,
-      `Already underwrote ${extraction.address} for this agent in the last 24 hours — reusing that offer instead of running again.`,
+      `Already underwrote ${extraction.address} for this agent in the last ${Date.now() - (Date.parse(dupe.createdAt) || 0) > 24 * 3600 * 1000 ? "week" : "24 hours"} — reusing that offer instead of running again.`,
       warnings);
     return;
   }
@@ -1817,12 +1916,24 @@ async function runUnderwrite(job, ctx) {
   // price, and no comps bought for it.
   if (await stopForThread(job, ctx, extraction.address)) return;
 
+  /* --- 1a. automatic pricing is off: a row for a person to price (2026-12-16) --- */
+  if (job.manual) {
+    job.draftOnly = true;
+    job.skeleton = true;
+    job.theySaid = await whatTheySaid({ store, locationId, contactId: job.contactId, address: extraction.address });
+    // The lane by what is free to know: the contact's tags, else where the house
+    // sits. A pocket also needs the lot and the year, which nobody looked up.
+    const lane = luxuryLaneFor({ saved, contact, lat: resolved?.lat, lng: resolved?.lng });
+    if (lane) job.lane = "luxury";
+    return finishHeld(job, ctx, { extraction, held: [PRICE_IT_HOLD], partial: {} });
+  }
+
   /* --- 1b. skeleton: the agent and the address, nothing bought (2026-10-19) --- */
   // Matt: "just agent/address is fine, NO AUTOUNDERWRITE". A house the
   // conversation (or any sweep) names becomes a draft he eyeballs and marks;
   // no Zillow facts, no comps, no photo scan, no kind or rural hold. A run a
   // person starts goes on in full, as in draft mode.
-  if (underwriteMode(saved) === "skeleton" && !job.fill && !job.full && !job.anyKind && !job.quiet && job.origin !== "operator") {
+  if (savedUnderwriteMode(saved) === "skeleton" && !job.fill && !job.full && !job.anyKind && !job.quiet && job.origin !== "operator") {
     job.draftOnly = true;
     job.skeleton = true;
     job.subjectLine = "";
@@ -1900,9 +2011,40 @@ async function runUnderwrite(job, ctx) {
       }
     }
   }
-  job.photosAnalyzed = photos.length;
+  job.photosAnalyzed = 0;
   got.listing = listing;
   got.photosCount = photosCount;
+
+  // Two things we were told that can't both be true (shared/evidence-conflicts.js,
+  // 2026-12-12): held for Matt on a run the conversation started.
+  const conflicts = addressConflicts({ address: extraction.address, said: job.message, zillow: facts?.zillow });
+  // The map didn't know the house and Zillow did: same number, same street,
+  // with a point. Half the "couldn't locate" stops since October had already
+  // paid for that listing and threw it away. Priced from Zillow's point, and always held to confirm the town.
+  if (!resolved && compsSource === "zillow" && zillowPlaces({ address: extraction.address, zillow: facts?.zillow, point: facts?.point })) {
+    const z = facts.zillow;
+    const full = [z.street, z.city, `${z.state} ${z.zip}`.trim()].filter(Boolean).join(", ");
+    resolved = { ...facts.point, precision: "address", source: "zillow", matched: full };
+    conflicts.push(`address to confirm: the map didn't know "${extraction.address}"; Zillow has it as ${full}`);
+    extraction.typedAddress = extraction.typedAddress || extraction.address;
+    job.typedAddress = extraction.typedAddress;
+    extraction.address = full;
+    job.address = full;
+  }
+  if (compsSource==="zillow" && savedUnderwriteMode(saved)==="engine" && !conflicts.length && !job.anyKind) {
+    try {
+      const recovery=await recoverSubject({address:extraction.address,facts,resolved,key:saved.rentcastApiKey});
+      if (recovery) {
+        conflicts.push(recovery.hold);
+        job.factCheck=recovery.hold;
+        if (recovery.facts) {
+          facts=recovery.facts;
+          resolved={...recovery.point,precision:"address",matched:extraction.address,source:"rentcast"};
+        }
+      }
+    } catch { warnings.push("Backup property facts unavailable"); }
+  }
+  for (const c of conflicts) warnings.push(c);
   if (!photos.length) {
     warnings.push(`no listing photos for ${extraction.address} — the scope of work can't be scanned`);
   }
@@ -1960,7 +2102,7 @@ async function runUnderwrite(job, ctx) {
   // address and the house's facts on a draft, held for him — no comps
   // bought, no photo scan, no number, nothing floated. A run a person starts
   // (Re-run, Retry, Underwrite anyway, the editor) goes on in full.
-  if (underwriteMode(saved) === "draft" && !job.fill && !job.full && !job.anyKind && !job.quiet && job.origin !== "operator") {
+  if (savedUnderwriteMode(saved) === "draft" && !job.fill && !job.full && !job.anyKind && !job.quiet && job.origin !== "operator") {
     const subjectOnly = {
       lat: resolved?.lat ?? null, lng: resolved?.lng ?? null,
       beds: facts?.beds ?? null, baths: facts?.baths ?? null, sqft: facts?.sqft ?? null, yearBuilt: facts?.yearBuilt ?? null,
@@ -1980,10 +2122,10 @@ async function runUnderwrite(job, ctx) {
       listPrice: job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0), thread: threadText || "" });
     // Live on grade A: the engine's number. Otherwise kind and rural were held above; a confident Bricked read sends itself.
     if (engineLive(saved)) {
-      const why = await sendEngine(job, ctx, { extraction: { ...extraction, askingPrice: job.listPrice || asking }, partial, engine, b });
+      const why = await sendEngine(job, ctx, { extraction: { ...extraction, askingPrice: job.listPrice || asking }, partial, engine, b, zillowWhy: conflicts.join("; ") });
       if (!why) return;
       job.brickedHeld = why;
-    } else if (b && brickedSends(saved)) {
+    } else if (b && brickedSends(saved) && !conflicts.length) {
       const list = job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0);
       const why = await sendBricked(job, ctx, { extraction: { ...extraction, askingPrice: list || asking }, partial, b: priced.b, listPrice: list, repairsSource: priced.repairsSource });
       if (!why) return;
@@ -2003,6 +2145,7 @@ async function runUnderwrite(job, ctx) {
   job.compsSource = compsSource;
   if (canceled(job)) return;
 
+  const saleMedia=new Map();
   let compsData;
   let subject;
   let geocode = null;
@@ -2062,7 +2205,8 @@ async function runUnderwrite(job, ctx) {
       const multi = subject.homeType === "MULTI_FAMILY" && subject.units > 0;
       const limit = multi ? MAX_FACT_LOOKUPS : enrichLimit;
       if (limit > 0 && comps.length) {
-        const sided = barriers ? markSides({ subject, comps, context: barriers }) : comps;
+        const existing = multi ? comps : comps.filter(c => !newBuild(c));
+        const sided = barriers ? markSides({ subject, comps: existing, context: barriers }) : existing;
         const ranked = multi ? comps : [...sided]
           .map((c) => ({ c, s: similarity(subject, { ...c, distance: c.distance ?? milesBetween(data.subject || {}, c) }, { radiusMiles }).score ?? -1 }))
           .sort((a, b) => b.s - a.s).map((x) => x.c);
@@ -2076,8 +2220,16 @@ async function runUnderwrite(job, ctx) {
           }
         }
       }
+      for (const c of comps) {
+        const f=factsCache.get(streetKey(c.address));
+        if (f?.salePhotos && (f.lastSoldDate||f.sales?.[0]?.date)===c.saleDate && Number(f.lastSoldPrice||f.sales?.[0]?.price)===Number(c.price))
+          saleMedia.set(c.id,{photos:f.salePhotos,description:f.description});
+      }
       const enriched = mergeFacts(comps, factsCache);
-      if (!multi) return { ...data, comps: enriched };
+      if (!multi) {
+        job.resaleSamples=enriched.map(c=>resaleSample(c,factsCache.get(streetKey(c.address))?.sales)).filter(Boolean);
+        return { ...data, comps: enriched };
+      }
       const f = filterByUnits(enriched, subject.units);
       return { ...data, comps: f.comps, units: { subject: subject.units, matched: f.matched, dropped: f.dropped, unknown: f.unknown, keptUnknown: f.keptUnknown } };
     };
@@ -2106,6 +2258,7 @@ async function runUnderwrite(job, ctx) {
     // price proxy calls renovated, or — for AI grading, which is priced per
     // comp and so runs once, on the final ring — comps inside the ring at all.
     const lastRing = UW_RADIUS_LADDER[UW_RADIUS_LADDER.length - 1];
+    let priorRadius;
     for (const radius of UW_RADIUS_LADDER) {
       if (canceled(job)) return;
       compsRadiusMiles = radius;
@@ -2115,7 +2268,25 @@ async function runUnderwrite(job, ctx) {
       const pulled = pullAt(radius);
       pulled.catch(() => {});
       barriers = await barriersPromise;
-      compsData = await pulled;
+      try {
+        compsData = await pulled;
+      } catch (error) {
+        if (canceled(job)) return;
+        if (savedUnderwriteMode(saved)!=="engine" || job.fill || job.full || job.anyKind || job.origin==="operator") throw error;
+        if (compsData?.comps?.length && priorRadius && error?.providerStatus) {
+          compsRadiusMiles=priorRadius;
+          job.backupReason="Verify earlier sales before offering (wider search unavailable)";
+          warnings.push(job.backupReason);
+          break;
+        }
+        compsData = await recoverSearch({error,key:saved.compsApiKey,subject,address:extraction.address,pull:pullComps});
+        job.compsSource="realestateapi";
+        job.backupReason="Verify backup sales before offering (Zillow unavailable)";
+        warnings.push(job.backupReason);
+        compsRadiusMiles=1;
+        break;
+      }
+      priorRadius=radius;
       // A full proxy stops the ladder; a gut check doesn't — it's what the
       // last ring settles for, not a reason to skip looking wider. Inside a
       // ring the era band gives way first (same-side houses outside it come
@@ -2183,6 +2354,17 @@ async function runUnderwrite(job, ctx) {
   }
   const subjectFacts = { ...subject, distance: undefined, saleDate: undefined };
   const nearby = nearbyComps({ compsData, subjectFacts, subjectAddress: extraction.address, radiusMiles: compsRadiusMiles, barriers, eraGivesWay });
+  if (compsCondition==="price" && saleMedia.size && !job.backupReason && !conflicts.length &&
+      !job.fill && !job.reviewOnly && savedUnderwriteMode(saved)==="engine" && engineLive(saved)) {
+    try {
+      const verified=await verifyBorderline({subject,address:extraction.address,pool:nearby,media:saleMedia,
+        grade:comps=>gradeCompConditions({subjectAddress:extraction.address,comps,aiApiKey,requirePhotos:true})});
+      for (const c of [...nearby,...compsData.comps]) if (verified.includes(c.id)) {
+        c.verifiedRemodel=true;
+        c.photoVerified=true;
+      }
+    } catch { warnings.push("Comparable photo check unavailable. Kept original evidence."); }
+  }
   job.compsRadiusMiles = compsRadiusMiles;
   Object.assign(got, { subject, compsData, nearby });
 
@@ -2220,7 +2402,7 @@ async function runUnderwrite(job, ctx) {
         t: checks.site,
       }).catch((e) => ({ status: "unavailable", subject: { flags: {}, nearest: null }, comps: {}, error: String(e?.message || e) }))
     : Promise.resolve(null);
-  const activesPromise = checks?.actives.enabled && compsSource === "zillow" && point
+  const activesPromise = checks?.actives.enabled && job.compsSource === "zillow" && point
     ? (deps?.pullActives || pullZillowActives)({
         apifyToken, lat: point.lat, lng: point.lng, radiusMiles: checks.actives.radiusMiles,
         beds: Number(subject.beds) || 0, baths: Number(subject.baths) || 0, sqft: Number(subject.sqft) || 0,
@@ -2283,6 +2465,18 @@ async function runUnderwrite(job, ctx) {
       .slice(0, UW_MAX_ARV_COMPS);
   }
 
+  if (compsCondition === "price" && !proxy?.gutCheck) {
+    const strong = supportedSales(subject, nearby, extraction.address);
+    if (strong.length >= UW_MIN_REHABBED_COMPS) {
+      rehabbed = strong.slice(0, UW_MAX_ARV_COMPS).map(c=>({...c,conditionSource:"listing",condition:"renovated"}));
+      proxy.reason = `${rehabbed.length} comparable renovated sales supported by listings`;
+      for (const c of rehabbed) grades[c.id] = {condition:"renovated", confidence:"high", source:"listing", note:proxy.reason};
+    }
+  }
+  const verifiedSales = supportedSales(subject, rehabbed, extraction.address);
+  job.saleEvidence={selected:rehabbed.length,verified:verifiedSales.length,
+    range: saleRange(subject, verifiedSales), gap: evidenceGap(subject, rehabbed, verifiedSales),
+    photos:rehabbed.filter(c=>c.photoVerified).length};
   job.compsUsed = rehabbed.map((c) => ({
     address: c.address, price: c.price, sqft: c.sqft, distance: c.distance,
     saleDate: c.saleDate, condition: grades[c.id]?.condition || null,
@@ -2367,11 +2561,14 @@ async function runUnderwrite(job, ctx) {
   if (photos.length && shouldScanPhotos({ arv: arv?.arv || 0, theirArv, theirRehab, describedWork, fill: job.fill })) {
     try {
       scan = await (deps?.scanPhotos || scanRehabFromPhotos)({
-        photos, listing,
+        locationId, address: extraction.address, photos, listing,
         subject: { beds: beds || null, baths: baths || null, sqft: sqft || null, yearBuilt: yearBuilt || null },
         aiApiKey,
       });
-      rehabState = applyScanSuggestion(rehabState, scan, { photosAnalyzed: photos.length });
+      job.photosAnalyzed = scan.photosAnalyzed ?? photos.length;
+      if (scan.reused) job.warnings.push("Reused a matching photo scan from the past day");
+      if (job.photosAnalyzed < photos.length) job.warnings.push(`Scanned ${job.photosAnalyzed} distinct photos of ${photos.length} listed`);
+      rehabState = applyScanSuggestion(rehabState, scan, { photosAnalyzed: job.photosAnalyzed });
       const priced = priceScope(rehabState, sqft);
       scope = priced.lines;
       repairs = priced.total;
@@ -2488,15 +2685,15 @@ async function runUnderwrite(job, ctx) {
 
   /* --- the offer engine v2, in the shadow: the run's own comps and scope --- */
   // Engine mode prices at its own ending below (engineFinish), once.
-  const engineEnding = underwriteMode(saved) === "engine" && !job.fill && !job.full && !job.anyKind && job.origin !== "operator";
+  const engineEnding = savedUnderwriteMode(saved) === "engine" && !job.fill && !job.full && !job.anyKind && job.origin !== "operator";
   if (!engineEnding) await shadowPrice({ store, locationId, saved, job, address: extraction.address, listing, facts: subject,
-    comps: arv?.arv ? { arv: arv.arv, n: rehabbed.length } : null, scope: scan ? { total: repairs, photos: photos.length } : null,
+    comps: arv?.arv ? { arv: arv.arv, n: rehabbed.length } : null, scope: scan ? { total: repairs, photos: job.photosAnalyzed } : null,
     listPrice: job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0) });
 
   /* --- the gates --- */
   const gate = evaluateGates({
     extraction, subject, rehabbedComps: rehabbed, arv, describedWork, gut,
-    photosAnalyzed: scan ? photos.length : 0, scan, repairs, proxy, geocode, compsRadiusMiles,
+    photosAnalyzed: job.photosAnalyzed, scan, repairs, proxy, geocode, compsRadiusMiles,
     compsPool: { rows: compsData?.rows ?? null, pulled: compsData?.pulled ?? null, kept: nearby.length, radiusMiles: compsRadiusMiles },
   });
 
@@ -2540,7 +2737,7 @@ async function runUnderwrite(job, ctx) {
     // A size borrowed from the comps is a guess about this house, as an unknown one is.
     const sizeHeld = sqftSource === "comps" ? [`the house's own size isn't on record: ${sqftFilled.toLocaleString("en-US")} sqft was borrowed from the comps`] : [];
     return engineFinish(job, ctx, { extraction, partial, listing, subject, arv, rehabbed, scan, repairs, photos,
-      dataHeld: [...gate.data, ...sizeHeld], reach, thread: threadText || "", dossier });
+      dataHeld: [...gate.data, ...sizeHeld, ...conflicts], areas: scan ? rehabState.aiResult?.areas || [] : [], reach, thread: threadText || "", dossier });
   }
 
   // Our numbers are stuck, but the agent gave us theirs: price on them,
@@ -2602,10 +2799,12 @@ async function runUnderwrite(job, ctx) {
     repairs = bound.repairs;
   }
   // Held after all: a size the comps lent is not a size we know — say so.
-  const heldReasons = sqftFilled && !gate.ok ? [sqftHeld, ...gate.held] : gate.held;
+  // Nor is a house two things disagree about, on a run nobody pressed.
+  const clashes = personStarted(job) ? [] : conflicts;
+  const heldReasons = [...clashes, ...(sqftFilled && !gate.ok ? [sqftHeld, ...gate.held] : gate.held)];
   // Manufactured homes and luxury listings are priced, but aren't the core.
   const nonCore = String(subject?.homeType || "").toUpperCase() === "MANUFACTURED" || (job.listPrice || 0) >= UW_NON_CORE_LIST;
-  const cleared = (gate.ok && !sqftFilled) || Boolean(rescued) || Boolean(rough);
+  const cleared = !clashes.length && ((gate.ok && !sqftFilled) || Boolean(rescued) || Boolean(rough));
 
   if (!cleared || job.dryRun || !AUTO_UNDERWRITE_ENABLED) {
     const held = cleared
@@ -2722,7 +2921,7 @@ async function runUnderwrite(job, ctx) {
   if (job.replaceOfferId && job.replaceOfferId !== offer.id) {
     try {
       const prior = await store.getOffer?.(job.replaceOfferId);
-      if (prior?.status === "draft" && prior.locationId === locationId) await store.deleteOffer(prior.id || job.replaceOfferId);
+      if (prior?.status === "draft" && prior.locationId === locationId && !keepsTheirWork(job, prior)) await store.deleteOffer(prior.id || job.replaceOfferId);
     } catch (e) {
       warnings.push(`old draft not removed: ${String(e?.message || e).slice(0, 120)}`);
     }
@@ -2855,7 +3054,7 @@ export async function restartVanishedUnderwrites({ store, locationId, start, now
     const row = { contactId: d.contactId, contactName: d.contactName || "", address: d.propertyAddress, draftId: d.id, status: "restarted", reason: "" };
     out.rows.push(row);
     try {
-      const r = await start({ contactId: d.contactId, message: String(d.inbound || "").slice(0, 500), address: d.propertyAddress });
+      const r = await start({ contactId: d.contactId, message: String(d.inbound || "").slice(0, 500), address: d.propertyAddress, at: d.createdAt });
       if (r?.skipped) { row.status = "skipped"; row.reason = r.skipped; } else out.restarted++;
     } catch (e) { row.status = "error"; row.reason = String(e?.message || e).slice(0, 160); }
   }
@@ -2900,6 +3099,7 @@ async function stopForThread(job, ctx, address) {
 async function finishHeld(job, ctx, { extraction, held, partial, cleared = false }) {
   const { client } = ctx;
   const warnings = job.warnings;
+  job.arv=partial.engine?.arv || partial.arv?.arv || null;
   const saved = await saveDraft(job, ctx, { extraction, held, partial, cleared });
 
   job.status = "held";
@@ -2935,7 +3135,7 @@ async function finishHeld(job, ctx, { extraction, held, partial, cleared = false
 // open, and a fill run's record is the form on the operator's screen.
 export async function saveLoadedDraft(job, ctx) {
   const got = job._got || {};
-  if (job.fill || !got.extraction?.address) return false;
+  if (job.fill || (job.reviewOnly && job.replaceOfferId) || !got.extraction?.address) return false;
   const subject = got.subject || null;
   const partial = {
     compsData: got.compsData || null,
@@ -3031,7 +3231,31 @@ async function saveDraft(job, ctx, { extraction, held, partial, cleared = false 
     ...(job.lane === "luxury" ? { asset: { type: "sfr", land: "", lane: "luxury", by: "underwrite", at: new Date().toISOString() } } : {}),
     updatedAt: new Date().toISOString(),
   };
+  if (job.reviewOnly) {
+    if (!sameHouse(job.suppliedAddress,record.address)) throw Error("Review address changed");
+    const book=await store.listOffers(locationId,{limit:5000,lean:true});
+    if (book.some(o=>o.id!==job.replaceOfferId && o.address && (sameHouse(o.address,record.address) ||
+      (o.contactId===job.contactId && oneAgentsHouse(o.address,record.address))))) throw Error("House changed during review");
+    if (job.replaceOfferId) {
+      const original=ctx.prior;
+      if (!original || original.id!==job.replaceOfferId) throw Error("Original draft missing");
+      if (startedByPerson(original)) throw Error("Draft edited during review");
+      const doc={...original,...record,id:original.id,createdAt:original.createdAt};
+      doc.autoUnderwrite.retriedAt=record.updatedAt;
+      if (!await store.replaceReviewDraft(original,doc)) throw Error("Draft edited during review");
+      return doc;
+    }
+    return store.createOffer(record);
+  }
   const prior = await draftToWriteOver(job, ctx, record.address);
+  // Someone's pricing is on it, begun while this run was going: theirs stays,
+  // word for word. (A quiet-passed house coming back is the same, reopened.)
+  if (prior && keepsTheirWork(job, prior)) return prior;
+  if (prior && job.manual) {
+    const doc = backOnTheList(prior, record.autoUnderwrite);
+    await store.updateOffer(doc.id, doc);
+    return doc;
+  }
   if (prior) {
     const doc = { ...prior, ...record, id: prior.id, createdAt: prior.createdAt,
       ...(prior.offMarket?.by === "you" ? { offMarket: prior.offMarket } : {}),
@@ -3050,7 +3274,7 @@ async function saveDraft(job, ctx, { extraction, held, partial, cleared = false 
 // Dr", the other the full "…Dr SW, Olympia" — left two drafts of one house.
 // Only the machine's drafts: a hand draft is a person's work.
 async function draftToWriteOver(job, { locationId, store }, address) {
-  const ok = (o) => o && o.status === "draft" && o.locationId === locationId;
+  const ok = (o) => o && o.locationId === locationId && (o.status === "draft" || (job.manual && reopensOnTheirNumbers(o)));
   if (job.replaceOfferId) {
     const prior = await store.getOffer?.(job.replaceOfferId).catch(() => null);
     if (ok(prior)) return { ...prior, id: prior.id || job.replaceOfferId };
@@ -3065,6 +3289,96 @@ async function draftToWriteOver(job, { locationId, store }, address) {
   if (!same) return null;
   const full = await store.getOffer?.(same.id).catch(() => null);
   return ok(full) && full.autoUnderwrite ? full : null;
+}
+
+/* ---------- a person's row (2026-12-16) ---------- */
+
+export const ALREADY_LISTED = "already on your list to price";
+
+// The draft holds someone's pricing, and this run isn't them pressing Retry on
+// that very row: it is never written over or deleted. A machine re-run used to
+// blank a half-priced draft, its ARV, comps and number, because the editor's
+// saves keep the run's own stamp on the row.
+const keepsTheirWork = (job, prior) => startedByPerson(prior) && (job.manual || !(personStarted(job) && job.replaceOfferId === prior.id));
+
+// This agent's rows on the house, newest first (lean).
+async function rowsOnHouse({ store, locationId, contactId, address }) {
+  const key = addressKey(address);
+  if (!key || !contactId || typeof store?.listOffers !== "function") return [];
+  const rows = await store.listOffers(locationId, { contactId, limit: 50, lean: true }).catch(() => []);
+  const at = (o) => Date.parse(o.updatedAt || o.createdAt || "") || 0;
+  return (rows || []).filter((o) => o?.id && onTheirHouse(o, { contactId, key, address })).sort((a, b) => at(b) - at(a));
+}
+
+// Automatic pricing is on and the house came in after it was turned on. A row
+// already on the house dates it, so nothing older is priced by a restart, the
+// queue or a sweep.
+async function mayPriceHouse({ store, locationId, saved, contactId, address, replaceOfferId, namedAt }) {
+  if (!machineMayPrice(saved, namedAt || Date.now())) return false;
+  if (!saved.autoPricing.since) return true;
+  const named = replaceOfferId ? await store.getOffer?.(replaceOfferId).catch(() => null) : null;
+  const open = (await rowsOnHouse({ store, locationId, contactId, address })).filter((o) => o.status === "draft");
+  return [named, ...open].filter(Boolean).every((o) => machineMayPrice(saved, o.createdAt));
+}
+
+/**
+ * onPriceList(...) → the open row this house already has, or null
+ *
+ * With automatic pricing off a house gets one row and keeps it. Two runs go
+ * past it, both to put that row back on the list with what it holds: a person's
+ * Retry on it, and the agent's own numbers on a house the nightly sweep passed
+ * quietly (reopensOnTheirNumbers).
+ */
+async function onPriceList({ store, locationId, contactId, address, replaceOfferId = null, pressed = false }) {
+  const open = (await rowsOnHouse({ store, locationId, contactId, address })).filter((o) => o.deal || o.status === "draft" || OPEN_STATUSES.has(offerStatusOf(o)));
+  return open.find((o) => !(pressed && o.id === replaceOfferId && o.status === "draft")) || null;
+}
+
+async function startedRowOn(job, { store, locationId }, address) {
+  const drafts = (await rowsOnHouse({ store, locationId, contactId: job.contactId, address })).filter((o) => o.status === "draft" && o.autoUnderwrite);
+  for (const o of drafts) {
+    const full = await store.getOffer?.(o.id).catch(() => null);
+    if (full && keepsTheirWork(job, { ...full, id: full.id || o.id })) return { ...full, id: full.id || o.id };
+  }
+  return null;
+}
+
+// What the agent gave on this house, as scalars for the lean row.
+async function whatTheySaid({ store, locationId, contactId, address }) {
+  const events = contactId && typeof store?.listContactEvents === "function"
+    ? await store.listContactEvents(locationId, contactId, { limit: 200 }).catch(() => []) : [];
+  const have = propertyDossier(events || [], address)?.have || {};
+  const n = (k) => Math.round(Number(have[k]?.value) || 0);
+  return Object.fromEntries([["theirArv", n("arv")], ["theirRepairs", n("rehab")], ["theirAsk", n("sellerAsk")]].filter(([, v]) => v > 0));
+}
+
+/**
+ * noteTheirNumbers({ store, locationId, offerId }) → the row, or null when nothing changed
+ *
+ * The agent gave us more on a house that waits for a person to price: their
+ * figures go on the row beside the form, and nothing in the form is touched.
+ */
+export async function noteTheirNumbers({ store, locationId, offerId }) {
+  const o = offerId ? await store.getOffer?.(offerId).catch(() => null) : null;
+  if (!o || o.locationId !== locationId || o.status !== "draft" || !o.autoUnderwrite) return null;
+  const said = await whatTheySaid({ store, locationId, contactId: o.contactId, address: o.address });
+  if (!Object.keys(said).some((k) => said[k] !== o.autoUnderwrite[k])) return null;
+  const doc = { ...o, autoUnderwrite: { ...o.autoUnderwrite, ...said } };
+  await store.updateOffer(o.id, doc);
+  return doc;
+}
+
+// A row put back on the list keeps everything it held: the form, the comps,
+// whatever an earlier run found. Only why it waits is new.
+function backOnTheList(prior, trail) {
+  const at = new Date().toISOString();
+  const { retired: _closed, ...rest } = prior;
+  const said = Object.fromEntries(["theirArv", "theirRepairs", "theirAsk", "message"].filter((k) => trail[k]).map((k) => [k, trail[k]]));
+  return {
+    ...rest, status: "draft", updatedAt: at,
+    ...(prior.status === "draft" ? {} : { statusAt: at, statusNote: "", statusHistory: [...(prior.statusHistory || []), { status: "draft", ts: at, note: "the agent gave us their numbers", source: "conversation" }] }),
+    autoUnderwrite: { ...prior.autoUnderwrite, ...said, jobId: trail.jobId, draftOnly: true, held: [PRICE_IT_HOLD] },
+  };
 }
 
 /* ---------- shapes ---------- */
@@ -3164,6 +3478,11 @@ function auditTrail(job, extraction, gate) {
     addressSource: extraction.source || "conversation",
     extractionNote: extraction.note,
     mode: UW_MODE,
+    ...(job.arv>0 ? {estimatedArv:job.arv} : {}),
+    ...(job.saleEvidence ? {saleEvidence:job.saleEvidence} : {}),
+    ...(job.factCheck ? {factCheck:job.factCheck} : {}),
+    ...(job.reviewOnly ? {reviewOnly:true} : {}),
+    ...(job.secondRead ? {secondRead:job.secondRead} : {}),
     compsSource: job.compsSource,
     compsRadiusMiles: job.compsRadiusMiles ?? UW_RADIUS_MILES,
     conditionSource: job.conditionSource,
@@ -3175,9 +3494,14 @@ function auditTrail(job, extraction, gate) {
     // lean offer row and never the draft itself.
     ...(job.draftOnly ? { draftOnly: true, subjectLine: job.subjectLine || "" } : {}),
     ...(job.skeleton ? { skeleton: true } : {}),
+    ...(job.theySaid || {}),
     ...(job.bricked ? { brickedArv: job.bricked.arv ?? null, brickedAsIs: job.bricked.asIs ?? null, brickedRepairs: job.bricked.repairs ?? null, brickedLink: job.bricked.link || null } : {}),
     // Why a Bricked read didn't send itself (brickedSends on, gate not cleared).
     ...(job.brickedHeld ? { brickedHeld: String(job.brickedHeld).slice(0, 200) } : {}),
+    // A paid provider that refused this run ("Bricked 402"), short: the
+    // warnings themselves stay on the job (they name the house). 2026-12-10
+    // audit R2: Bricked's 402 lived only on the in-memory job for two weeks.
+    ...(providerFailed(job.warnings) ? { providerFailed: providerFailed(job.warnings) } : {}),
     // What the machine would price the rehab at (Bricked, the size band, the
     // gut tier or the calibrated floor), sent or not: Lessons sets Matt's own
     // number beside it when he publishes the draft.
@@ -3370,11 +3694,14 @@ export async function takeBrickedCredit({ store, locationId, saved = {}, now = D
   const cap = normalizePricingV2(saved?.pricingV2).brickedPerDay;
   if (!(cap > 0)) return false;
   const day = pacificDay(now);
-  const cur = await store.getJobCursor?.(locationId, BRICKED_BUDGET_CURSOR).catch(() => null);
-  const used = cur?.doc?.day === day ? Number(cur.doc.used) || 0 : 0;
-  if (used >= cap) return false;
-  await store.setJobCursor?.(locationId, BRICKED_BUDGET_CURSOR, { at: new Date(now).toISOString(), doc: { day, used: used + 1, cap } }).catch(() => {});
-  return true;
+  try {
+    return await store.reserveDailyCredit(locationId, BRICKED_BUDGET_CURSOR, {
+      day, cap, at: new Date(now).toISOString(),
+    }) === true;
+  } catch {
+    // No budget record, no paid request. The existing evidence still goes on the draft.
+    return false;
+  }
 }
 
 /** engineUnsure(engine) → true when our own read can't carry the ARV (too few comps, or none). */
@@ -3382,18 +3709,20 @@ export const engineUnsure = (engine) => !engine?.v2?.arv || (engine.v2.misses ||
 
 // Engine mode's ending: price on our reads, ask Bricked only when unsure (and allowed today),
 // then send grade A live or leave Matt the draft with our comps and scope on it.
-async function engineFinish(job, ctx, { extraction, partial, listing, subject, arv, rehabbed, scan, repairs, photos, dataHeld = [], reach = null, thread = "", dossier = null }) {
+async function engineFinish(job, ctx, { extraction, partial, listing, subject, arv, rehabbed, scan, repairs, photos, dataHeld = [], areas = [], reach = null, thread = "", dossier = null }) {
   const { store, locationId, saved } = ctx;
   const listPrice = job.listPrice || (extraction.source === "conversation" ? Number(extraction.askingPrice) || 0 : 0);
   const comps = arv?.arv ? { arv: arv.arv, n: (rehabbed || []).length, ...(reach || {}) } : null;
-  const scope = scan ? { total: repairs, photos: (photos || []).length } : null;
+  const scope = scan ? { total: repairs, photos: job.photosAnalyzed } : null;
   // `thread`: the run's transcript, so the engine's killers hear the agent's own words about this
   // house since it was first named (price-v2.js houseLines), not only the text that started it.
   // `dossier`: what they told us about the house, whose sellerAsk is one of their numbers.
   const base = { store, locationId, saved, job, address: extraction.address, listing, facts: subject, comps, scope, listPrice, thread, dossier, force: true };
   let engine = await shadowPrice(base);
   let b = null;
-  if (engineUnsure(engine) && await takeBrickedCredit({ store, locationId, saved })) {
+  // A paid valuation cannot fix an excluded asset or missing property identity.
+  const excluded = engine?.v2?.killers?.length || engine?.v2?.turnkey || engine?.v2?.misses?.includes("kind");
+  if (engine && !excluded && engineUnsure(engine) && await takeBrickedCredit({ store, locationId, saved })) {
     b = await brickedRead(job, extraction.address, saved, { remarks: listing?.remarks || "" });
     if (b) {
       engine = await shadowPrice({ ...base, b });
@@ -3401,6 +3730,30 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
       job.warnings.push("Bricked.ai asked: our own comps couldn't carry the ARV on their own");
     }
   }
+  const v2 = engine?.v2 || null;
+  job.secondRead = secondRead({v:v2,nearby:(partial.nearby||[]).filter(c=>!isAcross(c)),used:rehabbed,
+    sqft:subject?.sqft,comparison:v2?.scopeComparison});
+  if (job.reviewOnly) dataHeld=[...dataHeld,"Recovered for review only. No automatic offer."];
+  if (job.factCheck && !dataHeld.includes(job.factCheck)) dataHeld=[...dataHeld,job.factCheck];
+  if (job.backupReason) dataHeld=[...dataHeld,job.backupReason];
+  if (job.secondRead?.gap <= -10) dataHeld=[...dataHeld,"additional renovated sales suggest at least 10% lower resale"];
+  if (job.secondRead?.band?.belowFloor) dataHeld=[...dataHeld,"repair estimate below the photo-based rehab band"];
+  const clash = v2 ? [
+    ...rehabConflicts({ rehab: v2.rehab, sqft: partial.subjectSqft, why: v2.rehabWhy, areas, photos: job.photosAnalyzed, remarks: listing?.remarks || "" }),
+    askConflict({ theirs: engine.reads?.sellerNumber, list: engine.reads?.list }),
+  ].filter(Boolean) : [];
+  for (const c of clash) job.warnings.push(c);
+  // On the draft too, so the number Matt opens says what doesn't add up.
+  partial.conflicts = [...dataHeld, ...clash].filter((l) => / conflict: |^address to confirm: /.test(l));
+  // A house the send gate holds anyway keeps that reason; these only stop one
+  // that would have gone.
+  const sv = normalizePricingV2(saved?.pricingV2);
+  if (sv.maoPct===75 && sv.targetFee===15000 && v2?.grade==="A" && engineLive(saved)) {
+    const supported=supportedValue(buildSnapshot({extraction,partial,contact:{}}),extraction.address);
+    if (!supported || v2.arv>supported*1.03)
+      dataHeld.push("Check ARV: need 3–4 similar renovated sales within a year supporting this price");
+  }
+  if (!engineSendGate({ engine, liveB: sv.liveB, requireVerifiedValue: sv.requireVerifiedValue, floorPct: sv.sendFloorPct, open: v2?.grade === "B" ? gradeBOpen(v2, sv) : 0 })) dataHeld = [...dataHeld, ...clash];
   const dataWhy = dataHeld.length ? `the underwrite's own checks held it: ${dataHeld.join("; ")}` : "";
   if (engineLive(saved)) {
     const why = await sendEngine(job, ctx, { extraction, partial, engine, b, zillowWhy: dataWhy });
@@ -3413,12 +3766,13 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
   job.draftOnly = true;
   const v = engine?.v2 || null;
   job.subjectLine = [subjectLineOf(subject, job.listPrice), arv?.arv ? `our comps ARV ${fmtMoney(arv.arv)}` : "",
-    scan ? `rehab ${fmtMoney(repairs)} from ${(photos || []).length} photos` : "",
+    scan ? `rehab ${fmtMoney(repairs)} from ${job.photosAnalyzed} photos` : "",
     v?.walkAway > 0 ? `engine open ${fmtMoney(v.open)} / walk-away ${fmtMoney(v.walkAway)}` : ""].filter(Boolean).join(" · ");
   if (v) engineOnDraft(partial, v);
   // Grade B in the shadow, or held live (2026-11-10): the Price-it draft shows its lower number.
   await noteGradeB(job, ctx, { engine, partial, dataHeld: dataWhy, sendWhy: engineLive(saved) ? job.brickedHeld || "" : "" });
-  return finishHeld(job, ctx, { extraction, held: [ENGINE_HOLD], partial });
+  // The list price goes on the draft, as the draft-only path has always done (audit 2026-12-10, U6).
+  return finishHeld(job, ctx, { extraction: { ...extraction, askingPrice: extraction.askingPrice || job.listPrice || 0 }, held: [ENGINE_HOLD], partial });
 }
 
 /**
@@ -3431,8 +3785,10 @@ async function engineFinish(job, ctx, { extraction, partial, listing, subject, a
  * the scope an "age_floor" allowance row carries the difference, so the draft opens on it.
  */
 export function engineOnDraft(partial, v = {}) {
-  partial.engine = { grade: v.grade || "C", arv: v.arv || 0, rehab: v.rehab || 0, rehabWhy: v.rehabWhy || "", open: v.open || 0,
-    walkAway: v.walkAway || 0, triage: v.triage || "", reasons: (v.reasons || []).slice(0, 12) };
+  partial.engine = { ...(v.scopeComparison ? { scopeComparison: v.scopeComparison } : {}),
+    ...(v.valueConflict ? { theirArv: v.theirArv } : {}),
+    ...(v.misses?.length ? { misses: v.misses } : {}), grade: v.grade || "C", arv: v.arv || 0, rehab: v.rehab || 0, rehabWhy: v.rehabWhy || "", open: v.open || 0,
+    walkAway: v.walkAway || 0, triage: v.triage || "", reasons: [...(partial.conflicts || []), ...(v.reasons || [])].slice(0, 12) };
   const scoped = Number(partial.repairs) || 0;
   if (!(Number(v.rehab) > scoped)) return partial;
   const base = partial.rehabState || seedRoomCounts(undefined, { beds: Number(partial.subject?.beds) || 0, baths: Number(partial.subject?.baths) || 0 });
@@ -3458,13 +3814,15 @@ export const ENGINE_SENDS_TRIAGE = new Set(["hot", "workable", "long_shot"]);
 // `floorPct` (pricingV2.sendFloorPct, Matt 2026-12-07: "send out the actual offer on what we can
 // do"): a no-fit still goes when the number it opens at (`open`: grade B's lower one; the engine's
 // open by default) is at least this % of the seller's number or the list price. 70 = as before.
-export function engineSendGate({ engine = null, liveB = "off", floorPct = 70, open = 0 } = {}) {
+export function engineSendGate({ engine = null, liveB = "off", requireVerifiedValue = false, floorPct = 70, open = 0 } = {}) {
   const v = engine?.v2;
   if (!v) return "the offer engine had nothing to price (no ARV from any read)";
   // What the engine can't know (audit 2026-11-09), said plainly ahead of the grade it also costs:
   // an uncapped walk-away over the list price, or far over the seller's own number.
   if (v.overList) return "the offer engine's number is over the list price: yours to price";
   if (v.triage === "over_theirs") return "our walk-away is far over their number, likely an ARV error: yours to price";
+  const hold = valueHold(v, requireVerifiedValue);
+  if (hold) return hold;
   const bGoes = v.grade === "B" && liveB === "live";
   if (v.grade !== "A" && !bGoes) return `the offer engine graded it ${v.grade || "C"}${(v.misses || []).length ? ` (not sure of: ${v.misses.join(", ")})` : ""}${(v.killers || []).length ? ` — ${v.killers.join(", ")}` : ""} — yours to price`;
   if (!(v.walkAway > 0) || !(v.open > 0)) return "the offer engine's number came out at nothing";
@@ -3513,8 +3871,9 @@ export function gradeBPlan({ engine = null, saved = {}, dataHeld = "", sendWhy =
   if (s.liveB === "off" || v?.grade !== "B") return null;
   const open = gradeBOpen(v, s);
   const why = s.liveB === "shadow"
-    ? dataHeld || engineSendGate({ engine, liveB: "live", floorPct: s.sendFloorPct, open })
-    : sendWhy || dataHeld || (s.liveA ? "" : "grade-A numbers aren't live, so grade B waits too");
+    ? dataHeld || engineSendGate({ engine, liveB: "live", requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open })
+    : sendWhy || dataHeld || (!s.liveA ? "grade-A numbers aren't live, so grade B waits too"
+      : (v.valueConflict || s.requireVerifiedValue) ? engineSendGate({ engine, liveB: "live", requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open }) : "");
   const stop = why || (open > 0 ? "" : "the lower open came out at nothing");
   return { mode: s.liveB, open, engineOpen: Math.round(Number(v.open) || 0), walkAway: Math.round(Number(v.walkAway) || 0), pct: s.gradeBOpenPct,
     wouldSend: !stop, sent: false, held: stop };
@@ -3587,13 +3946,18 @@ async function siblingFinished(job, ctx, address) {
 // → "" when the offer was made (or the thread's pass finished the run), else why it stays a draft.
 async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zillowWhy = "" }) {
   const { client, locationId, saved, store, deps } = ctx;
-  if (zillowWhy) return zillowWhy;
+  if (job.reviewOnly) return job.factCheck || job.backupReason || zillowWhy || "Recovered for review only";
+  if (job.backupReason || zillowWhy) return job.backupReason || zillowWhy;
   const s = normalizePricingV2(saved?.pricingV2);
   const gradeB = engine?.v2?.grade === "B";
   const open = engine?.v2 ? (gradeB ? gradeBOpen(engine.v2, s) : engine.v2.open) : 0;
-  const why = engineSendGate({ engine, liveB: s.liveB, floorPct: s.sendFloorPct, open });
+  const why = engineSendGate({ engine, liveB: s.liveB, requireVerifiedValue: s.requireVerifiedValue, floorPct: s.sendFloorPct, open });
   if (why) return why;
   if (!(open > 0)) return "the offer engine's number came out at nothing";
+  if (s.maoPct === 75 && s.targetFee === 15000) {
+    const margin = flipMargin({ arv: engine.v2.arv, rehab: engine.v2.rehab, offer: open, fee: s.targetFee }, saved);
+    if (!(margin?.downside > 0)) return "Check flip costs: projected profit is missing or nonpositive at 5% lower resale and 15% higher repairs";
+  }
   if (job.dryRun) return "dry run — nothing was published";
   if (!AUTO_UNDERWRITE_ENABLED) return "AUTO_UNDERWRITE_ENABLED is not set on the broker";
   if (typeof deps?.createOffer !== "function") return "no offer maker wired here";
@@ -3622,7 +3986,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   // approves an amount above it (Matt, 2026-11-09).
   // A grade-B send says so: `engineOpen` is the engine's own open, `open` the lower one it went at.
   const plan = gradeB ? { ...gradeBPlan({ engine, saved }), open, wouldSend: true, sent: true, held: "", offerId: offer.id } : null;
-  offer.pricing = { live: true, grade: v.grade, open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
+  offer.pricing = { live: true, grade: v.grade, listPrice, misses: v.misses || [], open, walkAway: v.walkAway, investorPrice: v.investorPrice, arv: v.arv, rehab: v.rehab,
     rehabWhy: v.rehabWhy, triage: v.triage, spread: v.spread, version: v.version, at: v.at, moves: 0,
     sellerNumber: Math.round(Number(engine.reads?.sellerNumber) || 0),
     // Under 70% of theirs, sent because it reached the send floor (Matt, 2026-12-07).
@@ -3646,7 +4010,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
   if (job.replaceOfferId && job.replaceOfferId !== offer.id) {
     try {
       const prior = await store.getOffer?.(job.replaceOfferId);
-      if (prior?.status === "draft" && prior.locationId === locationId) await store.deleteOffer(prior.id || job.replaceOfferId);
+      if (prior?.status === "draft" && prior.locationId === locationId && !keepsTheirWork(job, prior)) await store.deleteOffer(prior.id || job.replaceOfferId);
     } catch (e) {
       job.warnings.push(`old draft not removed: ${String(e?.message || e).slice(0, 120)}`);
     }
@@ -3660,7 +4024,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
     ...(v.reasons || []).map((r) => `• ${r}`),
     b?.links?.share ? `Bricked report: ${b.links.share}` : null,
     ``,
-    `It goes to the agent the way any clean underwrite does (Conversation AI → send offer).`,
+    `It goes to the agent the way any clean underwrite does (Automation → Bot replies → Playbooks).`,
   ].filter((l) => l !== null).join("\n"), job.warnings);
   await recordRun(job, ctx, "underwrite_done", { cashAmount: job.cashAmount, arv: v.arv, repairs: v.rehab, basis: "engine", grade: v.grade,
     ...(plan ? { engineOpen: plan.engineOpen, note: gradeBLine(plan) } : {}) });
@@ -3729,7 +4093,7 @@ async function sendBricked(job, ctx, { extraction, partial, b, listPrice, repair
   if (job.replaceOfferId && job.replaceOfferId !== offer.id) {
     try {
       const prior = await store.getOffer?.(job.replaceOfferId);
-      if (prior?.status === "draft" && prior.locationId === locationId) await store.deleteOffer(prior.id || job.replaceOfferId);
+      if (prior?.status === "draft" && prior.locationId === locationId && !keepsTheirWork(job, prior)) await store.deleteOffer(prior.id || job.replaceOfferId);
     } catch (e) {
       job.warnings.push(`old draft not removed: ${String(e?.message || e).slice(0, 120)}`);
     }
@@ -3742,7 +4106,7 @@ async function sendBricked(job, ctx, { extraction, partial, b, listPrice, repair
     b.asIs > 0 ? `Bricked's as-is value: ${fmtMoney(b.asIs)}.` : null,
     b.links?.share ? `Bricked report: ${b.links.share}` : null,
     ``,
-    `It goes to the agent the way any clean underwrite does (Conversation AI → send offer).`,
+    `It goes to the agent the way any clean underwrite does (Automation → Bot replies → Playbooks).`,
   ].filter((l) => l !== null).join("\n"), job.warnings);
   await recordRun(job, ctx, "underwrite_done", { cashAmount: job.cashAmount, arv: b.arv, repairs: b.repairs, basis: "bricked" });
   if (typeof deps?.onOfferCreated === "function") {
@@ -3847,7 +4211,9 @@ function heldNote(job, held) {
       `Draft ready for your comps — ${job.address || "no address found"}.`,
       ...(job.subjectLine ? [``, job.subjectLine] : []),
       ``,
-      job.bricked
+      job.manual
+        ? `Nothing was looked up, priced or sent. Open it in the app to price it.`
+        : job.bricked
         ? `Bricked.ai's ARV and repairs are on the draft. Nothing was priced or sent — open it in the app to set the number.`
         : `No comps were pulled and nothing was priced or sent. Open the draft in the app to price it.`,
       ...(job.bricked?.link ? [`Bricked report: ${job.bricked.link}`] : []),

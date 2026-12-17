@@ -6,7 +6,8 @@
 // me" is a textarea, not a redeploy, and an investor is answered by someone
 // who knows they are an investor. Pure.
 
-import { INTENTS, INTENT_GLOSS, PARTY_LABEL, CONFIDENCES, PASS_REASONS, PASS_REASON_GLOSS, DEAL_SIGNALS, writeUpTermsText, CONVERSATION_AI_DEFAULTS } from "./shared/conversation-ai.js";
+import { INTENTS, INTENT_GLOSS, PARTY_LABEL, CONFIDENCES, PASS_REASONS, PASS_REASON_GLOSS, DEAL_SIGNALS, writeUpTermsText, CONVERSATION_AI_DEFAULTS,
+  AGENT_GOAL_RULE, AGENT_PAPER_RULE, CLARIFY_RULE, AGENT_HONESTY_RULE, PROMISE_RULE, BUY_BOX_RULE } from "./shared/conversation-ai.js";
 import { OWNER_PLAYBOOK, BUILDER_PLAYBOOK } from "./shared/lot-finder.js";
 import { BUYER_AGENT_RULE } from "./shared/partner-terms.js";
 import { heldInPlainWords } from "./shared/held-underwrites.js";
@@ -17,6 +18,8 @@ import { OUR_BOX_WORDS } from "./shared/asset-type.js";
 import { offerForms } from "./shared/us-address.js";
 import { NEXT_ONE_QUESTION } from "./shared/flip-read.js";
 import { VOICE_RULE } from "./shared/voice.js";
+import { EXAMPLES_IN_PROMPT } from "./shared/reviewed-lessons.js";
+import { LANE_PARTY } from "./shared/draft-lane.js";
 import { NO_CALL_RULE, CALL_INVITE } from "./shared/call-words.js";
 import { CHECK_IN_VOICE_EXAMPLES, BUYER_VOICE_EXAMPLES } from "./shared/check-in.js";
 import { moneyText } from "./shared/offer-send-text.js";
@@ -307,9 +310,40 @@ const CLOSING =
   "a decimal under 10 is millions (\"1.6\" is 1600000). Never read a day count, a date or a street number as a price.";
 
 /**
- * buildSystemPrompt({ config, party, channel }) → string
+ * fixedRulesFor({ party, lane, buyBox }) → the rules every reply of that kind
+ * is told, whatever the saved playbook says.
+ *
+ * They rode in the user turn behind the saved playbook until 2026-12-10, and
+ * the user turn cuts that block at 4,000 characters: with the live playbook
+ * at 3,498, the goal, buy box, paper, clarify, honesty and promise rules
+ * (6,577 characters) never reached the model (the 2026-12-10 audit, BOT-1).
+ * They are fixed per location, so they live in the system message, which
+ * caches. `buyBox` is buyBoxRule(saved) (the location's counties); without
+ * one, the plain buy box.
  */
-export function buildSystemPrompt({ config, party = "agent", channel = "sms", lane = "" } = {}) {
+export function fixedRulesFor({ party = "agent", lane = "", buyBox = "" } = {}) {
+  if (party === "agent" && lane === "owner") return [AGENT_PAPER_RULE, CLARIFY_RULE, AGENT_HONESTY_RULE, PROMISE_RULE];
+  if (party === "agent") return [AGENT_GOAL_RULE, buyBox || BUY_BOX_RULE, AGENT_PAPER_RULE, CLARIFY_RULE, AGENT_HONESTY_RULE, PROMISE_RULE];
+  if (party === "investor") return [CLARIFY_RULE];
+  return [];
+}
+
+// The heading Matt's saved notes ride under in the user turn. The rules in
+// the system message win where a saved note disagrees.
+export const SAVED_NOTES_HEADER = "MATT'S SAVED NOTES (follow them; where one disagrees with a rule in the system message, the system message wins):";
+// What the page saves (shared/conversation-ai.js caps a playbook at this too).
+export const SAVED_NOTES_MAX = 4000;
+
+/**
+ * buildSystemPrompt({ config, party, channel, lane, buyBox }) → string
+ */
+/** Matt's saved examples for this conversation: the party's, or only the lane's own for a homeowner or a builder. */
+export const examplesFor = ({ config = null, party = "agent", lane = "" } = {}) => {
+  const own = LANE_PARTY[lane] === party && lane !== party ? lane : "";
+  return (config?.examples || []).filter((e) => (own ? e.lane === own : !e.lane && (e.party === "any" || e.party === party)));
+};
+
+export function buildSystemPrompt({ config, party = "agent", channel = "sms", lane = "", buyBox = "" } = {}) {
   const persona = config?.persona || {};
   const playbook = config?.parties?.[party] || {};
   // The luxury teardown lane (shared/lot-finder.js): a homeowner on a lot talks
@@ -327,6 +361,7 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
     `You write ${medium} as ${who}${role}. You are answering in the first person, as that person. ` +
     `${owner ? WHO.owner : WHO[party] || WHO.unknown}`
   );
+  if (party === "agent" && !owner && channel === "sms") parts.push("Only say a letter went out when delivery history records a send for this property. A price, draft or queue entry is not a send. For uncertain repairs, ask one unanswered question about the biggest unknown if useful. Never disclose grades, internal margins or comp guesses. Never infer a price from comps yourself.");
   if (owner) parts.push(OWNER_PLAYBOOK);
   if (builder) parts.push(BUILDER_PLAYBOOK);
 
@@ -384,6 +419,7 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
   if (CONTINUITY[party]) parts.push(CONTINUITY[party]);
   if (party === "agent" && !owner) parts.push(OFF_MARKET_AGENT, AGENT_BROUGHT, NEXT_ONE_AGENT);
   parts.push(COMMITMENTS[party] || COMMITMENTS.unknown);
+  parts.push(...fixedRulesFor({ party, lane, buyBox }));
   // The bot never books, asks for or promises a call (Matt, 2026-11-10,
   // shared/call-words.js). The calendar's BOOKING block that used to be here
   // is retired with it; the gate behind this rule is callWordsFlags.
@@ -535,7 +571,9 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
     `\nconfidence is ${CONFIDENCES.join("/")} — how sure you are of the intent AND that the reply is right.`
   );
 
-  const examples = (config?.examples || []).filter((e) => e.party === "any" || e.party === party).slice(0, 12);
+  // The homeowner and builder lanes wear another script (2026-12-12): an agent's
+  // or a flipper's example isn't theirs, and theirs stays out of the rest.
+  const examples = examplesFor({ config, party, lane }).slice(0, EXAMPLES_IN_PROMPT);
   if (examples.length) {
     parts.push(
       "EXAMPLES OF OUR VOICE (match the tone, not the facts):\n" +
@@ -593,6 +631,16 @@ export function buildSystemPrompt({ config, party = "agent", channel = "sms", la
       "A no is also a buy-box fact. When the reason implies one they have not told us before — \"under 400 for me\", " +
       "\"I don't go north of the ship canal\", \"nothing that needs a foundation\" — put it in `profile` as well " +
       "(priceMax, marketAreas, exclusions, rehabAppetite) so we stop sending them the wrong thing."
+    );
+  }
+  if (party === "agent" && !owner && channel === "sms") {
+    parts.push(
+      "Before replying, match the latest message to one property and the last promise on that thread. " +
+      "If two addresses fit, clarify before discussing price. Answer the direct question first. " +
+      "Ask at most one missing fact that would change our next step. Never ask again for facts already supplied. " +
+      "Respect requested callback dates and passes. Do not pivot a live negotiation to prospecting. " +
+      "A counter is information, not approval to raise our number. Never quote internal limits, " +
+      "turn a review draft into an offer, accept terms, or claim a letter went out without a recorded send."
     );
   }
   return parts.join("\n\n");
@@ -940,6 +988,12 @@ function openingFor(outbound) {
         ? `End with exactly one question that also asks whether it's in the ballpark, e.g. "If that's in the ballpark, ${o.question.text}" — one question mark in the whole text. `
         : "";
       const room = o.math ? "Keep the whole text under 340 characters. " : o.range || o.question ? "Keep the whole text under 280 characters. " : "";
+      if (o.uncertainRepairs && !o.range && !o.question && !theirs) {
+        return START + " Give a preliminary number for " + o.address + " at " + o.amountK +
+          ". Say it depends on the work inside. Ask only if that is in the ballpark for the seller. " +
+          "Do not ask them to estimate repairs, quote a firm offer, promise paper or mention the fee. " +
+          "Use one concise text with no dollar signs. " + CONTINUE + " Set intent to realm_check.";
+      }
       // A confident underwrite leads with our number, plainly — it's where our
       // analysis lands and the written offer follows a yes.
       if (o.confident && !theirs) {
@@ -1445,10 +1499,12 @@ function openingFor(outbound) {
             `seller would take. Never ask what it's worth fixed up or what the work would run: we run our own numbers. `
           // No "shortly" (2026-11-09 audit): a second time nothing keeps. And not
           // "still working on the numbers": the reply gates hold that stall on a
-          // house Matt prices (shared/reply-claims.js).
+          // house Matt prices (shared/reply-claims.js). And not "still on it"
+          // (the 2026-12-10 audit, BOT-3): nobody is on it while the price
+          // card waits, so the honest word is that we don't have it yet.
           : o.running
-            ? `The numbers are still running; say you're still on it, with no time for it, and ask what the seller would take. `
-            : `Say you're still on it and ask the one question that would help most. `) +
+            ? `The numbers are still running; say you don't have it yet, with no time for it, and ask what the seller would take. `
+            : `Say you don't have it yet and ask the one question that would help most. `) +
         `Do NOT name any number, range or percentage, and do NOT promise a new time. ${CONTINUE} Set intent to promise_due.`;
 
     // The list price came down on a house we priced. The seller moving is the
@@ -1591,11 +1647,16 @@ export function buildUserContext({
       ? `HOW THEY REACH YOU (give these ONLY when asked for them, exactly as written, in the same message — never volunteer them): ` +
         [companyContact.email ? `email ${companyContact.email}` : "", companyContact.phone ? `phone ${companyContact.phone}` : ""].filter(Boolean).join(", ")
       : "",
-    instructions ? `OPERATOR'S STANDING INSTRUCTIONS (follow these):\n${String(instructions).slice(0, 4000)}` : "",
+    instructions ? `${SAVED_NOTES_HEADER}\n${String(instructions).slice(0, SAVED_NOTES_MAX)}` : "",
+    // What we buy right now (shared/asset-type.js agentFocusRule): built per
+    // contact (the houses we priced anyway are named), so it rides here,
+    // after the notes and never cut with them.
+    context?.focusRule || "",
     context?.text || (party === "investor" ? "DEALS: none on record for this investor." : party === "agent" ? "OUR OFFERS TO THIS AGENT: none on record." : ""),
     underwriting.length
       // No "coming shortly" (2026-11-09 audit): a run can end held, and the time was never kept.
-      ? `IN PROGRESS RIGHT NOW: we are working up numbers on ${underwriting.join("; ")} — you may say you're working on it, never a figure or a time for it.`
+      // And no "working on it" (2026-12-10 audit, BOT-3): a run that ends held waits on nobody.
+      ? `IN PROGRESS RIGHT NOW: we are working up numbers on ${underwriting.join("; ")} — never a figure or a time for it, and don't say you're working on it.`
       : "",
     transcript
       ? `THE THREAD SO FAR (US = our team, THEM = ${them}):\n${String(transcript).slice(-14000)}`

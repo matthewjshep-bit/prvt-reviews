@@ -11,20 +11,23 @@
 // scroll off the top makes you hunt for the button you opened it for.
 //
 // It owns no state that matters: every action is a callback, so the parent
-// keeps being the one place an offer is mutated.
+// keeps being the one place an offer is mutated. The one thing it asks first
+// is "Mark under contract": UnderContract.jsx says what that starts.
 
 import React, { useEffect, useRef, useState } from "react";
 import {
   Briefcase, ChevronLeft, ChevronRight, ExternalLink, FileSignature, FileText, Link2, Pencil, Send, X,
 } from "lucide-react";
-import { fmtMoney } from "@shared/offer-calc.js";
-import { OFFER_STATUS, aiHoldReasons } from "@shared/offer-status.js";
+import { fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
+import { OFFER_STATUS, aiHoldReasons, isDraftOnly } from "@shared/offer-status.js";
 import { PROPERTY_DETAIL_FIELDS, propertyDossier, addressKey } from "@shared/contact-record.js";
 import { getContactProfile, ghlContactUrl, zillowUrl } from "./api.js";
 import { CHANNEL_LABELS } from "./SendModal.jsx";
 import { AttachWarning, ChecksLine, CurrentPill, PaperHeldBanner, StagePill, StatusMenu, StatusPill } from "./ui.jsx";
 import LuxuryLotToggle from "./LuxuryLotToggle.jsx";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent } from "@shared/current-offer.js";
+import { modeWords } from "./page-words.js";
 
 const CARD = "rounded-xl border border-slate-200 bg-white p-3.5";
 const CARD_LABEL = "text-[11px] font-bold uppercase tracking-wider text-slate-500";
@@ -40,9 +43,19 @@ function Row({ label, value }) {
   return (
     <div className="flex justify-between gap-4 text-sm">
       <span className="text-slate-500">{label}</span>
-      <span className="font-medium">{value}</span>
+      <span className="min-w-0 break-words text-right font-medium">{value}</span>
     </div>
   );
+}
+
+// pricedBy(offer) → "app" | "person" | "nobody": who put the number on it
+// (2026-12-16, review W2). A row the app only found — the agent, the address,
+// "ready for your comps" — never carries the app's number (its drafts are
+// made with none), so a number on it is a person's. Only a run that priced
+// the house is "priced automatically".
+export function pricedBy(offer) {
+  if (!offer?.autoUnderwrite || !isDraftOnly(offer)) return offer?.autoUnderwrite ? "app" : "person";
+  return Number(offer.cashAmount) > 0 || Number(offer.draft?.cashPreview) > 0 ? "person" : "nobody";
 }
 
 // Where an auto-underwritten number came from.
@@ -50,15 +63,25 @@ function Row({ label, value }) {
 // This is the whole reason a robot is allowed to build an offer at all: every
 // input it chose is shown, so the review is "do I agree with these four comps"
 // rather than "do I trust the machine". A held run leads with why it stopped —
-// that's the sentence the operator actually needs.
+// that's the sentence the operator actually needs. A house the app only found
+// says so, and who priced it.
 export function AiProvenance({ offer }) {
   const uw = offer.autoUnderwrite;
   if (!uw) return null;
-  const held = aiHoldReasons(offer);
+  const who = pricedBy(offer);
+  const found = who !== "app";
+  // Once a person priced a found house, the hold it came in on is done with.
+  const held = who === "person" ? [] : aiHoldReasons(offer);
+  const looked = !found || Number(uw.compsUsedCount) > 0;
+  const box = held.length ? "rounded-xl border border-amber-300 bg-amber-50 p-3.5"
+    : found ? "rounded-xl border border-slate-200 bg-slate-50 p-3.5" : "rounded-xl border border-violet-200 bg-violet-50 p-3.5";
+  const tone = held.length ? "text-amber-700" : found ? "text-slate-600" : "text-violet-700";
   return (
-    <div className={held.length ? "rounded-xl border border-amber-300 bg-amber-50 p-3.5" : "rounded-xl border border-violet-200 bg-violet-50 p-3.5"}>
-      <div className={`mb-1.5 ${CARD_LABEL} ${held.length ? "text-amber-700" : "text-violet-700"}`}>
-        {held.length ? "Auto-underwrite — held for review" : "Auto-underwritten"}
+    <div className={box}>
+      <div className={`mb-1.5 ${CARD_LABEL} ${tone}`}>
+        {who === "person" ? "Found automatically, priced by hand"
+          : who === "nobody" ? "Found automatically, not priced yet"
+          : held.length ? "Priced automatically, held for you" : "Priced automatically"}
       </div>
 
       {held.length > 0 && (
@@ -77,15 +100,17 @@ export function AiProvenance({ offer }) {
           : uw.addressSource === "anyway" ? "the house on the row you pressed Underwrite anyway on"
           : `the conversation (${uw.confidence || "?"} confidence)`}
       />
-      <Row label="Comps used" value={uw.compsUsedCount != null ? `${uw.compsUsedCount} renovated` : "—"} />
-      <Row
-        label="Comps from"
-        value={`${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${
-          uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}`}
-      />
-      <Row label="Photos scanned" value={uw.photosAnalyzed ?? 0} />
-      {uw.mode && <Row label="Underwrite" value={uw.mode} />}
-      {uw.dryRun && <Row label="Mode" value="dry run" />}
+      {looked && <>
+        <Row label="Comps used" value={uw.compsUsedCount != null ? `${uw.compsUsedCount} renovated` : "—"} />
+        <Row
+          label="Comps from"
+          value={`${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${
+            uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}`}
+        />
+        <Row label="Photos scanned" value={uw.photosAnalyzed ?? 0} />
+      </>}
+      {!found && uw.mode && <Row label="Priced by" value={modeWords(UNDERWRITE_MODES.find((m) => m.key === uw.mode) || { label: uw.mode }).label} />}
+      {!found && uw.dryRun && <Row label="Test run" value="yes, it sent nothing by itself" />}
 
       {(uw.brickedArv || uw.brickedAsIs) && (
         <Row label="Bricked.ai" value={<>
@@ -146,6 +171,8 @@ function AgentTake({ offer }) {
   const dossier = rec ? propertyDossier(rec.events || [], address) : null;
   const have = dossier?.have || {};
   const keys = PROPERTY_DETAIL_FIELDS.filter((f) => have[f.key]);
+  // A luxury offer is usually with the owner: no agent, so nothing to wait for.
+  if (offer.asset?.lane === "luxury" && !keys.length) return null;
   const ourArv = Number(offer.arv ?? offer.calc?.inputs?.arv) || 0;
   const ourRehab = Number(offer.repairs ?? offer.calc?.inputs?.repairs) || 0;
   // The agent's own words, from the newest estimate on this address.
@@ -266,12 +293,15 @@ export default function OfferDetailModal({
   offer, siblings = [], contactName, queue = null, queueLabel = "",
   onClose, onSelect, onEdit, onSend, onPsa, onContract, onAssignment, onNetSheet,
   onPromote, onDealNav, onOfferPage, onStatus, statusBusy = false,
-  onRequote = null, requoting = false,
+  onRequote = null, requoting = false, settings = null,
   // Set where the caller keeps the open copy in step (the Offers page): the
   // Luxury lot button shows only then, so a peek inside the editor never
   // changes the kind under the editor's own pick.
   onUpdated = null,
 }) {
+  // What a yes does once he's read what it starts: { id, run }, or null.
+  const [signing, setSigning] = useState(null);
+  const asking = signing?.id === offer.id && !offer.deal;
   const { cash, sellerFinance: sf, leaseOption: lo } = offer.calc?.offers || {};
   const history = offer.statusHistory || [];
   const sends = offer.sends || [];
@@ -308,14 +338,15 @@ export default function OfferDetailModal({
       // A dropdown open inside the window (the status menu) owns the keyboard
       // while it's up: Escape closes the menu, not the window behind it.
       if (document.querySelector('[role="menu"]')) return;
-      if (e.key === "Escape") { onClose?.(); return; }
+      // The question under the header closes first, then the window.
+      if (e.key === "Escape") { if (asking) setSigning(null); else onClose?.(); return; }
       if (!canNavigate || e.target.closest?.("input, textarea, select")) return;
       if (e.key === "ArrowLeft" && prev) onSelect(prev);
       if (e.key === "ArrowRight" && next) onSelect(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onSelect, canNavigate, prev, next]);
+  }, [onClose, onSelect, canNavigate, prev, next, asking]);
 
   const navBtn = "rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-30";
 
@@ -371,9 +402,9 @@ export default function OfferDetailModal({
                     no outcome to set (the server rejects one), so it stays a
                     label until the offer is created. */}
                 {onStatus && !draft
-                  ? <StatusMenu offer={menuOffer} busy={statusBusy} onDealNav={onDealNav}
-                      onSelect={(status) => onStatus(offer, status)} />
-                  : <StatusPill offer={offer} small />}
+                  ? <StatusMenu offer={menuOffer} busy={statusBusy} onDealNav={onDealNav} settings={settings}
+                      onSelect={(status) => (status === "accepted" ? setSigning({ id: offer.id, run: () => onStatus(offer, status) }) : onStatus(offer, status))} />
+                  : <StatusPill offer={offer} settings={settings} small />}
                 <AttachWarning offer={offer} />
                 {onUpdated && <LuxuryLotToggle offer={offer} onUpdated={onUpdated} />}
                 {canNavigate && index >= 0 && (
@@ -402,9 +433,9 @@ export default function OfferDetailModal({
           </div>
           <div className="flex items-center gap-2">
             {!draft && !offer.deal && onPromote && (
-              <button type="button" onClick={() => onPromote(offer)}
+              <button type="button" onClick={() => setSigning({ id: offer.id, run: () => onPromote(offer) })}
                 className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800 hover:bg-amber-100"
-                title="Accepted offer — start tracking it as an active deal">
+                title="Both sides signed: make it a deal. It says what starts first.">
                 <Briefcase size={14} /> Mark under contract
               </button>
             )}
@@ -430,12 +461,18 @@ export default function OfferDetailModal({
               <X size={18} />
             </button>
           </div>
+          {asking && (
+            <div className="w-full">
+              <UnderContractConfirm offer={offer} settings={settings} busy={statusBusy} onClose={() => setSigning(null)}
+                onYes={() => { setSigning(null); signing.run(); }} />
+            </div>
+          )}
         </div>
 
         {/* Three lanes: the document, the numbers, the paperwork. Below xl they
             stack in that same order of importance. */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
-          <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1fr)]">
             {/* Sticky and height-capped: the document is the thing you read
                 back to the agent, so it stays put while the history scrolls,
                 and a full letter page can't push everything else off screen.
@@ -454,7 +491,7 @@ export default function OfferDetailModal({
               )}
             </div>
 
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               {cash && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5">
                   <div className={CARD_LABEL}>Option A — Cash</div>
@@ -489,7 +526,7 @@ export default function OfferDetailModal({
               )}
             </div>
 
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               <div className={CARD}>
                 <div className={`mb-2 ${CARD_LABEL}`}>Documents</div>
                 <div className="flex flex-wrap gap-2">
@@ -529,7 +566,7 @@ export default function OfferDetailModal({
                   <div className="mt-2.5 flex flex-wrap gap-2 border-t border-slate-100 pt-2.5">
                     {onOfferPage && (
                       <button type="button" onClick={() => onOfferPage(offer)} className={DOC_LINK}
-                        title="One shareable web page for the agent: the offer, the comps, the scope and the seller's net">
+                        title="One web page to share with the agent: the offer, the comps and what the seller nets">
                         <Link2 size={15} /> Agent offer page
                       </button>
                     )}
@@ -537,13 +574,13 @@ export default function OfferDetailModal({
                       <button type="button" onClick={() => onPsa(offer)}
                         className="flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-800"
                         title="The signable Washington purchase & sale agreement — the official offer, not a letter of intent">
-                        <FileSignature size={15} /> {offer.psaPdfUrl ? "Update offer PSA" : "Generate offer PSA"}
+                        <FileSignature size={15} /> {offer.psaPdfUrl ? "Update purchase & sale (Washington)" : "Purchase & sale (Washington)"}
                       </button>
                     )}
                     {onContract && (
                       <button type="button" onClick={() => onContract(offer)} className={DOC_LINK}
-                        title="Generate or update the generic purchase & sale contract">
-                        <FileText size={15} /> {offer.contractPdfUrl ? "Update contract" : "Generate contract"}
+                        title="A generic purchase & sale contract, for a house outside Washington">
+                        <FileText size={15} /> {offer.contractPdfUrl ? "Update contract for another state" : "Contract for another state"}
                       </button>
                     )}
                     {onNetSheet && (
@@ -556,9 +593,10 @@ export default function OfferDetailModal({
                 )}
               </div>
 
-              {!draft && onAssignment && (
+              {/* The assignment is the buyer's paper: it belongs to a deal. One made before shows wherever it is. */}
+              {!draft && onAssignment && (offer.deal || offer.assignmentPdfUrl) && (
                 <div className={CARD}>
-                  <div className={`mb-2 ${CARD_LABEL}`}>Dispositions — for the end buyer, not the seller</div>
+                  <div className={`mb-2 ${CARD_LABEL}`}>For the buyer, not the seller</div>
                   <div className="flex flex-wrap gap-2">
                     {offer.assignmentPdfUrl && (
                       <a href={offer.assignmentPdfUrl} target="_blank" rel="noreferrer" className={DOC_LINK}>

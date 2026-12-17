@@ -104,7 +104,7 @@ test("every first text names the neighborhood and the street with no number and 
   }
   const noName = lotOwnerText({ step: "open", variant: 1, first: "", street: "9 Lakeview Ln", pocket: "Clyde Hill" });
   assert.doesNotMatch(noName, /[{}]/);
-  assert.match(noName, /^Hi, this is Matt/);
+  assert.match(noName, /^This is Matt/);
   assert.equal(lotOwnerText({ step: "open", first: "Pat", street: "9 Lakeview Ln", pocket: "" }), "", "no neighborhood, no text");
   for (let i = 0; i < FOLLOW_TEXTS.length; i++) {
     const f = lotOwnerText({ step: "follow", variant: i, first: "Pat", street: "9 Lakeview Ln" });
@@ -296,4 +296,87 @@ test("builders first holds both owner text kinds with its own words; owners on h
   assert.equal(h.get("lot_owner_follow").flag, OWNERS_PAUSED_FLAG);
   assert.equal(h.get("lot_owner_open").at, "2026-12-01T18:00:00.000Z");
   assert.equal(ownerHolds({ focus: "both" }).size, 0);
+});
+
+test("an owner whose own top cell is on the do-not-call list is texted only once Matt switches that on, and never a litigator or a landline", async () => {
+  const { ownerPhone, dncRequalify } = await import("./lot-finder.js");
+  assert.equal(normalizeLotFinder(undefined).textDncCells, false, "ships off");
+  assert.equal(normalizeLotFinder({ textDncCells: true }).textDncCells, true);
+  assert.equal(normalizeLotFinder({ textDncCells: "yes" }).textDncCells, false);
+  const owner = { first: "Pat", last: "Example" };
+  const ph = (number, type, rank, dnc = false) => ({ number, type, rank, dnc });
+  const listed = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550101", "Mobile", 1, true)] }] };
+  assert.equal(ownerPhone(listed, owner).pick, null, "off: the listed cell is not texted");
+  assert.equal(ownerPhone(listed, owner, { dncOk: true }).pick, "+12065550101", "on: the owner's own listed cell is texted");
+  const sues = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, litigator: true, phones: [ph("2065550101", "Mobile", 1, true)] }] };
+  assert.equal(ownerPhone(sues, owner, { dncOk: true }).pick, null, "a litigator never");
+  const land = { persons: [{ first_name: "Pat", last_name: "Example", property_owner: true, phones: [ph("2065550100", "Landline", 1, true), ph("2065550101", "Mobile", 2, true)] }] };
+  assert.equal(ownerPhone(land, owner, { dncOk: true }).pick, null, "a landline on top still means no text");
+
+  const phones = [{ number: "+12065550101", type: "mobile", dnc: true, litigator: false, rank: 1 }, { number: "+12065550102", type: "mobile", dnc: true, litigator: true, rank: 2 }];
+  assert.deepEqual(reachable(phones).map((p) => p.number), []);
+  assert.deepEqual(reachable(phones, { dncOk: true }).map((p) => p.number), ["+12065550101"]);
+
+  // The owners dropped earlier for the list come back: the batch kept the scrubbed candidate, the lookup kept the phones.
+  const batchRowDnc = { status: "no_phone", doc: { candidate: "+12065550101", whyNoPhone: "the owner's cell is on a do-not-call list" } };
+  assert.deepEqual(dncRequalify(batchRowDnc)?.map((p) => [p.number, p.dnc]), [["+12065550101", true]]);
+  const lookupRowDnc = { status: "no_phone", doc: { ownerPhones: [{ number: "+12065550109", type: "mobile", dnc: true, litigator: false, rank: 1 }, { number: "+12065550100", type: "landline", dnc: false, litigator: false, rank: 2 }], whyNoPhone: "the owner's top number is on a do-not-call list" } };
+  assert.deepEqual(dncRequalify(lookupRowDnc)?.map((p) => p.number), ["+12065550109"]);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { candidate: "+12065550101", whyNoPhone: "a litigator" } }), null);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550100", type: "landline", rank: 1 }], whyNoPhone: "the owner's top number is a landline" } }), null);
+  assert.equal(dncRequalify({ status: "no_phone", doc: { ownerPhones: [{ number: "+12065550109", type: "mobile", dnc: true, litigator: true, rank: 1 }], whyNoPhone: "cells on a do-not-call list, or a litigator" } }), null, "an older row's litigator flag still keeps it out");
+  assert.equal(dncRequalify({ status: "imported", doc: { candidate: "+12065550101", whyNoPhone: "the owner's cell is on a do-not-call list" } }), null, "only no-phone rows");
+});
+
+test("an owner with no first name gets a first text with no bare greeting, so it goes out instead of waiting as reading like a machine", async () => {
+  const { voiceFlags } = await import("./voice.js");
+  for (let i = 0; i < OPEN_TEXTS.length; i++) {
+    const t = lotOwnerText({ step: "open", variant: i, first: "", street: "9 Lakeview Ln", pocket: "Clyde Hill" });
+    assert.doesNotMatch(t, /^(Hi|Hey|Hello)\s*[,.!]/i, t);
+    assert.match(t, /^[A-Z]/, `starts with a capital: ${t}`);
+    assert.ok(t.includes("9 Lakeview Ln") && t.includes("Clyde Hill"), t);
+    const flags = voiceFlags({ text: t, channel: "sms", kind: "lot_owner_open" }).map((f) => f.text || f.message || String(f));
+    assert.ok(!flags.some((f) => /greeting with no name/.test(f)), `${t} → ${flags.join("; ")}`);
+  }
+  for (let i = 0; i < FOLLOW_TEXTS.length; i++) {
+    const f = lotOwnerText({ step: "follow", variant: i, first: "", street: "9 Lakeview Ln" });
+    assert.doesNotMatch(f, /^(Hi|Hey|Hello)\s*[,.!]/i, f);
+  }
+});
+
+test("an owner's follow-up quotes Zillow's number only when it's under 90% of the county's land value, with no dollar sign", async () => {
+  const { voiceFlags } = await import("./voice.js");
+  const { zestimateQuote, FOLLOW_QUOTE_TEXTS, ZESTIMATE_LAND_SHARE } = await import("./lot-finder.js");
+  assert.equal(normalizeLotFinder(undefined).quoteZestimate, false, "ships off");
+  assert.equal(normalizeLotFinder({ quoteZestimate: true }).quoteZestimate, true);
+  assert.equal(normalizeLotFinder({ quoteZestimate: "yes" }).quoteZestimate, false);
+  assert.equal(ZESTIMATE_LAND_SHARE, 0.9);
+
+  assert.equal(zestimateQuote({ zestimate: 1_496_300, landValue: 2_000_000 }), 1_500_000, "rounded to the nearest 10k");
+  assert.equal(zestimateQuote({ zestimate: 1_800_000, landValue: 2_000_000 }), 1_800_000, "exactly 90% still quotes");
+  assert.equal(zestimateQuote({ zestimate: 1_850_000, landValue: 2_000_000 }), null, "over 90% of the land: no number");
+  assert.equal(zestimateQuote({ zestimate: 3_100_000, landValue: 2_000_000 }), null, "worth more than the land: no number");
+  assert.equal(zestimateQuote({ zestimate: 1_500_000, landValue: null }), null, "no county land value: no number");
+  assert.equal(zestimateQuote({ zestimate: 0, landValue: 2_000_000 }), null, "no Zestimate: no number");
+
+  for (let v = 0; v < FOLLOW_QUOTE_TEXTS.length; v++) {
+    const t = lotOwnerText({ step: "follow", variant: v, first: "Robin", street: "100 Example Ave NE", quote: 1_500_000 });
+    assert.match(t, /1\.5M/, t);
+    assert.match(t, /pay close to/, t);
+    assert.doesNotMatch(t, /\$/, t);
+    assert.ok(t.length <= 160, `${t.length}: ${t}`);
+    const hard = voiceFlags({ text: t, channel: "sms", kind: "lot_owner_follow" }).filter((x) => x.level === "hard");
+    assert.deepEqual(hard, [], t);
+    const k = lotOwnerText({ step: "follow", variant: v, first: "", street: "100 Example Ave NE", quote: 950_000 });
+    assert.match(k, /950k/, k);
+    assert.match(k, /^[A-Z0-9]/, k);
+  }
+  // No quote: the plain follow-up, word for word.
+  assert.equal(lotOwnerText({ step: "follow", variant: 0, first: "Robin", street: "100 Example Ave NE", quote: null }),
+    lotOwnerText({ step: "follow", variant: 0, first: "Robin", street: "100 Example Ave NE" }));
+  // The first text never carries the number.
+  assert.doesNotMatch(lotOwnerText({ step: "open", variant: 0, first: "Robin", street: "100 Example Ave NE", pocket: "Clyde Hill", quote: 1_500_000 }), /1\.5M/);
+  // Too long with the number: the plain follow-up instead of a held text.
+  const long = lotOwnerText({ step: "follow", variant: 0, first: "Maximiliana", street: "12345 Northeast Lake Washington Boulevard Southeast Unit 1200", quote: 1_500_000 });
+  assert.ok(long.length <= 160 || !/1\.5M/.test(long), long);
 });

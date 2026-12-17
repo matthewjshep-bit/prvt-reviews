@@ -158,6 +158,21 @@ export function buildFlow({ offers = [], events = [], drafts = [], jobs = [], no
   // and again "as promised" counted twice; a deal assigned then closed, twice).
   const offeredKeys = new Set(); const closedDeals = new Set(); const committed = new Set();
   const dealKey = (e) => e.offerId || addressKey(e.address || "") || String(e.address || "").trim().toLowerCase() || e.contactId || "";
+  // Assigned / closed reads the deal itself: the first assigned or closed in
+  // its stageHistory, once per deal. Its timeline rows came in several
+  // copies (the live write, and the contact's ledger read back with no offer
+  // on it), and a deal assigned one week and closed the next counted in
+  // both (2026-12-10 audit, FUN-08: 29 over twelve weeks against 6 real
+  // closes). A row counts only for an offer whose deal has no dated history.
+  const SOLD = new Set(["assigned", "closed"]);
+  const dealDocs = new Set();
+  for (const o of offers) {
+    const hist = Array.isArray(o?.deal?.stageHistory) ? o.deal.stageHistory : [];
+    if (!o?.id || !hist.some((s) => ms(s?.ts) != null)) continue;
+    dealDocs.add(o.id);
+    const first = hist.filter((s) => SOLD.has(s?.stage) && ms(s.ts) != null).sort((x, y) => ms(x.ts) - ms(y.ts))[0];
+    if (first && inWin(ms(first.ts), a, b)) { closedDeals.add(o.id); bump("closed", false, offerItem(o, first.ts, false)); }
+  }
   let handTexts = 0;              // texts you typed in GHL or on the work pane
   for (const e of events) {
     const t = ms(e.at);
@@ -235,9 +250,10 @@ export function buildFlow({ offers = [], events = [], drafts = [], jobs = [], no
         break;
       }
       case "deal_stage": {
-        if (e.data?.stage !== "assigned" && e.data?.stage !== "closed") break;
+        // A row with no offer on it is a ledger line read back: a copy.
+        if (!SOLD.has(e.data?.stage) || !e.offerId) break;
         const k = dealKey(e);
-        if (closedDeals.has(k)) break;
+        if (closedDeals.has(k) || dealDocs.has(e.offerId)) break;
         closedDeals.add(k);
         bump("closed", false, feedRow(e, names));
         break;

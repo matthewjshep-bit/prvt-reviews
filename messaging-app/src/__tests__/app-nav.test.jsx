@@ -1,47 +1,114 @@
-// app-nav.test.jsx — one shell (2026-11-23 audit, nav-1/2/7): Offers, Deals
-// and Luxury up top, everything else under More, and no old link dead-ends.
+// 2026-12-16: one list of pages names each one once, and every address any
+// page ever had still lands.
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LUXURY_TABS, MORE, PILLS, activePill, historyUrl, isCompanionPath, laneFilter, moreLabel, resolveView, routeOf, urlFor } from "../app-nav.js";
+import { AUTOMATION_TABS, LUXURY_TABS, MORE, PILLS, REPORT_TABS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, pageOf, resolveView, routeOf, startOf, urlFor } from "../app-nav.js";
+import { movedTo } from "../links.js";
+import { dealUrl } from "../CompanionDeals.jsx";
 import { NeedsChip } from "../ui.jsx";
+import { Workspace } from "../Desk.jsx";
 
-test("the header has three pages, and every other page is one More menu away", () => {
-  expect(PILLS.map((p) => p.label)).toEqual(["Offers", "Deals", "Luxury"]);
-  const more = MORE.filter((m) => m.view).map((m) => m.view);
-  for (const v of ["agents", "investors", "gatekeepers", "advanced", "settings", "flow", "line", "followup", "lessons"]) expect(more).toContain(v);
-  expect(MORE.filter((m) => m.heading).map((m) => m.heading)).toEqual(["Machine", "Reports"]);
+const labels = (list) => list.map((x) => x.label);
+
+test("the header has three pages and a More menu of four plain ones", () => {
+  expect(labels(PILLS)).toEqual(["Offers", "Deals", "Luxury"]);
+  expect(labels(MORE)).toEqual(["Buyers", "Automation", "Reports", "Settings"]);
+  expect(labels(AUTOMATION_TABS)).toEqual(["On & off", "Scheduled & sent", "Agent texts", "Buyer texts", "Bot replies"]);
+  expect(labels(REPORT_TABS)).toEqual(["Activity", "Results"]);
+  expect(labels(LUXURY_TABS)).toEqual(["Sellers", "Builders"]);
 });
 
-test("every page reachable before the shell still opens from its URL", () => {
-  for (const v of ["history", "deals", "agents", "investors", "gatekeepers", "advanced", "settings", "flow", "line", "followup", "lessons", "new"]) {
-    expect(routeOf("/", `?view=${v}`)).toEqual({ lane: "agents", view: v });
-  }
-  for (const v of ["buyers", "history", "lots", "deals", "new"]) expect(routeOf("/luxury", `?view=${v}`)).toEqual({ lane: "luxury", view: v });
-  expect(routeOf("/deals", "")).toEqual({ lane: "all", view: "deals" });
-  expect(routeOf("/", "")).toEqual({ lane: "agents", view: "history" });
+// Where each ?view= key lands, under any name it has had. GHL's menu, Slack
+// posts, notes on contacts and bookmarks use these.
+const A = (view) => ({ lane: "agents", view });
+const LANDS = {
+  history: A("history"), new: A("new"), settings: A("settings"),
+  deals: { lane: "all", view: "deals" },
+  buyers: { lane: "luxury", view: "buyers" }, lots: { lane: "luxury", view: "lots" },
+  book: A("book"), dispo: A("book"), import: A("book"),
+  advanced: A("advanced"), controls: A("advanced"), followup: A("followup"),
+  agents: A("agents"), overview: A("agents"), outreach: A("agents"), gatekeepers: A("gatekeepers"),
+  investors: A("investors"), bot: A("bot"), conversation: A("bot"),
+  flow: A("flow"), activity: A("flow"), line: A("line"), lessons: A("line"),
+};
+test.each(Object.entries(LANDS))("?view=%s still lands on its page", (view, want) => {
+  expect(routeOf("/", `?location_id=L1&view=${view}`)).toEqual(want);
+  // A page that lives in one lane opens there from any path.
+  if (!["history", "new"].includes(view)) for (const path of ["/luxury", "/deals"]) expect(routeOf(path, `?view=${view}`)).toEqual(want);
+  // And its address, once the shell has tidied it, opens the same page.
+  const url = new URL(historyUrl(want, { pathname: "/", search: `?location_id=L1&key=k&view=${view}` }), "http://x");
+  expect(url.searchParams.get("location_id")).toBe("L1");
+  expect(url.searchParams.get("key")).toBe("k");
+  expect(routeOf(url.pathname, url.search)).toEqual(want);
 });
 
-// Matt, 2026-12-01: "prioritize the buyers first… go into luxury and see
-// basically all of our buyers and their buy box." The lane is reverse
-// wholesale, so /luxury opens on Buyers, ahead of Offers, Lots and Deals.
-test("Luxury opens on Buyers, and Buyers only lives under Luxury", () => {
-  expect(LUXURY_TABS.map((t) => t.label)).toEqual(["Buyers", "Offers", "Lots", "Deals"]);
-  expect(routeOf("/luxury", "")).toEqual({ lane: "luxury", view: "buyers" });
-  expect(PILLS.find((p) => p.key === "luxury").view).toBe("buyers");
-  expect(routeOf("/", "?view=buyers")).toEqual({ lane: "luxury", view: "buyers" });
-  expect(activePill({ lane: "luxury", view: "buyers" })).toBe("luxury");
+// Every path the app has answered on, and where it ends up.
+test.each([
+  ["/", "", A("history")],
+  ["/deals", "", { lane: "all", view: "deals" }],
+  ["/luxury", "", { lane: "luxury", view: "history" }],
+  ["/autopilot", "", A("advanced")],
+  ["/autopilot", "?view=investors", A("investors")],
+  ["/autopilot", "?view=lots", { lane: "luxury", view: "lots" }],
+  ["/reports", "", A("flow")],
+  ["/reports", "?view=line", A("line")],
+  ["/reports", "?view=lessons", A("line")],
+  ["/agents", "", A("agents")],
+  ["/agents/", "?view=settings", A("agents")],
+  ["/dispo", "", A("book")],
+  ["/dispo", "?view=import", A("book")],
+  ["/dispo", "?view=settings", A("book")],
+  ["/dashboard", "", A("history")],
+  ["/dashboard", "?view=tier1", A("history")],
+  ["/dashboard", "?view=pipeline", A("history")],
+  ["/dashboard", "?view=flow", A("flow")],
+  ["/dashboard", "?view=conversation", A("bot")],
+])("the old link %s%s still lands on a page, location kept", (path, search, want) => {
+  const q = new URLSearchParams(search); q.set("location_id", "L1"); q.set("key", "k1");
+  const moved = new URL(movedTo(path, `?${q}`) || `${path}?${q}`, "http://x");
+  expect(routeOf(moved.pathname, moved.search)).toEqual(want);
+  expect(moved.searchParams.get("location_id")).toBe("L1");
+  expect(moved.searchParams.get("key")).toBe("k1");
 });
 
-test("a retired tab opens the page that took its place, and Lots only opens under Luxury", () => {
-  expect(routeOf("/", "?view=overview")).toEqual({ lane: "agents", view: "agents" });
-  expect(routeOf("/", "?view=activity")).toEqual({ lane: "agents", view: "flow" });
-  expect(routeOf("/", "?view=conversation")).toEqual({ lane: "agents", view: "advanced" });
-  expect(routeOf("/", "?view=lots")).toEqual({ lane: "luxury", view: "lots" });
-  // Luxury has no machine pages; an unknown view falls to its first page, Buyers.
-  expect(routeOf("/luxury", "?view=flow")).toEqual({ lane: "luxury", view: "buyers" });
-  // The every-kind Deals page only shows deals (or the editor).
+test("an address with no page opens its lane's first page", () => {
+  expect(routeOf("/", "?view=nonsense")).toEqual(A("history"));
+  expect(routeOf("/luxury", "?view=nonsense")).toEqual({ lane: "luxury", view: "history" });
   expect(resolveView("all", "history")).toEqual({ lane: "all", view: "deals" });
+  expect(routeOf("/luxury", "?view=new")).toEqual({ lane: "luxury", view: "new" });
+});
+
+// The luxury sales plan's bookmark (?view=investors&scope=luxury) opened the
+// buyer list inside Buyer texts; the list is its own page now.
+test("a link to a slice of the buyer list opens the buyer list", () => {
+  expect(routeOf("/", "?view=investors&scope=luxury")).toEqual(A("book"));
+  expect(routeOf("/", "?view=investors&who=tier1")).toEqual(A("book"));
+  expect(routeOf("/", "?view=investors")).toEqual(A("investors"));
+});
+
+test("a page is called the same on the menu, its heading and the browser tab", () => {
+  for (const m of MORE) {
+    expect(pageOf(A(m.view)).title).toBe(m.label);
+    expect(documentTitle(A(m.view))).toBe(`${m.label} · Shep Flips`);
+    for (const t of m.tabs || []) { expect(moreItem(t.view)).toBe(m); expect(pageOf(A(t.view)).title).toBe(m.label); }
+    expect(renderToStaticMarkup(<Workspace {...A(m.view)} go={() => {}} />)).toContain(`<h1>${m.label.replace("&", "&amp;")}</h1>`);
+  }
+  expect(documentTitle(A("history"))).toBe("Offers · Shep Flips");
+  expect(documentTitle({ lane: "all", view: "deals" })).toBe("Deals · Shep Flips");
+  expect(documentTitle({ lane: "luxury", view: "lots" })).toBe("Luxury · Shep Flips");
+  expect(documentTitle(A("new"))).toBe("New offer · Shep Flips");
+  expect(documentTitle(A("new"), { editing: true })).toBe("Edit offer · Shep Flips");
+  expect(documentTitle(A("gatekeepers"))).toBe("Attorneys, title & escrow · Shep Flips");
+});
+
+test("the tab you are on is marked, and the Lot finder is a quiet link, not a tab", () => {
+  const html = renderToStaticMarkup(<Workspace lane="agents" view="followup" go={() => {}} />);
+  expect(html).toMatch(/aria-current="page"[^>]*>Scheduled &amp; sent/);
+  expect(html.match(/aria-current/g)).toHaveLength(1);
+  const lux = renderToStaticMarkup(<Workspace lane="luxury" view="history" go={() => {}} />);
+  expect(lux.slice(lux.indexOf("<nav"), lux.indexOf("</nav>"))).not.toContain("Lot finder");
+  expect(lux).toContain("Lot finder");
 });
 
 test("the URL keeps the location and says which page shows", () => {
@@ -50,13 +117,43 @@ test("the URL keeps the location and says which page shows", () => {
   expect(urlFor({ lane: "all", view: "deals" }, "?location_id=L1")).toBe("/deals?location_id=L1&view=deals");
 });
 
-test("the right pill lights, and a More page names itself on the menu", () => {
-  expect(activePill({ lane: "agents", view: "history" })).toBe("offers");
-  expect(activePill({ lane: "agents", view: "deals" })).toBe("deals");
+test("the right pill lights, and a More page lights none", () => {
+  expect(activePill(A("history"))).toBe("offers");
+  expect(activePill(A("new"))).toBe("offers");
   expect(activePill({ lane: "all", view: "deals" })).toBe("deals");
   expect(activePill({ lane: "luxury", view: "lots" })).toBe("luxury");
-  expect(activePill({ lane: "agents", view: "flow" })).toBe(null);
-  expect(moreLabel("advanced")).toBe("Autopilot settings");
+  expect(activePill(A("flow"))).toBe(null);
+  expect(moreItem("gatekeepers").label).toBe("Automation");
+  expect(moreItem("history")).toBe(null);
+});
+
+// The app link saved on a GHL contact is ?contact_id= alone. It opened Offers
+// and nothing else: the person it named was never shown.
+test("the link on a GHL contact opens that person's record", () => {
+  expect(startOf("/", "?location_id=L1&contact_id=c1")).toMatchObject({ route: A("history"), drawerId: "c1", formContactId: "", offerId: "" });
+  expect(startOf("/", "?location_id=L1&contact=c1")).toMatchObject({ drawerId: "c1", formContactId: "" });
+});
+
+test("the link on a GHL note opens that offer in the editor, and a blank form's link fills in the person", () => {
+  expect(startOf("/", "?offer_id=o1&contact_id=c1")).toMatchObject({ offerId: "o1", formContactId: "c1", drawerId: "" });
+  expect(startOf("/", "?view=new&contact_id=c1")).toMatchObject({ route: A("new"), offerId: "", formContactId: "c1", drawerId: "" });
+  expect(startOf("/", "?view=new&offer_id=o1")).toMatchObject({ offerId: "o1" });
+});
+
+// A reload on Deals reopened the offer a GHL note had opened an hour before.
+test("an offer id left in the address never reopens the editor over another page", () => {
+  expect(startOf("/deals", "?view=deals&offer_id=o1").offerId).toBe("");
+  expect(startOf("/", "?view=history&offer_id=o1").offerId).toBe("");
+});
+
+// The side window's "Deal" link names the offer, the page and the deal at once.
+test("the Deal link in the side window opens that deal on Deals, never the offer form", () => {
+  const u = new URL(dealUrl("d1"), "http://app.test");
+  const start = startOf(u.pathname, u.search);
+  expect(start).toMatchObject({ route: { lane: "all", view: "deals" }, offerId: "", drawerId: "" });
+  const at = new URL(historyUrl(start.route, { pathname: u.pathname, search: u.search }), "http://app.test");
+  expect(at.pathname).toBe("/deals");
+  expect(at.searchParams.get("deal_id")).toBe("d1");
 });
 
 test("Offers leaves luxury lots out, Luxury shows only them, and /deals shows every kind", () => {
@@ -86,14 +183,24 @@ test("the companion window keeps its own address", () => {
   expect(historyUrl({ lane: "agents", view: "flow" }, { pathname: "/", search: "?location_id=L1" })).toBe("/?location_id=L1&view=flow");
 });
 
+
 // Review 2026-11-23: switching lanes wiped the Offers tab and search off the
 // page being left, so Back from Luxury came back to a blank table.
 test("going to another lane leaves the table's slice behind, and Back still has it", () => {
   const offers = { pathname: "/", search: "?location_id=L1&view=history&filter=sent&q=elm" };
-  const from = { lane: "agents", view: "history" };
-  expect(historyUrl({ lane: "luxury", view: "history" }, offers, from)).toBe("/luxury?location_id=L1&view=history");
+  expect(historyUrl({ lane: "luxury", view: "history" }, offers, A("history"))).toBe("/luxury?location_id=L1&view=history");
   // Within a lane (Offers → a More page and back) the slice rides along.
-  expect(historyUrl({ lane: "agents", view: "flow" }, offers, from)).toBe("/?location_id=L1&view=flow&filter=sent&q=elm");
+  expect(historyUrl(A("flow"), offers, A("history"))).toBe("/?location_id=L1&view=flow&filter=sent&q=elm");
   // The entry being left is never rewritten: only the new URL drops them.
   expect(offers.search).toContain("filter=sent");
+});
+
+test("what one page reads for itself stays behind when you leave it", () => {
+  const deals = { pathname: "/deals", search: "?location_id=L1&key=k&view=deals&deal_id=d1&confirm=1&tab=money&postmortem=1&contact=c1" };
+  expect(historyUrl(A("history"), deals, { lane: "all", view: "deals" })).toBe("/?location_id=L1&key=k&view=history&contact=c1");
+  // On the first load nothing is being left: the page still has to read them.
+  expect(historyUrl({ lane: "all", view: "deals" }, deals)).toContain("deal_id=d1");
+  const offers = { pathname: "/", search: "?location_id=L1&view=history&offer=o1" };
+  expect(historyUrl(A("new"), offers, A("history"), { offer_id: "o1", contact_id: "" })).toBe("/?location_id=L1&view=new&offer_id=o1");
+  expect(historyUrl(A("history"), { pathname: "/", search: "?location_id=L1&view=new&offer_id=o1" }, A("new"), { offer: "o1" })).toBe("/?location_id=L1&view=history&offer=o1");
 });

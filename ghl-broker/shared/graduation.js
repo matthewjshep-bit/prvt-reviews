@@ -14,9 +14,12 @@
 // normalized config; returns plain objects. No clock, no I/O.
 
 import {
-  INTENTS, OUTBOUND_INTENTS, NEVER_AUTO, INTENT_LABEL, PARTY_LABEL, PARTIES, autoEligible,
+  INTENTS, OUTBOUND_INTENTS, NEVER_AUTO, INTENT_LABEL, PARTIES, autoEligible,
 } from "./conversation-ai.js";
-import { FOLLOW_UP_KINDS, kindsFor } from "./follow-up.js";
+import { FOLLOW_UP_KINDS } from "./follow-up.js";
+import { normalizeAgentPulse } from "./agent-pulse.js";
+import { normalizeBuyerPulse } from "./buyer-pulse.js";
+import { normalizeLotFinder, ownersPaused } from "./lot-finder.js";
 
 // A person has to have judged this many drafts, and sent this share of them
 // untouched, before the intent is called ready. Twenty is small on purpose:
@@ -124,119 +127,172 @@ export function graduationReport({ stats = {}, config = {}, rule = GRADUATION } 
 
 /* ---------- the switchboard ---------- */
 
-// Three states, in the order an operator cares: is it doing the thing on
-// its own, is it only drafting for me, or is it off. "drafting" is the
-// shakedown mode every automation ships in — the ladder is on but the nudge
-// intent isn't on the allowlist yet, so the queue fills and nothing leaves.
-export const SWITCH_STATES = ["on", "drafting", "off"];
+// "on" sends by itself, "drafting" writes it and waits for you, "off", and
+// "stopped": the lane breaker stopped that kind of text (shared/lane-breaker.js)
+// and it stays stopped until a person clears it.
+export const SWITCH_STATES = ["on", "drafting", "off", "stopped"];
+export const SWITCH_LABEL = { on: "Sends by itself", drafting: "Waits for you", off: "Off", stopped: "Stopped itself" };
+// A row that texts nobody (`runs`) runs; with its server switch off it only tests.
+export const RUNS_LABEL = { on: "Runs by itself", drafting: "Test run only", off: "Off", stopped: "Stopped itself" };
 
-const sw = (key, label, state, note = "", group = "conversation") => ({ key, label, state, note, group });
+// The list's headings, in order.
+export const SWITCH_GROUPS = [["agent", "Agents"], ["luxury", "Luxury"], ["buyer", "Buyers"], ["behind", "Behind the scenes"]];
+
+// Which row a stopped kind of text belongs to.
+const LANE_ROW = {
+  outreach_open: "outreach_open", outreach_nudge: "ladder:outreach_nudge", agent_pulse: "agent_checkin",
+  lot_owner_open: "owner_texts", lot_owner_follow: "owner_texts",
+  blast_open: "blast", blast_nudge: "ladder:deal_followup", buyer_pulse: "buyer_checkin",
+};
+
+const list = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const dayList = (ladder) => {
+  const days = ladder?.steps || [];
+  return `day ${days.length > 5 ? `${days[0]} through ${days.at(-1)}` : list(days.map(String))}`;
+};
+const best = (...states) => ["stopped", "on", "drafting"].find((s) => states.includes(s)) || "off";
 
 /**
- * autopilotSummary({ config, sendsEnabled, underwriteLive, underwriteWired }) → { switches, counts }
+ * autopilotSummary({ config, sendsEnabled, … }) → { switches, counts }
  *
- * `config` is the normalized Conversation AI blob. The env facts come from the
- * caller because a pure module cannot read process.env.
+ * A switch is { key, label, state, note, group }, and:
+ *   part   counted inside another row, so the list leaves it out
+ *          (shared/autopilot-flows.js still reads it by key)
+ *   runs   texts nobody: RUNS_LABEL says its state
+ *   typed  may send a price a person typed, whatever automatic pricing is set to
+ *
+ * `config` is the normalized Conversation AI blob, `trips` the stopped kinds
+ * (kind → { why, at }). The server's flags come from the caller because a
+ * pure module cannot read process.env.
  */
-export function autopilotSummary({ config = {}, sendsEnabled = false, underwriteLive = false, underwriteWired = true, outreach = null, importsEnabled = false, dispo = null, blastsEnabled = false, mirror = null } = {}) {
+export function autopilotSummary({
+  config = {}, sendsEnabled = false, underwriteLive = false, underwriteWired = true, outreach = null, importsEnabled = false,
+  dispo = null, blastsEnabled = false, mirror = null, autoPricing = false, lotFinder = null, ownerSms = false, trips = null,
+} = {}) {
   const out = [];
-  const parties = config.parties || {};
+  const agent = config.parties?.agent || {}, buyer = config.parties?.investor || {};
+  const ai = Boolean(config.enabled);
+  const canSend = ai && sendsEnabled;
+  const allowed = (pb) => (pb.autoSend?.enabled ? pb.autoSend.intents || [] : []);
+  const agentSends = (intent) => canSend && allowed(agent).includes(intent);
+  const buyerSends = (intent) => canSend && allowed(buyer).includes(intent);
+  const tripOf = (key) => Object.entries(LANE_ROW).filter(([, row]) => row === key)
+    .map(([kind]) => (trips instanceof Map ? trips.get(kind) : trips?.[kind])).find(Boolean);
+  // Every row the bot writes is off while automatic texts are paused.
+  const PAUSED = "Starts again when you turn automatic texts back on.";
+  const add = (group, key, label, state, note = "", { needsAi = true, ...extra } = {}) => {
+    const paused = needsAi && !ai && state !== "off";
+    const trip = paused || state === "off" ? null : tripOf(key);
+    const row = { key, label, group, ...extra, state: paused ? "off" : trip ? "stopped" : state, note: paused ? PAUSED : trip ? trip.why || "" : note };
+    if (trip?.at) row.stoppedAt = trip.at;
+    out.push(row);
+    return row.state;
+  };
+  const sendsIf = (on, sends) => (!on ? "off" : sends ? "on" : "drafting");
 
-  out.push(sw("sends", "Broker can send", sendsEnabled ? "on" : "off",
-    sendsEnabled ? "" : "CARD_SENDS_ENABLED is not set — nothing leaves, by you or by itself", "broker"));
-  out.push(sw("conversation", "Conversation AI", config.enabled ? (sendsEnabled ? "on" : "drafting") : "off",
-    config.enabled ? "" : "no drafts, no actions", "broker"));
-  out.push(sw("underwrite", "Auto-underwrite", !underwriteWired ? "off" : underwriteLive ? "on" : "drafting",
-    !underwriteWired ? "no webhook secret configured" : underwriteLive ? "publishes offers to History" : "AUTO_UNDERWRITE_ENABLED is not set — every run is a dry run", "broker"));
+  // What the status bar says, so neither is a row.
+  add("behind", "sends", "Texts can leave the server", sendsEnabled ? "on" : "off", "", { needsAi: false, part: true });
+  add("behind", "conversation", "Automatic texts", sendsIf(ai, sendsEnabled), "", { needsAi: false, part: true });
 
+  /* Agents */
+  const intents = (party, pb) => {
+    const n = allowed(pb).filter((i) => autoEligible(party).includes(i)).length;
+    const of = autoEligible(party).length;
+    return !n ? "Every reply waits for you." : n < of ? `${n} of ${of} kinds of reply; the rest wait for you` : "Counters, prices and yeses still wait for you.";
+  };
+  add("agent", "autosend:agent", "Answers agents' texts", sendsIf(true, canSend && allowed(agent).length > 0), intents("agent", agent));
+  const oa = outreach || {};
+  add("agent", "outreach_pull", "Finds new agents each day", sendsIf(oa.enabled, importsEnabled),
+    !oa.enabled ? "You add new agents yourself." : importsEnabled ? `Up to ${oa.dailyCap || 12} a day` : "Adding contacts is switched off on the server.", { needsAi: false, runs: true });
+  add("agent", "outreach_open", "Sends the first text to a new agent", sendsIf(agent.outreach?.enabled, agentSends("outreach_open")),
+    agent.outreach?.enabled ? "" : "GoHighLevel sends the first text.");
+  const ladders = (pb) => (pb.followUp?.enabled ? pb.followUp.ladders || {} : {});
+  const ladderState = (pb, kind, sends) => sendsIf(ladders(pb)[kind]?.enabled, sends(kind));
+  add("agent", "ladder:outreach_nudge", "Follows up new agents who never answered", ladderState(agent, "outreach_nudge", agentSends),
+    ladders(agent).outreach_nudge?.enabled ? dayList(ladders(agent).outreach_nudge) : "");
+  const ap = normalizeAgentPulse(oa.pulse);
+  add("agent", "agent_checkin", "Checks in with agents we've talked to", sendsIf(ap.enabled, ap.autoSend && canSend), ap.enabled ? `Every ${ap.everyDays} days` : "");
+
+  const take = add("agent", "take_check", "Texts our estimate", sendsIf(agent.takeCheck?.enabled, agentSends("take_check")), "", { part: true });
+  const realm = add("agent", "realm_check", "Texts our number", sendsIf(agent.realmCheck?.enabled, agentSends("realm_check")), "", { part: true });
+  const before = best(take, realm);
+  add("agent", "number_first", "Texts our number before the written offer", before, before === "off" ? "" : "Asks if the number works before any paper goes out.", { typed: true });
+
+  // Unasked when a rule says so, after a clean automatic price, or after the
+  // number we texted got no answer.
+  const rules = Object.values(agent.intentRules || {});
+  const sendRules = rules.flatMap((r) => (r.actions || []).filter((a) => a.type === "send_offer").map((a) => r.mode === "auto" && a.mode === "auto"));
+  const after = agent.sendOffer?.afterFloat || {};
+  const when = [
+    ...(sendRules.some(Boolean) ? ["when they say the number works"] : []),
+    ...(after.enabled ? [after.withFloat ? "right after our number" : `${after.silenceHours} hours after our number, if they don't answer`] : []),
+    ...(autoPricing && agent.sendOffer?.onClearUnderwrite ? ["after a clean automatic price"] : []),
+  ];
+  add("agent", "send_offer", "Sends the written offer", when.length ? sendsIf(true, canSend) : sendRules.length ? "drafting" : "off",
+    when.length ? `Goes ${list(when)}` : sendRules.length ? "One click on their reply" : "You send every offer.", { typed: true });
+  const driver = config.driver || {};
+  add("agent", "driver:promises", "Follows through when we promised a number", sendsIf(driver.promises?.enabled, canSend),
+    driver.promises?.enabled ? "Texts the number once it's ready, and asks for what's missing." : "", { typed: true });
+  const timers = driver.timers || {}, daytime = driver.daytime || {};
+  // Its text is our number (the float), so it goes by itself only when that
+  // row's does (2026-12-16, review W5: the Offers row reads the same rule).
+  add("agent", "driver:timers", "Texts a price that has sat unsent", sendsIf(timers.enabled && daytime.enabled, canSend && before === "on"),
+    timers.enabled && daytime.enabled ? `After ${timers.floatAfterHours} hours; marks an offer "no response" after ${timers.goneQuietDays} quiet days` : "", { typed: true });
+
+  const offerLadders = [["offer_nudge", "an open offer"], ["passed_checkin", "one they passed on"], ["hot_push", "an agreed price"]]
+    .map(([kind, word]) => ({ kind, word, state: add("agent", `ladder:${kind}`, FOLLOW_UP_KINDS[kind].label, ladderState(agent, kind, agentSends),
+      ladders(agent)[kind]?.enabled ? dayList(ladders(agent)[kind]) : "", { part: true }) }));
+  const followed = offerLadders.filter((l) => l.state !== "off");
+  add("agent", "offer_followups", "Follows up offers nobody answered", best(...offerLadders.map((l) => l.state)),
+    followed.map((l) => `${l.word}: ${dayList(ladders(agent)[l.kind])}${l.state === "drafting" && followed.some((x) => x.state === "on") ? " (waits for you)" : ""}`).join("; ").replace(/^./, (c) => c.toUpperCase()));
+  const band = agent.counterBand || {};
+  add("agent", "counter_band", "Says yes to counters within your limit", sendsIf(band.enabled, canSend),
+    band.enabled ? `At most ${band.dailyCap} a day` : "Every counter waits for you.");
+  const rq = Boolean(agent.requote?.enabled);
+  add("agent", "requote", "Re-prices when they say it's too low", sendsIf(rq, autoPricing && canSend),
+    !rq ? "You answer \"too low\" yourself." : autoPricing ? "Works the price again on their numbers." : "Suggests a price. You send it.");
+
+  /* Luxury */
+  const lots = normalizeLotFinder(lotFinder || {});
+  const ownersOn = lots.enabled && !lots.dryRun && !ownersPaused(lots);
+  add("luxury", "owner_texts", "Texts lot owners", sendsIf(ownersOn, lots.autoSend && ownerSms && canSend),
+    ownersOn ? "" : ownersPaused(lots) ? "Paused. Builders only for now." : lots.enabled ? "The lot finder is on a test run." : "The lot finder is off.", { needsAi: false });
+
+  /* Buyers */
+  const da = dispo || {};
+  add("buyer", "autosend:investor", "Answers buyers' texts", sendsIf(true, canSend && allowed(buyer).length > 0), intents("investor", buyer));
+  const viaGhl = da.sendWith === "ghl";
+  const blast = add("buyer", "blast", "Deal text", sendsIf(!viaGhl, buyerSends("blast_open") && blastsEnabled), "", { part: true });
+  add("buyer", "auto_blast", "Picks the buyers when a deal is signed", sendsIf(da.autoBlastOnPromote, true), "", { needsAi: false, part: true });
+  add("buyer", "deal_texts", "Texts buyers when a deal is signed", !da.autoBlastOnPromote ? "off" : blast,
+    viaGhl ? "GoHighLevel sends them." : !da.autoBlastOnPromote ? "You pick the buyers." : "Everyone who buys in the area, then new fits each morning");
+  const emails = da.email || {};
+  add("buyer", "deal_emails", "Emails the deal to buyers with no phone", sendsIf(da.autoBlastOnPromote && !viaGhl && emails.draft !== false, emails.autoSend && buyerSends("blast_open") && blastsEnabled));
+  add("buyer", "ladder:deal_followup", "Follows up buyers who went quiet on a deal", ladderState(buyer, "deal_followup", buyerSends),
+    ladders(buyer).deal_followup?.enabled ? `${dayList(ladders(buyer).deal_followup).replace("day", "Day")} after their last word` : "");
+  const bp = normalizeBuyerPulse(da.pulse);
+  add("buyer", "buyer_checkin", "Checks in with buyers between deals", sendsIf(bp.enabled, bp.autoSend && canSend && blastsEnabled), bp.enabled ? `Every ${bp.everyDays} days, up to ${bp.dailyCap} a day` : "");
+  const sh = da.showings || {};
+  add("buyer", "showings", "Reminds buyers about a walkthrough", sendsIf(sh.remindDayBefore || sh.followUpAfter, sh.autoSend && canSend && blastsEnabled));
+  const pb = buyer.priceBand || {};
+  add("buyer", "investor_band", "Says yes to buyer prices within your limit", sendsIf(pb.enabled, canSend),
+    pb.enabled ? `Never under our contract price plus $${Number(pb.minFee || 0).toLocaleString("en-US")}, or ${pb.maxDropPct}% off asking; at most ${pb.dailyCap} a day` : "Every buyer's price waits for you.");
+  add("buyer", "auto_invite", "Sends the deal package link", sendsIf(da.autoInvite, canSend), da.autoInvite ? "To a buyer who asks and whose buy box fits" : "You send the link.");
+  add("buyer", "paperwork", "Drafts the assignment when a buyer commits", da.paperworkOnCommit ? "drafting" : "off", da.paperworkOnCommit ? "You check it and send it." : "", { needsAi: false });
+
+  /* Behind the scenes */
+  add("behind", "underwrite", "Automatic pricing", !autoPricing || !underwriteWired ? "off" : underwriteLive ? "on" : "drafting",
+    !autoPricing ? "You price every house." : !underwriteWired ? "No webhook secret on the server."
+      : !underwriteLive ? "AUTO_UNDERWRITE_ENABLED is not set on the server."
+        : agent.sendOffer?.onClearUnderwrite && canSend ? "A clean price goes to the agent." : "Each price waits for you on Offers.", { needsAi: false, runs: true });
+  add("behind", "driver:daytime", "Catches stalled conversations during the day", sendsIf(daytime.enabled, canSend),
+    daytime.enabled ? `Every ${daytime.everyHours} hours, ${daytime.startHour}:00 to ${daytime.endHour}:00 Pacific` : "", { runs: true });
   const mr = mirror || {};
-  out.push(sw("mirror", "GHL Opportunities mirror", mr.enabled && (mr.acquisitions?.pipelineId || mr.dispositions?.pipelineId) ? "on" : "off",
-    mr.enabled ? `${[mr.acquisitions?.pipelineName || (mr.acquisitions?.pipelineId ? "acquisitions" : ""), mr.dispositions?.pipelineName || (mr.dispositions?.pipelineId ? "dispositions" : "")].filter(Boolean).join(" + ") || "no pipeline mapped"}` : "GHL's pipeline board stays blank", "broker"));
-  // The driver (2026-09-17): what the machine does about a promise itself
-  // instead of putting a row on Today.
-  const dr = config.driver?.promises?.enabled;
-  out.push(sw("driver:promises", "Keeping promised numbers", dr && config.enabled && sendsEnabled ? "on" : dr ? "drafting" : "off",
-    dr ? "floats a number that is ready, asks for the numbers that clear a hold, re-runs on the ones they gave" : "an owed number waits for you", "broker"));
-  const dt = config.driver?.daytime || {};
-  out.push(sw("driver:daytime", "Daytime pass", dt.enabled && config.enabled && sendsEnabled ? "on" : dt.enabled ? "drafting" : "off",
-    dt.enabled ? `the audit's fixes every ${dt.everyHours}h, ${dt.startHour}:00 to ${dt.endHour}:00 Pacific; never a person's call, never a reply held under ${dt.releaseMinAgeMin} min` : "a stalled thread waits for the 7pm audit", "broker"));
-  const tm = config.driver?.timers || {};
-  out.push(sw("driver:timers", "Row timers", tm.enabled && dt.enabled && config.enabled && sendsEnabled ? "on" : tm.enabled ? "drafting" : "off",
-    tm.enabled ? (dt.enabled ? `floats a priced offer after ${tm.floatAfterHours}h, marks no response after ${tm.goneQuietDays} quiet days, retries a failed underwrite once` : "on, but they ride the daytime pass, which is off") : "those rows wait for you", "broker"));
-  // Retired (Matt, 2026-11-10, shared/call-words.js): never on, whatever is saved.
-  out.push(sw("booking", "Booking calls on the calendar", "off",
-    "retired: the bot never books or promises a call; a call ask is pinged to you", "broker"));
+  const boards = [mr.acquisitions, mr.dispositions].filter((p) => p?.pipelineId);
+  add("behind", "mirror", "Keeps the GoHighLevel board up to date", sendsIf(mr.enabled && boards.length, true),
+    mr.enabled && boards.length ? list(boards.map((p) => p.pipelineName).filter(Boolean)) : "", { needsAi: false, runs: true });
 
-  for (const party of PARTIES) {
-    const pb = parties[party] || {};
-    const allow = pb.autoSend?.enabled ? (pb.autoSend.intents || []) : [];
-    const eligible = autoEligible(party);
-    const canSend = config.enabled && sendsEnabled;
-    const plural = `${PARTY_LABEL[party] || party}s`.toLowerCase();
-
-    out.push(sw(`autosend:${party}`, `Replies to ${plural}`,
-      !config.enabled ? "off" : allow.length && canSend ? "on" : "drafting",
-      !config.enabled ? "" : allow.length ? `${allow.length} of ${eligible.length} intents send themselves` : "every reply waits for you", party));
-
-    if (party === "agent") {
-      // The top of the funnel: a daily pull and a capped import, then the
-      // first text. `outreach` is the location's outreachAutopilot settings.
-      const oa = outreach || {};
-      out.push(sw("outreach_pull", "Daily listing pull + import",
-        !oa.enabled ? "off" : importsEnabled ? "on" : "drafting",
-        !oa.enabled ? "new agents are pulled and imported by hand"
-          : importsEnabled ? `up to ${oa.dailyCap || 12} new agents a day` : "OUTREACH_IMPORTS_ENABLED is not set — pulls run, imports are dry runs", party));
-      const fo = pb.outreach?.enabled;
-      out.push(sw("outreach_open", "First text to a new agent", !fo ? "off" : allow.includes("outreach_open") && canSend ? "on" : "drafting",
-        fo ? "" : "the first text is a GHL workflow template, not the bot", party));
-      const rc = pb.realmCheck?.enabled, tc = pb.takeCheck?.enabled;
-      out.push(sw("take_check", "Float our read", !tc ? "off" : allow.includes("take_check") && canSend ? "on" : "drafting",
-        tc ? "" : "floats our read and asks what the seller is hoping to get", party));
-      out.push(sw("realm_check", "Realm check", !rc ? "off" : allow.includes("realm_check") && canSend ? "on" : "drafting",
-        rc ? "" : "floats the cash number before the formal offer", party));
-      const band = pb.counterBand || {};
-      out.push(sw("counter_band", "Counter band", band.enabled && canSend ? "on" : "off",
-        band.enabled ? `says yes to counters under the ceiling, ${band.dailyCap}/day` : "counters always wait for you", party));
-      const rq = pb.requote || {};
-      out.push(sw("requote", "Re-quote on their numbers", rq.enabled ? "on" : "off",
-        rq.enabled ? "" : "'too low' is answered by you", party));
-      // The documents. "on" when any agent rule may send them unasked or a
-      // clean underwrite sends them; "drafting" when the rule exists but asks.
-      const rules = Object.values(pb.intentRules || {});
-      const sendRules = rules.flatMap((r) => (r.actions || []).filter((a) => a.type === "send_offer").map((a) => ({ rule: r, a })));
-      const sendsUnasked = sendRules.some(({ rule, a }) => rule.mode === "auto" && a.mode === "auto");
-      const clear = pb.sendOffer?.onClearUnderwrite;
-      out.push(sw("send_offer", "The offer itself",
-        (sendsUnasked || clear) && canSend ? "on" : sendRules.length ? "drafting" : "off",
-        clear ? "goes out after a clean underwrite" : sendsUnasked ? "goes out when they say the number works" : sendRules.length ? "offered as a one-click action on the reply" : "every offer is sent by you", party));
-    }
-
-    if (party === "investor") {
-      const da = dispo || {};
-      const viaApp = da.sendWith !== "ghl";
-      const ib = pb.priceBand || {};
-      out.push(sw("investor_band", "Investor price band", ib.enabled && canSend ? "on" : "off",
-        ib.enabled ? `says yes to a buyer's own number, never under contract plus ${Math.round((ib.minFee || 0) / 1000)}k or ${ib.maxDropPct}% off asking, ${ib.dailyCap}/day` : "a price pushback always waits for you", party));
-      out.push(sw("blast", "Deal blasts", !viaApp ? "off" : allow.includes("blast_open") && canSend && blastsEnabled ? "on" : "drafting",
-        !viaApp ? "a GHL workflow sends them — the app only tags" : !blastsEnabled ? "DISPO_BLASTS_ENABLED is not set" : allow.includes("blast_open") ? "staggered texts from the app" : "queued as drafts until 'sent them a deal' is ticked", party));
-      out.push(sw("auto_blast", "Blast on promote", da.autoBlastOnPromote ? "on" : "off",
-        da.autoBlastOnPromote ? "everyone who buys in the area, at once; new fits each morning" : "you pick the shortlist", party));
-      out.push(sw("auto_invite", "Dataroom invite", da.autoInvite ? "on" : "off",
-        da.autoInvite ? "sent itself to an evaluating buyer whose buy box fits" : "always a click", party));
-      out.push(sw("paperwork", "Assignment on commit", da.paperworkOnCommit ? "on" : "off",
-        da.paperworkOnCommit ? "the assignment PDF drafts itself" : "you generate the assignment", party));
-    }
-    const fu = pb.followUp || {};
-    for (const kind of kindsFor(party)) {
-      const ladder = fu.ladders?.[kind] || {};
-      const live = fu.enabled && ladder.enabled;
-      const state = !live ? "off" : allow.includes(kind) && canSend ? "on" : "drafting";
-      out.push(sw(`ladder:${kind}`, FOLLOW_UP_KINDS[kind]?.label || kind, state,
-        live ? `day ${(ladder.steps || []).join(", ")}` : "nobody is nudged", party));
-    }
-  }
-
-  const counts = { on: 0, drafting: 0, off: 0 };
-  for (const s of out) counts[s.state]++;
+  const counts = Object.fromEntries(SWITCH_STATES.map((s) => [s, 0]));
+  for (const s of out) if (!s.part) counts[s.state]++;
   return { switches: out, counts };
 }

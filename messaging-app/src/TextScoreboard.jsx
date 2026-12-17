@@ -6,7 +6,7 @@
 // and a deal. The card is worked out once a night on the broker and kept;
 // this only reads it. Report only: nothing here retires a text.
 //
-// Shown on Reports → Follow-up and on Autopilot → Agents.
+// Shown on Automation → Scheduled & sent and on Automation → Agent texts.
 
 import React, { useEffect, useState } from "react";
 import { getOutreachScorecard } from "./api.js";
@@ -44,7 +44,7 @@ export function TextScoreboard({ data, kind: startKind = "first_text", title = "
   const rows = shown ? k.dims[shown] : [];
   const minN = card?.minN ?? 30;
   return (
-    <Card title={title} right={<span className="text-[11px] text-slate-500">{data?.at ? `worked out ${whenText(data.at)}` : "worked out each night"} · report only, nothing retires itself</span>}>
+    <Card title={title} right={<span className="text-xs text-slate-500">{data?.at ? `worked out ${whenText(data.at)}` : "worked out each night"}</span>}>
       {!card ? (
         <p className="text-sm text-slate-500">
           {data?.status === "error" ? `Last night's read failed (${data.error || "an error"}); the next one is tonight.` : "No scoreboard yet. It is worked out each night at 4am Pacific."}
@@ -58,7 +58,7 @@ export function TextScoreboard({ data, kind: startKind = "first_text", title = "
               <FilterChips value={shown} onChange={setDim} label="Split by" options={dims.map((d) => ({ key: d, label: SCORE_DIMENSION_LABEL[d] || d }))} />
             ) : null}
           </div>
-          <p className="mt-2 text-[11px] leading-snug text-slate-500">
+          <p className="mt-2 text-xs leading-snug text-slate-500">
             Texts sent {card.minAgeDays ?? 7} or more days ago{k?.young ? ` (${n(k.young)} newer left out until they've had their week)` : ""}.
             {" "}Each answer goes to the last text we sent them before it. Groups under {minN} sends are greyed: too few to call.
             {card.truncated ? " More history than one night's read holds: the oldest texts are missing." : ""}
@@ -67,7 +67,7 @@ export function TextScoreboard({ data, kind: startKind = "first_text", title = "
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[720px] text-sm">
                 <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                  <tr className="text-left text-xs text-slate-600">
                     <th className="py-1 pr-3 font-semibold">{SCORE_DIMENSION_LABEL[shown] || "Group"}</th>
                     <th className="py-1 pr-3 text-right font-semibold">Sent</th>
                     {COLUMNS.map((c) => <th key={c.key} title={c.hint} className="py-1 pr-3 text-right font-semibold">{c.label}</th>)}
@@ -75,13 +75,13 @@ export function TextScoreboard({ data, kind: startKind = "first_text", title = "
                 </thead>
                 <tbody>
                   {[...rows, { ...k.totals, key: "__all", label: "All" }].map((r) => (
-                    <tr key={r.key} className={`border-t border-slate-100 align-top ${r.key === "__all" ? "font-semibold" : ""} ${r.small && r.key !== "__all" ? "text-slate-400" : "text-slate-700"}`}
+                    <tr key={r.key} className={`border-t border-slate-100 align-top ${r.key === "__all" ? "font-semibold" : ""} ${r.small && r.key !== "__all" ? "text-slate-500" : "text-slate-700"}`}
                       title={r.small && r.key !== "__all" ? `Only ${r.n} sent: too few to call` : undefined}>
-                      <td className="max-w-md py-1.5 pr-3 break-words">{r.label}{r.small && r.key !== "__all" ? <span className="ml-1 text-[10px]">few</span> : null}</td>
+                      <td className="max-w-md py-1.5 pr-3 break-words">{r.label}{r.small && r.key !== "__all" ? <span className="ml-1 text-xs">few</span> : null}</td>
                       <td className="py-1.5 pr-3 text-right tabular-nums">{n(r.n)}</td>
                       {COLUMNS.map((c) => (
                         <td key={c.key} className={`py-1.5 pr-3 text-right tabular-nums ${c.key === "stopped" && r[c.key] && !r.small ? "text-red-700" : ""}`}>
-                          {n(r[c.key])} <span className="text-[10px] text-slate-400">{pctText(r.rates?.[c.key])}</span>
+                          {n(r[c.key])} <span className="text-xs text-slate-500">{pctText(r.rates?.[c.key])}</span>
                         </td>
                       ))}
                     </tr>

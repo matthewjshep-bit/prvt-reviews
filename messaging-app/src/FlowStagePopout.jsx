@@ -15,18 +15,20 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { getDashboardFlowStage, offerEditorUrl } from "./api.js";
+import { getDashboardFlowStage } from "./api.js";
 import { groupByDay } from "@shared/contact-record.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { OFFER_STATUS } from "@shared/offer-status.js";
 import { ErrorBar, FilterChips, SkeletonRows } from "./ui.jsx";
 import { EventDayGroups, when } from "./EventFeed.jsx";
 import ContactLink from "./ContactLink.jsx";
+import { OfferLink } from "./AppLinks.jsx";
+import { stageHint } from "./flow-words.js";
 
 const FILTERS = [
   { key: "all", label: "Everything" },
-  { key: "machine", label: "The machine" },
-  { key: "person", label: "People" },
+  { key: "machine", label: "Automatic" },
+  { key: "person", label: "By a person" },
 ];
 
 // The offer-driven stages (underwritten, offered, floated, countered) have no
@@ -36,7 +38,7 @@ function OfferRows({ rows }) {
   return (
     <table className="w-full text-sm">
       <thead>
-        <tr className="border-b border-slate-200 text-left text-[11px] uppercase tracking-wide text-slate-500">
+        <tr className="border-b border-slate-200 text-left text-xs text-slate-600">
           <th scope="col" className="py-1.5 pr-3">Property</th>
           <th scope="col" className="py-1.5 pr-3">Agent</th>
           <th scope="col" className="py-1.5 pr-3 text-right">Cash offer</th>
@@ -49,7 +51,7 @@ function OfferRows({ rows }) {
           <tr key={r.id} className="border-b border-slate-100 last:border-0">
             <td className="max-w-[18rem] truncate py-1.5 pr-3" title={r.address || undefined}>
               {r.offerId
-                ? <a href={offerEditorUrl(r.offerId)} target="_blank" rel="noreferrer" className="text-slate-700 hover:text-blue-700">{r.address || "—"}</a>
+                ? <OfferLink offerId={r.offerId}>{r.address || "Open the offer"}</OfferLink>
                 : (r.address || "—")}
             </td>
             <td className="py-1.5 pr-3 text-slate-600">
@@ -57,7 +59,7 @@ function OfferRows({ rows }) {
             </td>
             <td className="py-1.5 pr-3 text-right font-semibold tabular-nums">{r.cashAmount != null ? fmtMoney(r.cashAmount) : "—"}</td>
             <td className="py-1.5 pr-3 text-slate-600">{OFFER_STATUS[r.status]?.label || r.status || "—"}</td>
-            <td className="py-1.5 text-right text-[11px] text-slate-400">{when(r.at)}</td>
+            <td className="py-1.5 text-right text-xs text-slate-500">{when(r.at)}</td>
           </tr>
         ))}
       </tbody>
@@ -75,7 +77,7 @@ export default function FlowStagePopout({ stageKey, label, days, end, onClose })
     setData(null); setError(""); setFilter("all");
     getDashboardFlowStage(stageKey, days, end)
       .then((r) => { if (live) setData(r); })
-      .catch((e) => { if (live) setError(e.message || "Couldn't load that stage."); });
+      .catch((e) => { if (live) setError(e.message || "Couldn't load that step."); });
     return () => { live = false; };
   }, [stageKey, days, end]);
 
@@ -100,24 +102,24 @@ export default function FlowStagePopout({ stageKey, label, days, end, onClose })
           <h2 className="text-sm font-bold">{label}</h2>
           {data && (
             <span className="text-xs text-slate-500">
-              {data.total} record{data.total === 1 ? "" : "s"} · <span className="text-violet-600">{machine} machine</span> · {person} you
+              {data.total} record{data.total === 1 ? "" : "s"} · <span className="text-violet-700">{machine} automatic</span> · {person} by a person
               {data.truncated ? ` · newest ${data.items.length} shown` : ""}
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">
             {data?.items?.length > 0 && <FilterChips value={filter} onChange={setFilter} label="Show" options={FILTERS} />}
-            <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
+            <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
               <X size={16} />
             </button>
           </div>
         </div>
-        {data?.stage?.hint && <p className="mb-3 text-xs text-slate-400">{data.stage.hint}</p>}
+        {stageHint({ key: stageKey }) && <p className="mb-3 text-xs text-slate-500">{stageHint({ key: stageKey })}</p>}
 
         {error && <ErrorBar>{error}</ErrorBar>}
         {!data && !error && <SkeletonRows rows={4} />}
         {data && !data.items.length && (
-          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-400">
-            Nothing reached this stage in the window.
+          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
+            Nothing got this far in this period.
           </div>
         )}
         {rows.length > 0 && (
@@ -127,7 +129,7 @@ export default function FlowStagePopout({ stageKey, label, days, end, onClose })
           </div>
         )}
         {data?.items?.length > 0 && !rows.length && (
-          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-400">
+          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
             Nothing here with that filter.
           </div>
         )}

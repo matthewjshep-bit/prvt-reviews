@@ -1,3 +1,4 @@
+import { readOperations } from "../operations.js";
 // routes/dashboard.js — read-only aggregates for the standalone Dashboard page.
 // Mounted at /api/dashboard.
 //
@@ -28,7 +29,8 @@ import { latestRowFeedback, publicRowFeedback, ROW_FEEDBACK_EVENT, ROW_FEEDBACK_
 import { addDismissal, removeDismissal, applyDismissals, TODAY_DISMISS_CURSOR } from "../shared/today-dismiss.js";
 import { answerPartnerQuestion, forgetAnswer } from "../partner-answer.js";
 import express from "express";
-import { machineTrouble, normalizeKeyHealth, KEY_HEALTH_CURSOR, MACHINE_TROUBLE_CURSOR } from "../shared/machine-health.js";
+import { machineTrouble, normalizeKeyHealth, providerTroubles, emptyRunTroubles, PULSE_EVENT_TYPES, KEY_HEALTH_CURSOR, MACHINE_TROUBLE_CURSOR } from "../shared/machine-health.js";
+import { stoppedEarlyTrouble, retryHoldFrom } from "../shared/underwrite-retry.js";
 import { store } from "../store.js";
 import {
   countContactsByTag, searchConversations, listConversationMessages, searchContactsCreatedSince,
@@ -46,7 +48,7 @@ import { buildDigest } from "../shared/digest.js";
 import { lessons, dealScorecard } from "../shared/post-mortem.js";
 import { calibrationReport } from "../shared/calibration.js";
 import { lostBy } from "../shared/lost-by.js";
-import { effectiveSettings } from "../shared/offer-calc.js";
+import { autoPricingOn, effectiveSettings } from "../shared/offer-calc.js";
 import { listPipelines, getContact, searchOpportunities } from "../ghl.js";
 import { mapPool } from "../map-pool.js";
 import { reconcileLocation, CURSOR_NAME as MIRROR_CURSOR, acquisitionsPipeline, pipelinesFor } from "../ghl-mirror.js";
@@ -74,6 +76,7 @@ import { normalizeSlack, slackOn, SLACK_STREAMS } from "../shared/slack-notify.j
 import { runSlackEventsNow, reconcileSlackNow, runSlackPings, postMorning, postEvening, testSlack, CURSOR_NAME as SLACK_CURSOR, PINGS_CURSOR as SLACK_PINGS_CURSOR, MORNING_CURSOR as SLACK_MORNING_CURSOR, EVENING_CURSOR as SLACK_EVENING_CURSOR } from "../slack-notify.js";
 import { runNeedsMatt } from "../needs-matt.js";
 import { NEEDS_MATT_CURSOR, needsMattPassAt } from "../shared/needs-matt.js";
+import { needWhere, needDealIds, heldBuyerCount, heldBuyerDrafts, dealsWaiting } from "../shared/needs-where.js";
 import { foldDesk, heldVerdicts, nameRows, deskKpis, TODAY_SECTIONS, urgentReasons, pacificStart, machineDrives, withoutQueuedCalls, GHL_CALLS_EMPTY } from "../shared/desk.js";
 import { ghlCallsOn, liveGhlQueues, GHL_CALL_EVENT_TYPES, ghlCallWindow } from "../shared/ghl-calls.js";
 import { runGhlCalls, startGhlCalls, getGhlCallsJob, summarizeRun, patchCursor as patchGhlCallsCursor, pacificDay, CURSOR_NAME as GHL_CALLS_CURSOR } from "../ghl-calls.js";
@@ -81,7 +84,9 @@ import { knownCitiesFrom, heldOnTheMachine } from "../shared/held-underwrites.js
 import { callList, briefFor, normalizeDesk } from "../shared/call-list.js";
 import { attachNextFollowUpsFor } from "../next-follow-up.js";
 import { LAST_ACTIVITY_TYPES, INBOUND_EVENT_TYPES as LAST_IN_TYPES } from "../shared/last-activity.js";
-import { normalizeLineTargets } from "../shared/line.js";
+import { normalizeLineTargets, lineJobs, errorsByArea } from "../shared/line.js";
+import { jobSwitches } from "../job-switches.js";
+import { laneHoldsFor } from "../lane-breaker.js";
 import { normalizeGhlStages } from "../shared/ghl-stages.js";
 import { agentRoster } from "../agent-pulse.js";
 import { loadTierOne, passTierOne, kickTierOne, addTierOne } from "../tier-one.js";
@@ -259,7 +264,16 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // Same reasoning as /summary: a status lands on an offer created long
       // before the window, so the rows are fetched from well behind it.
       const horizonIso = new Date(startMs - 365 * DAY_MS).toISOString();
-      const rows = await store.listOfferOutcomesSince(locationId, horizonIso);
+      // One row a house, the current one, as Offers and the rest of Results
+      // count (2026-12-16: a house offered on twice was two offers sent here
+      // and one everywhere else). The lean book decides, since a pin decides
+      // too and the outcome rows don't carry it.
+      const [outcomes, book] = await Promise.all([
+        store.listOfferOutcomesSince(locationId, horizonIso),
+        store.listOffers(locationId, { limit: 5000, lean: true }).catch(() => []),
+      ]);
+      const replaced = new Set(annotateCurrent(book || []).filter((o) => o.supersededBy).map((o) => o.id));
+      const rows = outcomes.filter((o) => !replaced.has(o.id));
 
       // The event window IS the window — a nudge sent before it is not this
       // report's business. The nudges are the outbox rows that went, not the
@@ -325,21 +339,33 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       }
       // A fell-through deal with no post-mortem yet still counts by its numbers.
       const all = [...postMortems, ...pending.map((p) => ({ offerId: p.offerId, address: p.address, street: String(p.address || "").split(",")[0], scorecard: p.scorecard, negotiation: null }))];
-      const out = lessons({ postMortems: all, controls, settings });
+      // With automatic pricing off there is no engine to speak of: the advice
+      // is about the numbers a person prices with.
+      const autoPricing = autoPricingOn(settings);
+      const out = lessons({ postMortems: all, controls, settings: autoPricing ? settings : { ...settings, autoUnderwriteMode: "full" } });
+      // The digest goes to the bot once it's saved, so its words don't follow this switch.
+      if (!autoPricing) out.digest = lessons({ postMortems: all, controls, settings }).digest;
       // Matt's own revisions of the machine's numbers (shared/calibration.js):
       // two more settings recommendations, or a note that there's not enough yet.
       const book = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
       const calib = calibrationReport({ offers: book, settings });
-      out.recommendations = [...out.recommendations, ...calib.recommendations];
+      // The calibration moves the ARV and rehab before any pricing, the engine's included.
+      out.recommendations = [...out.recommendations, ...calib.recommendations.map((r) => ({ affects: "all", affectsNote: "Every new offer: it moves the ARV and rehab before the engine or the calculator prices it.", ...r }))];
       out.current = { ...out.current, underwriteCalibration: settings.underwriteCalibration || null };
+      // The engine's grade and walk-away on each house it priced (house_pricing), most in the shadow,
+      // beside what the houses we lost went for (audit 2026-12-10, L4).
+      // A year of records, not the whole table on every page view.
+      const priced = (await store.listHousePricing?.(locationId, { since: new Date(Date.now() - 365 * 86400000).toISOString(), limit: 5000 }).catch(() => [])) || [];
+      const engineByHouse = new Map(priced.filter((r) => r?.houseKey && Number(r.doc?.v2?.walkAway) > 0)
+        .map((r) => [r.houseKey, { grade: r.doc.v2.grade || null, walkAway: Math.round(Number(r.doc.v2.walkAway)) }]));
       const secrets = ["aiApiKey", "compsApiKey", "apifyToken", "brickedApiKey", "captureToken", "rentcastApiKey", "googleApiKey", "zillowRapidApiKey", "githubToken", "slackBotToken"];
-      res.json({ ok: true, ...out,
+      res.json({ ok: true, ...out, autoPricing,
         // Why buyers passed in the last 30 days, every deal, by the reason
         // their own words name (shared/funnel.js passThemes).
         passThemes: passThemes(deals, { days: 30 }),
         // Houses we lost and what they went for (shared/lost-by.js): the sale
         // or their number against ours, off the same lean rows. A report only.
-        lostBy: lostBy(book),
+        lostBy: lostBy(book, { engineByHouse }),
         calibration: { note: calib.note, sample: calib.sample },
         deals: all.map((pm) => ({ offerId: pm.offerId, address: pm.address, street: pm.street, hasPostMortem: Boolean(pm.analysis) || postMortems.includes(pm), generatedAt: pm.generatedAt || null, scorecard: pm.scorecard })),
         controls: controls.map((sc) => ({ offerId: sc.offerId, address: sc.address, street: sc.street, outcome: sc.outcome, scorecard: sc })),
@@ -360,13 +386,15 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   // The switchboard, the same way for every route that shows it.
   // `read`: the rows as the store returned them, when `recentDrafts` was
   // filtered after (Today drops your own contact's), so the cap still shows.
-  function autopilotFor({ saved, config, recentDrafts = [], read = recentDrafts, now = Date.now() }) {
+  function autopilotFor({ saved, config, recentDrafts = [], read = recentDrafts, now = Date.now(), trips = null }) {
     const autopilot = autopilotSummary({
       config, sendsEnabled: CARD_SENDS_ENABLED, underwriteLive: AUTO_UNDERWRITE_ENABLED,
       underwriteWired: Boolean(process.env.AUTO_UNDERWRITE_SECRET || process.env.GHL_LOCATION_KEYS),
       outreach: saved?.outreachAutopilot || null, importsEnabled: process.env.OUTREACH_IMPORTS_ENABLED === "true",
       dispo: saved?.dispoAutopilot || null, blastsEnabled: process.env.DISPO_BLASTS_ENABLED === "true",
       mirror: saved?.ghlMirror || null,
+      autoPricing: autoPricingOn(saved),
+      lotFinder: saved?.lotFinder || null, ownerSms: process.env.OWNER_SMS_ENABLED === "true", trips,
     });
     autopilot.readyToGraduate = graduationReport({ stats: draftStats(recentDrafts), config }).ready;
     autopilot.windowDays = GRADUATION.windowDays;
@@ -506,20 +534,52 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     } catch (err) { fail(res, err); }
   });
 
-  // The switchboard alone (2026-11-09): the Autopilot tabs (Controls, Agents,
-  // Investors) only ever read the switch pills off GET /pipeline, which built
-  // the whole of Today for them. Settings, one draft read and the broker's
-  // flags.
+  // The switchboard alone (2026-11-09): the Automation tabs only ever read
+  // the switch pills off GET /pipeline, which built the whole of Today for
+  // them. Settings, one draft read, the broker's flags, and what the status
+  // bar counts: texts on the clock, replies waiting for a person, the day's limit.
   router.get("/autopilot", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
       const gradSince = new Date(Date.now() - GRADUATION.windowDays * DAY_MS).toISOString();
-      const [saved, recentDrafts] = await Promise.all([
+      // Replies held for a person, counted where each kind is worked
+      // (2026-12-16 review): an agent's on Offers (heldRepliesFor), a
+      // buyer's on its deal (party investor, either lane), a lot owner's on
+      // Luxury. A machine-started draft is no reply.
+      const answers = { status: "draft", answersOnly: true };
+      const count = (opts) => store.countReplyDrafts(locationId, { ...answers, ...opts }).catch(() => null);
+      const [saved, recentDrafts, scheduled, replies, buyerReplies, ownerReplies] = await Promise.all([
         store.getOfferSettings(locationId).catch(() => null),
         store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
+        store.countReplyDrafts(locationId, { status: "scheduled" }).catch(() => null),
+        count({ messageLane: "agents", exceptParty: "investor" }),
+        count({ party: "investor" }),
+        count({ messageLane: "luxury", exceptParty: "investor" }),
       ]);
       const config = conversationConfig(saved || {});
-      res.json({ ok: true, autopilot: autopilotFor({ saved, config, recentDrafts }), conversationEnabled: config.enabled });
+      const trips = await laneHoldsFor({ store, locationId, saved: saved || {} });
+      res.json({
+        ok: true, autopilot: autopilotFor({ saved, config, recentDrafts, trips }), conversationEnabled: config.enabled,
+        sendsEnabled: CARD_SENDS_ENABLED, scheduled, replies,
+        repliesElsewhere: buyerReplies == null || ownerReplies == null ? null : { deals: buyerReplies, luxury: ownerReplies },
+        dailyMax: config.autoSend?.machineDailyMax || 0,
+      });
+    } catch (err) { fail(res, err); }
+  });
+
+  // Automation → Background jobs: when each scheduled job last ran, which are
+  // late or failed, and a week of errors. The same two lists /line and Slack
+  // build, without the rest of /line.
+  router.get("/jobs", async (req, res) => {
+    try {
+      const { locationId } = resolveLocation(req);
+      const now = Date.now();
+      const [saved, cursors, errors] = await Promise.all([
+        store.getOfferSettings(locationId),
+        store.listJobCursors(locationId),
+        store.listAppErrorsSince(locationId, new Date(now - 7 * DAY_MS).toISOString(), { limit: 500 }),
+      ]);
+      res.json({ ok: true, jobs: lineJobs(cursors || [], { now, switches: jobSwitches(saved || {}) }), errors: errorsByArea(errors || []) });
     } catch (err) { fail(res, err); }
   });
 
@@ -879,7 +939,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       desk: { sections, rows: desk.rows, counts: desk.counts, kpis,
         ...(ghlOn ? { ghlCalls: { on: true, inGhlToday: [...ghlQueued.values()].filter((q) => Date.parse(q.at) >= dayStart).length } } : {}) },
     };
-    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, offers, cards: out.cards, events, saved, deskSettings, capped };
+    // `recentDrafts`: the Needs Matt runner reads a reply that sent flagged
+    // for a person off them (conversationAi.heldToNeedsMatt, 2026-12-10).
+    return { body, desk, deskAll, callRows, shownCalls, shownActions, drafts, recentDrafts, offers, cards: out.cards, events, saved, deskSettings, capped };
   }
   router.pipelineFor = pipelineFor;
   // The tick's jobs (ghl-calls, ghl-pings, needs-matt, slack) each read Today
@@ -1045,6 +1107,36 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
   // its limit, and the business-stopping failures #machine last told Matt.
   // Two small cursors and the settings row, so it stays light (the 11-09 crash
   // came from heavy reads): words and counts, never a contact.
+  //
+  // Then what's degraded but not stopped (2026-12-10 audit R3): a paid
+  // provider refusing underwrites, stopped-early underwrites no retry is
+  // coming for, a pulse that started many and drafted none. Three bounded
+  // reads (a day of app errors and pulse events, the newest offers, lean),
+  // kept five minutes per location so the pages' ten-minute polls don't
+  // repeat them; ?fresh=1 reads again. Amber, after the red lines.
+  const WARN_KEEP_MS = 5 * 60000;
+  const warnMemo = new Map();
+  async function machineWarnings({ locationId, saved, keyHealth, fresh = false, now = Date.now() }) {
+    const kept = warnMemo.get(locationId);
+    if (!fresh && kept && kept.bricked === saved?.brickedOnDrafts && now - kept.at < WARN_KEEP_MS) return kept.warnings;
+    const since = new Date(now - 26 * 3600000).toISOString();
+    const [errors, events, offers] = await Promise.all([
+      Promise.resolve(store.listAppErrorsSince?.(locationId, since, { limit: 100 })).catch(() => []),
+      Promise.resolve(store.listContactEventsSince?.(locationId, since, { types: PULSE_EVENT_TYPES, limit: 2000 })).catch(() => []),
+      // Stopped-early drafts retry for 21 days (underwrite-retry.js); the newest 400 rows cover that and more.
+      Promise.resolve(store.listOffers(locationId, { limit: 400, lean: true })).catch(() => []),
+    ]);
+    const hold = retryHoldFrom(saved || {});
+    const warnings = [
+      ...providerTroubles((errors || []).filter(e =>
+        saved?.brickedOnDrafts !== false || !String(e?.message || "").startsWith("Bricked ")
+      ), { now }),
+      stoppedEarlyTrouble(offers || [], { keyHealth: keyHealth?.doc || {}, ...hold, now }),
+      ...emptyRunTroubles(events || [], { now }),
+    ].filter(Boolean);
+    warnMemo.set(locationId, { at: now, warnings, bricked: saved?.brickedOnDrafts });
+    return warnings;
+  }
   router.get("/machine", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
@@ -1055,9 +1147,60 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       ]);
       // The key lines only while the check is on: switched off, what it last read is no longer known.
       const keyCheckOn = normalizeKeyHealth(saved?.keyHealth).enabled;
-      res.json({ ok: true, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, now: Date.now() }) });
+      const now = Date.now();
+      const warnings = await machineWarnings({ locationId, saved, keyHealth, fresh: req.query.fresh === "1", now }).catch(() => []);
+      const operations = await readOperations(store, locationId, now).catch(() => null);
+      res.set("Cache-Control", "no-store");
+      res.json({ ok: true, operations, trouble: machineTrouble({ keyHealth, stoppers, keyCheckOn, warnings, now }) });
     } catch (err) { fail(res, err); }
   });
+
+  // Where each Needs Matt item lands, for the header's chips (UX10-F1). At
+  // most NEEDS_WHERE_MAX agents are read; past that an item has no `where`
+  // and the shell keeps the counts the pages reported. contactId → { where,
+  // dealIds, name }.
+  const NEEDS_WHERE_MAX = 100;
+  async function needsWhereFor(locationId, needs) {
+    const out = {};
+    const nameless = [];
+    for (const n of needs.slice(0, NEEDS_WHERE_MAX)) {
+      const rows = await store.listOffers(locationId, { contactId: n.contactId, limit: 200, lean: true }).catch(() => null);
+      if (!rows) continue;
+      const name = rows.find((o) => o?.contactName)?.contactName || "";
+      if (!name) nameless.push(n.contactId);
+      out[n.contactId] = { where: needWhere(n, rows), dealIds: needDealIds(n, rows), name };
+    }
+    const names = nameless.length && typeof store.contactNamesByIds === "function"
+      ? await store.contactNamesByIds(locationId, nameless).catch(() => ({})) : {};
+    for (const id of nameless) out[id].name = names[id] || "";
+    return out;
+  }
+  // The live deals that wait on a person, by the Deals page's own rule
+  // (shared/needs-where.js dealsWaiting), and the buyers' replies held on
+  // them. One read of the deals, never the offer book.
+  async function dealsWaitingFor(locationId, needs, places) {
+    const [held, deals] = await Promise.all([
+      store.listReplyDrafts(locationId, { status: "draft", party: "investor", answersOnly: true, limit: 200 }).catch(() => []),
+      store.listDeals(locationId, { limit: 200 }).catch(() => []),
+    ]);
+    const placed = needs.map((n) => ({ ...n, ...places[n.contactId] }));
+    return { buyers: heldBuyerCount(deals, held), dealIds: [...heldBuyerDrafts(deals, held).keys()], waiting: dealsWaiting(deals, { needs: placed, drafts: held }) };
+  }
+  // Replies to agents that wait for a person, newest first: what they texted
+  // and why ours didn't go by itself. The drafts only, never the offer book.
+  // Agents only: a buyer's is on its deal (dealsWaitingFor) and in the buyer
+  // book, a lot owner's is Luxury's.
+  const HELD_REPLIES_MAX = 200;
+  async function heldRepliesFor(locationId) {
+    const rows = await store.listReplyDrafts(locationId, { status: "draft", messageLane: "agents", answersOnly: true, limit: HELD_REPLIES_MAX }).catch(() => []);
+    return rows.filter((d) => d.party !== "investor").map((d) => ({ draftId: d.id, contactId: d.contactId || null, party: d.party || "agent", name: d.contactName || "", address: d.propertyAddress || "", at: d.createdAt || null,
+      text: String(d.inbound || "").replace(/\s+/g, " ").trim().slice(0, 200), reason: String(d.humanReason || d.autoSend?.reason || "").slice(0, 180) }));
+  }
+  // GET /needs-matt is the shell's light poll (every three minutes a tab),
+  // and a buyer's reply can be held for days: without this every poll read
+  // the deal book and each listed agent's rows (2026-12-10 review). Kept a
+  // minute a location; a changed list starts over, and ?fresh=1 skips it.
+  const needsPlaceMemo = createMemo({ ttlMs: 60000 });
 
   // The "Needs Matt" stage (needs-matt.js, 2026-10-22). GET: who's on the
   // list and the last runs (ids and kinds). POST /run { dryRun } (the
@@ -1075,8 +1218,29 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         ? normalizeConversationAi((await store.getOfferSettings(locationId).catch(() => null))?.conversationAi).autoSend?.offDays || []
         : [];
       const needs = entries.map(([contactId, v]) => ({ contactId, kind: v.kind, rowKind: v.rowKind, offerId: v.offerId || null, why: v.why || "", at: v.at,
-        landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed }));
-      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs });
+        landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed,
+        // The house their text is about, and why it needs a person.
+        address: v.address || null, reason: v.reason || null,
+        // When this list was read: what you did after that isn't in it yet
+        // (messaging-app offer-place.js doneSince).
+        readAt: cursor?.doc?.readAt || null }));
+      // Where each one lands (2026-12-10 audit, UX10-F1), so the header counts
+      // them whichever page is open: `where` { offers, deals } by the pages'
+      // own rules (shared/needs-where.js), and a `name` for the drawer link.
+      // Each agent's own rows, one indexed read apiece; never the whole book.
+      // `dealIds` are the live deals an item marks and `heldBuyerDeals` the
+      // deals a buyer's reply is held on, so the Deals chip counts deals as
+      // its filter does; `heldBuyers` counts the buyers. `dealsWaiting` is the
+      // deals whose next step is a person's, those two and a date that came or
+      // went (2026-12-16). Kept a minute.
+      const sig = settingsSig(needs.map((n) => [n.contactId, n.kind, n.offerId]));
+      const { places, held, replies } = await needsPlaceMemo.get(locationId, async () => {
+        const [p, r] = await Promise.all([needsWhereFor(locationId, needs), heldRepliesFor(locationId)]);
+        return { places: p, held: await dealsWaitingFor(locationId, needs, p), replies: r };
+      }, { sig, fresh: req.query?.fresh === "1" });
+      const placed = needs.map((n) => (places[n.contactId] ? { ...n, ...places[n.contactId] } : n));
+      res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed,
+        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds, dealsWaiting: held.waiting, heldReplies: replies });
     } catch (err) { fail(res, err); }
   });
   router.post("/needs-matt/run", async (req, res) => {

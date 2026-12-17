@@ -30,7 +30,7 @@
 import { assetOf } from "./asset-type.js";
 import { sameStreetLoose } from "./us-address.js";
 import { offerMath, compactMath } from "./offer-breakdown.js";
-import { writtenTerms } from "./offer-calc.js";
+import { machineMayPrice, writtenTerms } from "./offer-calc.js";
 
 export const OFFER_STATUSES = [
   { key: "draft", label: "Draft", cls: "bg-blue-100 text-blue-800", dot: "bg-blue-500" },
@@ -164,6 +164,9 @@ export const DRAFT_ONLY_RX = /^ready for your comps\b/i;
 export const SKELETON_HOLD = "ready for your comps — the app made a skeleton from the address, nothing looked up";
 // Engine mode (2026-11-04): our comps and photo scope are on the draft; the offer engine priced it
 // in the shadow (or it didn't clear grade A live). Same "Price it" row (DRAFT_ONLY_RX).
+// Automatic pricing off (2026-12-16): the agent, the address and what they
+// said. Nothing was bought and nothing was priced.
+export const PRICE_IT_HOLD = "ready for your comps — you price it";
 export const ENGINE_HOLD = "ready for your comps — our comps and photo scope are on it, the offer engine priced it in the background";
 export const isSkeleton = (offer) => Boolean(offer?.autoUnderwrite?.skeleton);
 export const isDraftOnly = (offer) => Boolean(offer?.autoUnderwrite?.draftOnly)
@@ -296,7 +299,7 @@ export const STATUS_HISTORY_PHRASE = {
 // buyers each time.
 export const INVESTOR_STATUSES = ["evaluating", "soft_commit", "committed", "passed"];
 export const INVESTOR_STATUS_LABEL = {
-  evaluating: "Evaluating", soft_commit: "Soft commit", committed: "Committed", passed: "Passed",
+  evaluating: "Deciding", soft_commit: "Says yes, not signed", committed: "Buying it", passed: "Passed",
 };
 // The one status that stands the Conversation AI down. "committed" is a
 // single person — the buyer who signs the assignment — and everything after
@@ -694,6 +697,102 @@ export function numberApproved(offer) {
 }
 
 /**
+ * revisionMovedNumber(r) → boolean
+ *
+ * A revision that moved the price, or the ARV or repairs it comes from. A save
+ * that only fixed a letter term or removed the itemized list leaves all three
+ * where they were: the person was working the paper, not the price
+ * (2026-12-16, review #7).
+ */
+export function revisionMovedNumber(r) {
+  if (!r) return false;
+  if (Math.round(Number(r.from) || 0) !== Math.round(Number(r.to) || 0)) return true;
+  return ["arv", "repairs"].some((k) => Array.isArray(r[k]) && Math.round(Number(r[k][0]) || 0) !== Math.round(Number(r[k][1]) || 0));
+}
+
+// A person set this number: approved at or over it, or a publish, a pin or a
+// hand revision that moved it after the machine last did. Unlike
+// numberApproved, the engine's own grade-A send is not a person.
+function personBehindNumber(offer, amount) {
+  if (Math.round(Number(offer.approved?.amount) || 0) >= amount) return true;
+  const byMachine = (r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway";
+  const machineAt = Math.max(0,
+    ...(offer.requotes || []).filter((r) => r?.by !== "you").map((r) => tsOf(r?.ts)),
+    ...(offer.revisions || []).filter(byMachine).map((r) => tsOf(r?.ts)));
+  const personAt = Math.max(0,
+    tsOf(offer.autoUnderwrite?.publishedAt),
+    offer.pin?.off ? 0 : tsOf(offer.pin?.at),
+    // A re-quote you pressed: the app did the sum, you chose the number.
+    ...(offer.requotes || []).filter((r) => r?.by === "you").map((r) => tsOf(r?.ts)),
+    ...(offer.revisions || []).filter((r) => !byMachine(r) && revisionMovedNumber(r)).map((r) => tsOf(r?.ts)));
+  return personAt > 0 && personAt >= machineAt;
+}
+
+// The number reached them, or they answered it: a send that worked, a float
+// that left, a status of sent, a counter we took or held at, a yes. A queued
+// float (proactive.realmCheckAt) has not gone; a queued letter has only when
+// it answers the agent's own yes ("audit").
+const numberReachedThem = (o) =>
+  (o.sends || []).some((s) => !s?.results || Object.values(s.results).some((r) => r?.ok))
+  || Boolean(o.floatSentAt || o.counterHold || o.counterBand?.acceptedAt || o.counterBand?.movedAt)
+  || Boolean(Number(o.agreed?.amount) > 0 || o.realm?.answer)
+  || o.status === "sent" || (o.statusHistory || []).some((h) => h?.status === "sent")
+  || o.autoSendPending?.by === "audit";
+
+/**
+ * waitsForPerson(offer, saved) → boolean
+ *
+ * The machine priced this house, no person stands behind the number, and the
+ * agent has not been given it — so nothing sends it, floats it or quotes it
+ * until a person does ("Check the price"). False for a house the machine may
+ * price now (machineMayPrice: automatic pricing on, and the house came in
+ * after it was turned on), and for a draft, which has no number to check.
+ *
+ * Reads lean rows. It says nothing about whether the offer is still open, and
+ * a number given on a call or typed by hand is only in the thread: a caller
+ * that has the thread asks numberGiven (shared/current-offer.js) too.
+ */
+export const waitsForPerson = (offer, saved) => offer?.status !== "draft" && appNumberUnchecked(offer, saved);
+
+/**
+ * appNumberUnchecked(offer, saved) → boolean
+ *
+ * waitsForPerson, and the same of a draft the app started: the number on it
+ * is one a person hasn't finished. What the bot's own book asks (2026-12-16).
+ * An offer form someone filled in by hand is theirs, not the app's.
+ */
+export function appNumberUnchecked(offer, saved) {
+  if (!offer || offer.deal) return false;
+  const amount = Math.round(Number(offer.cashAmount) || 0);
+  if (!(amount > 0)) return false;
+  const machines = Boolean(offer.autoUnderwrite) || (offer.requotes || []).length > 0
+    || (offer.revisions || []).some((r) => MACHINE_REVISERS.has(r?.by) || r?.by === "walkaway");
+  if (!machines || personBehindNumber(offer, amount) || numberReachedThem(offer)) return false;
+  return !machineMayPrice(saved, offer.createdAt || offer.autoUnderwrite?.startedAt);
+}
+
+export const WAITS_FOR_PERSON_LINE = "waiting for you to approve the number";
+
+/**
+ * startedByPerson(offer) → boolean
+ *
+ * Someone has begun pricing this draft in the offer form: it holds a price, or
+ * the form was saved with an ARV, repairs or comps on it. Needs the full row,
+ * not a lean one. The machine never writes a price on a draft, and only the
+ * form writes `letterTerms`, which is how its own ARV and comps are told apart.
+ */
+export function startedByPerson(offer) {
+  if (!offer || offer.status !== "draft") return false;
+  const d = offer.draft || {};
+  const n = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
+  if (n(offer.cashAmount) > 0 || n(d.cashPreview) > 0) return true;
+  if (!Object.hasOwn(d, "letterTerms")) return false;
+  const c = d.comps || {};
+  return n(d.inputs?.arv) > 0 || n(d.inputs?.repairs) > 0 || n(d.inputs?.priceOverride) > 0 || Boolean(d.underwrite?.deal)
+    || [c.selected, c.manual, c.captured, c.dismissed, d.scope].some((x) => Array.isArray(x) && x.length > 0);
+}
+
+/**
  * asksForWriteUp(offer) → boolean
  *
  * May the machine ask them to write it up on NWMLS forms (the hot push)? A
@@ -825,7 +924,7 @@ export const OFFER_LIST_FIELDS = [
   "statusHistory", "realm",
   // Heat (offerHeat): the hand-set flag and the agreed price it is derived from,
   // and the take-back that cancels every agreed marker before it (priceAgreed).
-  "hot", "agreed", "agreedCleared", "pin", "paperHeld",
+  "hot", "agreed", "agreedCleared", "pin", "paperHeld", "autoSendPending", "autoSendGaveUp",
   // The agent sent the paper to sign ({at, kind}, pre-contract.js houseWordsUpdate).
   "paperAt",
   // Matt's approval of the number ({amount, at, by}, numberApproved).

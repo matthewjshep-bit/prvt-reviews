@@ -13,6 +13,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ExternalLink, Eye, Link2, Loader2, RefreshCw, ShieldOff, Trash2, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import {
   createOfferPage, deleteOfferPage, getOfferPage, listOfferPages,
   revokeOfferPage, rotateOfferPageLink, updateOfferPage,
@@ -27,7 +28,7 @@ const SECTIONS = [
   ["netsheet", "What the seller nets", "Your offer vs. the list price needed to net the same"],
   ["comps", "Comparable sales", "The comps the ARV was built from"],
   ["scope", "Renovation scope", "The line-item budget behind the repair number"],
-  ["documents", "Documents", "The offer, comps, scope and net-sheet PDFs"],
+  ["documents", "Documents", "The offer letter and its PDFs"],
 ];
 
 const INPUT_CLS =
@@ -111,11 +112,11 @@ export default function OfferPageModal({ offer, onClose }) {
 
   const sections = page?.snapshot?.sections || {};
   const revoked = page?.status === "revoked";
+  // Only an offer with an itemized list has a scope to show.
+  const shown = SECTIONS.filter(([key]) => key !== "scope" || page?.snapshot?.scope?.length || offer.scope?.length);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Offer page"
-        className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Offer page" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="text-lg font-bold">Offer page for the agent</div>
@@ -132,8 +133,8 @@ export default function OfferPageModal({ offer, onClose }) {
           /* ---- nothing built yet ---- */
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              A single web page you can text or email to the listing agent: the offer, the comps behind it,
-              the renovation scope and what their seller actually nets. You choose what's on it, and you can
+              A single web page you can text or email to the listing agent: the offer, the comps behind it
+              and what their seller actually nets. You choose what's on it, and you can
               switch the link off at any time.
             </p>
             <div>
@@ -194,7 +195,7 @@ export default function OfferPageModal({ offer, onClose }) {
             <div className="rounded-xl border border-slate-200 p-3">
               <span className={LABEL_CLS}>What's on the page</span>
               <div className="space-y-1.5">
-                {SECTIONS.map(([key, label, hint]) => (
+                {shown.map(([key, label, hint]) => (
                   <label key={key} className="flex cursor-pointer items-start gap-2 rounded-lg px-1.5 py-1 hover:bg-slate-50">
                     <input type="checkbox" className="mt-0.5" checked={sections[key] !== false && Boolean(sections[key])}
                       disabled={busy} onChange={() => toggle(key)} />
@@ -258,7 +259,6 @@ export default function OfferPageModal({ offer, onClose }) {
             )}
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

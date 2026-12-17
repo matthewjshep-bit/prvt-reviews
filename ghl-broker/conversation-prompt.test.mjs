@@ -295,11 +295,13 @@ test("an underwrite held on something other than comps doesn't tell the agent th
 });
 
 // 2026-10-20: a house waiting on Matt's own number. The ask isn't "our
-// numbers are stuck": Matt is pricing it himself and wants their read,
-// including what the seller would take.
-test("the ask on a house Matt is pricing himself says so, and asks what the seller would take", () => {
+// numbers are stuck", and (2026-12-10 audit, BOT-3) it isn't "you're running
+// the numbers yourself" either: nobody is until the price card reaches Matt.
+// There's no number yet, and the useful question is what the seller would take.
+test("the ask on a house Matt is pricing himself says there's no number yet, and asks what the seller would take", () => {
   const p = outboundOpening({ kind: "take_ask", address: "8811 NE 15th Pl", heldReason: "ready for your comps", needValue: true, needWork: true, needTake: true });
-  assert.match(p, /you're running the numbers yourself/i);
+  assert.match(p, /You don't have a number on it yet on 8811 NE 15th Pl/);
+  assert.doesNotMatch(p, /running the numbers/i);
   assert.match(p, /what the seller would take/);
   assert.doesNotMatch(p, /stuck|ready for your comps/);
 });

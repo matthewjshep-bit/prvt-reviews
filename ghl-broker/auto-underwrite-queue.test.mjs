@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { startUnderwrite, drainUnderwriteQueue, QUEUE_CURSOR } from "./auto-underwrite.js";
 
 const TODAY = new Date().toISOString();
-const saved = { aiApiKey: "k", apifyToken: "t", autoUnderwriteDailyCap: 2 };
+const saved = { autoPricing: { enabled: true }, aiApiKey: "k", apifyToken: "t", autoUnderwriteDailyCap: 2 };
 
 // `used` offers already underwritten today; job cursors in memory.
 const fakeStore = (used) => {

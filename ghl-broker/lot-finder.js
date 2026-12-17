@@ -24,6 +24,7 @@
 
 import { store as defaultStore } from "./store.js";
 import { recordError, scrubMessage } from "./app-errors.js";
+import { providerSaid } from "./shared/machine-health.js";
 import { recordEvent, recordEvents, ensureProfile } from "./contact-record.js";
 import { getContact, findDuplicateContact, createContact, addContactTags, removeContactTags, smsUnsubscribed } from "./ghl.js";
 import { resolveBuilderContact } from "./builder-contacts.js";
@@ -40,16 +41,17 @@ import { ranThisDay, pacificDay } from "./daily-gate.js";
 import { voiceFlags } from "./shared/voice.js";
 import { carrierFlags } from "./shared/carrier-words.js";
 import { soldSearchUrl, searchRows, normalizeRow, mergeFacts, streetKey } from "./comps-zillow.js";
-import { fetchZillowFacts, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
+import { fetchZillowFacts, fetchZestimates, MAX_FACT_LOOKUPS } from "./rehab-scan.js";
 import { citySlug } from "./shared/dispo-regions.js";
 import { pullCountyPocketsIsolated } from "./county-parcels.js";
 import { ownerStreetKey } from "./shared/county-parcels.js";
 import {
-  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, placeName, batchRow, batchPick, batchKey,
-  lotOwnerText, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
-  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer,
+  normalizeLotFinder, pocketReady, propertySearchBody, ownerFromProperty, pickToTrace, traceLookupBody, phonesFromTrace, reachable, ownerPhone, dncRequalify, placeName, batchRow, batchPick, batchKey,
+  lotOwnerText, zestimateQuote, nextOwnerStep, lotOwnerTags, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, SEQUENCE_EVENT_TYPES,
+  suggestPocket, builderFromNewBuild, builderTags, TEARDOWN_YEAR_MAX, repliesByOwner, hasLotOffer, ownerSaid,
   ownersPaused, ownerHolds,
 } from "./shared/lot-finder.js";
+import { foldSellers, lastMark, sellerMark, SELLER_MARKED, SELLER_READS } from "./shared/seller-leads.js";
 import { heldDraft } from "./shared/lane-breaker.js";
 import { agentNotBuyer } from "./shared/luxury-buyers.js";
 
@@ -79,6 +81,9 @@ export const traceKeyOf = (saved = {}) => String(saved?.tracerfyApiKey || proces
 export const propertyKeyOf = (saved = {}) => String(saved?.compsApiKey || "").trim();
 
 const iso = (t) => new Date(t).toISOString();
+const DAY = 86400000;
+// A Zestimate read for a follow-up is good this long; an owner is asked at most once in it.
+export const ZESTIMATE_FRESH_DAYS = 30;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jobs = new Map();
 export const getLotFinderJob = (locationId) => jobs.get(locationId) || null;
@@ -169,7 +174,7 @@ export async function scanPocketZillow({ lat, lng, radiusMiles = 1, apifyToken, 
 /* ---------- 2. the cell numbers ---------- */
 
 /** traceOwner({ row, apiKey, fetchFn }) → { phones, pick, why, hit, credits } — one instant lookup, the owner's own top number (shared/lot-finder.js ownerPhone). */
-export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
+export async function traceOwner({ row, apiKey, fetchFn = fetch, dncOk = false }) {
   const r = await fetchFn(TRACE_URL, {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": "shep-flips-lot-finder" },
     body: JSON.stringify(traceLookupBody(row)), signal: AbortSignal.timeout(30000),
@@ -178,7 +183,7 @@ export async function traceOwner({ row, apiKey, fetchFn = fetch }) {
   if (!r.ok) throw new Error(`skip trace failed (${r.status})`);
   const j = await r.json();
   const result = Array.isArray(j) ? j[0] || {} : j || {};
-  const own = ownerPhone(result, row.doc || {});
+  const own = ownerPhone(result, row.doc || {}, { dncOk });
   return { phones: own.phones, pick: own.pick, why: own.why, hit: result.hit === true, credits: Number(result.credits_deducted) || 0 };
 }
 
@@ -201,7 +206,7 @@ const ten = (n) => String(n || "").replace(/\D/g, "").slice(-10);
  * the DNC scrub, and a clean cell makes the owner `traced`, ready for import.
  * Whatever isn't back within BATCH_WAIT_MS stays where it is for the next run.
  */
-export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn = fetch, deps = {}, now = Date.now(), out }) {
+export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn = fetch, deps = {}, now = Date.now(), out, dncOk = false }) {
   const tb = deps.tracerfy || { submitTrace, queueStates, queueRows, submitDnc, dncResult };
   const wait = deps.batchWaitMs ?? BATCH_WAIT_MS;
   const pollMs = deps.batchPollMs ?? BATCH_POLL_MS;
@@ -287,10 +292,12 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
       out.traced.credits += res.credits || 0;
       for (const row of checking.filter((r) => Number(r.doc.dnc.queueId) === id)) {
         const v = res.byPhone.get(ten(row.doc.candidate));
-        if (v?.clean) {
+        // On the list but not a litigator: textable once Matt switched textDncCells on.
+        const listedOk = Boolean(dncOk && v && v.dnc && !v.litigator);
+        if (v?.clean || listedOk) {
           out.traced.reachable++;
           await store.setLotOwner(locationId, row.ownerKey, { status: "traced",
-            doc: { ...row.doc, phones: [{ number: row.doc.candidate, type: "mobile", dnc: false, litigator: false, rank: 1 }], whyNoPhone: "" } });
+            doc: { ...row.doc, phones: [{ number: row.doc.candidate, type: "mobile", dnc: listedOk, litigator: false, rank: 1 }], whyNoPhone: "" } });
         } else {
           await store.setLotOwner(locationId, row.ownerKey, { status: "no_phone",
             doc: { ...row.doc, phones: [], whyNoPhone: !v ? "the DNC scrub didn't return the number" : v.litigator ? "a litigator" : "the owner's cell is on a do-not-call list" } });
@@ -311,20 +318,39 @@ export async function traceBatch({ store, locationId, rows = [], apiKey, fetchFn
  * two APIs and GHL, injectable for tests.
  */
 /**
- * ownersWhoAnswered({ store, locationId, now, days, limit }) → [{ contactId, name, street, at, replies }]
+ * answeredOwners({ store, locationId, now, days, limit }) → { owners: [{ contactId, name, street, at, replies, call, said }], more }
  *
  * The Luxury page's "Owners who answered": every homeowner the lot finder
  * texted who answered in the last `days`, with no luxury-lot offer from Matt
  * yet (shared/lot-finder.js hasLotOffer), newest answer first. One event read
  * for the window, then one offer read and one profile read per person shown,
- * and their pass events when an offer of theirs is passed.
+ * and their pass events when an offer of theirs is passed, a few people at a
+ * time (ANSWERED_READS_AT_ONCE; one by one took 3.9 s). `said` is the gist
+ * off the offers already read (ownerSaid), never their words. `more`: how
+ * many answered past the `limit` shown, not read further, so an upper bound
+ * (one of them may have a lot offer since).
+ *
+ * `leads` (2026-12-14): the ones worth a number (shared/seller-leads.js), over
+ * LEAD_DAYS, each with Matt's stage, number, day and note. They and anyone he
+ * has put a stage on leave `owners`. A lot offer of his reads as "offered"
+ * until he says otherwise; an owner who has opted out is dropped.
  */
-export async function ownersWhoAnswered({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
+export async function answeredOwners({ store = defaultStore, locationId, now = Date.now(), days = 60, limit = 50 } = {}) {
   const since = iso(now - days * 86400000);
-  const events = (await store.listContactEventsSince(locationId, since, { types: [LOT_OWNER_EVENTS.replied], limit: 5000 }).catch(() => [])) || [];
+  const all = (await store.listContactEventsSince(locationId, iso(now - LEAD_DAYS * 86400000), { types: [LOT_OWNER_EVENTS.replied, SELLER_MARKED], limit: 5000 }).catch(() => [])) || [];
+  const events = all.filter((e) => e.type === LOT_OWNER_EVENTS.replied && String(e.at) >= since);
+  const { leads: found, marked } = foldSellers(all);
+  const onBoard = new Set([...marked, ...found.map((l) => l.contactId)]);
+  const leads = [];
+  for (let k = 0; k < found.length; k += ANSWERED_READS_AT_ONCE) {
+    leads.push(...(await Promise.all(found.slice(k, k + ANSWERED_READS_AT_ONCE).map((l) => leadRow({ store, locationId, lead: l })))).filter(Boolean));
+  }
+  // The newest answer that said something, for the strip's gist.
+  const readOf = new Map();
+  for (const e of [...events].sort((a, b) => String(a.at).localeCompare(String(b.at)))) if (SELLER_READS[e.data?.read]) readOf.set(e.contactId, e.data.read);
   const out = [];
-  for (const r of repliesByOwner(events)) {
-    if (out.length >= limit) break;
+  const people = repliesByOwner(events).filter((p) => !onBoard.has(p.contactId));
+  const readOne = async (r) => {
     const [offers, profile] = await Promise.all([
       store.listOffers(locationId, { contactId: r.contactId, limit: 10, lean: true }).catch(() => []),
       store.getContactProfile?.(locationId, r.contactId).catch(() => null),
@@ -333,10 +359,82 @@ export async function ownersWhoAnswered({ store = defaultStore, locationId, now 
     const passes = (offers || []).some((o) => ["passed", "we_passed"].includes(o?.status))
       ? await store.listContactEvents(locationId, r.contactId, { types: ["offer_passed", "offer_we_passed"], limit: 50 }).catch(() => [])
       : [];
-    if (hasLotOffer(offers, { events: passes })) continue;
-    out.push({ ...r, name: String(profile?.name || "").trim() });
+    if (hasLotOffer(offers, { events: passes })) return null;
+    return { ...r, name: String(profile?.name || "").trim(), said: ownerSaid(offers, { call: r.call, at: r.at }) || (readOf.has(r.contactId) ? { kind: readOf.get(r.contactId) } : null) };
+  };
+  // Never more at once than the list still has room for, so nobody past the
+  // cap is read and `more` counts exactly the people not read.
+  let i = 0;
+  while (i < people.length && out.length < limit) {
+    const batch = people.slice(i, i + Math.min(ANSWERED_READS_AT_ONCE, limit - out.length));
+    for (const row of await Promise.all(batch.map(readOne))) if (row) out.push(row);
+    i += batch.length;
   }
-  return out;
+  return { owners: out, more: people.length - i, leads };
+}
+
+const LEAD_DAYS = 365;
+
+// One lead with their name and what Matt has already offered; null once they opted out.
+async function leadRow({ store, locationId, lead }) {
+  const [offers, profile, outs] = await Promise.all([
+    store.listOffers(locationId, { contactId: lead.contactId, limit: 10, lean: true }).catch(() => []),
+    store.getContactProfile?.(locationId, lead.contactId).catch(() => null),
+    store.listContactEvents(locationId, lead.contactId, { types: ["unsubscribed"], limit: 1 }).catch(() => []),
+  ]);
+  if ((outs || []).length) return null;
+  const offer = (offers || []).filter((o) => hasLotOffer([o]) && Number(o.cashAmount) > 0)
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
+  return { ...lead, name: String(profile?.name || "").trim(),
+    stage: offer && lead.stage === "new" ? "offered" : lead.stage, price: lead.price ?? (offer ? Number(offer.cashAmount) : null),
+    // The day our number went to them: the save that carried it, else the written offer's.
+    priceAt: lead.priceAt || (lead.price == null && offer ? String(offer.statusAt || offer.createdAt || "") : "") };
+}
+
+/**
+ * markSeller({ store, locationId, contactId, patch, street, now }) → { ok, mark } | { ok: false, error }
+ *
+ * Matt's edit on one seller lead, laid over his last one and written as a
+ * timeline event, so the history of stages and numbers is kept. Sends nothing.
+ */
+export async function markSeller({ store = defaultStore, locationId, contactId, patch = {}, street = "", now = Date.now() }) {
+  const prev = lastMark(await store.listContactEvents(locationId, contactId, { types: [SELLER_MARKED], limit: 20 }));
+  const r = sellerMark(patch, prev);
+  if (!r.ok) return r;
+  // Every save is its own row: no dedupe key, or a stage set twice would be dropped.
+  const saved = await recordEvent({ store, locationId, contactId, party: LOT_OWNER_PARTY, type: SELLER_MARKED, at: iso(now), dedupeKey: null,
+    address: String(street || "").trim().slice(0, 120), source: "operator", ref: "luxury-sellers", data: r.mark });
+  answeredCache.delete(locationId);
+  if (!saved.inserted) throw new Error("that didn't save, try again");
+  return r;
+}
+
+const ANSWERED_READS_AT_ONCE = 6;
+const ANSWERED_TTL_MS = 3 * 60000;
+const answeredCache = new Map();   // locationId → { at, promise }
+
+/**
+ * cachedAnsweredOwners({ store, locationId, now, fresh }) → answeredOwners'
+ * result, kept a few minutes per location (review 2026-12-10). The shell
+ * reads it on every app load for the Luxury pill's count; this keeps that
+ * from redoing the read each time (heavy reads were the 12-01 outage).
+ * Loads at once share one read. `fresh` (Matt coming into Luxury, where the
+ * strip is) reads anew and refreshes the copy. A failed read isn't kept.
+ */
+export function cachedAnsweredOwners({ store = defaultStore, locationId, now = Date.now(), fresh = false } = {}) {
+  const hit = answeredCache.get(locationId);
+  if (hit && !fresh && now - hit.at < ANSWERED_TTL_MS) return hit.promise;
+  const entry = { at: now, promise: answeredOwners({ store, locationId, now }) };
+  answeredCache.set(locationId, entry);
+  entry.promise.catch(() => { if (answeredCache.get(locationId) === entry) answeredCache.delete(locationId); });
+  return entry.promise;
+}
+/** For tests. */
+export const _resetAnsweredCache = () => answeredCache.clear();
+
+/** ownersWhoAnswered(opts) → the rows of answeredOwners alone. */
+export async function ownersWhoAnswered(opts = {}) {
+  return (await answeredOwners(opts)).owners;
 }
 
 export async function runLotFinder({ client, locationId, saved = {}, store = defaultStore, sendsEnabled = false, deps = {}, now = Date.now(), dryRun = null, rescan = false }) {
@@ -370,7 +468,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       countyDue.push(p);
       continue;
     }
-    if (!propertyKey) { line.skipped = "no property-data key (Settings → comps API key)"; continue; }
+    if (!propertyKey) { line.skipped = "no property-data key (Settings → Connections)"; continue; }
     try {
       if (dryRun) { line.parcels = (await pullPocket({ pocket: p, apiKey: propertyKey, fetchFn, countOnly: true })).count; continue; }
       if (!due) { line.skipped = `pulled ${Math.floor((now - Date.parse(pulls[p.id])) / 86400000)} days ago`; continue; }
@@ -428,6 +526,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   // The sold teardowns each scan reads, kept for the lot analyzer's suggested
   // comps (routes/lot-finder.js GET /teardowns). `scans` stays the scan time.
   const teardowns = { ...(cur.teardowns || {}) };
+  let scanFailed = false;
   for (const p of f.pockets) {
     const line = out.pockets.find((x) => x.id === p.id);
     if (!p.enabled || !p.lat || !p.lng || dryRun) continue;
@@ -441,7 +540,15 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       scans[p.id] = iso(now);
       teardowns[p.id] = { at: iso(now), rows: (scan.teardowns || []).slice(0, 60)
         .map((t) => ({ address: t.address, price: t.price, saleDate: t.saleDate, lotSqft: t.lotSqft || 0, sqft: t.sqft || 0, yearBuilt: t.yearBuilt || 0 })) };
-    } catch (e) { line.builders = `scan failed: ${String(e?.message || e).slice(0, 120)}`; }
+    } catch (e) {
+      // Apify's own reason beside our status (2026-12-10 audit CG-4): a usage
+      // limit and a rejected key both read "Apify 403" otherwise. Kept as an
+      // app error once a run, where the strip and #machine read them.
+      const said = providerSaid(e?.detail);
+      const why = `${String(e?.message || e).slice(0, 120)}${said ? ` — Apify said: ${said}` : ""}`;
+      line.builders = `scan failed: ${scrubMessage(why)}`;
+      if (!scanFailed) { scanFailed = true; await recordError(store, { locationId, area: "lot-finder", err: why, context: { stage: "builder-scan" } }); }
+    }
   }
 
   // 1b2. The builders who bought here, off the county's deeds (shared/
@@ -523,13 +630,13 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   else if (!traceKey) out.traced.stopped = toTrace.length ? "no skip-trace key (TRACERFY_API_KEY)" : "";
   else if (f.traceVia === "batch") {
     // Tracerfy's batch trace and DNC scrub (traceBatch above): ~4 credits an owner, the owner's own record.
-    await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out });
+    await traceBatch({ store, locationId, rows: toTrace, apiKey: traceKey, fetchFn, deps, now, out, dncOk: f.textDncCells });
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore + (out.traced.submitted || 0) } } }).catch(() => {});
   } else {
     let n = tracedBefore;
     for (const row of toTrace) {
       try {
-        const t = await traceOwner({ row, apiKey: traceKey, fetchFn });
+        const t = await traceOwner({ row, apiKey: traceKey, fetchFn, dncOk: f.textDncCells });
         out.traced.looked++; n++;
         out.traced.credits += t.credits;
         if (t.hit) out.traced.hits++;
@@ -548,6 +655,20 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
     await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n } } }).catch(() => {});
   }
   if (!dryRun && out.traced.looked === 0 && !out.traced.submitted) await store.setJobCursor?.(locationId, `${CURSOR_NAME}Pulls`, { at: iso(now), doc: { ...cur, pulls, scans, teardowns, traces: { day, n: tracedBefore } } }).catch(() => {});
+
+  // 2b. Owners dropped earlier only because their own cell is on the
+  // do-not-call list come back once textDncCells is on (Matt, 2026-12-09). No
+  // new trace, no credits: the number is the one already found. A dry run counts.
+  if (!buildersOnly && f.textDncCells) {
+    const dropped = all.filter((r) => r.status === "no_phone" && byPocket.get(r.pocketId)?.enabled);
+    for (const row of dropped) {
+      const phones = dncRequalify(row);
+      if (!phones) continue;
+      if (dryRun) { out.traced.wouldRequalify = (out.traced.wouldRequalify || 0) + 1; continue; }
+      await store.setLotOwner(locationId, row.ownerKey, { status: "traced", doc: { ...row.doc, phones, whyNoPhone: "", requalifiedAt: iso(now) } });
+      out.traced.requalified = (out.traced.requalified || 0) + 1;
+    }
+  }
 
   // 3. Into GHL, the day's reachable owners. Dry unless both gates are open.
   const config = conversationConfig(saved);
@@ -569,7 +690,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const importedToday = all.filter((r) => r.status === "imported" && r.importedAt && pacificDay(Date.parse(r.importedAt)) === day).length;
   for (const row of traced.slice(0, f.dailyNew > 0 ? Math.max(0, f.dailyNew - importedToday) : traced.length)) {
     const pocket = byPocket.get(row.pocketId);
-    const phone = reachable(row.doc?.phones || [])[0]?.number;
+    const phone = reachable(row.doc?.phones || [], { dncOk: f.textDncCells })[0]?.number;
     if (!phone) { await store.setLotOwner(locationId, row.ownerKey, { status: "no_phone" }); continue; }
     if (out.imported.dry) { out.imported.would++; out.rows.push({ ownerKey: row.ownerKey, would: "import" }); continue; }
     try {
@@ -680,6 +801,37 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
   const schedule = !dryRun && f.autoSend && sendsEnabled && OWNER_SMS_ENABLED() && config.enabled;
   out.texts.refreshed = 0;
   const imported = buildersOnly ? [] : await store.listLotOwners(locationId, { status: "imported", limit: 5000 });
+
+  // 4z. Zillow's Zestimate for the owners whose follow-up is due, when the
+  // follow-up may quote it (quoteZestimate). Only an owner with a county land
+  // value is asked: without one the guard can't pass, so the lookup would be
+  // money for nothing. Kept on the owner for ZESTIMATE_FRESH_DAYS.
+  out.zestimates = { asked: 0, found: 0, quoted: 0 };
+  if (f.quoteZestimate && !dryRun && imported.length) {
+    const token = String(saved?.apifyToken || "").trim();
+    const due = [];
+    for (const row of imported) {
+      const d = row.doc || {};
+      if (!row.contactId || !(Number(d.landValue) > 0) || !d.house?.street) continue;
+      if (d.zestimateAt && now - Date.parse(d.zestimateAt) < ZESTIMATE_FRESH_DAYS * DAY) continue;
+      const events = await store.listContactEvents(locationId, row.contactId, { types: SEQUENCE_EVENT_TYPES, limit: 100 }).catch(() => null);
+      if (events && nextOwnerStep({ events, followUpDays: f.followUpDays, now }).step === "follow") due.push(row);
+    }
+    const addr = (d) => [d.house.street, d.house.city, [d.house.state || "WA", d.house.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    if (due.length && !token) out.zestimates.error = "no Apify token";
+    else if (due.length) {
+      out.zestimates.asked = due.length;
+      const found = await (deps.fetchZestimates || fetchZestimates)(due.map((r) => addr(r.doc)), token)
+        .catch((e) => { out.zestimates.error = String(e?.message || e).slice(0, 160); return new Map(); });
+      for (const row of due) {
+        const z = found.get(streetKey(row.doc.house.street)) || null;
+        if (z) out.zestimates.found++;
+        // Asked and not found is kept too, so tomorrow doesn't pay for it again.
+        row.doc = { ...row.doc, zestimate: z, zestimateAt: iso(now) };
+        await store.setLotOwner(locationId, row.ownerKey, { doc: row.doc }).catch(() => {});
+      }
+    }
+  }
   for (const row of imported) {
     const pocket = byPocket.get(row.pocketId);
     if (!row.contactId || !pocket || !pocketReady(pocket)) continue;
@@ -699,23 +851,41 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       // Scheduled is still unsent too: its words are refreshed and its send time kept.
       const openOf = (status) => store.listReplyDrafts(locationId, { contactId: row.contactId, status, limit: 10 }).catch(() => []);
       const open = [...(await openOf("draft")), ...(await openOf("scheduled"))].find((x) => x.outbound?.kind === "lot_owner_open" && !x.outbound?.retryOf);
+      let open2 = open;
       if (fresh && open && open.reply !== fresh) {
-        await store.updateReplyDraft(open.id, { ...open, reply: fresh, updatedAt: iso(now) });
+        open2 = { ...open, reply: fresh, updatedAt: iso(now) };
+        await store.updateReplyDraft(open.id, open2);
         out.texts.refreshed++;
+      }
+      // The words are judged as they stand now: a hold for reading like a
+      // machine goes once they read clean (2026-12-10: 113 no-name first texts
+      // kept their bare-greeting hold after the fix rewrote them). Any other
+      // flag stays.
+      const wordFlag = (x) => /^reads like a machine\b/.test(String(x));
+      if (open2 && open2.status === "draft" && (open2.flags || []).some(wordFlag)) {
+        const nowHard = [...voiceFlags({ text: open2.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard"), ...carrierFlags(open2.reply)];
+        if (!nowHard.length) {
+          open2 = { ...open2, flags: open2.flags.filter((x) => !wordFlag(x)), autoSendable: true, updatedAt: iso(now),
+            ...(wordFlag(open2.humanReason) ? { needsHuman: false, humanReason: "" } : {}) };
+          await store.updateReplyDraft(open2.id, open2);
+          out.texts.unheld = (out.texts.unheld || 0) + 1;
+        }
       }
       // Once every switch is on, a first text drafted while they were off
       // schedules itself too (Matt turned OWNER_SMS_ENABLED on after the
       // first ten were drafted, 2026-11-23).
-      const hardNow = open ? voiceFlags({ text: open.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
-      if (open && open.status === "draft" && schedule && !hardNow.length && !(open.flags || []).length) {
+      const hardNow = open2 ? voiceFlags({ text: open2.reply, channel: "sms", kind: "lot_owner_open" }).filter((x) => x.level === "hard") : ["none"];
+      if (open2 && open2.status === "draft" && schedule && !hardNow.length && !(open2.flags || []).length) {
         const sendAt = spreadAcrossDay({ now, quietHours: machineHours(config.autoSend || {}), hours: 6, weekends: "none", offDays: [...(config.autoSend?.offDays || []), ...(f.offDays || [])] });
-        await store.updateReplyDraft(open.id, { ...open, reply: fresh || open.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
+        await store.updateReplyDraft(open2.id, { ...open2, reply: fresh || open2.reply, status: "scheduled", sendAt, scheduledAt: iso(now), autoSendable: true, autoSend: { decided: true, reason: "" }, updatedAt: iso(now) });
         out.texts.scheduled++;
         out.rows.push({ ownerKey: row.ownerKey, step: "open", draftId: open.id, status: "scheduled", sendAt });
       }
     }
     if (!next.step) { out.rows.push({ ownerKey: row.ownerKey, waiting: next.stop || next.why }); continue; }
-    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi });
+    const quote = next.step === "follow" && f.quoteZestimate ? zestimateQuote({ zestimate: d.zestimate, landValue: d.landValue }) : null;
+    const text = lotOwnerText({ step: next.step, variant: variantOf(row.ownerKey), first: d.first, street: d.house?.street, pocket: placeName(pocket, d.house), bandLo: pocket.bandLo, bandHi: pocket.bandHi, quote });
+    if (quote && text && !dryRun) out.zestimates.quoted++;
     if (!text) { out.texts.skipped++; out.rows.push({ ownerKey: row.ownerKey, skipped: "nothing to say: no street or no band" }); continue; }
     if (dryRun) { out.texts.would++; out.rows.push({ ownerKey: row.ownerKey, would: next.step }); continue; }
 
@@ -736,7 +906,7 @@ export async function runLotFinder({ client, locationId, saved = {}, store = def
       summary: `Lot owner · ${next.step === "open" ? "first text" : "follow-up"} · ${pocket.name}`,
       propertyAddress: d.house?.street || "", counterAmount: null, autoSendable: !hard.length, flags: hard.map((k) => `reads like a machine: ${k}`),
       party: LOT_OWNER_PARTY, partySource: "lot-finder", matchedTags: { agent: [], investor: [] }, contextSummary: {}, offersInContext: 0,
-      autoSend: { decided: goes, reason: goes ? "" : hard.length ? "it waits for you: it reads like a machine" : !f.autoSend ? "owner texts wait for you (Autopilot → Lots)" : !OWNER_SMS_ENABLED() ? "owner texts are off on the broker (OWNER_SMS_ENABLED)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
+      autoSend: { decided: goes, reason: goes ? "" : hard.length ? "it waits for you: it reads like a machine" : !f.autoSend ? "owner texts wait for you (Luxury → Lot finder)" : !OWNER_SMS_ENABLED() ? "owner texts are off on the broker (OWNER_SMS_ENABLED)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
       humanActive: null, actions: [], supersededIds: [], warnings: [], noteOnAutoSend: false, promptVersion: 1,
       ...(goes ? { sendAt, scheduledAt: ts } : {}), updatedAt: ts,
     });

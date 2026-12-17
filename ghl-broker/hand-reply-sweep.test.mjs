@@ -61,6 +61,28 @@ test("a text you typed in GHL closes the draft it answered", async () => {
   assert.equal(store.events.filter((e) => e.type === "hand_reply").length, 1);
 });
 
+// GHL put a user on 12 of 394 of the bot's own sends, a second before the
+// draft's sentAt. Each was written down as a text you typed, and it set aside
+// the contact's other open drafts as "you answered it in GHL".
+test("the bot's own text that GHL put a user on is not one you typed", async () => {
+  const sentAt = new Date(Date.parse(ago(1)) + 800).toISOString();
+  const store = fakeStore({ drafts: [
+    { id: "s1", contactId: "c1", status: "sent", sentAt, sentText: "Tomorrow afternoon  work for you?", createdAt: ago(1.1), flags: [] },
+    { id: "d1", contactId: "c1", status: "draft", intent: "question", createdAt: ago(1.9), flags: [] },
+  ] });
+  const seen = [];
+  const r = await maybeSweepHandReplies({ client: client(thread), locationId: "L", store, now: NOW, deps: { removeContactTags: async () => {}, onHandText: async (t) => seen.push(t.id) } });
+  assert.deepEqual(r, { found: 0, recorded: 0, stoodAside: 0, botSends: 1 });
+  assert.equal(store.events.length, 0);
+  assert.equal(store.drafts.find((d) => d.id === "d1").status, "draft", "the bot's own send answers nothing for you");
+  assert.deepEqual(seen, []);
+  // Different words, or the same words long after, are yours.
+  const store2 = fakeStore({ drafts: [{ id: "s1", contactId: "c1", status: "sent", sentAt, sentText: "Something else entirely", createdAt: ago(1.1) }] });
+  assert.equal((await maybeSweepHandReplies({ client: client(thread), locationId: "L", store: store2, now: NOW, deps: { removeContactTags: async () => {} } })).recorded, 1);
+  const store3 = fakeStore({ drafts: [{ id: "s1", contactId: "c1", status: "sent", sentAt: ago(3), sentText: "Tomorrow afternoon work for you?", createdAt: ago(3.1) }] });
+  assert.equal((await maybeSweepHandReplies({ client: client(thread), locationId: "L", store: store3, now: NOW, deps: { removeContactTags: async () => {} } })).recorded, 1);
+});
+
 test("only a person's text counts: the bot's own sends, workflows, calls and reactions don't", () => {
   assert.equal(isPersonText({ direction: "outbound", messageType: "TYPE_SMS", source: "app", userId: "u1" }), true);
   assert.equal(isPersonText({ direction: "outbound", messageType: "TYPE_EMAIL", userId: "u1" }), true);

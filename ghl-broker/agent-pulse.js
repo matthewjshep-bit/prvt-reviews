@@ -489,9 +489,16 @@ function careLine(v, pulseOn) {
  */
 export async function agentRoster({ locationId, saved = {}, store = defaultStore, now = Date.now() }) {
   const { agents, settings, config, oa, houses } = await loadPulseAgents({ locationId, saved, store, now });
+  // A lot owner's texts are filed as an agent's (the owner playbook,
+  // reply-agent.js), so the lot finder's own list says who is an owner: the
+  // Luxury page has them, not the agent tiers (audit 2026-12-10 LX-7). Ids
+  // only, read after the heavy load rather than beside it.
+  const lotOwnerIds = new Set(typeof store.listLotOwnerContactIds === "function"
+    ? await store.listLotOwnerContactIds(locationId).catch(() => []) : []);
   const counts = { t1: 0, t2: 0, cold: 0, opted_out: 0 };
   const rows = [];
   for (const a of agents) {
+    if (lotOwnerIds.has(a.contactId)) continue;
     const t = agentTier({ offers: a.offers, events: a.events, lastInboundAt: a.lastInboundAt, now });
     counts[t.tier] = (counts[t.tier] || 0) + 1;
     if (t.tier !== "t1" && t.tier !== "t2") continue;

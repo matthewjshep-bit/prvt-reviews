@@ -219,8 +219,8 @@ test("a buyer who says they use hard money has it on the deal row", async () => 
     const r = await (await fetch(`${base}/buyers/funding?ids=buyer-hm,buyer-quiet,nobody-here`)).json();
     assert.equal(r.ok, true, r.error);
     assert.deepEqual(r.funding, { "buyer-hm": { value: "hard_money", at: "2026-10-30T19:00:00.000Z", source: "conversation" } });
-    assert.equal(buyerMoneyLine(r.funding["buyer-hm"]), "pays: hard money (said 10/30)");
-    assert.equal(buyerMoneyLine(r.funding["buyer-quiet"], { committed: true }), "pays: unknown · no proof of funds on file");
+    assert.equal(buyerMoneyLine(r.funding["buyer-hm"]), "Pays hard money (said 10/30)");
+    assert.equal(buyerMoneyLine(r.funding["buyer-quiet"], { committed: true }), "No proof of funds on file");
 
     // A light read: a long list is cut, never a scan of the whole book.
     const many = Array.from({ length: 90 }, (_, n) => `id-${n}`).join(",");

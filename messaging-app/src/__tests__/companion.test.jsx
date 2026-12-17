@@ -44,7 +44,7 @@ test("the companion's pane is that person's, with no offer picked yet so their o
 test("with no one open yet the companion says to open a contact in GHL", () => {
   const html = renderToStaticMarkup(<CompanionView />);
   expect(html).toContain("Open a contact in GoHighLevel");
-  expect(html).toContain("Not following GHL yet");
+  expect(html).toContain("Not following GoHighLevel");
 });
 
 // Matt, 2026-10-18: one pane everywhere, and the record behind the name in
@@ -98,10 +98,17 @@ test("a card in Needs Matt says under their name why it's there, and when the bo
   const inNeeds = { stage: "Needs Matt", key: "needsMatt", name: "Needs Matt", status: "open", open: 1,
     needsMatt: { kind: "price", why: "Price it on Lincoln St: the agent has waited 2 days for our number", landedAt: new Date(Date.now() - 3 * 3600000).toISOString(), passAt: "2026-11-01T22:00:00.000Z" } };
   const html = renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={inNeeds} />);
-  expect(html).toContain("Price it on Lincoln St: the agent has waited 2 days for our number");
-  expect(html).toContain("3h ago");
-  expect(html).toMatch(/still unpriced, the bot passes it/);
+  expect(html).toContain("The agent has waited 2 days for our number");
+  expect(html).not.toContain("3h ago");   // the sentence says how long already
+  expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ ...inNeeds, needsMatt: { ...inNeeds.needsMatt, kind: "paper", why: "They asked for proof of funds" } }} />)).toContain("3h ago");
+  expect(html).toMatch(/Passes automatically .+ unless you price it/);
   expect(cardNote(inNeeds)).not.toMatch(/old stage/);
+  // The list's row says it without GHL, and once when both do (2026-12-16).
+  const row = { kind: "price", why: "They named 600K on Lincoln St: price it or pass", passAt: null };
+  expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" need={row} card={null} />)).toContain("They named 600K on Lincoln St");
+  const both = renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" need={row} card={inNeeds} />);
+  expect(both.match(/Needs you:/g)).toHaveLength(1);
+  expect(both).toContain("They named 600K on Lincoln St");
   expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ ...inNeeds, needsMatt: null }} />)).toMatch(/Nothing open for you on file/);
   expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ stage: "Offer Out", key: "offerOut", status: "open", open: 1, needsMatt: null }} />)).toBe("");
   expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="investor" card={inNeeds} />)).toBe("", "a buyer has no Acquisitions card");
@@ -121,7 +128,7 @@ test("the companion lists the deals a person is on with how they're on it, its s
   expect(html).toContain("Listing agent");
   expect(html).toContain("9 Closed Ct");
   expect(html).toContain("Buyer");
-  expect(html).toContain("committed");
+  expect(html).toContain("buying it");
   expect(html).toContain("deal_id=dealA");
   expect(html).toContain("deal_id=dealB");
   expect(html).not.toContain("1 No Deal St");

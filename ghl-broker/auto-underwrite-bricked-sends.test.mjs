@@ -59,7 +59,7 @@ function stubFetch({ bricked = BRICKED, homeType = "SINGLE_FAMILY", price = 5250
 }
 const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
 const client = { call: async () => ({}) };
-const base = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, maoPctOfArv: 75, wholesaleFee: 30000 };
+const base = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, maoPctOfArv: 75, wholesaleFee: 30000 };
 
 async function run({ saved, contactId, mode = "skeleton", fetchOpts = {}, message = "needs a roof", replaceOfferId = null }) {
   _resetJobs();
@@ -218,4 +218,25 @@ test("a sure Bricked read on a house another run made an offer on meanwhile send
   assert.equal(floated.length, 0);
   assert.equal(job.status, "done");
   assert.ok(job.duplicateOf, "pointed at the other run's offer");
+});
+
+test("catch-up replaces only the original draft and cannot create paper, float or write to GHL",async()=>{
+  const {restore}=stubFetch({homeType:"MANUFACTURED"});
+  const locationId="recovery",contactId="review";
+  const prior=await store.createOffer({locationId,contactId,address:ADDRESS,status:"draft",autoUnderwrite:{jobId:"old"}});
+  const writes=[];
+  try {
+    const {job}=await startUnderwrite({client:{call:async(p,o)=>{if(o?.method&&o.method!=="GET")writes.push(p);return {}}},
+      locationId,contactId,address:ADDRESS,store,saved:{...base,autoUnderwriteMode:"engine"},reviewOnly:true,
+      prior,replaceOfferId:prior.id,deps:{onHeld:async()=>writes.push("held"),createOffer:async()=>writes.push("offer")}});
+    assert.ok(await until(()=>["done","held","error"].includes(job.status)));
+    assert.equal(job.status,"held",job.error);
+    assert.equal(job.offerId,prior.id);
+    const current=await store.getOffer(prior.id);
+    assert.equal(current.autoUnderwrite.reviewOnly,true);
+    assert.equal(current.status,"draft");
+    assert.ok(current.autoUnderwrite.retriedAt);
+    assert.deepEqual(writes,[]);
+    assert.equal(await store.replaceReviewDraft(prior,prior),false);
+  } finally {restore()}
 });

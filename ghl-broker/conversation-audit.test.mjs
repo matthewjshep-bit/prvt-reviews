@@ -265,6 +265,51 @@ test("the run is on the cursor while it goes and summarised there when it's over
   assert.equal(doc.last.findings.length, 1);
 });
 
+test("a finding the audit already reported on an earlier run says so, instead of reading as new", async () => {
+  _resetJobs();
+  const store = fakeStore();
+  startConversationAudit({ client: {}, locationId: "L3", saved: SAVED, store, sendsEnabled: false, deps: deps(), trigger: "daily", dryRun: true, now: NOW, pace: 0 });
+  await settle();
+  const first = store.cursors.get(`L3|${CURSOR_NAME}`).doc.last;
+  assert.equal(first.findings[0].firstSeenAt, new Date(NOW).toISOString(), "first seen tonight");
+  assert.equal(first.counts.carried, 0);
+  // The next run, the same text is still unanswered: same thing, same anchor.
+  _resetJobs();
+  startConversationAudit({ client: {}, locationId: "L3", saved: SAVED, store, sendsEnabled: false, deps: deps(), trigger: "manual", dryRun: true, now: NOW + 4 * 3600000, pace: 0 });
+  await settle();
+  const second = store.cursors.get(`L3|${CURSOR_NAME}`).doc.last;
+  assert.equal(second.findings.length, 1);
+  assert.equal(second.findings[0].firstSeenAt, new Date(NOW).toISOString(), "carried from the night before");
+  assert.equal(second.counts.carried, second.counts.owed, "every finding Matt owes tonight was on last night's list");
+});
+
+test("a failed run between two good runs doesn't reset 'on the list since'", async () => {
+  _resetJobs();
+  const store = fakeStore();
+  const step = 6 * 3600000;   // runs a few hours apart (a retry, a manual run)
+  const run = async (now, d = deps()) => {
+    _resetJobs();
+    startConversationAudit({ client: {}, locationId: "L4", saved: SAVED, store, sendsEnabled: false, deps: d, trigger: "daily", dryRun: true, now, pace: 0 });
+    await settle();
+    return store.cursors.get(`L4|${CURSOR_NAME}`).doc.last;
+  };
+  const first = await run(NOW);
+  assert.equal(first.findings[0].firstSeenAt, new Date(NOW).toISOString());
+  // The next night the run dies part way: its summary has no findings.
+  const broken = new Proxy({}, { get: (_t, k) => { if (k === "then") return undefined; throw new Error("boom"); } });
+  const failed = await run(NOW + step, deps({ ghlLastMessages: async () => broken }));
+  assert.equal(failed.status, "error");
+  assert.equal(failed.findings.length, 0);
+  // The night after, GHL is down: the text with no draft row can't be seen.
+  const partial = await run(NOW + 2 * step, deps({ ghlLastMessages: async () => { throw new Error("403"); } }));
+  assert.equal(partial.ghlRead, false);
+  assert.equal(partial.findings.length, 0);
+  // Back to normal: still the same text, on the list since the first night.
+  const back = await run(NOW + 3 * step);
+  assert.equal(back.findings.length, 1);
+  assert.equal(back.findings[0].firstSeenAt, new Date(NOW).toISOString());
+});
+
 
 test("a tapback is not re-answered", async () => {
   assert.equal(isReaction("\u200B\u{1F44D}\u200B to \u201C Sounds good, thanks. \u201D"), true, "Alicia Reid, 2026-09-15");
@@ -296,6 +341,34 @@ test("loose: a held holding-reply is scheduled at the next open minute, and a st
   const nudge = acted.find((a) => a.action === "nudge_counter");
   assert.ok(nudge, JSON.stringify(acted));
   assert.deepEqual(d.calls.find((c) => c[0] === "proactive"), ["proactive", "c2", "counter_nudge"]);
+});
+
+// While you price by hand (2026-12-16): the nudge was claimed for the night,
+// then startProactive refused it because nobody had checked the app's
+// number. Asked first now, and nothing claimed.
+test("a nudge on a floated number nobody checked was claimed and then refused, instead of waiting for your approval", async () => {
+  const floated = (over = {}) => ({ id: "o1", contactId: "c2", contactName: "Gabe", address: "3831 Bagley Ave N, Seattle, WA", cashAmount: 732000, status: "new", statusAt: ago(200), createdAt: ago(400),
+    sends: [], followUps: [], proactive: { realmCheckAt: ago(150) }, autoUnderwrite: { jobId: "uw1", startedAt: ago(401) }, ...over });
+  const LADDER = { ...SAVED, conversationAi: { version: 2, enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { offer_nudge: { enabled: true } } } } } } };
+  const run = async (offer, saved = LADDER) => {
+    const store = fakeStore({ offers: [offer] });
+    store.getOffer = async (id) => (id === "o1" ? offer : null);
+    store.cursors.set("L|followUp", { at: ago(2) });
+    const d = deps({ ghlLastMessages: async () => new Map() });
+    const { acted } = await runConversationAudit({ client: {}, locationId: "L", saved, store, sendsEnabled: true, deps: d, now: NOW, pace: 0 });
+    return { row: acted.find((a) => a.action === "nudge_offer"), calls: d.calls.filter((c) => c[0] === "proactive"), claims: store.events.filter((e) => e.type === "audit_action") };
+  };
+  const waits = await run(floated());
+  assert.ok(waits.row, "the finding is still on the list");
+  assert.deepEqual(waits.calls, []);
+  assert.equal(waits.claims.length, 0, "nothing claimed, so the next night can still nudge it");
+  assert.match(waits.row.reason, /waiting for you to approve the number/);
+  for (const [why, offer, saved] of [["approved", floated({ approved: { amount: 732000, at: ago(10) } }), LADDER],
+    ["pricing on", floated(), { ...LADDER, autoPricing: { enabled: true, since: "2026-01-01T00:00:00.000Z" } }]]) {
+    const r = await run(offer, saved);
+    assert.deepEqual(r.calls, [["proactive", "c2", "offer_nudge"]], why);
+    assert.equal(r.claims.length, 1, why);
+  }
 });
 
 test("a run by hand at noon does not count as the night's run", async () => {

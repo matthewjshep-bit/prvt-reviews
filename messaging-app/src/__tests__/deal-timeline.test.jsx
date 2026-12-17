@@ -16,16 +16,25 @@ const OFFER = {
     ] } },
 };
 
-test("the timeline shows every stage with its count and the current gate's work, late items flagged", () => {
+test("the to-do list shows what's open now with late items flagged, and folds what comes later and what's done", () => {
   const html = renderToStaticMarkup(<DealTimeline offer={OFFER} parties={resolveParties(OFFER, {})} onUpdated={() => {}} />);
-  for (const s of ["Under contract", "Buyer found", "Assigned", "Closed"]) expect(html).toContain(s);
-  expect(html).toContain("1/2");
-  expect(html).toContain("To do before Under contract is done");
+  expect(html).toContain("To do before closing");
   expect(html).toContain("Earnest money to title");
   expect(html).toContain("2d overdue");
   expect(html).toContain("bg-rose-100");
-  expect(html).not.toContain("Recorded, assignment fee received");
-  expect(html).toContain("Add an item to Under contract");
+  const open = html.slice(0, html.indexOf("<details"));
+  expect(open).not.toContain("Recorded, assignment fee received");
+  expect(open).not.toContain("Purchase &amp; sale signed");
+  expect(html).toMatch(/<summary[^>]*>Later (<!-- -->)?1/);
+  expect(html).toMatch(/<summary[^>]*>Done (<!-- -->)?1/);
+  expect(html).toContain("Add a to-do");
+});
+
+test("a closed deal's list isn't red with things nobody owes any more", () => {
+  const html = renderToStaticMarkup(<DealTimeline offer={{ ...OFFER, deal: { ...OFFER.deal, stage: "closed" } }} parties={{}} onUpdated={() => {}} />);
+  expect(html).not.toContain("overdue");
+  expect(html).not.toContain("Add a to-do");
+  expect(html).toMatch(/<summary[^>]*>Not ticked off (<!-- -->)?2/);
 });
 
 test("the parties say who's filled in from the offer and what's still missing", () => {
@@ -34,17 +43,19 @@ test("the parties say who's filled in from the offer and what's still missing", 
   expect(html).toContain("Mick Walls");
   expect(html).toContain("from the offer");
   expect(html).toContain("Ticor Title");
-  expect(html).toContain("from your PSA settings");
-  expect(html).toContain("not set");
+  expect(html).toContain("from your contract settings");
+  // Nobody named yet: one line to add them, not a row each.
+  expect(html).not.toContain("not set");
+  expect(html).toMatch(/Add (<!-- -->)?the buyer&#x27;s agent, a lender or the buyer/);
 });
 
 import DealAccess from "../DealAccess.jsx";
 
 test("access says what the bot will tell buyers, and nothing recorded means it will only say it'll confirm", () => {
   const none = renderToStaticMarkup(<DealAccess offer={OFFER} onUpdated={() => {}} />);
-  expect(none).toContain("Occupancy");
+  expect(none).toContain("Does anyone live there?");
   expect(none).toContain("Tenant-occupied");
-  expect(none).toContain("never says it&#x27;s open or vacant");
+  expect(none).toContain("never that it&#x27;s open or vacant");
   const lived = renderToStaticMarkup(<DealAccess offer={{ ...OFFER, deal: { ...OFFER.deal, access: { occupancy: "tenant_occupied", method: "appointment", noticeHours: 24 } } }} onUpdated={() => {}} />);
   expect(lived).toContain("no drive-bys, no knocking");
   expect(lived).toContain('aria-checked="true"');

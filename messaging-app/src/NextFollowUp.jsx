@@ -1,81 +1,43 @@
-// NextFollowUp.jsx — the Offers tab's "Next follow-up" cell: when the next
-// touch on this offer is, and what it is. The broker computes it
-// (shared/next-follow-up.js, GET /api/offers?next=1); this only says it.
-//
-// Colour carries who acts: sky goes by itself, amber waits for you, rose is
-// a live offer with nothing coming (the gap Matt asked to see), grey is
-// nothing coming by design (a deal, our pass, a superseded row).
+// NextFollowUp.jsx — the Offers page's "Next step" and its status pill. What
+// they say is decided in offer-place.js; these only draw it.
 
 import React from "react";
+import { Pill } from "./ui.jsx";
 
-const DAY_MS = 86400000;
-const TZ = "America/Los_Angeles";
-const BY_DESIGN = new Set(["deal", "we_passed", "unavailable", "superseded", "draft"]);
+export { whenText } from "./offer-place.js";
 
-const pacificDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ });
+const WORD_CLS = {
+  needs_price: "bg-blue-100 text-blue-800",
+  check: "bg-amber-100 text-amber-800",
+  sent: "bg-sky-100 text-sky-800",
+  countered: "bg-violet-100 text-violet-800",
+  hot: "bg-orange-100 text-orange-800",
+  deal: "bg-emerald-100 text-emerald-800",
+  accepted: "bg-emerald-100 text-emerald-800",
+  passed: "bg-rose-100 text-rose-800",
+};
+
+/** <StatusWord word /> — the row's one status (offer-place.js statusWord). */
+export function StatusWord({ word }) {
+  return <Pill label={word.label} title={word.title || undefined} cls={WORD_CLS[word.key] || "bg-slate-100 text-slate-700"} />;
+}
 
 /**
- * whenText(at, now) → "Today" | "Tomorrow" | "Thu" | "Oct 12" | "Overdue 3d"
- *
- * Days, in Pacific time: the sweep that sends a rung runs once each morning,
- * so the hour would be false precision. A queued draft has a real send time
- * and shows it (`withTime`).
+ * <NextStep step onAct subject /> — a button when a person acts (with the day
+ * it passes by itself, if it will), plain words when it's automatic, nothing
+ * when it's over.
+ *   onAct    null draws the step as words (the rail, where the row is the button)
+ *   subject  who or which house, for a screen reader: "Price it: 12 Elm St"
  */
-export function whenText(at, now = Date.now(), { withTime = false } = {}) {
-  const t = Date.parse(at || "");
-  if (!Number.isFinite(t)) return "";
-  if (t < now - 3600000) {
-    const days = Math.floor((now - t) / DAY_MS);
-    return days >= 1 ? `Overdue ${days}d` : "Overdue";
-  }
-  const time = withTime ? ` ${new Date(t).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", "").toLowerCase()}` : "";
-  const today = pacificDay(now);
-  const day = pacificDay(t);
-  if (day === today) return `Today${time}`;
-  if (day === pacificDay(now + DAY_MS)) return `Tomorrow${time}`;
-  if (t - now < 6 * DAY_MS) return `${new Date(t).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short" })}${time}`;
-  return `${new Date(t).toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" })}${time}`;
-}
-
-/** A live offer that needs someone to look: nothing coming, or it's late. */
-export function needsFollowUp(o, now = Date.now()) {
-  const n = o?.nextFollowUp;
-  if (!n || n.stale || o.supersededBy || o.status === "draft" || o.deal) return false;
-  if (BY_DESIGN.has(n.kind)) return false;
-  return n.kind === "none" || (n.at != null && Date.parse(n.at) < now - 3600000);
-}
-
-/** The sort key: soonest first, nothing-coming last. */
-export const nextSortKey = (o) => (o?.nextFollowUp?.at && !o.nextFollowUp.stale ? o.nextFollowUp.at : null);
-
-/** The agent's soonest, for the group header. A gap outranks a date. */
-export function groupNext(offers = []) {
-  const live = offers.filter((o) => o?.nextFollowUp && !o.supersededBy && o.status !== "draft");
-  const gap = live.find((o) => o.nextFollowUp.kind === "none");
-  if (gap) return gap.nextFollowUp;
-  return live.filter((o) => o.nextFollowUp.at).sort((a, b) => a.nextFollowUp.at.localeCompare(b.nextFollowUp.at))[0]?.nextFollowUp || null;
-}
-
-export default function NextFollowUp({ next, enriched = true, muted = false, now = Date.now() }) {
-  if (!enriched || next === undefined) return <span className="text-slate-300">—</span>;
-  if (!next) return <span className="text-slate-300">—</span>;
-  if (next.stale) return <span className="text-[11px] text-slate-400" title="The status changed; reload to see the new schedule">updates on reload</span>;
-  const title = [next.label, next.reason, next.at ? new Date(next.at).toLocaleString("en-US", { timeZone: TZ }) : ""].filter(Boolean).join(" · ");
-  if (BY_DESIGN.has(next.kind) || (!next.at && next.kind !== "none")) {
-    return <span className="block max-w-[14rem] truncate text-[12px] text-slate-400" title={title}>{next.label}</span>;
-  }
-  if (next.kind === "none") {
-    return <span className="block max-w-[14rem] truncate text-[12px] font-semibold text-rose-600" title={title}>None scheduled</span>;
-  }
-  const late = Date.parse(next.at) < now - 3600000;
-  const tone = late ? "text-rose-600" : next.who === "you" ? "text-amber-700" : "text-sky-700";
+export default function NextStep({ step, onAct = null, subject = "", busy = false }) {
+  if (!step) return null;
+  if (step.who === "auto") return step.text ? <span className="sf-auto" title={step.title || undefined}>{step.text}</span> : null;
   return (
-    <span className={`block max-w-[14rem] ${muted ? "opacity-70" : ""}`} title={title}>
-      <span className={`whitespace-nowrap font-semibold ${tone}`}>
-        {whenText(next.at, now, { withTime: next.kind === "queued" })}
-        {next.who === "you" ? " · you" : ""}
-      </span>
-      <span className="block truncate text-[11px] text-slate-500">{next.label}</span>
-    </span>
+    <>
+      {onAct ? (
+        <button type="button" className="sf-act" onClick={onAct} disabled={busy} aria-label={subject ? `${step.label}: ${subject}` : undefined}>{step.label}</button>
+      ) : <span className="sf-yours">{step.label}</span>}
+      {step.passes && <small className="sf-passes">{step.passes}</small>}
+    </>
   );
 }

@@ -591,3 +591,21 @@ create table if not exists lot_builders (
   unique (location_id, builder_key)
 );
 create index if not exists lot_builders_loc_idx on lot_builders (location_id, pocket_id, status);
+
+-- The Luxury page's light tracker (Matt, 2026-12-14): one hand-picked stage
+-- per seller ("Talk to them", "Interested"…) and per builder ("Sent a lot",
+-- "Working a deal"…), from a dropdown. side is 'seller' | 'builder'; key is
+-- the contact id, or "entity:<name>" for a builder known only from records.
+-- label keeps the name and street the page showed when the stage was set.
+-- Stages and rules in shared/luxury-tracker.js. Bookkeeping only: nothing
+-- sends, schedules or prices off it.
+create table if not exists luxury_tracker (
+  location_id  text not null,
+  side         text not null,
+  key          text not null,
+  stage        text not null,
+  note         text not null default '',
+  label        jsonb not null default '{}'::jsonb,
+  updated_at   timestamptz not null default now(),
+  primary key (location_id, side, key)
+);

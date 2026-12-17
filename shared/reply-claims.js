@@ -86,6 +86,59 @@ export function numberTimeFlags(reply = "", { numberUnpriced = false } = {}) {
   return hit ? [NUMBER_TIME_FLAG] : [];
 }
 
+/* ---------- someone working on it that nobody is ---------- */
+
+// The 2026-12-10 audit (BOT-3): "working through the numbers on it myself"
+// told agents a number was being worked that nobody was working on, and the
+// prompt now says never to say it. The replay, round 2 (st04): a seller's
+// counter sat unanswered and the reply said "I have the seller's counter and
+// terms and I'm working through them on my side". This holds the words when
+// they come anyway, on a priced house too: the honest state is that we have
+// it, and the useful thing is what moves it.
+const WE_NOW = String.raw`(?:i'?m|i\s+am|we'?re|we\s+are|i'?ve\s+been|we'?ve\s+been)\s+(?:still\s+|now\s+|currently\s+|already\s+|actively\s+|just\s+)?`;
+// 2026-12-12: "still finalizing the number", "still working up numbers"
+// and "let me push to get our number finished" went out after
+// the rule above did, on houses nobody was pricing.
+const AT_WORK = String.raw`(?:working\s+(?:on|through|up)|running|re-?running|crunching|going\s+(?:through|over)|digging\s+into|confirming|penciling|pencilling|finali[sz]ing|finishing(?:\s+up)?|firming\s+up|nailing\s+down|(?:putting|pulling)\s+together)`;
+// What the work is on: it, them, the numbers, their counter or terms. Not
+// "running it by" someone: that's a check with a person (inventedPeopleFlags).
+const ON_WHAT = String.raw`(?:it|them|this|that|those|these|both|everything|numbers|(?:(?:the|your|his|her|their|our|my|an?|the\s+sellers?'?s?)\s+)(?:\w+\s+)?(?:numbers?|counter(?:\s*-?\s*offer)?|terms|offer|price|figures?|math|net|comps))\b(?!\s+(?:by|past)\b)`;
+const WORKING_RX = [
+  // "I'm working through them", "we're going over the counter now".
+  new RegExp(String.raw`\b${WE_NOW}${AT_WORK}\s+${ON_WHAT}`, "i"),
+  // "Still working on it.", "Thanks, running numbers on both today."
+  new RegExp(String.raw`(?:^|[.!?,;:\n]\s*)(?:still\s+)?${AT_WORK}\s+${ON_WHAT}`, "i"),
+  // "I'm pricing Selkirk myself right now."
+  new RegExp(String.raw`\b${WE_NOW}(?:pricing|underwriting)\b`, "i"),
+  // "…on my side", "…on our end".
+  /\b(?:working|running|confirming|checking|crunching|going\s+(?:through|over)|sorting|finali[sz]ing|finishing)\b[^.?!\n]{0,40}?\bon\s+(?:my|our)\s+(?:side|end)\b/i,
+  // "Still waiting on one piece of info before I finish the number" (2026-12-12): a
+  // wait that names nothing. One that names what we wait for ("the well
+  // test before we set the number") is a fact they can act on.
+  /\bwaiting\s+(?:on|for)\s+(?:(?:a|one|one\s+more|some|a\s+few|a\s+couple(?:\s+of)?)\s+)?(?:(?:more|last|final)\s+)?(?:piece|pieces|bit|bits|info|information|details?|things?)\b[^.?!\n]{0,40}?\b(?:finish|finali[sz]e|get|give|lock|nail|firm)\b[^.?!\n]{0,30}?\b(?:numbers?|offer|price|figure)\b/i,
+  // "Our number is still being worked out."
+  /\b(?:numbers?|offer|price|figure)\s+(?:is|are|'s)\s+(?:still\s+)?(?:being|getting)\s+(?:worked\s+(?:out|up)|finali[sz]ed|put\s+together|run|priced)\b/i,
+];
+
+/** claimsWorkingOnIt(reply) → the words, when a reply says we're working on it, running numbers or going through their counter; else "". */
+export function claimsWorkingOnIt(reply = "") {
+  const t = String(reply || "");
+  for (const re of WORKING_RX) {
+    const m = t.match(re);
+    if (m) return m[0].replace(/^[\s.!?,;:]+/, "").trim();
+  }
+  return "";
+}
+
+// Fed back to the model as the one correction (redraftOnGate), so it is the
+// rule itself, under the prompt's 200-character clip.
+export const WORKING_ON_IT_FLAG = "the draft says we're working on it, but nobody is working on it — never say you're working on it, running numbers or going through it; say you have it, and ask what moves it";
+
+/** workingOnItFlags(reply) → [WORKING_ON_IT_FLAG] | [] */
+export function workingOnItFlags(reply = "") {
+  return claimsWorkingOnIt(reply) ? [WORKING_ON_IT_FLAG] : [];
+}
+
 /* ---------- a second call promise ---------- */
 
 // Held for Matt, never rewritten (redraftOnGate reads it): the agent is

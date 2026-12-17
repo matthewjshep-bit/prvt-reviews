@@ -25,6 +25,7 @@ import { ROW_FEEDBACK_EVENT, ROW_FEEDBACK_LABEL, LEARNABLE_FEEDBACK, feedbackEvi
 import { ACTION_KINDS } from "./pipeline.js";
 import { AUDIT_KINDS } from "./conversation-audit.js";
 import { voiceFlags, hardVoiceKeys, savedTextFlags } from "./voice.js";
+import { laneOfDraft, LANE_PARTY } from "./draft-lane.js";
 
 export const COACH_KINDS = ["example", "rule", "instruction", "code_gap"];
 export const COACH_KIND_LABEL = {
@@ -69,7 +70,7 @@ const kindLabelOf = (rowKind, auditKind = "") => {
   return String(rowKind || "a row on Today").replace(/_/g, " ");
 };
 const baseOf = (d) => ({
-  id: d.id, party: d.party || "agent", intent: d.intent || "other", kind: d.outbound?.kind || null,
+  id: d.id, party: d.party || "agent", lane: laneOfDraft(d) || "unknown", intent: d.intent || "other", kind: d.outbound?.kind || null,
   theySaid: clip(d.inbound), botWrote: clip(d.reply),
   why: d.feedback ? { code: d.feedback.code, label: DRAFT_FEEDBACK_LABEL[d.feedback.code] || d.feedback.code, note: clip(d.feedback.note, 300) } : null,
 });
@@ -97,7 +98,9 @@ export function gatherSignals({ drafts = [], audit = null, stats = null, errors 
   const dismissals = recent.filter(personDismissed).sort(newest)
     .slice(0, SIGNAL_CAP).map((d) => ({ ...base(d), flags: (d.flags || []).slice(0, 6).map((f) => clip(f, 160)) }));
   const yours = recent.filter((d) => d.answeredBy === "you").sort(newest)
-    .slice(0, SIGNAL_CAP).map(base);
+    // What you said instead (kept since 2026-12-12): without it the coach knew
+    // you answered and never what the better answer was.
+    .slice(0, SIGNAL_CAP).map((d) => ({ ...base(d), ...(d.answeredWith ? { youSent: clip(d.answeredWith) } : {}) }));
   const held = recent.filter((d) => d.heldAt && ms(d.heldAt) >= from).sort(newest)
     .slice(0, SIGNAL_CAP).map(base);
 
@@ -167,7 +170,13 @@ export function gatherSignals({ drafts = [], audit = null, stats = null, errors 
   // Something a person DID, or something that broke. A quiet day with only
   // audit findings is the audit's business, not a lesson.
   const empty = !(edits.length || dismissals.length || yours.length || held.length || promiseDismissals.length || rowFeedback.length || blocked.length || errs.length || auditErrors.length);
-  return { since: new Date(from).toISOString(), until: new Date(now).toISOString(), edits, dismissals, yours, held, promiseDismissals, rowFeedback, counterEvidence, blocked, needsHuman, weakIntents, auditKinds, auditErrors, errors: errs, counts, knownIds, empty };
+  // Whose conversation each id came from, so a lesson stays in it (validateProposal).
+  const lanes = {};
+  for (const r of [...edits, ...dismissals, ...yours, ...held]) lanes[r.id] = r.lane;
+  const laneById = new Map(drafts.filter(Boolean).map((d) => [d.id, laneOfDraft(d) || "unknown"]));
+  for (const r of rowFeedback) if (r.draftId) lanes[r.id] = lanes[r.draftId] = laneById.get(r.draftId) || "unknown";
+  for (const id of knownIds) if (!lanes[id] && laneById.has(id)) lanes[id] = laneById.get(id);
+  return { since: new Date(from).toISOString(), until: new Date(now).toISOString(), edits, dismissals, yours, held, promiseDismissals, rowFeedback, counterEvidence, blocked, needsHuman, weakIntents, auditKinds, auditErrors, errors: errs, counts, knownIds, lanes, empty };
 }
 
 /* ---------- what the model is asked ---------- */
@@ -175,7 +184,7 @@ export function gatherSignals({ drafts = [], audit = null, stats = null, errors 
 export const COACH_SYSTEM = `You are the coach for a text-message bot used by a small real-estate investment company. The bot drafts replies to listing agents and to investor buyers; the owner reviews them, and either sends them as written, edits them, dismisses them, or answers by hand. You are shown one day of those verdicts. Your job is to say what, if anything, the bot should learn from them.
 
 You may propose four kinds of change:
-- "example": one exchange that teaches the bot's voice. theySaid is the message that came in; weSay is what the OWNER actually sent (their edit), never the bot's draft and never words you wrote. Only propose one when the owner's edit shows a repeatable preference — shorter, plainer, a phrase they always cut — not a one-off fact.
+- "example": one exchange that teaches the bot's voice. theySaid is the message that came in; weSay is what the OWNER actually sent (youSent: their edit, or what they typed themselves), never the bot's draft and never words you wrote. Only propose one when the owner's edit shows a repeatable preference — shorter, plainer, a phrase they always cut — not a one-off fact.
 - "rule": one short house rule the bot must never break, in the imperative, under 200 characters. Only when the same mistake appears more than once.
 - "instruction": one or two sentences of standing guidance for one party (agent or investor), for judgement calls a rule is too blunt for.
 - "code_gap": something no wording can fix — a bug, a gate that fires wrongly, a missing capability, a repeated runtime error. Give a title, the suspected area, and a one-sentence test that would fail today.
@@ -189,6 +198,8 @@ The data may include "rowFeedback": the owner saying directly, on a row of the a
 - "Shouldn't have replied": the bot answered when it should have stayed out. Propose a rule or an instruction naming the situation.
 - "Wrong tone", "Wrong facts", "Wrong number", "Too long", "Missed the question": what was wrong with the words of the bot's draft (botWrote). Treat them as you would the same reason on a dismissed draft.
 "counterEvidence" lists rows the owner marked "Right to hand it to me": nothing to learn, and never build a lesson on them. If a rowFeedback note contradicts the current guidance, say so in "why" and propose the change.
+
+Each verdict names its lane: agent (listing agents), investor (buyers), owner (homeowners on a luxury lot) or builder (the builders who buy those lots). They are four different conversations. Never build one proposal on verdicts from two lanes. From the owner and builder lanes propose only an "example" or a "code_gap": rules and instructions reach the other lanes too.
 
 Hard limits. Break one and the proposal is thrown away:
 - Never mention a dollar amount, a percentage, a fee, earnest money, what the company may or may not commit to, auto-send, or the counter band. Those are set by hand.
@@ -232,7 +243,7 @@ export function buildCoachContext({ signals, config = {} } = {}) {
     // writes these; it is shown them so it doesn't propose them again.
     answers: (config.answers || []).map((a) => ({ party: a.party, question: clip(a.question, 200), answer: clip(a.answer, 200) })),
   };
-  const { knownIds: _k, empty: _e, ...shown } = signals || {};
+  const { knownIds: _k, empty: _e, lanes: _l, ...shown } = signals || {};
   return `CURRENT GUIDANCE (do not repeat it):\n${JSON.stringify(current, null, 1)}\n\nTODAY'S VERDICTS:\n${JSON.stringify(shown, null, 1)}`;
 }
 
@@ -250,6 +261,9 @@ const STREET = /\b\d{1,6}\s+(?:[NSEW]{1,2}\.?\s+)?[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-
 /** A phone number, an email or a street address: never kept in standing guidance. */
 export const hasContactDetails = (text) => { const t = String(text || ""); return PHONE.test(t) || EMAIL.test(t) || STREET.test(t); };
 
+/** An amount, a fee, or what we may commit to: hand-edited only, never learned. */
+export const touchesMoneyOrLimits = (text) => { const t = String(text || ""); return MONEY.test(t) || HANDS_OFF.test(t); };
+
 const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** The text a proposal would put in front of the bot (not the why, which only a person reads). */
@@ -263,8 +277,11 @@ export function proposalDedupeKey(p) {
  * validateProposal(raw, { config, knownIds }) → { ok, reason, proposal }
  *
  * The model is asked to stay inside the lines; this is what holds it there.
+ * `lanes` (gatherSignals) is whose conversation each id came from: a lesson
+ * off homeowners or builders stays an example in that lane, and one built on
+ * two lanes is turned down.
  */
-export function validateProposal(raw, { config = {}, knownIds = [] } = {}) {
+export function validateProposal(raw, { config = {}, knownIds = [], lanes = {} } = {}) {
   const no = (reason) => ({ ok: false, reason, proposal: null });
   if (!raw || typeof raw !== "object" || !COACH_KINDS.includes(raw.kind)) return no("not a kind the coach may propose");
   const known = new Set(knownIds);
@@ -282,6 +299,13 @@ export function validateProposal(raw, { config = {}, knownIds = [] } = {}) {
   } else {
     // Guidance with no draft behind it is the model's opinion, not the owner's.
     if (!evidence.length) return no("cites no draft from today");
+    const from = [...new Set(evidence.map((id) => lanes[id]).filter(Boolean))];
+    const own = from.filter((l) => l === "owner" || l === "builder");
+    if (own.length && from.length > 1) return no("mixes two kinds of conversation");
+    if (own.length) {
+      if (raw.kind !== "example") return no(`a ${raw.kind} from ${own[0]} conversations would reach everyone — propose an example`);
+      p.lane = own[0]; p.party = LANE_PARTY[own[0]];
+    }
     if (raw.kind === "example") {
       p.theySaid = clip(raw.theySaid, CAPS.exampleChars); p.weSay = clip(raw.weSay, CAPS.exampleChars);
       if (!p.theySaid || !p.weSay) return no("an example needs both sides");
@@ -333,7 +357,7 @@ export function validateProposal(raw, { config = {}, knownIds = [] } = {}) {
  * Validate, drop what was already proposed (open, applied, filed) or turned
  * down inside the quiet period, dedupe within the batch, cap the night.
  */
-export function screenProposals(raws = [], { config = {}, knownIds = [], existing = [], now = Date.now() } = {}) {
+export function screenProposals(raws = [], { config = {}, knownIds = [], lanes = {}, existing = [], now = Date.now() } = {}) {
   const kept = [], dropped = [];
   const quietFrom = now - REJECT_QUIET_DAYS * 86400000;
   const seen = new Set();
@@ -343,7 +367,7 @@ export function screenProposals(raws = [], { config = {}, knownIds = [], existin
     if (!settledNo || ms(e.updatedAt || e.createdAt) >= quietFrom) seen.add(e.dedupeKey);
   }
   for (const raw of Array.isArray(raws) ? raws : []) {
-    const v = validateProposal(raw, { config, knownIds });
+    const v = validateProposal(raw, { config, knownIds, lanes });
     if (!v.ok) { dropped.push({ kind: raw?.kind || "?", reason: v.reason }); continue; }
     if (seen.has(v.proposal.dedupeKey)) { dropped.push({ kind: v.proposal.kind, reason: "already proposed, or turned down this month" }); continue; }
     if (kept.length >= MAX_PROPOSALS_PER_NIGHT) { dropped.push({ kind: v.proposal.kind, reason: "over the nightly cap" }); continue; }
@@ -379,7 +403,7 @@ export function applyProposal(config = {}, p) {
       if (i >= 0) { undo.removed = { index: i, value: next.examples[i] }; next.examples.splice(i, 1); }
     }
     const id = exampleIdFor(p.id);
-    next.examples.push({ id, party: p.party || "any", theySaid: p.theySaid, weSay: p.weSay });
+    next.examples.push({ id, party: p.party || "any", ...(p.lane ? { lane: p.lane } : {}), theySaid: p.theySaid, weSay: p.weSay });
     undo.added = id;
   } else if (p.kind === "instruction") {
     const cur = String(next.parties[p.party]?.instructions || "");

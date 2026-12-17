@@ -1,7 +1,9 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DealModal, BuyerFeedback, outcomeDraft, outcomeLine, datesNote } from "../DealsView.jsx";
+import DealModal from "../DealModal.jsx";
+import { BuyerFeedback } from "../DealBuyers.jsx";
+import { closedOn, datesNote, feeMonthMove, localYmd, noSalePrice, outcomeDraft, outcomeLine, saleForm } from "../deal-words.js";
 import PsaModal from "../PsaModal.jsx";
 
 // 2026-11-09: a deal keeps its deadlines and records who bought it.
@@ -34,7 +36,7 @@ test("a recorded sale reads as one line on the deal", () => {
 
 test("the deal says where its dates came from, so a guess is checked against the paper", () => {
   expect(datesNote(deal({ datesFrom: { inspection: "psa", closing: "terms", earnest: "letter" }, earnestMoney: 1000, earnestDue: "feasibility" })))
-    .toBe("Inspection end from the PSA we wrote. Closing from our standard terms. Earnest $1,000, due after the inspection. Check them against the signed paper.");
+    .toBe("Inspection end from the contract we wrote. Closing from our standard terms. Earnest $1,000, due after the inspection. Check them against the signed paper.");
   expect(datesNote(deal({ datesFrom: { inspection: "psa_short_sale", closing: "", earnest: "" } })))
     .toBe("Inspection end not set: a short sale's starts at the lienholder's approval. Check them against the signed paper.");
   expect(datesNote(deal())).toBe("");
@@ -77,5 +79,60 @@ test("the outcome form starts from the assignment's total when no buyer agreed a
   // A closed deal with nothing recorded can record it, starting from the assignment.
   const html = renderToStaticMarkup(<DealModal offer={{ ...offer(deal({ stage: "closed", investors: noAgreed.investors })), ...signed }} settings={{}}
     onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
-  expect(html).toContain("Record who bought it");
+  expect(html).toContain("Add what the buyer paid");
+});
+
+// Audit 2026-12-10 CG-3: 7 closed deals, 3 with an outcome, 0 with a price.
+// A sale saved with no price looked finished on the deal ("Sold to Oak Tran ·
+// closed Nov 5"), so nothing asked for the number.
+test("a closed deal with no sale price says the price is missing and asks for it", () => {
+  const noPrice = deal({ stage: "closed", outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: null, fee: null, closedAt: "2026-11-05" } });
+  const html = render(offer(noPrice));
+  expect(html).toContain("Add what the buyer paid");
+  // A recorded price asks for nothing.
+  const priced = deal({ stage: "closed", outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: 312000, fee: 12000, closedAt: "2026-11-05" } });
+  expect(render(offer(priced))).not.toContain("Add what the buyer paid");
+  // Nor does a deal still under contract.
+  expect(render(offer(deal({ stage: "under_contract" })))).not.toContain("Add what the buyer paid");
+  // Closed with nothing recorded at all says it too.
+  expect(render(offer(deal({ stage: "closed" })))).toContain("Add what the buyer paid");
+  // The Deals list rows use the same test, so the missing ones show without opening each deal.
+  expect(noSalePrice(noPrice)).toBe(true);
+  expect(noSalePrice(priced)).toBe(false);
+  expect(noSalePrice(deal({ stage: "under_contract" }))).toBe(false);
+});
+
+// 2026-12-16 audit (DEAL-14): a sale is asked for once, when the deal is
+// assigned. Closing it weeks later kept that day, so the deal read "closed
+// Nov 5" on a house that closed in December.
+test("a deal assigned in November and closed in December doesn't say it closed in November", () => {
+  const d = deal({ stage: "closed",
+    outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: 312000, fee: 12000, closedAt: "2026-11-05", at: "2026-11-05T20:00:00.000Z" },
+    stageHistory: [{ stage: "assigned", ts: "2026-11-05T20:00:00.000Z" }, { stage: "closed", ts: "2026-12-10T20:00:00.000Z" }] });
+  expect(outcomeLine(d)).toBe("Sold to Oak Tran for $312,000 · our fee $12,000 · assigned Nov 5, closed Dec 10");
+  // Once the closing is recorded on its own, its date is the one shown.
+  expect(outcomeLine({ ...d, outcome: { ...d.outcome, closedAt: "2026-12-09", at: "2026-12-10T20:00:00.000Z" } })).toContain("closed Dec 9");
+});
+
+test("moving an assigned deal to Closed asks for the sale again, with the recorded numbers and today's date", () => {
+  const d = deal({ outcome: { buyerContactId: "b-oak", buyerName: "Oak Tran", price: 312000, fee: 12000, closedAt: "2026-11-05", at: "2026-11-05T20:00:00.000Z" } });
+  expect(saleForm(d, {}, { stage: "closed" })).toEqual({ stage: "closed", buyerContactId: "b-oak", buyerName: "Oak Tran", price: "312000", fee: "12000", closedAt: localYmd(), from: "" });
+  // Editing it keeps the day that's stored, and moves nothing.
+  expect(saleForm(d)).toMatchObject({ stage: null, closedAt: "2026-11-05" });
+  // Nothing recorded yet: the form starts as it always has.
+  expect(saleForm(deal(), {}, { stage: "closed" })).toMatchObject({ stage: "closed", price: "312000", from: "agreed" });
+});
+
+test("a closing date in another month says which month Reports will count the fee in", () => {
+  const d = deal({ outcome: { buyerName: "Oak Tran", price: 312000, fee: 12000, closedAt: "2026-11-05" } });
+  expect(feeMonthMove(d, "2026-12-10")).toBe("Reports counts this fee in November. Saving moves it to December.");
+  expect(feeMonthMove(d, "2026-11-28")).toBe("");
+  expect(feeMonthMove(deal(), "2026-12-10")).toBe("");
+});
+
+test("the Closed list goes by the day a deal closed, not the day it was assigned", () => {
+  const history = [{ stage: "assigned", ts: "2026-11-05T20:00:00.000Z" }, { stage: "closed", ts: "2026-12-10T20:00:00.000Z" }];
+  expect(closedOn(deal({ stage: "closed", stageHistory: history, outcome: { closedAt: "2026-11-05", at: "2026-11-05T20:00:00.000Z" } }))).toBe("2026-12-10");
+  expect(closedOn(deal({ stage: "closed", stageHistory: history }))).toBe("2026-12-10");
+  expect(closedOn(deal({ stage: "closed", stageHistory: history, outcome: { closedAt: "2026-12-09", at: "2026-12-10T20:00:00.000Z" } }))).toBe("2026-12-09");
 });

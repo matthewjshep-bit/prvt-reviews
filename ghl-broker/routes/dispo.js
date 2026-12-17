@@ -40,7 +40,7 @@ import { startInvestorReads, getReadJob, publicReadJob, planReads, investorReadS
 import { store } from "../store.js";
 import { createMemo, heavyGate, settingsSig } from "../read-memo.js";
 import { mapPool } from "../map-pool.js";
-import { queueBlastDrafts, normalizeDispoAutopilot, catchUpDue, blastChannel, blastChannels, resumePulledBack, sampleBlastTexts } from "../dispo-autopilot.js";
+import { queueBlastDrafts, dealTextMode, normalizeDispoAutopilot, catchUpDue, blastChannel, blastChannels, resumePulledBack, sampleBlastTexts } from "../dispo-autopilot.js";
 import { planBuyerPulse, startBuyerPulse, previewBuyerPulse, getBuyerPulseJob, CURSOR_NAME as PULSE_CURSOR } from "../buyer-pulse.js";
 import { runShowingSweep } from "../showing-sweep.js";
 import { startLedgerBackfill, getLedgerJob } from "../deal-ledger.js";
@@ -187,7 +187,7 @@ export default function createDispoRouter({ resolveLocation }) {
     const key = String(saved?.aiApiKey || "").trim();
     if (!key) {
       throw Object.assign(
-        new Error("Anthropic API key required — add it in Settings → AI features"),
+        new Error("Anthropic API key required — add it in Settings → Connections"),
         { http: 400 }
       );
     }
@@ -486,7 +486,7 @@ export default function createDispoRouter({ resolveLocation }) {
     const warnings = warning ? [warning] : [];
     if (!tags.length) {
       throw Object.assign(
-        new Error(`No investor tags matched. Configured: ${patterns.join(", ")}. Check Settings → Dispositions.`),
+        new Error(`No investor tags matched. Configured: ${patterns.join(", ")}. Check Automation → Buyer texts → Setup → Buyer tags.`),
         { http: 400 }
       );
     }
@@ -718,7 +718,7 @@ export default function createDispoRouter({ resolveLocation }) {
       const contactIds = Array.isArray(req.body?.contactIds) ? req.body.contactIds.map(String).slice(0, 500) : null;
       const limit = Math.max(0, Math.min(1000, Math.round(Number(req.body?.limit) || 0)));
       const dryRun = req.body?.dryRun !== false;
-      if (!dryRun && !String(saved.aiApiKey || "").trim()) throw Object.assign(new Error("Add the Anthropic key in Settings → AI features first"), { http: 400 });
+      if (!dryRun && !String(saved.aiApiKey || "").trim()) throw Object.assign(new Error("Add the Anthropic key in Settings → Connections first"), { http: 400 });
       const job = startInvestorReads({ client, locationId, store, saved, contactIds, limit, dryRun, trigger: "manual" });
       res.json({ ok: true, job: publicReadJob(job) });
     } catch (err) { fail(res, err); }
@@ -993,6 +993,10 @@ export default function createDispoRouter({ resolveLocation }) {
         sends: (offer.deal.blasts || []).map((b, i) => ({ send: b.wave || i + 1, at: b.at, ...(b.resumedAt ? { resumedAt: b.resumedAt } : {}), count: b.count ?? (b.contactIds || []).length, via: b.via || "app" })),
         ghlTags: offer.deal.blastTags || [],
         alreadySent: ranked.filter((i) => i.alreadyBlasted).length,
+        // Who those are, and whether a text queued now goes by itself: what
+        // Find buyers marks and says before the press (2026-12-16).
+        alreadyIds: ranked.filter((i) => i.alreadyBlasted).map((i) => i.contactId),
+        texts: dealTextMode(saved, { sendsEnabled: CARD_SENDS_ENABLED, blastsEnabled: DISPO_BLASTS_ENABLED }),
         catchUp, wouldGet, leftOff,
         // The deal text as it would read now, each phrasing, and what it was
         // built from (Autopilot → Investors).

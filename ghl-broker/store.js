@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { laneOfDraft } from "./shared/draft-lane.js";
 import { dbEnabled, query, migrate } from "./db.js";
 import { DEAL_SENT_TYPES as DEAL_SEND_EVENT_TYPES } from "./shared/buyer-score.js";
 import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, toListOffer, leanOfferDoc, effectiveStatus, OPEN_STATUSES } from "./shared/offer-status.js";
@@ -30,11 +31,13 @@ export const APP_ERROR_REOPEN_DAYS = 3;
 // the mechanism and its subject. Change the SQL and this together.
 // `standard` and `detailKind`: which fixed text went and what a check-in
 // named, for the text scoreboard (ghl-broker/outreach-scorecard.js).
+// `promptVersion`: which prompt wrote it, for what-happened-next
+// (ghl-broker/reply-outcomes.js).
 const DRAFT_LEDGER_OUTBOUND = ["kind", "offerId", "address", "forMatt", "step", "label", "segment", "reason", "standard", "detailKind"];
 export function draftLedgerRow(d = {}) {
   const keep = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
   return {
-    ...keep(d, ["id", "locationId", "contactId", "status", "createdAt", "contactName", "sendAt", "sentAt", "autoSent", "intent", "party", "channel"]),
+    ...keep(d, ["id", "locationId", "contactId", "status", "createdAt", "contactName", "sendAt", "sentAt", "autoSent", "intent", "party", "channel", "promptVersion"]),
     hasInbound: Boolean(String(d.inbound || "").trim()),
     ...(d.outbound && typeof d.outbound === "object" ? { outbound: keep(d.outbound, DRAFT_LEDGER_OUTBOUND) } : {}),
   };
@@ -49,12 +52,13 @@ export function draftLedgerRow(d = {}) {
 // words (pending/sold, annoyed), and it is a text, not the ~10KB of prompt
 // context a whole draft carries. Every value comes off the doc, as the whole
 // draft would give it. Change draftActivityQuery and this together.
-export const DRAFT_ACTIVITY_FIELDS = ["id", "locationId", "contactId", "status", "createdAt", "updatedAt", "sendAt", "sentAt", "autoSent", "intent", "answeredBy", "inbound"];
-export const DRAFT_ACTIVITY_OUTBOUND = ["kind", "offerId"];
+export const DRAFT_ACTIVITY_FIELDS = ["id", "jobId", "locationId", "contactId", "status", "createdAt", "updatedAt", "sendAt", "sentAt", "autoSent", "intent", "answeredBy", "inbound"];
+export const DRAFT_ACTIVITY_OUTBOUND = ["kind", "offerId", "step"];
 export function draftActivityRow(d = {}) {
   const keep = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
   return {
     ...keep(d, DRAFT_ACTIVITY_FIELDS),
+    ...(d.delivery?.status ? { delivery: { status: d.delivery.status } } : {}),
     ...(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound) ? { outbound: keep(d.outbound, DRAFT_ACTIVITY_OUTBOUND) } : {}),
   };
 }
@@ -68,6 +72,7 @@ export function draftActivityQuery({ locationId, since = null, limit = 4000 }) {
   return {
     text: `select jsonb_strip_nulls(jsonb_build_object(
          ${DRAFT_ACTIVITY_FIELDS.map(field).join(", ")},
+         'delivery', case when doc #>> '{delivery,status}' <> '' then jsonb_build_object('status',doc #> '{delivery,status}') end,
          'outbound', case when jsonb_typeof(doc->'outbound') = 'object' then jsonb_build_object(${DRAFT_ACTIVITY_OUTBOUND.map(out).join(", ")}) end
        )) as doc
        from reply_drafts where location_id = $1${where}
@@ -393,6 +398,19 @@ export function claimReplyDraftQuery({ id, from = "scheduled", at, dueBy = null 
  * Postgres backend
  * ============================================================= */
 
+// Scope by message provenance. A single GHL contact can participate in both businesses.
+const ownerKinds = ["lot_owner_open","lot_owner_follow"];
+const luxurySql = `(coalesce(doc->>'lane','') in ('owner','builder','luxury')
+  or coalesce(doc->>'partySource','') in ('lot_owner','lot-finder')
+  or coalesce(doc->>'party','')='owner'
+  or coalesce(doc#>>'{autoSend,code}','')='owner_lane'
+  or coalesce(doc#>>'{outbound,kind}','') in ('lot_owner_open','lot_owner_follow'))`;
+const laneSql = lane => lane==="luxury" ? " and "+luxurySql : lane==="agents" ? " and not "+luxurySql : "";
+function inMessageLane(d,lane) {
+  const luxury = laneOfDraft(d)==="owner" || ["owner","builder","luxury"].includes(d.lane) || ownerKinds.includes(d.outbound?.kind);
+  return lane==="luxury" ? luxury : lane==="agents" ? !luxury : true;
+}
+
 const pgStore = {
   // `onSchema(result)` hears how the migration went as soon as it is known,
   // before the slower backfills below: the broker records a failure under
@@ -470,6 +488,13 @@ const pgStore = {
     return lean ? rows.map((r) => toListOffer(r.doc)) : rows.map((r) => r.doc);
   },
   // See pendingSendsQuery. Full documents, but only the few waiting on a send.
+  async countPendingLetters(locationId) {
+    const {rows} = await query(
+      `select count(*)::int as n from offers where location_id=$1
+       and jsonb_typeof(doc->'autoSendPending')='object'
+       and coalesce(doc->'deal','null'::jsonb) in ('null'::jsonb,'false'::jsonb)`, [locationId]);
+    return rows[0].n;
+  },
   async listPendingOfferSends(locationId, { limit = 300, floatedSince = null } = {}) {
     const { text, params } = pendingSendsQuery({ locationId, limit, floatedSince });
     const { rows } = await query(text, params);
@@ -505,6 +530,12 @@ const pgStore = {
   // cash_amount from the COLUMN (it feeds the dashboard's daily cash buckets),
   // so a doc-only write would leave the table showing one number and the chart
   // another, permanently. Every caller passes a whole doc, so mirror all three.
+  async replaceReviewDraft(original,doc) {
+    const {rowCount}=await query(
+      "update offers set doc=$2, updated_at=now() where id=$1 and doc=$3::jsonb and status='draft'",
+      [original.id,doc,original]);
+    return rowCount===1;
+  },
   async updateOffer(id, doc) {
     const { rowCount } = await query(
       `update offers set doc = $2, contact_id = $3, address = $4, cash_amount = $5,
@@ -769,7 +800,7 @@ const pgStore = {
   // `outbound` object, such as a blast it couldn't schedule). Deals reads the
   // buyers' held replies this way (2026-12-05), so fifty newer agents' drafts
   // can't hide one.
-  async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
+  async listReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
@@ -780,25 +811,77 @@ const pgStore = {
     if (intent) { params.push(intent); where += ` and (doc->>'intent') = $${params.length}`; }
     if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
     if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
-    params.push(limit);
+    const size = params.push(limit);
+    const page = offset == null ? "" : ` offset $${params.push(offset)}`;
     const { rows } = await query(
-      `select doc from reply_drafts where location_id = $1${where}
-       order by ${dueBy ? "(doc->>'sendAt') asc" : "created_at desc"} limit $${params.length}`,
+      `select doc from reply_drafts where location_id = $1${where}${laneSql(messageLane)}
+       order by ${dueBy ? "(doc->>'sendAt') asc" : "created_at desc"}${page ? ", id" : ""} limit $${size}${page}`,
       params
+    );
+    return rows.map((r) => r.doc);
+  },
+  // The drafts a person corrected: sent with other words than the bot's, or
+  // marked with what was wrong (ghl-broker/reviewed-lessons.js, 2026-12-12).
+  async listReviewedDrafts(locationId, { since = null, limit = 300 } = {}) {
+    const { rows } = await query(
+      `select doc from reply_drafts
+        where location_id = $1 and status = any($2::text[]) and ($3::text is null or created_at >= $3::timestamptz)
+          and ((doc->>'edited') = 'true' or jsonb_typeof(doc->'feedback') = 'object')
+        order by created_at desc limit $4`,
+      [locationId, ["sent", "dismissed"], since, limit]
     );
     return rows.map((r) => r.doc);
   },
   // How many, with no limit: the held-replies count (audit 2026-12-05: the
   // outbox list stops at 50 a status, and the count read off it stopped
   // there too). `status` and `contactId` narrow as in listReplyDrafts.
-  async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+  // Archive only explicit IDs that are still unsent owner outreach. Never teach
+  // the reply coach from a campaign reset or touch a shared contact's GHL tags.
+  async archiveOwnerDrafts(locationId, ids) {
+    const at = nowIso();
+    const {rows} = await query(
+      `update reply_drafts set status='dismissed', updated_at=$3,
+        doc=doc || jsonb_build_object('status','dismissed','dismissedBy','luxury_reset',
+          'sendAt',null,'dismissedAt',$4::text,'updatedAt',$4::text)
+       where location_id=$1 and id=any($2::uuid[]) and status='draft'
+         and doc->>'status'='draft' and doc#>>'{outbound,kind}'=any($5::text[])
+         and coalesce(doc->>'inbound','')='' and doc->>'sentAt' is null
+         and doc->>'sendingAt' is null returning id`, [locationId,ids,at,at,ownerKinds]);
+    return rows.length;
+  },
+  // `party` counts one side only, `exceptParty` every side but one, and
+  // `answersOnly` drafts answering something they wrote (as listReplyDrafts).
+  async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, party = null, exceptParty = null, answersOnly = false } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
     else if (status && !Array.isArray(status)) { params.push(status); where += ` and status = $${params.length}`; }
     if (contactId) { params.push(contactId); where += ` and contact_id = $${params.length}`; }
-    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}`, params);
+    if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
+    if (exceptParty) { params.push(exceptParty); where += ` and coalesce(doc->>'party', '') <> $${params.length}`; }
+    if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
+    const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}${laneSql(messageLane)}`, params);
     return Number(rows[0]?.n) || 0;
+  },
+  // The held drafts added up (2026-12-10 audit UX10-F2): by who started them
+  // (a machine-started draft carries an `outbound` object) and, for those,
+  // by kind and the hold's words, with how many were held before
+  // `staleBefore`. Counts and short reasons only; a person's reply is one
+  // count with no reason (its words can be theirs).
+  async heldDraftGroups(locationId, { messageLane = null, staleBefore = null } = {}) {
+    const { rows } = await query(
+      `select kind, machine, "humanReason", "autoReason", count(*)::int as n,
+              count(*) filter (where $2::text is not null and held < $2)::int as stale
+         from (select case when jsonb_typeof(doc->'outbound') = 'object' then doc #>> '{outbound,kind}' end as kind,
+                      coalesce(jsonb_typeof(doc->'outbound') = 'object', false) as machine,
+                      case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc->>'humanReason', ''), 160) else '' end as "humanReason",
+                      case when jsonb_typeof(doc->'outbound') = 'object' then left(coalesce(doc #>> '{autoSend,reason}', ''), 160) else '' end as "autoReason",
+                      coalesce(doc->>'heldAt', doc->>'createdAt') as held
+                 from reply_drafts where location_id = $1 and status = 'draft'${laneSql(messageLane)}) d
+        group by 1, 2, 3, 4 order by n desc limit 1000`,
+      [locationId, staleBefore]
+    );
+    return rows.map((r) => ({ kind: r.kind || null, machine: Boolean(r.machine), humanReason: r.humanReason || "", autoReason: r.autoReason || "", n: Number(r.n) || 0, stale: Number(r.stale) || 0 }));
   },
   // The send ledger: each row trimmed in SQL to what says what went, when, to
   // whom and by which mechanism (draftLedgerRow is the file backend's twin).
@@ -817,6 +900,7 @@ const pgStore = {
          'id', id, 'locationId', location_id, 'contactId', contact_id, 'status', status,
          'createdAt', doc->'createdAt', 'contactName', doc->'contactName', 'sendAt', doc->'sendAt', 'sentAt', doc->'sentAt',
          'autoSent', doc->'autoSent', 'intent', doc->'intent', 'party', doc->'party', 'channel', doc->'channel',
+         'promptVersion', doc->'promptVersion',
          'hasInbound', coalesce(length(btrim(doc->>'inbound')), 0) > 0,
          'outbound', case when jsonb_typeof(doc->'outbound') = 'object' then jsonb_build_object(${DRAFT_LEDGER_OUTBOUND.map(out).join(", ")}) end
        )) as doc
@@ -1468,6 +1552,15 @@ const pgStore = {
     );
     return rows;
   },
+  // Just the contact ids on the owner list, no docs: the agent roster only
+  // needs to know who is an owner (audit 2026-12-10 LX-7).
+  async listLotOwnerContactIds(locationId) {
+    const { rows } = await query(
+      `select distinct contact_id as "contactId" from lot_owners where location_id = $1 and contact_id is not null`,
+      [locationId]
+    );
+    return rows.map((r) => r.contactId);
+  },
   async getLotOwner(locationId, ownerKey) {
     const { rows } = await query(
       `select owner_key as "ownerKey", pocket_id as "pocketId", status, contact_id as "contactId", imported_at as "importedAt",
@@ -1495,7 +1588,9 @@ const pgStore = {
         `insert into lot_builders (id, location_id, builder_key, pocket_id, doc)
          values ($1,$2,$3,$4,$5)
          on conflict (location_id, builder_key)
-         do update set pocket_id = excluded.pocket_id, doc = lot_builders.doc || excluded.doc, last_seen = now()
+         do update set pocket_id = excluded.pocket_id, doc = lot_builders.doc ||
+           (case when excluded.doc->>'reach'='none' and lot_builders.doc ? 'reach'
+             then excluded.doc - 'reach' else excluded.doc end), last_seen = now()
          returning (xmax = 0) as created`,
         [uuid(), locationId, r.builderKey, r.pocketId, r.doc]
       );
@@ -1503,6 +1598,31 @@ const pgStore = {
       else updated++;
     }
     return { created, updated };
+  },
+  /* ---- luxury tracker (the Luxury page's hand-picked stages) ---- */
+  async listLuxuryTracker(locationId, side = null) {
+    const { rows } = await query(
+      `select side, key, stage, note, label, updated_at as "updatedAt"
+       from luxury_tracker where location_id = $1 and ($2::text is null or side = $2)`,
+      [locationId, side]
+    );
+    return rows.map((r) => ({ ...r, updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : r.updatedAt }));
+  },
+  async setLuxuryTracker(locationId, { side, key, stage, note = "", label = {} }) {
+    // Only the parts of the label we have: an empty name never wipes a saved one.
+    const kept = Object.fromEntries(Object.entries(label || {}).filter(([, v]) => v));
+    const { rows } = await query(
+      `insert into luxury_tracker (location_id, side, key, stage, note, label, updated_at)
+       values ($1,$2,$3,$4,$5,$6,now())
+       on conflict (location_id, side, key)
+       do update set stage = excluded.stage, note = excluded.note,
+         label = case when excluded.label = '{}'::jsonb then luxury_tracker.label else luxury_tracker.label || excluded.label end,
+         updated_at = now()
+       returning side, key, stage, note, label, updated_at as "updatedAt"`,
+      [locationId, side, key, stage, note, kept]
+    );
+    const r = rows[0];
+    return { ...r, updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : r.updatedAt };
   },
   async listLotBuilders(locationId, { pocketId = null, status = null, limit = 5000 } = {}) {
     const { rows } = await query(
@@ -1689,6 +1809,33 @@ const pgStore = {
   },
 
   /* ---- job cursors ---- */
+  // Reserve a paid read in one statement across overlapping workers.
+  async reserveDailyCredit(locationId, name, { day, cap, at }) {
+    if (!Number.isSafeInteger(cap) || cap < 1 || !day) return false;
+    const { rows } = await query(
+      `insert into job_cursors (location_id, name, at, doc)
+       values ($1,$2,$3,jsonb_build_object('day',$4::text,'cap',$5::int,'used',1))
+       on conflict (location_id,name) do update set at = excluded.at,
+         doc = jsonb_set(excluded.doc, '{used}', to_jsonb(case
+           when job_cursors.doc->>'day' = $4 then (job_cursors.doc->>'used')::int + 1 else 1 end))
+       where (job_cursors.doc->>'day') < $4 or
+          ((job_cursors.doc->>'day') = $4 and (job_cursors.doc->>'used')::int between 0 and ($5::int - 1))
+       returning name`, [locationId, name, at, day, cap]);
+    return rows.length === 1;
+  },
+  // Only one broker can acquire a sweep during a rolling deployment.
+  async compareJobCursor(locationId, name, prior, next) {
+    const result = prior ? await query(
+      `update job_cursors set at=$3, doc=$4 where location_id=$1 and name=$2
+       and at=$5 and doc=$6::jsonb returning name`,
+      [locationId,name,next.at,next.doc,prior.at,prior.doc]
+    ) : await query(
+      `insert into job_cursors (location_id,name,at,doc) values ($1,$2,$3,$4)
+       on conflict (location_id,name) do nothing returning name`,
+      [locationId,name,next.at,next.doc]
+    );
+    return result.rows.length === 1;
+  },
   async getJobCursor(locationId, name) {
     const { rows } = await query(
       `select at, doc from job_cursors where location_id = $1 and name = $2`, [locationId, name]);
@@ -2007,6 +2154,7 @@ const fileStore = (() => {
       data.gatekeeperHooks = data.gatekeeperHooks || {};
       data.lotOwners = data.lotOwners || {};
       data.lotBuilders = data.lotBuilders || {};
+      data.luxuryTracker = data.luxuryTracker || {};
       data.jobCursors = data.jobCursors || {};
       data.replyDrafts = data.replyDrafts || {};
       data.appErrors = data.appErrors || {};
@@ -2087,6 +2235,9 @@ const fileStore = (() => {
       // the row production sees.
       return lean ? rows.map((o) => toListOffer(leanOfferDoc(o))) : rows;
     },
+    async countPendingLetters(locationId) {
+      return (await this.listPendingOfferSends(locationId,{limit:Number.MAX_SAFE_INTEGER})).length;
+    },
     // Same answer as pendingSendsQuery: among the newest `limit`, never a deal.
     async listPendingOfferSends(locationId, { limit = 300, floatedSince = null } = {}) {
       ensure();
@@ -2139,6 +2290,13 @@ const fileStore = (() => {
     async getOffer(id) {
       ensure();
       return data.offers[id] || null;
+    },
+    async replaceReviewDraft(original,doc) {
+      ensure();
+      if(original.status!=="draft" || JSON.stringify(data.offers[original.id])!==JSON.stringify(original))return false;
+      data.offers[original.id]=doc;
+      persist();
+      return true;
     },
     async updateOffer(id, doc) {
       ensure();
@@ -2393,10 +2551,10 @@ const fileStore = (() => {
       persist();
       return full;
     },
-    async listReplyDrafts(locationId, { status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, limit = 100 } = {}) {
+    async listReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, since = null, dueBy = null, intent = null, party = null, answersOnly = false, offset = null, limit = 100 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
-        .filter((d) => d.locationId === locationId)
+        .filter((d) => d.locationId === locationId && inMessageLane(d,messageLane))
         .filter((d) => !status || (Array.isArray(status) ? status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
         .filter((d) => !since || (d.createdAt || "") >= since)
@@ -2404,16 +2562,57 @@ const fileStore = (() => {
         .filter((d) => !intent || d.intent === intent)
         .filter((d) => !party || d.party === party)
         .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
-        .sort(dueBy ? (a, b) => String(a.sendAt).localeCompare(String(b.sendAt)) : (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
-        .slice(0, limit);
+        .sort((a,b) => (dueBy ? String(a.sendAt).localeCompare(String(b.sendAt)) : (b.createdAt || "").localeCompare(a.createdAt || ""))
+          || (offset == null ? 0 : String(a.id).localeCompare(String(b.id))))
+        .slice(offset ?? 0, (offset ?? 0) + limit);
     },
-    async countReplyDrafts(locationId, { status = null, contactId = null } = {}) {
+    async listReviewedDrafts(locationId, { since = null, limit = 300 } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
-        .filter((d) => d.locationId === locationId)
+        .filter((d) => d.locationId === locationId && ["sent", "dismissed"].includes(d.status) && (!since || (d.createdAt || "") >= since))
+        .filter((d) => d.edited === true || (d.feedback && typeof d.feedback === "object" && !Array.isArray(d.feedback)))
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, limit);
+    },
+    async archiveOwnerDrafts(locationId, ids) {
+      ensure();
+      let changed=0;
+      const at=nowIso();
+      for (const id of ids) {
+        const d=data.replyDrafts[id];
+        if (d?.locationId!==locationId || d.status!=="draft" || d.inbound || d.sentAt || d.sendingAt ||
+          !ownerKinds.includes(d.outbound?.kind)) continue;
+        Object.assign(d,{status:"dismissed",dismissedBy:"luxury_reset",sendAt:null,dismissedAt:at,updatedAt:at});
+        changed++;
+      }
+      if(changed) persist();
+      return changed;
+    },
+    async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, party = null, exceptParty = null, answersOnly = false } = {}) {
+      ensure();
+      return Object.values(data.replyDrafts)
+        .filter((d) => d.locationId === locationId && inMessageLane(d,messageLane))
         .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
+        .filter((d) => (!party || d.party === party) && (!exceptParty || (d.party || "") !== exceptParty))
+        .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .length;
+    },
+    async heldDraftGroups(locationId, { messageLane = null, staleBefore = null } = {}) {
+      ensure();
+      const groups = new Map();
+      for (const d of Object.values(data.replyDrafts)) {
+        if (d.locationId !== locationId || d.status !== "draft" || !inMessageLane(d,messageLane)) continue;
+        const machine = Boolean(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound));
+        const row = { kind: machine ? d.outbound.kind || null : null, machine,
+          humanReason: machine ? String(d.humanReason || "").slice(0, 160) : "", autoReason: machine ? String(d.autoSend?.reason || "").slice(0, 160) : "" };
+        const k = JSON.stringify(row);
+        const g = groups.get(k) || { ...row, n: 0, stale: 0 };
+        g.n++;
+        const held = d.heldAt || d.createdAt || "";
+        if (staleBefore && held && held < staleBefore) g.stale++;
+        groups.set(k, g);
+      }
+      return [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 1000);
     },
     async listReplyDraftLedger(locationId, { status = null, since = null, limit = 20000 } = {}) {
       ensure();
@@ -2994,6 +3193,10 @@ const fileStore = (() => {
         .sort((a, b) => String(a.firstSeen).localeCompare(String(b.firstSeen)))
         .slice(0, limit);
     },
+    async listLotOwnerContactIds(locationId) {
+      ensure();
+      return [...new Set(Object.values(data.lotOwners).filter((o) => o.locationId === locationId && o.contactId).map((o) => o.contactId))];
+    },
     async getLotOwner(locationId, ownerKey) {
       ensure();
       return data.lotOwners[`${locationId}|${ownerKey}`] || null;
@@ -3016,16 +3219,35 @@ const fileStore = (() => {
       for (const r of rows) {
         const k = `${locationId}|${r.builderKey}`;
         const prev = data.lotBuilders[k];
+        const incoming = {...r.doc};
+        if(incoming.reach==="none" && prev?.doc?.reach) delete incoming.reach;
         data.lotBuilders[k] = {
           status: prev?.status || "new", contactId: prev?.contactId || null, importedAt: prev?.importedAt || null,
           firstSeen: prev?.firstSeen || nowIso(), lastSeen: nowIso(),
-          locationId, builderKey: r.builderKey, pocketId: r.pocketId, doc: { ...(prev?.doc || {}), ...r.doc },
+          locationId, builderKey: r.builderKey, pocketId: r.pocketId, doc: { ...(prev?.doc || {}), ...incoming },
         };
         if (prev) updated++;
         else created++;
       }
       persist();
       return { created, updated };
+    },
+    /* ---- luxury tracker ---- */
+    async listLuxuryTracker(locationId, side = null) {
+      ensure();
+      return Object.values(data.luxuryTracker)
+        .filter((r) => r.locationId === locationId && (!side || r.side === side))
+        .map(({ locationId: _l, ...r }) => ({ ...r }));
+    },
+    async setLuxuryTracker(locationId, { side, key, stage, note = "", label = {} }) {
+      ensure();
+      const k = `${locationId}|${side}|${key}`;
+      const prev = data.luxuryTracker[k];
+      const kept = Object.fromEntries(Object.entries(label || {}).filter(([, v]) => v));
+      data.luxuryTracker[k] = { locationId, side, key, stage, note, label: { ...(prev?.label || {}), ...kept }, updatedAt: nowIso() };
+      persist();
+      const { locationId: _l, ...row } = data.luxuryTracker[k];
+      return { ...row };
     },
     async listLotBuilders(locationId, { pocketId = null, status = null, limit = 5000 } = {}) {
       ensure();
@@ -3158,6 +3380,17 @@ const fileStore = (() => {
           // Whether our number really went (shared/offer-stage.js wasSent): the float and the sends.
           floatSentAt: o.floatSentAt || null, sends: o.sends || [],
         }));
+    },
+    async reserveDailyCredit(locationId, name, { day, cap, at }) {
+      ensure();
+      const key = `${locationId}|${name}`;
+      const prev = data.jobCursors[key]?.doc;
+      if (!Number.isSafeInteger(cap) || cap < 1 || !day || (prev && (!prev.day || prev.day > day))) return false;
+      const used = prev?.day === day ? Number(prev.used) : 0;
+      if (!Number.isSafeInteger(used) || used < 0 || used >= cap) return false;
+      data.jobCursors[key] = { at, doc: { day, cap, used: used + 1 } };
+      persist();
+      return true;
     },
     async getJobCursor(locationId, name) {
       ensure();

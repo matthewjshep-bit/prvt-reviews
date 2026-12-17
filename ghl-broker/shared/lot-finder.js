@@ -79,8 +79,8 @@ export const POCKET_DEFAULTS = Object.freeze({
 export const LOT_FINDER_FOCUS = Object.freeze(["builders", "both"]);
 // The flag a scheduled owner text wears once the lane is builders-only, and
 // the reason on its row. Its own words, not the lane breaker's (whose flag
-// says to clear it on the Offers page).
-export const OWNERS_PAUSED_FLAG = "owner texts are paused: the lane is building its builder list first (Luxury → Lots → Focus)";
+// says to let them send again).
+export const OWNERS_PAUSED_FLAG = "owner texts are paused: the lane is building its builder list first (Luxury → Lot finder → Focus)";
 
 export const LOT_FINDER_DEFAULTS = Object.freeze({
   enabled: false,
@@ -95,6 +95,17 @@ export const LOT_FINDER_DEFAULTS = Object.freeze({
   // owner, the owner's own record by name; Matt, 2026-11-29) or "lookup" (the
   // one-at-a-time instant lookup, 5 credits a hit).
   traceVia: "batch",
+  // Text an owner whose own top cell is on the do-not-call list (Matt,
+  // 2026-12-09: "we're soliciting to buy the property"). Off: such an owner is
+  // no_phone, as before. On: that cell is textable, and the owners dropped
+  // earlier for the list come back on the next run (dncRequalify). A litigator
+  // and a landline on top stay out either way.
+  textDncCells: false,
+  // Quote Zillow's Zestimate in an owner's follow-up ("we can likely pay close
+  // to 1.5M"; Matt, 2026-12-10), only when it sits at or under 90% of the
+  // county's land value (zestimateQuote): a Zestimate over the land is a house
+  // price, and a number we couldn't pay. Off: the follow-up has no number.
+  quoteZestimate: false,
   // Where the parcels come from: "county" (King County's free parcel map and
   // assessor files; Matt, 2026-11-30: the property-data API "is too expensive,
   // $1,500 a month") or "realestateapi" (the paid PropertySearch, the comps key).
@@ -156,6 +167,8 @@ export function normalizeLotFinder(raw) {
     dailyNew: int(r.dailyNew, D.dailyNew, 0, 100000),
     traceDailyCap: int(r.traceDailyCap, D.traceDailyCap, 0, 100000),
     traceVia: r.traceVia === "lookup" ? "lookup" : "batch",
+    textDncCells: r.textDncCells === true,
+    quoteZestimate: r.quoteZestimate === true,
     parcelSource: r.parcelSource === "realestateapi" ? "realestateapi" : "county",
     countyBuilders: r.countyBuilders === true,
     countyPocketsPerRun: int(r.countyPocketsPerRun, D.countyPocketsPerRun, 1, MAX_POCKETS),
@@ -333,8 +346,34 @@ export function phonesFromTrace(result = {}) {
     .filter((p) => { if (seen.has(p.number)) return false; seen.add(p.number); return true; });
 }
 
-/** reachable(phones) → the cells we may text: mobile, not on a do-not-call list, not a litigator. */
-export const reachable = (phones = []) => phones.filter((p) => p.type === "mobile" && !p.dnc && !p.litigator);
+/**
+ * reachable(phones, { dncOk }) → the cells we may text: mobile, not a
+ * litigator, and not on a do-not-call list unless `dncOk` (lotFinder.textDncCells).
+ */
+export const reachable = (phones = [], { dncOk = false } = {}) => phones.filter((p) => p.type === "mobile" && (dncOk || !p.dnc) && !p.litigator);
+
+// The reasons an owner was dropped for the do-not-call list alone: the batch
+// scrub's, the instant lookup's, and the older lookup's (which named a
+// litigator too, so its phones are checked again).
+const DNC_ONLY_WHY = /do-not-call/;
+
+/**
+ * dncRequalify(row) → [phone] | null
+ *
+ * A `no_phone` owner dropped only because their own top cell is on the
+ * do-not-call list, as the one phone to text once `textDncCells` is on; null
+ * for anyone else. The batch kept the scrubbed candidate (its scrub named a
+ * litigator separately); the lookup kept the owner's phones, and the top one
+ * must still be a cell from someone who isn't a litigator.
+ */
+export function dncRequalify(row = {}) {
+  const d = row?.doc || {};
+  if (row?.status !== "no_phone" || !DNC_ONLY_WHY.test(String(d.whyNoPhone || ""))) return null;
+  if (d.candidate) return [{ number: d.candidate, type: "mobile", dnc: true, litigator: false, rank: 1 }];
+  const top = (Array.isArray(d.ownerPhones) ? d.ownerPhones : []).slice().sort((a, b) => num(a?.rank, 99) - num(b?.rank, 99))[0];
+  if (!top?.number || top.type !== "mobile" || top.litigator) return null;
+  return [{ ...top, dnc: true }];
+}
 
 // A trace that matched this many phones matched several people: a guess, not an owner.
 export const AMBIGUOUS_PHONES = 9;
@@ -355,13 +394,14 @@ const nameKey = (s) => clean(s).toLowerCase().replace(/[^a-z]/g, "");
  *   - more than one candidate left, or a result of AMBIGUOUS_PHONES phones
  *     with no owner flag: no text (a guess);
  *   - their top-ranked phone only: texted if it's a clean cell (mobile, not
- *     on a do-not-call list, not a litigator); a landline or a DNC on top
+ *     on a do-not-call list unless `dncOk`, not a litigator); a landline or
+ *     a DNC on top
  *     means no text, never a lower-ranked number.
  *
  * `phones` keeps that person's numbers (for the record); `pick` is the one to
  * text, or null with `why`.
  */
-export function ownerPhone(result = {}, owner = {}) {
+export function ownerPhone(result = {}, owner = {}, { dncOk = false } = {}) {
   const persons = (Array.isArray(result?.persons) ? result.persons : []).filter((p) => p && p.deceased !== true);
   if (!persons.length) return { phones: [], pick: null, why: "no match" };
   const last = nameKey(owner.last), first = nameKey(owner.first);
@@ -379,7 +419,8 @@ export function ownerPhone(result = {}, owner = {}) {
   const top = own[0];
   if (!top) return { phones: [], pick: null, why: "the owner has no phone on file" };
   if (top.type !== "mobile") return { phones: own, pick: null, why: "the owner's top number is a landline" };
-  if (top.dnc || top.litigator) return { phones: own, pick: null, why: top.litigator ? "a litigator" : "the owner's top number is on a do-not-call list" };
+  if (top.litigator) return { phones: own, pick: null, why: "a litigator" };
+  if (top.dnc && !dncOk) return { phones: own, pick: null, why: "the owner's top number is on a do-not-call list" };
   return { phones: own, pick: top.number, why: "" };
 }
 
@@ -394,7 +435,8 @@ export function ownerPhone(result = {}, owner = {}) {
 // the first 49 went out in eight variants on 2026-11-23 and every text with
 // "local investor" was carrier-blocked (15 of 16, error 30007); every text
 // without it delivered (31 of 31). Matt prices every luxury lot himself, so
-// there is no number in any text.
+// there is no number in a first text (a follow-up may quote Zillow's:
+// FOLLOW_QUOTE_TEXTS, quoteZestimate).
 export const OPEN_TEXTS = [
   "Hey {first}, Matt Shepherd here. I work with builders building new construction homes in {pocket}. Wanted to ask whether you'd ever consider selling {street}. Open to a quick conversation about what we might be able to offer?",
   "Hi {first}, this is Matt Shepherd. I work with builders putting up new homes in {pocket} and {street} is the kind of lot they look for. Would you ever consider selling it?",
@@ -413,6 +455,31 @@ export const FOLLOW_TEXTS = [
   "Hi {first}, Matt Shepherd again about {street}. This is my last text on it. If it's a no, just say so.",
 ];
 
+// The follow-up with Zillow's number in it (quoteZestimate). No "$": carriers
+// read money as an ad (shared/voice.js). Each stays inside the 160 characters
+// a text to someone who hasn't written back gets, or the plain one goes.
+export const FOLLOW_QUOTE_TEXTS = [
+  "Hi {first}, Matt again about {street}. Zillow has it around {quote}, and we can likely pay close to that. Worth a quick talk?",
+  "{first}, Matt here on {street}. Zillow puts it near {quote} and we can likely pay close to that. Any interest?",
+  "Hi {first}, Matt Shepherd again about {street}. Zillow says about {quote}, and we can likely pay close to it. Open to talking?",
+];
+
+/** The share of the county's land value a Zestimate may be and still be quoted. */
+export const ZESTIMATE_LAND_SHARE = 0.9;
+
+/**
+ * zestimateQuote({ zestimate, landValue }) → the number to quote, rounded to
+ * the nearest 10k, or null. Only when the Zestimate is at or under 90% of the
+ * county's assessed land value: there the house adds nothing and we can likely
+ * pay it. No land value (the RealEstateAPI rows) or no Zestimate: no number.
+ */
+export function zestimateQuote({ zestimate = 0, landValue = 0 } = {}) {
+  const z = num(zestimate), land = num(landValue);
+  if (!(z > 0) || !(land > 0)) return null;
+  if (z > land * ZESTIMATE_LAND_SHARE) return null;
+  return Math.round(z / 10000) * 10000;
+}
+
 const kWords = (n) => {
   const v = Math.round(num(n));
   if (v >= 1000000) return `${(v / 1000000).toFixed(v % 1000000 === 0 ? 0 : v % 100000 === 0 ? 1 : 2).replace(/\.0$/, "")}M`;
@@ -420,9 +487,10 @@ const kWords = (n) => {
 };
 
 /**
- * lotOwnerText({ step, variant, first, street, bandLo, bandHi }) → the text, or
- * "" when a blank has nothing to fill it (no street, no band). A missing first
- * name drops the greeting rather than leaving a hole.
+ * lotOwnerText({ step, variant, first, street, bandLo, bandHi, quote }) → the
+ * text, or "" when a blank has nothing to fill it (no street, no band). A
+ * missing first name drops the greeting rather than leaving a hole. A
+ * follow-up given a quote (zestimateQuote) says the number.
  */
 /**
  * placeName(pocket, house) → the place an owner's first text names.
@@ -447,9 +515,15 @@ export function placeName(pocket = {}, house = {}) {
 }
 
 export function lotOwnerText(
-{ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0 } = {}) {
+{ step = "open", variant = 0, first = "", street = "", pocket = "", bandLo = 0, bandHi = 0, quote = null, template = "" } = {}) {
+  // A follow-up with a quote carries the number, if it still fits in 160.
+  if (step === "follow" && num(quote) > 0) {
+    const t = FOLLOW_QUOTE_TEXTS[Math.abs(Math.round(variant)) % FOLLOW_QUOTE_TEXTS.length];
+    const quoted = lotOwnerText({ step, variant, first, street, pocket, bandLo, bandHi, template: t }).replace(/\{quote\}/g, kWords(quote));
+    if (quoted && quoted.length <= 160) return quoted;
+  }
   const pool = step === "follow" ? FOLLOW_TEXTS : OPEN_TEXTS;
-  const t = pool[Math.abs(Math.round(variant)) % pool.length];
+  const t = template || pool[Math.abs(Math.round(variant)) % pool.length];
   const st = clean(street).split(",")[0];
   if (!st) return "";
   // The pocket's name is the neighborhood in the text; no name, no text.
@@ -457,8 +531,11 @@ export function lotOwnerText(
   if (step !== "follow" && !pk) return "";
   const f = clean(first).split(" ")[0];
   let out = t.replace(/\{street\}/g, st).replace(/\{pocket\}/g, pk).replace(/\{lo\}/g, kWords(bandLo)).replace(/\{hi\}/g, kWords(bandHi));
-  out = f ? out.replace(/\{first\}/g, f) : out.replace(/^\{first\},\s*/, "").replace(/^(Hi|Hey) \{first\},\s*/, "$1, ").replace(/\{first\}/g, "");
-  out = out.replace(/^Hi, (this|Matt)/, "Hi, $1").replace(/^([a-z])/, (m) => m.toUpperCase());
+  // No first name (a trust, an LLC): no greeting at all. "Hi, Matt Shepherd…"
+  // is a bare greeting the voice check holds as reading like a machine
+  // (2026-12-10: every no-name first text waited for Matt instead of going).
+  out = f ? out.replace(/\{first\}/g, f) : out.replace(/^(?:(?:Hi|Hey) )?\{first\},\s*/, "").replace(/\{first\}/g, "");
+  out = out.replace(/^([a-z])/, (m) => m.toUpperCase());
   return out.slice(0, TEXT_MAX);
 }
 
@@ -687,7 +764,7 @@ export function lotHold(pocket = null, { lotSqft = 0, yearBuilt = 0, why = "" } 
 // The owner-side playbook, in the method's words. The agent-side bot wears
 // this instead of the listing-agent one when the contact is a homeowner the
 // lot finder texted (reply-agent.js: party agent, lane owner). Editable in
-// Autopilot → Lots; this is the default.
+// Luxury → Lot finder; this is the default.
 export const OWNER_PLAYBOOK =
   "WHO YOU ARE TALKING TO: a HOMEOWNER, not an agent. They own an older house on a large lot in a neighborhood where builders tear down and build new. " +
   "We texted them first. They may be curious, wary, or offended; they are never a lead to be worked. Warm, plain, short.\n" +
@@ -697,6 +774,7 @@ export const OWNER_PLAYBOOK =
   "WHAT WE OFFER THEM: privacy (no listing, no sign, no showings, the neighbors never know), speed and certainty (a clean sale with no financing contingency, a date they choose), and staying put after closing for a couple of months if they need it to buy their next house — builders need that time for survey, permits and plans anyway.\n" +
   "PRICE: Matt prices every luxury lot himself. NEVER give a number, a range, a band or a per-square-foot figure, and never say what a builder pays. If OUR OFFERS already has a number for their house, that is our number and you may repeat it, never above it. When they ask what we'd pay, say Matt puts a number together once he's looked at the lot, and ask what they'd need to see and when they'd want to move. " +
   "You may say what a sale costs them the other way: listing with an agent runs about eight percent in commissions and closing, and we take that out of the equation. If they say the Zestimate says X, say it prices the house, not the lot, and in a neighborhood like theirs the lot is the value. " +
+  "If OUR earlier text to them already quoted Zillow's number and said we can likely pay close to it, you may stand by that: close to that number, never above it, and Matt confirms it once he's looked at the lot. " +
   "If they say it's worth way more, don't argue: ask what number they have in mind, and let Matt decide. A number from them is a counter, not a no.\n" +
   "THE GOAL: a short phone call with a person on our side about the lot and what they need. Ask for it once, lightly; never promise a call at a time.\n" +
   "NEVER: say cash or all cash (we fund with a hard money loan), say assign, wholesale, spread, fee or end buyer, ask for a listing agreement, offer to walk the house, or send a link. One question per text. No dollar signs; money in k or M.";
@@ -716,17 +794,18 @@ const MAX_PLAYBOOK = 4000;
 /* ---------- owners who answered (the Luxury page) ---------- */
 
 /**
- * repliesByOwner(events) → [{ contactId, at, street, replies }], newest answer first.
+ * repliesByOwner(events) → [{ contactId, at, street, replies, call }], newest answer first.
  * One row a person from their lot_owner_replied events: the newest answer,
- * the street it carries (the newest one that has one), and how many.
+ * the street it carries (the newest one that has one), how many, and
+ * whether the newest was a call.
  */
 export function repliesByOwner(events = []) {
   const by = new Map();
   for (const e of events || []) {
     if (e?.type !== LOT_OWNER_EVENTS.replied || !e.contactId) continue;
-    const r = by.get(e.contactId) || { contactId: e.contactId, at: "", street: "", streetAt: "", replies: 0 };
+    const r = by.get(e.contactId) || { contactId: e.contactId, at: "", street: "", streetAt: "", replies: 0, call: false };
     r.replies++;
-    if (String(e.at || "") > r.at) r.at = String(e.at || "");
+    if (String(e.at || "") > r.at) { r.at = String(e.at || ""); r.call = Boolean(e.data?.call); }
     const street = String(e.address || "").split(",")[0].trim();
     if (street && String(e.at || "") >= r.streetAt) { r.street = street; r.streetAt = String(e.at || ""); }
     by.set(e.contactId, r);
@@ -768,4 +847,38 @@ export function hasLotOffer(offers = [], { events = [] } = {}) {
     if (status === "passed") return passBy(o, status) !== "conversation";
     return false;
   });
+}
+
+// When the record last filed the offer's status: statusAt, else its ledger's newest row, else its making.
+const ownerMs = (o) => Date.parse(o?.statusAt || (o?.statusHistory || []).at(-1)?.ts || o?.createdAt || "") || 0;
+
+/**
+ * ownerSaid(offers, { call, at }) → { kind: "no" } | { kind: "number", amount } | { kind: "call" } | null
+ *
+ * The gist of what an owner on Owners who answered said, from what the
+ * record already holds and never their words (2026-12-10): the conversation
+ * filed their "no" as a pass on the lot offer, or their own number as a
+ * counter (amount 0 when it filed no figure); else their newest answer was a
+ * call. The newest lot offer that says either wins. A pass filed before
+ * their newest answer (`at`) is stale and skipped: an owner who said no
+ * weeks ago and wrote back since is live. A counter counts whenever it was
+ * filed, since the number they named still stands; one from before their
+ * newest answer carries `earlier: true`, and `call: true` when that newest
+ * answer was a call (review 2026-12-10). Null: read the thread. Run it on an
+ * owner still on the list, where a pass is the conversation's.
+ */
+export function ownerSaid(offers = [], { call = false, at = null } = {}) {
+  const since = Date.parse(at || "") || 0;
+  const lots = (offers || []).filter((o) => o && isLuxuryLot(o)).sort((a, b) => ownerMs(b) - ownerMs(a));
+  for (const o of lots) {
+    const status = effectiveStatus(o);
+    const earlier = ownerMs(o) < since;
+    if (status === "passed" && !earlier) return { kind: "no" };
+    if (status === "countered") {
+      const amount = Math.round(Number(o.counter?.amount) || Number((o.statusHistory || []).filter((h) => h?.status === "countered" && h.amount).at(-1)?.amount) || 0);
+      if (!earlier) return { kind: "number", amount };
+      return call ? { kind: "number", amount, earlier: true, call: true } : { kind: "number", amount, earlier: true };
+    }
+  }
+  return call ? { kind: "call" } : null;
 }

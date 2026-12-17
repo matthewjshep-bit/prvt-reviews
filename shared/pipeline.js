@@ -582,8 +582,8 @@ export function buildPipeline({
       // the thing to chase first, once it's overdue or due within two days.
       // When that thing is the inspection, the row above already is it.
       const cl = resolveChecklist(o.deal, { now });
-      if (cl.next && (cl.next.state === "overdue" || cl.next.state === "due_soon") && !(insp && cl.next.id === "inspection")) {
-        const n = cl.next;
+      if (cl.urgent && (cl.urgent.state === "overdue" || cl.urgent.state === "due_soon") && !(insp && cl.urgent.id === "inspection")) {
+        const n = cl.urgent;
         const owner = n.owner === "us" ? "Us" : partyName(resolveParties(o, {})[n.owner]) || OWNER_LABEL[n.owner];
         const openHere = cl.open.filter((i) => i.gate === cl.currentGate).length;
         card.actionIds.push(push({ ...base, kind: "closing_task_due", severity: n.state === "overdue" ? "now" : "soon",
@@ -695,8 +695,8 @@ export function buildPipeline({
       });
       counts.lanes.underwriting++;
     }
-    if (j.status === "error" && ms(j.finishedAt) != null && now - ms(j.finishedAt) < 3600000) {
-      push({ kind: "underwrite_failed", severity: "fyi", jobId: j.id, error: String(j.error || "").slice(0, 160), askingPrice: Number(j.askingPrice) || 0, contactId: j.contactId || null, contactName: j.contactName || "",
+    if (!j.reviewOnly && !j.fill && !j.quiet && j.status === "error" && ms(j.finishedAt) != null && now - ms(j.finishedAt) < 3600000) {
+      push({ kind: "underwrite_failed", severity: "fyi", jobId: j.id, failedAt: j.finishedAt, error: String(j.error || "").slice(0, 160), askingPrice: Number(j.askingPrice) || 0, contactId: j.contactId || null, contactName: j.contactName || "",
         address: j.address || j.suppliedAddress || "", offerId: j.offerId || null,
         title: `Underwrite failed on ${j.address || j.suppliedAddress || "an address"}`, detail: String(j.error || "").slice(0, 160),
         // The run is still in memory for the hour this row lives, so Retry
@@ -1091,7 +1091,7 @@ export function timerMoves(actions = [], { config = null, now = Date.now(), keyH
     } else if (a.kind === "underwrite_failed" && a.contactId && a.address
       // The network's failure any time; a rejected key once the key check
       // says it's good again (shared/underwrite-retry.js, 2026-11-23).
-      && (RETRYABLE_ERROR.test(a.error || "") || (keyHealth && retryableNow(underwriteFailure(a.error), keyHealth)))) {
+      && (RETRYABLE_ERROR.test(a.error || "") || (keyHealth && retryableNow(underwriteFailure(a.error), keyHealth, { failedAt: a.failedAt })))) {
       out.push({ ...base, move: "retry_underwrite", what: "retries the underwrite once", dueAt: new Date(now).toISOString(), due: true, askingPrice: a.askingPrice || 0 });
     }
   }

@@ -56,7 +56,7 @@ export const LANE_LABEL = Object.freeze({
   lot_owner_open: "lot owner first texts",
   lot_owner_follow: "lot owner follow-ups",
   outreach_open: "agent first texts",
-  outreach_nudge: "agent nudges",
+  outreach_nudge: "follow-ups to new agents",
   agent_pulse: "agent check-ins",
   buyer_pulse: "buyer check-ins",
   blast_open: "deal texts",
@@ -65,6 +65,23 @@ export const LANE_LABEL = Object.freeze({
 });
 export const LANE_KINDS = Object.freeze(Object.keys(LANE_LABEL));
 export const laneLabel = (kind) => LANE_LABEL[kind] || String(kind || "texts").replace(/_/g, " ");
+
+const LANE_PAGE = { lot_owner_open: "luxury", lot_owner_follow: "luxury", buyer_pulse: "deals", blast_open: "deals", blast_nudge: "deals" };
+/** lanePage(kind) → the page whose work a stopped kind holds up. Offers for any kind not listed, so a new one is never silent. */
+export const lanePage = (kind) => LANE_PAGE[kind] || "offers";
+
+/** tripReason(trip) → why a kind stopped, in plain words, off the trip's own counts (its `why` line when they're missing). */
+export function tripReason(t = {}) {
+  const early = t.counts?.early || {};
+  const rolling = t.counts?.rolling || {};
+  const said = {
+    early_blocked: [early.blocked, early.sent, "of today's first", "were blocked by the phone carrier"],
+    early_stops: [early.stops, early.sent, "of today's first", "got a STOP back"],
+    rolling_blocked: [rolling.blocked, rolling.read, "of the last", "were blocked by the phone carrier"],
+    rolling_stops: [rolling.stops, rolling.stopSent, "of the last", "got a STOP back"],
+  }[t.rule];
+  return said && said[0] && said[1] ? `${said[0]} ${said[2]} ${said[1]} ${said[3]}` : String(t.why || "").trim();
+}
 
 // Why these numbers (RUNBOOK "A lane that gets blocked pauses itself"):
 // healthy agent texts run ~0.6% 30007 and ~2.3% STOP; the bad days ran 30%
@@ -161,7 +178,10 @@ export function stoppedSends(sends = [], stops = [], { stopHours = LANE_BREAKER_
   for (const e of stops || []) {
     const at = ms(e?.at);
     if (!e?.contactId || at == null) continue;
-    if (e.data?.via === "backfill" || e.data?.channel === "email") continue;
+    // A "no" to "should I take you off my list" (via "last_word_no",
+    // 2026-12-11) is their opt-out, not the carrier's view of us: it stood
+    // the day-2 lane for ten days in December.
+    if (e.data?.via === "backfill" || e.data?.via === "last_word_no" || e.data?.channel === "email") continue;
     const mine = (byContact.get(e.contactId) || []).filter((s) => ms(s.sentAt) <= at && at - ms(s.sentAt) <= stopHours * HOUR_MS);
     if (!mine.length) continue;
     const newest = mine.reduce((a, b) => (ms(b.sentAt) > ms(a.sentAt) ? b : a));
@@ -213,7 +233,7 @@ export function laneVerdict({ kind, early = [], recent = [], settled = null, sto
 
 export const HOLD_PREFIX = "held: the lane breaker stopped";
 /** holdFlag(kind, why) → the flag a held draft wears. */
-export const holdFlag = (kind, why = "") => `${HOLD_PREFIX} ${laneLabel(kind)}${why ? ` — ${why}` : ""}. Nothing sent; clear it on the Offers page to let the lane go again`;
+export const holdFlag = (kind, why = "") => `${HOLD_PREFIX} ${laneLabel(kind)}${why ? ` — ${why}` : ""}. Nothing sent; let them send again on the Automation page`;
 export const isHoldFlag = (f) => String(f || "").startsWith(HOLD_PREFIX);
 
 /**
@@ -322,7 +342,91 @@ export function heldKinds(doc = {}, cfg = LANE_BREAKER_DEFAULTS) {
 export function slackTripLine({ kind, why = "", held = 0, mattUserId = "" } = {}) {
   const at = mattUserId ? `<@${mattUserId}> ` : "";
   const queued = held === 1 ? "1 queued text went" : `${held} queued texts went`;
-  return `${at}Lane breaker: ${laneLabel(kind)} are stopped. ${why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ""}${queued} back to drafts and nothing more of that kind sends by itself. Nothing was sent. Clear it on the Offers page when you want the lane back.`;
+  return `${at}Automatic texts stopped themselves: ${laneLabel(kind)}. ${why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ""}${queued} back to drafts and nothing more of that kind sends by itself. Nothing was sent. Press "Let it send again" on the Automation page when you want them back.`;
+}
+
+/* ---------- held drafts, added up (2026-12-10 audit UX10-F2, ARC-04) ---------- */
+//
+// On 12-10, 930 drafts were held and the one line about them called them
+// replies the nightly check handles. 48 of the 50 newest were lot owner
+// first texts held for one reason (a greeting with no name), and 458 agent
+// nudges sat held behind a nine-day-old trip, most too old to go back on the
+// clock. Nothing here sends, closes or deletes a draft: it says what's held.
+
+// Machine-started drafts sharing one reason make a line from this many.
+export const HELD_LINE_MIN = 10;
+
+/** holdReasonKey(reason) → the hold's reason in a few words, its counts and tail cut off, so one reason groups. */
+export function holdReasonKey(reason = "") {
+  const s = String(reason || "").replace(/\s+/g, " ").trim()
+    .replace(/^needs a person:\s*/i, "").replace(/^held:\s*/i, "")
+    .split(/\s[—–]\s/)[0].split(/\.\s/)[0].replace(/\.$/, "").trim();
+  return s.slice(0, 100) || "no reason given";
+}
+
+/**
+ * heldSummary(rows) → { replies, machine, groups: [{ kind, label, reason, n, stale, lane }] }
+ *
+ * rows: store.heldDraftGroups. A person's reply is counted, never grouped;
+ * a machine-started draft is grouped by kind and reason: the lane breaker's
+ * hold first (it is the newest word on the draft), else why the draft waits
+ * for a person, else the send decision. `stale`: held more than
+ * LANE_BACK_ON_CLOCK_MS, so it stays a draft even when its lane is let go.
+ */
+export function heldSummary(rows = []) {
+  let replies = 0;
+  let machine = 0;
+  const groups = new Map();
+  for (const r of rows || []) {
+    const n = Number(r?.n) || 0;
+    if (!n) continue;
+    if (!r.machine) { replies += n; continue; }
+    machine += n;
+    const lane = isHoldFlag(r.autoReason);
+    const reason = holdReasonKey(lane ? r.autoReason : r.humanReason || r.autoReason);
+    const kind = String(r.kind || "") || "machine_text";
+    const key = `${kind}|${reason}`;
+    const g = groups.get(key) || { kind, label: laneLabel(kind), reason, n: 0, stale: 0, lane };
+    g.n += n;
+    g.stale += Number(r.stale) || 0;
+    groups.set(key, g);
+  }
+  return { replies, machine, groups: [...groups.values()].sort((a, b) => b.n - a.n) };
+}
+
+const staleWords = (g) => {
+  if (!g?.stale) return "";
+  const days = Math.round(LANE_BACK_ON_CLOCK_MS / DAY_MS);
+  const them = g.stale >= g.n ? (g.n === 1 ? "It is" : "All are") : `${g.stale} ${g.stale === 1 ? "is" : "are"}`;
+  return ` ${them} over ${days} days old.`;
+};
+
+/** plainHold(reason) → a stored hold reason in the words the screens use. What is stored stays: other code matches on it. */
+export const plainHold = (reason = "") => String(reason || "")
+  .replace(/\breads like a machine\b/g, "sounds automated")
+  .replace(/\bthe lane breaker stopped (.+?)(?= —|\.|$)/, "$1 stopped themselves")
+  .replace("clear it on the Offers page to let the lane go again", "let them send again on the Automation page");
+
+/** heldLine(group) → the strip's words for one reason many machine texts wait on. Counts only. */
+export function heldLine(g = {}) {
+  return `${g.n} ${g.label} held: ${plainHold(g.reason)}.${staleWords(g)}`;
+}
+
+/** heldStaleNote(group) → for a stopped lane's line: how many of its held texts are too old to go back on the clock. */
+export function heldStaleNote(g = {}) {
+  if (!g?.stale) return "";
+  const days = Math.round(LANE_BACK_ON_CLOCK_MS / DAY_MS);
+  return `${g.stale} of the held ${g.stale === 1 ? "text is" : "texts are"} over ${days} days old and stay${g.stale === 1 ? "s" : ""} a draft when you let it go.`;
+}
+
+/**
+ * heldLines(summary, { min, tripped }) → the groups worth a line: HELD_LINE_MIN
+ * or more machine texts sharing one reason. A stopped lane's own hold is left
+ * to its lane line (`tripped`: the kinds stopped now), which carries its count.
+ */
+export function heldLines(summary = {}, { min = HELD_LINE_MIN, tripped = [] } = {}) {
+  const stopped = new Set(tripped || []);
+  return (summary?.groups || []).filter((g) => g.n >= min && !(g.lane && stopped.has(g.kind)));
 }
 
 /* ---------- the tick's gate ---------- */

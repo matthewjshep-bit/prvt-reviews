@@ -146,6 +146,20 @@ test("the held-reply count on Postgres counts every row, past the list's limit",
   assert.equal(await s.countReplyDrafts(LOC, { status: "draft", contactId: "held-0" }), 1);
 });
 
+// 2026-12-12: the corrections shown to later drafts (reviewed-lessons.js; its
+// own test has the file store's twin).
+test("the corrected drafts read on Postgres finds edits and notes, and nothing the bot sent by itself", { skip }, async () => {
+  const s = await pg();
+  const loc = `${LOC}-reviewed`;
+  const mk = (o) => s.createReplyDraft({ locationId: loc, contactId: "a-1", status: "sent", edited: false, reply: "made-up words", ...o });
+  const edited = await mk({ edited: true });
+  const noted = await mk({ status: "dismissed", feedback: { code: "too_long", note: "" } });
+  await mk({}); await mk({ feedback: null }); await mk({ status: "draft", edited: true });
+  assert.deepEqual((await s.listReviewedDrafts(loc, { since: new Date(Date.now() - 86400000).toISOString() })).map((d) => d.id).sort(), [edited.id, noted.id].sort());
+  assert.equal((await s.listReviewedDrafts(loc, { limit: 1 })).length, 1);
+  assert.equal((await s.listReviewedDrafts(loc, { since: new Date(Date.now() + 86400000).toISOString() })).length, 0);
+});
+
 // 2026-12-05: Deals reads buyers' held replies on their own (held-buyer-replies.test.mjs
 // has the file store's twin); a blast the machine couldn't schedule is not one.
 test("the drafts read on Postgres narrows to one party, and to answers to something they wrote", { skip }, async () => {
@@ -160,8 +174,69 @@ test("the drafts read on Postgres narrows to one party, and to answers to someth
   assert.deepEqual(answers.map((d) => d.id), [held.id]);
 });
 
+// 2026-12-10 audit UX10-F2: the held drafts added up on Postgres (machine-strip.test.mjs
+// has the file store's twin): a person's reply is a count with no words; the machine's
+// texts group by kind and reason, with how many were held before `staleBefore`.
+test("the held drafts on Postgres add up by who started them and why they wait", { skip }, async () => {
+  const s = await pg();
+  const loc = `${LOC}-held`;
+  const old = new Date(Date.now() - 7 * 86400000).toISOString();
+  await s.createReplyDraft({ locationId: loc, contactId: "a-1", status: "draft", humanReason: "made-up reason of theirs" });
+  for (let i = 0; i < 3; i++) await s.createReplyDraft({ locationId: loc, contactId: `o-${i}`, status: "draft", outbound: { kind: "lot_owner_open" }, humanReason: "reads like a machine: a greeting with no name", autoSend: { reason: "it waits for you" }, ...(i ? {} : { heldAt: old }) });
+  await s.createReplyDraft({ locationId: loc, contactId: "o-9", status: "scheduled", outbound: { kind: "lot_owner_open" } });
+  const rows = await s.heldDraftGroups(loc, { staleBefore: new Date(Date.now() - 4 * 86400000).toISOString() });
+  const mine = rows.find((r) => !r.machine);
+  assert.deepEqual(mine, { kind: null, machine: false, humanReason: "", autoReason: "", n: 1, stale: 0 });
+  const owners = rows.find((r) => r.machine);
+  assert.deepEqual(owners, { kind: "lot_owner_open", machine: true, humanReason: "reads like a machine: a greeting with no name", autoReason: "it waits for you", n: 3, stale: 1 });
+});
+
+test("concurrent pricing workers share a location's daily budget", { skip }, async () => {
+  const s = await pg();
+  const reserve = day => s.reserveDailyCredit(LOC, "budget-test", { cap: 2, day, at: day+"T12:00:00Z" });
+  const results = await Promise.all(Array.from({length:10},()=>reserve("2026-12-12")));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.equal(await reserve("2026-12-13"),true);
+  assert.equal(await reserve("2026-12-12"),false);
+  assert.equal((await s.getJobCursor(LOC,"budget-test")).doc.used,1);
+});
+
 test.after(async () => {
   if (!PG) return;
   const { pool } = await import("./db.js");
   await pool?.end().catch(() => {});
+});
+
+test("Postgres owner draft archive never crosses lanes or statuses", {skip},async()=>{
+  const s=await pg(), locationId=crypto.randomUUID();
+  const add=patch=>s.createReplyDraft({locationId,contactId:"both",status:"draft",...patch});
+  const outbound={kind:"lot_owner_follow"};
+  const rows=await Promise.all([{outbound},{outbound,status:"scheduled"},{lane:"owner",inbound:"hello"},{}].map(add));
+  assert.equal(await s.countReplyDrafts(locationId,{messageLane:"agents",status:"draft"}),1);
+  assert.equal((await s.heldDraftGroups(locationId,{messageLane:"luxury"})).length,2);
+  assert.equal(await s.archiveOwnerDrafts(locationId,rows.map(x=>x.id)),1);
+  assert.equal((await s.listReplyDrafts(locationId,{messageLane:"luxury",status:"draft",offset:0}))[0].id,rows[2].id);
+});
+
+test("older owner messages keep their lane and builder refreshes preserve the contact source",{skip},async()=>{
+  const s=await pg(),locationId=crypto.randomUUID();
+  await s.createReplyDraft({locationId,contactId:"a",party:"agent",partySource:"lot_owner",status:"draft"});
+  assert.equal(await s.countReplyDrafts(locationId,{messageLane:"luxury",status:"draft"}),1);
+  const row={builderKey:"a",pocketId:"p"};
+  await s.upsertLotBuilders(locationId,[{...row,doc:{reach:"builder"}}]);
+  await s.upsertLotBuilders(locationId,[{...row,doc:{reach:"none",exitPrice:3000000}}]);
+  const [b]=await s.listLotBuilders(locationId);
+  assert.equal(b.doc.reach,"builder");
+  assert.equal(b.doc.exitPrice,3000000);
+});
+
+test("Postgres keeps a Luxury stage per side and never wipes a saved name with an empty one",{skip},async()=>{
+  const s=await pg(),locationId=crypto.randomUUID();
+  await s.setLuxuryTracker(locationId,{side:"seller",key:"c1",stage:"talk",note:"",label:{name:"Pat Owner",street:"3 Cedar Ct"}});
+  await s.setLuxuryTracker(locationId,{side:"seller",key:"c1",stage:"interested",note:"spring",label:{name:"",street:""}});
+  await s.setLuxuryTracker(locationId,{side:"builder",key:"c1",stage:"sent"});
+  const [e]=await s.listLuxuryTracker(locationId,"seller");
+  assert.deepEqual([e.stage,e.note,e.label.name,e.label.street],["interested","spring","Pat Owner","3 Cedar Ct"]);
+  assert.equal(typeof e.updatedAt,"string");
+  assert.equal((await s.listLuxuryTracker(locationId)).length,2);
 });

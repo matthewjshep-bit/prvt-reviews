@@ -99,7 +99,9 @@ export function bookDnd(contact, unsubscribedIds = null) {
 /**
  * recordOptOut({ store, locationId, contactId, party, via, channel, confidence, now }) → { inserted }
  *
- * via: "sms_keyword" | "email" | "model" | "you" | "asked_left_alone" | "backfill"
+ * via: "sms_keyword" | "last_word_no" | "email" | "model" | "you" | "asked_left_alone" | "backfill"
+ * ("last_word_no": a plain no to the cold ladder's "should I take you off my
+ * list"; an opt-out like any other, but not a STOP to the lane breaker)
  * One per contact, ever: the dedupe key is the contact's, shared with the
  * DND flag (reply-agent.js markUnsubscribed), so the first record stands.
  */

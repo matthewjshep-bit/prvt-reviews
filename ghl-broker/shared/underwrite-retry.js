@@ -24,6 +24,7 @@
 import { AUTH_FAILURE, statusCodeIn, providerHealthy, normalizeKeyHealth } from "./machine-health.js";
 import { normalizeConversationAi } from "./conversation-ai.js";
 import { effectiveStatus, isAiGenerated } from "./offer-status.js";
+import { autoPricingOn } from "./offer-calc.js";
 import { lastSentAt } from "./current-offer.js";
 import { pricedByHand } from "./underwrite-model.js";
 import { sameHouse, oneAgentsHouse } from "./us-address.js";
@@ -64,13 +65,23 @@ export function underwriteFailure(text = "") {
  * retryableNow(failure, keyHealth) → boolean
  *
  * A network failure, any time. A rejected key, only once the key check's
- * last read of that provider's key came back good — and never one whose
+ * last read of that provider's key came back good, after the failure
+ * (`failedAt`) and with some of the month's usage left — and never one whose
  * provider can't be told from the words.
  */
-export function retryableNow(failure, keyHealth = {}) {
+export function retryableNow(failure, keyHealth = {}, { failedAt = null } = {}) {
   if (!failure) return false;
   if (failure.transient) return true;
-  return Boolean(failure.provider) && providerHealthy(keyHealth, failure.provider);
+  if (!failure.provider || !providerHealthy(keyHealth, failure.provider)) return false;
+  // A good read from before the failure proves nothing (2026-12-12): the key
+  // is read at 7am, so a run refused at noon was retried minutes later on the
+  // morning's answer, refused again, and its one retry was gone.
+  const key = keyHealth?.keys?.[failure.provider] || {};
+  const failed = ms(failedAt), read = ms(key.checkedAt);
+  if (failed != null && read != null && read <= failed) return false;
+  // Nor does a good key at the end of its month: Apify answers who the key is
+  // and still refuses every run until the limit is raised or the month turns.
+  return !(Number(key.usage?.pct) >= 100);
 }
 
 /** stoppedEarlyOn(offer) → { auth, transient, provider, error } | null — a draft whose run died on a provider. */
@@ -94,7 +105,7 @@ export function stoppedEarlyOn(offer = null) {
  */
 export function retryEligible(offer = null, { now = Date.now() } = {}) {
   const failure = stoppedEarlyOn(offer);
-  if (!failure || offer.autoUnderwrite?.retriedAt) return null;
+  if (!failure || offer.autoUnderwrite?.reviewOnly || offer.autoUnderwrite?.retriedAt) return null;
   const born = ms(offer.createdAt);
   if (born == null || now - born > RETRY_MAX_AGE_DAYS * DAY_MS) return null;
   if (failure.auth && !failure.provider) return null;
@@ -102,11 +113,13 @@ export function retryEligible(offer = null, { now = Date.now() } = {}) {
 }
 
 /**
- * retryHoldFrom(saved) → { timersOn, keyCheckOn } — what a retry needs switched on:
+ * retryHoldFrom(saved) → { timersOn, keyCheckOn, pricingOff? } — what a retry needs switched on:
  * the Today timers (today-timers.js runs every retry) and, for a rejected
- * key, the daily key check (key-health.js says when it's good again).
+ * key, the daily key check (key-health.js says when it's good again). With
+ * automatic pricing off nothing is run again: no retry is coming.
  */
 export function retryHoldFrom(saved = {}) {
+  if (!autoPricingOn(saved)) return { timersOn: false, keyCheckOn: false, pricingOff: true };
   const ai = normalizeConversationAi(saved?.conversationAi || {});
   return { timersOn: Boolean(ai.enabled && ai.driver?.timers?.enabled), keyCheckOn: normalizeKeyHealth(saved?.keyHealth).enabled };
 }
@@ -126,6 +139,7 @@ export function waitsOnRetry(offer = null, { now = Date.now(), timersOn = false,
   return true;
 }
 
+const failedAtOf = (o) => o?.autoUnderwrite?.finishedAt || o?.createdAt || null;
 const sent = (o) => Boolean(lastSentAt(o) || o?.floatSentAt || (o?.sends || []).length);
 // A house gone from the market (sold, off it) is as settled as a pass.
 const PASSED = new Set(["we_passed", "passed", "unavailable"]);
@@ -168,9 +182,42 @@ export function storedRetries(offers = [], { keyHealth = {}, now = Date.now(), m
   for (const o of rows) {
     if (out.length >= max) break;
     const failure = retryEligible(o, { now });
-    if (!failure || !retryableNow(failure, keyHealth)) continue;
+    if (!failure || !retryableNow(failure, keyHealth, { failedAt: failedAtOf(o) })) continue;
     if (houseSettled(o, offers)) continue;
     out.push({ offerId: o.id, contactId: o.contactId, address: o.address, askingPrice: 0, failure });
   }
   return out;
+}
+
+/**
+ * stoppedEarlyTrouble(offers, { keyHealth, timersOn, keyCheckOn, now }) → { id, text, since, level: "warn" } | null
+ *
+ * The machine strip's line for the stopped-early drafts no retry is coming
+ * for (2026-12-10 audit R3): young enough to retry, on a house nobody has a
+ * number for, and not retryable now: a rejected key the key check hasn't
+ * read good again, or the Today timers off. On 12-10 seven sat unpriced with
+ * the key check off, so a rejected key could never read good again. The
+ * line says why nothing retries them; it retries nothing itself. Null with
+ * automatic pricing off (`pricingOff`).
+ */
+export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = false, keyCheckOn = false, pricingOff = false, now = Date.now() } = {}) {
+  // A person prices every house: an old run that died is one more on their list.
+  if (pricingOff) return null;
+  const stuck = [];
+  for (const o of offers || []) {
+    if (!o?.id) continue;
+    const failure = retryEligible(o, { now });
+    if (!failure || (timersOn && retryableNow(failure, keyHealth, { failedAt: failedAtOf(o) }))) continue;
+    if (houseSettled(o, offers)) continue;
+    stuck.push({ o, failure });
+  }
+  if (!stuck.length) return null;
+  const n = stuck.length;
+  const oldest = stuck.map((s) => ms(s.o.createdAt)).filter((t) => t != null).sort((a, b) => a - b)[0];
+  const auth = stuck.some((s) => s.failure.auth);
+  const why = !timersOn ? "the Today timers are off, so nothing retries them"
+    : auth && !keyCheckOn ? "the daily key check is off, so a refused key never reads good again and nothing retries them"
+      : "they retry once the key check reads that key good again";
+  return { id: "stopped-early", level: "warn", since: oldest != null ? new Date(oldest).toISOString() : null,
+    text: `${n} underwrite${n === 1 ? "" : "s"} stopped early on a provider's error and ${n === 1 ? "has" : "have"} no number: ${why}. Price or pass ${n === 1 ? "it" : "them"} on Offers.` };
 }

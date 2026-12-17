@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CHECKLIST_TEMPLATE, normalizeChecklist, resolveChecklist, applyChecklistEdit, addChecklistItem, tickByDoc, openItemsForGate, dueWords,
+  CHECKLIST_TEMPLATE, normalizeChecklist, resolveChecklist, applyChecklistEdit, addChecklistItem, tickByDoc, dueWords, plainItem,
   promoteDates, checklistForTerms, pacificYmd, addDays,
 } from "./deal-checklist.js";
 
@@ -21,7 +21,7 @@ test("a deal with no checklist reads the standard one, with dates off the contra
   assert.equal(item(r, "recorded").dueYmd, "2026-10-30");
   assert.equal(item(r, "seller_signs").dueYmd, "2026-10-28");
   assert.equal(r.currentGate, "under_contract");
-  assert.deepEqual(r.gates.under_contract, { done: 0, total: 6 });
+  assert.equal(r.open.length, 6);
   // A later gate's work isn't chased before the deal gets there.
   assert.equal(item(r, "recorded").state, "later");
   assert.equal(item(r, "assignment_signed").dueYmd, "", "dated from when the deal reaches Buyer found");
@@ -34,6 +34,24 @@ test("the most overdue thing in the current gate is what to chase next", () => {
   assert.equal(dueWords(r.next), "5d overdue");
   const signed = resolveChecklist({ ...DEAL, checklist: applyChecklistEdit(null, { id: "psa_signed", done: true }) }, { now: at("2026-10-04") });
   assert.equal(signed.next.id, "open_escrow");
+});
+
+test("a deal whose inspection ends in two days shows that decision under Next, not an older overdue line", () => {
+  const r = resolveChecklist(DEAL, { now: at("2026-10-11") });
+  assert.equal(r.next.id, "inspection");
+  assert.equal(dueWords(r.next), "due in 2d");
+  // Today still chases the most overdue thing; the inspection has its own row there.
+  assert.equal(r.urgent.id, "psa_signed");
+});
+
+test("Next leaves out a thing with no date or more than a week away, instead of showing it as the thing to chase", () => {
+  const c = ["psa_signed", "open_escrow", "earnest_money", "prelim_title"].reduce((acc, id) => applyChecklistEdit(acc, { id, done: true }), null);
+  // Left open: the inspection, 13 days out, and the walkthrough, with no window set.
+  const r = resolveChecklist({ ...DEAL, checklist: c }, { now: at("2026-09-30") });
+  assert.equal(r.next, null);
+  assert.equal(r.open.length, 2, "both are still open on the checklist");
+  // Inside a week, the inspection is next again.
+  assert.equal(resolveChecklist({ ...DEAL, checklist: c }, { now: at("2026-10-06") }).next.id, "inspection");
 });
 
 test("a Purchase & sale on the deal ticks its item, and so does the upload hook", () => {
@@ -68,7 +86,7 @@ test("the gate follows the stage, and Buyer found items date from when it got th
   assert.equal(item(r, "assignment_signed").dueYmd, "2026-10-07");
   // Leftovers from the gate before are still chased.
   assert.equal(r.open.some((i) => i.id === "earnest_money"), true);
-  assert.equal(openItemsForGate(found, "under_contract", { now: at("2026-10-06") }).length, 6);
+  assert.equal(r.open.filter((i) => i.gate === "under_contract").length, 6);
   assert.equal(resolveChecklist({ ...DEAL, stage: "closed" }).currentGate, null);
 });
 
@@ -167,4 +185,10 @@ test("a second buyer's paperwork is dated from the day they committed", () => {
   ] };
   const r = resolveChecklist(twice, { now: at("2026-10-10") });
   assert.equal(item(r, "assignment_signed").dueYmd, "2026-10-12");
+});
+
+test("the list calls the person buying it the buyer, whatever the stored line says", () => {
+  assert.equal(plainItem("Assignee's deposit to title"), "Buyer's deposit to title");
+  assert.equal(plainItem("Assignment and assignee details to title"), "Assignment and buyer details to title");
+  assert.equal(plainItem("Assignment signed"), "Assignment signed");
 });

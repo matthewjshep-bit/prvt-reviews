@@ -429,6 +429,30 @@ test("a deal assigned then closed counts one close", () => {
   assert.equal(stageOf(f, "buyer").count, 2, "one buyer committing twice to one deal is one buyer");
 });
 
+test("Assigned / closed counts a deal once, when it first closed, however many timeline rows say so", () => {
+  // o1 closed in the window. Its rows: the live write, and the same close
+  // read back from the contact's ledger with no offer on it and the address
+  // spelled the GHL way. o2 was assigned three weeks ago and its closing
+  // went in this week: not a new close. o3 fell through.
+  const offers = [
+    { id: "o1", contactId: "c1", address: "12 Test Ave NE, Seattle, WA 98105", status: "accepted",
+      deal: { stage: "closed", stageHistory: [{ stage: "under_contract", ts: at(400) }, { stage: "assigned", ts: at(30) }, { stage: "closed", ts: at(29) }] } },
+    { id: "o2", contactId: "c2", address: "34 Sample St, Kent, WA 98030", status: "accepted",
+      deal: { stage: "closed", stageHistory: [{ stage: "under_contract", ts: new Date(NOW - 30 * D).toISOString() }, { stage: "assigned", ts: new Date(NOW - 21 * D).toISOString() }, { stage: "closed", ts: at(10) }] } },
+    { id: "o3", contactId: "c3", address: "56 Other Rd, Renton, WA 98055", status: "accepted",
+      deal: { stage: "fell_through", stageHistory: [{ stage: "under_contract", ts: at(100) }, { stage: "fell_through", ts: at(20) }] } },
+  ];
+  const events = [
+    { id: "l1", contactId: "c1", type: "deal_stage", at: at(30), source: "deal", offerId: "o1", address: "12 Test Ave NE, Seattle, WA 98105", data: { stage: "assigned" } },
+    { id: "l2", contactId: "c1", type: "deal_stage", at: at(29), source: "deal", offerId: "o1", address: "12 Test Ave NE, Seattle, WA 98105", data: { stage: "closed" } },
+    { id: "g1", contactId: "c1", type: "deal_stage", at: at(36), source: "import", address: "12 Test Avenue Northeast, Seattle, WA 98105", data: { stage: "closed", phrase: "closed" } },
+    { id: "l3", contactId: "c2", type: "deal_stage", at: at(10), source: "deal", offerId: "o2", address: "34 Sample St, Kent, WA 98030", data: { stage: "closed" } },
+  ];
+  const f = buildFlow({ ...win, offers, events, itemsFor: "closed" });
+  assert.equal(stageOf(f, "closed").count, 1);
+  assert.deepEqual(f.items.map((i) => i.offerId), ["o1"]);
+});
+
 test("the contract arrow is measured against prices agreed, not counters", () => {
   const offers = [
     { id: "o1", contactId: "c1", status: "accepted", createdAt: at(90), statusHistory: [{ status: "accepted", ts: at(40) }], deal: { stage: "under_contract", createdAt: at(30) } },

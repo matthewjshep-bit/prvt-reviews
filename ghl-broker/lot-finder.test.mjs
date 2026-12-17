@@ -147,7 +147,7 @@ test("with OWNER_SMS_ENABLED on too, the first text schedules itself, and a repl
     assert.ok(d.sendAt);
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
   // The bot answers an owner with the owner playbook (reply-agent.js); it only
-  // hands the thread off when Autopilot → Lots has the bot off for owners.
+  // hands the thread off when Luxury → Lot finder has the bot off for owners.
   assert.equal(handsOffReason({ lotOwner: true, laneBotOff: false }), "");
   assert.match(handsOffReason({ lotOwner: true, laneBotOff: true }), /the bot is off for owners/);
   assert.equal(handsOffReason({ lotOwner: false, gatekeeper: false }), "");
@@ -212,6 +212,20 @@ test("the weekly pass reads the new builds that sold in the pocket and puts thei
     const again = await runLotFinder({ client: {}, locationId: "L8", saved, store, deps: { fetch: fetchStub(PHONES), scanPocketZillow: async () => { throw new Error("scanned twice"); }, resolveBuilderContact, ...g.deps }, now: T0 + 86400000 });
     assert.equal(again.pockets[0].builders, undefined);
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; }
+});
+
+// 2026-12-10 audit CG-4: on 12-09 every pocket's builder scan said only
+// "Apify 403", while the same key pulled comps that night. Apify's own words
+// (a usage limit? a bad key?) came back on the error and were thrown away.
+test("the lot finder keeps the reason Apify gave when it refuses a builder scan", async () => {
+  const saved = { ...ON({ traceDailyCap: 0, dailyNew: 0 }), apifyToken: "apify" };
+  const refused = async () => { throw Object.assign(new Error("Zillow new-build lookup failed (Apify 403)"), { http: 400, detail: '{"error":{"type":"platform-feature-disabled","message":"Monthly usage hard limit exceeded"}}' }); };
+  const out = await runLotFinder({ client: {}, locationId: "L-403", saved, store, deps: { fetch: fetchStub(PHONES), scanPocketZillow: refused }, now: T0 });
+  assert.equal(out.pockets[0].builders, "scan failed: Zillow new-build lookup failed (Apify 403) — Apify said: platform-feature-disabled: Monthly usage hard limit exceeded");
+  const errs = await store.listAppErrorsSince("L-403", new Date(T0 - 60000).toISOString());
+  assert.equal(errs.length, 1, "kept where the strip and #machine read errors");
+  assert.equal(errs[0].area, "lot-finder");
+  assert.match(errs[0].message, /Apify 403.*Monthly usage hard limit exceeded/);
 });
 
 test("a house from a lot owner, or inside a pocket, belongs to the luxury lane; any other house doesn't", async () => {
@@ -352,6 +366,7 @@ test("the lot finder's light reads answer without listing every owner", async ()
   const answered = await call("/answered");
   assert.ok(Array.isArray(answered.owners), JSON.stringify(answered));
   assert.deepEqual(answered.owners.map((o) => [o.contactId, o.street]), [["c-z", "3 Cedar Ct"]]);
+  assert.equal(answered.more, 0);
 });
 
 // The weekly scan's sold teardowns were computed and thrown away (2026-11-24
@@ -750,4 +765,371 @@ test("an owner who names their price stays on Owners who answered", async () => 
 
   const rows = await ownersWhoAnswered({ store, locationId: L, now: T0 });
   assert.deepEqual(rows.map((r) => r.contactId), ["c-named", "c-no", "c-swept"]);
+});
+
+// Audit 2026-12-10 (UX10-F4): the list gave no hint of what each owner said,
+// so a "no" read the same as "what's your number?", and past 50 the rest
+// fell off with no word. The gist comes off what the record already holds
+// (the conversation's filing on their lot offer, a call), never their words.
+test("Owners who answered says what each owner said and how many more answered past the cap", async () => {
+  const { answeredOwners, ownersWhoAnswered } = await import("./lot-finder.js");
+  const L = "L43";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, data = {}) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Fern Way`, source: "conversation", ref: `ra-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:ra-${contactId}-${minutes}`,
+    data: { channel: "sms", call: false, ...data } });
+  const lotOffer = (contactId, minutes, over = {}) => store.createOffer({ locationId: L, contactId, address: `${minutes} Fern Way, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT, ...over });
+
+  await replied("c-no", 10);
+  const no = await lotOffer("c-no", 10, { status: "passed", statusHistory: [{ status: "passed", ts: at(9) }] });
+  await recordEvent({ store, locationId: L, contactId: "c-no", party: "agent", type: "offer_passed", at: at(9), address: no.address, offerId: no.id,
+    source: "conversation", ref: no.id, dedupeKey: `offer_passed:${no.id}:conversation` });
+  await replied("c-named", 20);
+  await lotOffer("c-named", 20, { status: "countered", statusHistory: [{ status: "countered", ts: at(19), amount: 2400000 }], counter: { amount: 2400000, at: at(19), source: "conversation" } });
+  await replied("c-called", 30, { channel: "call", call: true });
+  await replied("c-quiet", 40);
+
+  const all = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(all.owners.map((r) => [r.contactId, r.said]), [
+    ["c-no", { kind: "no" }],
+    ["c-named", { kind: "number", amount: 2400000 }],
+    ["c-called", { kind: "call" }],
+    ["c-quiet", null],
+  ]);
+  assert.equal(all.more, 0);
+
+  const capped = await answeredOwners({ store, locationId: L, now: T0, limit: 2 });
+  assert.deepEqual(capped.owners.map((r) => r.contactId), ["c-no", "c-named"]);
+  assert.equal(capped.more, 2, "two more answered past the two shown");
+  // The old call still answers the rows alone.
+  assert.deepEqual((await ownersWhoAnswered({ store, locationId: L, now: T0, limit: 2 })).map((r) => r.contactId), ["c-no", "c-named"]);
+});
+
+// Review 2026-12-10: the newest lot offer's filing won over the owner's
+// newest answer, so an owner filed as a "no" weeks ago who wrote back (or
+// called) still read "said no", and Matt would skip a live owner.
+test("an owner filed as a no who answered again since doesn't read 'said no'", async () => {
+  const { answeredOwners } = await import("./lot-finder.js");
+  const L = "L44";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, data = {}) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Alder Way`, source: "conversation", ref: `ra-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:ra-${contactId}-${minutes}`,
+    data: { channel: "sms", call: false, ...data } });
+  const passedOffer = async (contactId, minutes) => {
+    const o = await store.createOffer({ locationId: L, contactId, address: `${minutes} Alder Way, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT,
+      status: "passed", statusAt: at(minutes), statusHistory: [{ status: "passed", ts: at(minutes) }] });
+    await recordEvent({ store, locationId: L, contactId, party: "agent", type: "offer_passed", at: at(minutes), address: o.address, offerId: o.id,
+      source: "conversation", ref: o.id, dedupeKey: `offer_passed:${o.id}:conversation` });
+  };
+  // Said no three weeks ago, then wrote back today.
+  await replied("c-again", 30000);
+  await passedOffer("c-again", 29990);
+  await replied("c-again", 10);
+  // Said no three weeks ago, then called today.
+  await replied("c-rang", 30000);
+  await passedOffer("c-rang", 29990);
+  await replied("c-rang", 20, { channel: "call", call: true });
+  // Said no today: that is still the gist.
+  await replied("c-no", 30);
+  await passedOffer("c-no", 29);
+
+  const { owners } = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(owners.map((r) => [r.contactId, r.said]), [
+    ["c-again", null],
+    ["c-rang", { kind: "call" }],
+    ["c-no", { kind: "no" }],
+  ]);
+});
+
+// Review 2026-12-10: the "filed before their newest answer" cut dropped a
+// counter's number too. On real data the one owner with a figure on file
+// ($2.4M, filed 12-04) wrote again 12-07 and showed nothing. A stale "no" is
+// dropped; a number they named stays, marked as named earlier.
+test("an owner who named a number and texted again still shows the number", async () => {
+  const { answeredOwners } = await import("./lot-finder.js");
+  const L = "L46";
+  const LOT = { type: "sfr", lane: "luxury", by: "underwrite" };
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, data = {}) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied",
+    at: at(minutes), address: `${minutes} Spruce Way`, source: "conversation", ref: `ra-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:ra-${contactId}-${minutes}`,
+    data: { channel: "sms", call: false, ...data } });
+  const countered = (contactId, minutes) => store.createOffer({ locationId: L, contactId, address: `${minutes} Spruce Way, Clyde Hill, WA 98004`, cashAmount: 0, asset: LOT,
+    status: "countered", statusAt: at(minutes), statusHistory: [{ status: "countered", ts: at(minutes), amount: 2400000 }], counter: { amount: 2400000, at: at(minutes), source: "conversation" } });
+  // Named $2.4M three days ago, texted again today.
+  await replied("c-texted", 4400);
+  await countered("c-texted", 4390);
+  await replied("c-texted", 10);
+  // Named $2.4M three days ago, called today.
+  await replied("c-rang", 4400);
+  await countered("c-rang", 4390);
+  await replied("c-rang", 20, { channel: "call", call: true });
+  // Named it today: no "earlier".
+  await replied("c-now", 30);
+  await countered("c-now", 29);
+
+  const { owners } = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(owners.map((r) => [r.contactId, r.said]), [
+    ["c-texted", { kind: "number", amount: 2400000, earlier: true }],
+    ["c-rang", { kind: "number", amount: 2400000, earlier: true, call: true }],
+    ["c-now", { kind: "number", amount: 2400000 }],
+  ]);
+});
+
+// Review 2026-12-10: the shell reads Owners who answered on every app load for
+// the Luxury pill. Measured at 3.9 s, one owner after another; heavy reads
+// were the 12-01 outage. A few-minute copy per location answers the pill, the
+// owners are read a few at a time, and Luxury asks for a fresh read.
+test("the Luxury pill's owner count doesn't redo the heavy read on every app load", async () => {
+  const { cachedAnsweredOwners, _resetAnsweredCache } = await import("./lot-finder.js");
+  const L = "L45";
+  _resetAnsweredCache();
+  for (let i = 0; i < 12; i++) {
+    await recordEvent({ store, locationId: L, contactId: `c-${i}`, party: "owner", type: "lot_owner_replied", at: new Date(T0 - (i + 1) * 60000).toISOString(),
+      address: `${i} Birch Ln`, source: "conversation", ref: `ra-c-${i}`, dedupeKey: `lot_owner_replied:ra-c-${i}` });
+  }
+  const real = { since: store.listContactEventsSince, offers: store.listOffers };
+  let eventReads = 0, inFlight = 0, most = 0;
+  store.listContactEventsSince = async (...a) => { eventReads++; return real.since.apply(store, a); };
+  store.listOffers = async (...a) => {
+    inFlight++; most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    try { return await real.offers.apply(store, a); } finally { inFlight--; }
+  };
+  try {
+    const first = await cachedAnsweredOwners({ store, locationId: L, now: T0 });
+    assert.equal(first.owners.length, 12);
+    assert.deepEqual(first.owners.map((r) => r.contactId), Array.from({ length: 12 }, (_, i) => `c-${i}`), "newest first, as before");
+    assert.ok(most > 1 && most <= 8, `a few owners at a time, not one by one nor all at once (${most})`);
+    // Two concurrent loads and one a minute later share the one read.
+    await Promise.all([cachedAnsweredOwners({ store, locationId: L, now: T0 + 1000 }), cachedAnsweredOwners({ store, locationId: L, now: T0 + 1000 })]);
+    await cachedAnsweredOwners({ store, locationId: L, now: T0 + 60000 });
+    assert.equal(eventReads, 1, "one heavy read for the pill, however many loads");
+    // Fresh (coming into Luxury) reads again; so does a copy past its minutes.
+    await cachedAnsweredOwners({ store, locationId: L, now: T0 + 61000, fresh: true });
+    assert.equal(eventReads, 2);
+    await cachedAnsweredOwners({ store, locationId: L, now: T0 + 61000 + 10 * 60000 });
+    assert.equal(eventReads, 3);
+  } finally {
+    store.listContactEventsSince = real.since;
+    store.listOffers = real.offers;
+    _resetAnsweredCache();
+  }
+});
+
+test("with Text cells on the do-not-call list on, the batch keeps an owner's own listed cell, never a litigator's, and owners dropped earlier for the list come back on the next run", async () => {
+  const tracerfy = {
+    submitTrace: async ({ traceType }) => ({ queueId: traceType === "normal" ? 701 : 702 }),
+    queueStates: async () => new Map([[701, { pending: false, credits: 2 }], [702, { pending: false, credits: 2 }]]),
+    queueRows: async ({ queueId }) => queueId === 701 ? [
+      { address: "9 Lakeview Ln", city: "Clyde Hill", first_name: "Pat", last_name: "Example", primary_phone: "2065550142", primary_phone_type: "Mobile" },
+      { address: "4 Ridge Rd", city: "Clyde Hill", first_name: "Sam", last_name: "Sample", primary_phone: "4255550199", primary_phone_type: "Mobile" },
+    ] : [
+      { address: "11 Lakeview Ln", city: "Clyde Hill", first_name: "Lee", last_name: "Holder", primary_phone: "2065550177", primary_phone_type: "Mobile" },
+    ],
+    submitDnc: async () => ({ queueId: 903 }),
+    // Pat: on the list. Lee: on the list and a litigator. Sam: clean.
+    dncResult: async () => ({ pending: false, credits: 3, byPhone: new Map([
+      ["2065550142", { clean: false, dnc: true, litigator: false }],
+      ["2065550177", { clean: false, dnc: true, litigator: true }],
+      ["4255550199", { clean: true, dnc: false, litigator: false }],
+    ]) }),
+  };
+  const g = ghl();
+  const deps = { fetch: fetchStub(PHONES), tracerfy, sleep: async () => {}, batchPollMs: 0, ...g.deps };
+  // Off (the default): Pat is dropped for the list, as before.
+  await runLotFinder({ client: {}, locationId: "LB3", saved: ON({ traceVia: "batch", dailyNew: 0 }), store, deps, now: T0 });
+  let by = Object.fromEntries((await store.listLotOwners("LB3")).map((r) => [r.ownerKey, r]));
+  assert.equal(by["rapi:1001"].status, "no_phone");
+  assert.match(by["rapi:1001"].doc.whyNoPhone, /do-not-call/);
+  // On: the next run brings Pat back; Lee, a litigator, stays out.
+  const out = await runLotFinder({ client: {}, locationId: "LB3", saved: ON({ traceVia: "batch", dailyNew: 0, textDncCells: true }), store, deps, now: T0 + 86400000 });
+  by = Object.fromEntries((await store.listLotOwners("LB3")).map((r) => [r.ownerKey, r]));
+  assert.equal(out.traced.requalified, 1);
+  assert.equal(by["rapi:1001"].status, "traced", "imports stay dry in this test, so Pat waits as traced");
+  assert.equal(by["rapi:1001"].doc.phones[0].number, "+12065550142");
+  assert.equal(by["rapi:1001"].doc.phones[0].dnc, true, "the row says the number is on the list");
+  assert.equal(by["rapi:1002"].status, "no_phone");
+  assert.match(by["rapi:1002"].doc.whyNoPhone, /litigator/);
+  assert.ok(out.rows.some((r) => r.ownerKey === "rapi:1001" && r.would === "import"), "Pat is in the day's import");
+
+  // A fresh batch with the switch on keeps the listed cell straight away.
+  const fresh = await runLotFinder({ client: {}, locationId: "LB4", saved: ON({ traceVia: "batch", dailyNew: 0, textDncCells: true }), store, deps, now: T0 });
+  by = Object.fromEntries((await store.listLotOwners("LB4")).map((r) => [r.ownerKey, r]));
+  assert.equal(by["rapi:1001"].status, "traced");
+  assert.equal(by["rapi:1003"].status, "traced");
+  assert.equal(by["rapi:1002"].status, "no_phone");
+  assert.equal(fresh.traced.reachable, 2);
+});
+
+test("with Text cells on the do-not-call list on, a dry run only counts the owners it would bring back", async () => {
+  const g = ghl();
+  // The instant lookup: 4 Ridge Rd's own top cell is on the list.
+  await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0 }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+  const before = Object.fromEntries((await store.listLotOwners("LB5")).map((r) => [r.ownerKey, r]));
+  assert.equal(before["rapi:1003"].status, "no_phone");
+  const dry = await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0, textDncCells: true }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 86400000, dryRun: true });
+  assert.equal(dry.traced.wouldRequalify, 1);
+  assert.equal((await store.listLotOwners("LB5")).find((r) => r.ownerKey === "rapi:1003").status, "no_phone", "nothing written");
+  const live = await runLotFinder({ client: {}, locationId: "LB5", saved: ON({ dailyNew: 0, textDncCells: true }), store, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 86400000 });
+  assert.equal(live.traced.requalified, 1);
+  const row = (await store.listLotOwners("LB5")).find((r) => r.ownerKey === "rapi:1003");
+  assert.equal(row.status, "traced");
+  assert.equal(row.doc.phones[0].number, "+14255550199", "the owner's own top cell, never the landline under it");
+});
+
+test("an owner's follow-up says Zillow's number only when it's under 90% of the land value, and Zillow is asked only about owners whose follow-up is due", async () => {
+  const { streetKey } = await import("./comps-zillow.js");
+  const seed = async (loc) => {
+    const owners = [
+      { key: "under", street: "21 Cedar Ln", land: 2_000_000 },    // Zestimate 1.5M: quoted
+      { key: "over", street: "23 Cedar Ln", land: 2_000_000 },     // Zestimate 2.5M: no number
+      { key: "noland", street: "25 Cedar Ln", land: null },         // no county land value: never asked
+      { key: "notdue", street: "27 Cedar Ln", land: 2_000_000, fresh: true }, // first text went an hour ago
+    ];
+    for (const o of owners) {
+      await store.upsertLotOwners(loc, [{ ownerKey: o.key, pocketId: pocket.id, doc: { first: "Robin", last: "Example", house: { street: o.street, city: "Clyde Hill", state: "WA", zip: "98004" }, landValue: o.land } }]);
+      await store.setLotOwner(loc, o.key, { status: "imported", contactId: `c-${o.key}`, importedAt: new Date(T0 - 3 * 86400000).toISOString() });
+      const ev = (type, at, data) => recordEvent({ store, locationId: loc, contactId: `c-${o.key}`, party: "owner", type, at: new Date(at).toISOString(), source: "lot-finder", data });
+      await ev("import", T0 - 3 * 86400000);
+      await ev("lot_owner_queued", T0 - 3 * 86400000, { step: "open" });
+      await ev("lot_owner_sent", o.fresh ? T0 - 3600000 : T0 - 2 * 86400000, { step: "open" });
+    }
+  };
+  const asked = [];
+  const zest = { "21 Cedar Ln": 1_496_000, "23 Cedar Ln": 2_500_000, "25 Cedar Ln": 900_000, "27 Cedar Ln": 1_000_000 };
+  const fetchZestimates = async (addresses, token) => {
+    assert.equal(token, "apify-key");
+    asked.push(...addresses);
+    return new Map(addresses.map((a) => [streetKey(a.split(",")[0]), zest[a.split(",")[0]]]));
+  };
+  const g = ghl();
+  const follows = async (loc) => Object.fromEntries((await store.listReplyDrafts(loc, { limit: 50 })).filter((x) => x.outbound?.kind === "lot_owner_follow").map((x) => [x.outbound.ownerKey, x.reply]));
+
+  // Off (the default): Zillow isn't asked, and no follow-up has a number.
+  await seed("LZ1");
+  await runLotFinder({ client: {}, locationId: "LZ1", saved: { ...ON({ traceDailyCap: 0, pockets: [{ ...pocket, enabled: true }] }), apifyToken: "apify-key" }, store, deps: { fetch: fetchStub({}), fetchZestimates, ...g.deps }, now: T0 });
+  assert.deepEqual(asked, []);
+  const off = await follows("LZ1");
+  assert.ok(off.under && !/1\.5M|pay close/.test(off.under), off.under);
+
+  // On: only the due owners with a land value are asked; only the one under 90% is quoted.
+  await seed("LZ2");
+  const out = await runLotFinder({ client: {}, locationId: "LZ2", saved: { ...ON({ traceDailyCap: 0, quoteZestimate: true }), apifyToken: "apify-key" }, store, deps: { fetch: fetchStub({}), fetchZestimates, ...g.deps }, now: T0 });
+  assert.deepEqual(asked.map((a) => a.split(",")[0]).sort(), ["21 Cedar Ln", "23 Cedar Ln"]);
+  assert.equal(out.zestimates.asked, 2);
+  assert.equal(out.zestimates.quoted, 1);
+  const on = await follows("LZ2");
+  assert.match(on.under, /1\.5M/);
+  assert.match(on.under, /pay close to/);
+  assert.doesNotMatch(on.under, /\$/);
+  assert.ok(on.over && !/2\.5M|pay close/.test(on.over), on.over);
+  assert.ok(on.noland && !/pay close/.test(on.noland), on.noland);
+  assert.equal(on.notdue, undefined, "not due yet: no follow-up");
+  const row = await store.getLotOwner("LZ2", "under");
+  assert.equal(row.doc.zestimate, 1_496_000, "kept on the owner, so a second run doesn't pay to ask again");
+  assert.ok(row.doc.zestimateAt);
+});
+
+test("the Zestimate lookup asks Zillow in runs of 40, keeps each house's Zestimate, and leaves out a house Zillow can't read", async () => {
+  const { fetchZestimates } = await import("./rehab-scan.js");
+  const { streetKey } = await import("./comps-zillow.js");
+  const real = globalThis.fetch;
+  const runs = [];
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /zillow-detail-scraper/);
+    const { addresses } = JSON.parse(init.body);
+    runs.push(addresses.length);
+    return { ok: true, status: 200, json: async () => addresses.map((a, i) => (i === 0 ? { isValid: false } : { address: { streetAddress: a.split(",")[0] }, zestimate: 1_000_000 + i })) };
+  };
+  try {
+    const addrs = Array.from({ length: 85 }, (_, i) => `${i + 1} Test Way, Bellevue, WA 98004`);
+    const got = await fetchZestimates(addrs, "apify-key");
+    assert.deepEqual(runs.sort((a, b) => b - a), [40, 40, 5]);
+    assert.equal(got.size, 82, "the first house of each run couldn't be read");
+    assert.equal(got.get(streetKey("2 Test Way")), 1_000_001);
+    assert.equal(got.has(streetKey("1 Test Way")), false);
+    assert.equal((await fetchZestimates(addrs, "")).size, 0, "no token: nothing asked");
+  } finally { globalThis.fetch = real; }
+});
+
+test("a first text held for reading like a machine goes out once the rewrite reads clean, instead of staying held for the old words", async () => {
+  // 2026-12-10: 113 no-name first texts were held for a bare "Hi,". The fix
+  // rewrote them, but each kept its old flag and stayed a draft.
+  process.env.OUTREACH_IMPORTS_ENABLED = "true";
+  process.env.OWNER_SMS_ENABLED = "true";
+  try {
+    const g = ghl();
+    const saved = ON({ traceDailyCap: 5, autoSend: true });
+    await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 });
+    const d = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.outbound?.kind === "lot_owner_open");
+    const flag = "reads like a machine: a greeting with no name";
+    await store.updateReplyDraft(d.id, { ...d, status: "draft", sendAt: null, reply: "Hi, Matt Shepherd here. I work with builders in Clyde Hill. Would you ever consider selling 9 Lakeview Ln?",
+      flags: [flag], needsHuman: true, humanReason: "reads like a machine: a greeting with no name", autoSendable: false, autoSend: { decided: false, reason: "it waits for you: it reads like a machine" } });
+    const again = await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 600000 });
+    assert.equal(again.texts.refreshed, 1);
+    const fresh = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.doesNotMatch(fresh.reply, /^Hi,/);
+    assert.deepEqual(fresh.flags, []);
+    assert.equal(fresh.needsHuman, false);
+    assert.equal(fresh.status, "scheduled");
+    assert.ok(fresh.sendAt);
+
+    // Already in the new words but still held (rewritten before this fix): the hold goes too.
+    const clean = fresh.reply;
+    await store.updateReplyDraft(d.id, { ...fresh, status: "draft", sendAt: null, flags: [flag], needsHuman: true, humanReason: flag, autoSendable: false });
+    const third = await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 900000 });
+    assert.equal(third.texts.refreshed, 0);
+    const same = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.equal(same.reply, clean);
+    assert.equal(same.status, "scheduled");
+    assert.deepEqual(same.flags, []);
+
+    // A flag that isn't about the words (a hold someone else put on it) stays, and so does the draft.
+    await store.updateReplyDraft(d.id, { ...fresh, status: "draft", sendAt: null, reply: "Hi, old words", flags: ["Matt is handling this one"] });
+    await runLotFinder({ client: {}, locationId: "L-held", saved, store, sendsEnabled: true, deps: { fetch: fetchStub(PHONES), ...g.deps }, now: T0 + 1200000 });
+    const kept = (await store.listReplyDrafts("L-held", { limit: 10 })).find((x) => x.id === d.id);
+    assert.equal(kept.status, "draft");
+    assert.deepEqual(kept.flags, ["Matt is handling this one"]);
+  } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
+});
+
+// Matt, 2026-12-14: 1,104 owners texted, 34 answers, and the three who asked
+// for a number sat in one list with the noes, with no address and nowhere to
+// write what he told them.
+test("an owner who asked for a price is on the seller board with Matt's number, not lost among the noes", async () => {
+  const { answeredOwners, markSeller, _resetAnsweredCache } = await import("./lot-finder.js");
+  _resetAnsweredCache();
+  const L = "L-sellers";
+  const at = (minutes) => new Date(T0 - minutes * 60000).toISOString();
+  const replied = (contactId, minutes, read) => recordEvent({ store, locationId: L, contactId, party: "owner", type: "lot_owner_replied", at: at(minutes),
+    address: `${minutes} Alder St`, source: "conversation", ref: `s-${contactId}-${minutes}`, dedupeKey: `lot_owner_replied:s-${contactId}-${minutes}`, data: { channel: "sms", call: false, read } });
+  await store.upsertContactProfile(L, "s-ask", { party: "owner", name: "Robin Sample" });
+  await replied("s-ask", 30, "price");
+  await replied("s-ask", 20, "unclear");
+  await replied("s-no", 25, "no");
+  await replied("s-gone", 24, "interested");
+  await recordEvent({ store, locationId: L, contactId: "s-gone", party: "owner", type: "unsubscribed", at: at(5), source: "conversation", ref: "x" });
+  await replied("s-priced", 23, "price");
+  await store.createOffer({ locationId: L, contactId: "s-priced", address: "23 Alder St, Bellevue, WA 98008", status: "sent", cashAmount: 1200000, asset: { type: "sfr", lane: "luxury", by: "you" } });
+
+  const first = await answeredOwners({ store, locationId: L, now: T0 });
+  assert.deepEqual(first.leads.map((l) => [l.contactId, l.name, l.read, l.stage, l.price]), [
+    ["s-ask", "Robin Sample", "price", "new", null],
+    ["s-priced", "", "price", "offered", 1200000],
+  ]);
+  assert.deepEqual(first.owners.map((o) => [o.contactId, o.said]), [["s-no", { kind: "no" }]], "a lead isn't listed twice, and a no says so");
+
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "offered", price: "$1,150,000" }, now: T0 })).ok, true);
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { followUpOn: "2026-12-18", note: "wants a fast close" }, now: T0 + 1000 })).ok, true);
+  assert.equal((await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "won" }, now: T0 })).ok, false);
+  const l = (await answeredOwners({ store, locationId: L, now: T0 + 2000 })).leads.find((x) => x.contactId === "s-ask");
+  assert.deepEqual([l.stage, l.price, l.followUpOn, l.note, l.street], ["offered", 1150000, "2026-12-18", "wants a fast close", "20 Alder St"]);
+
+  await markSeller({ store, locationId: L, contactId: "s-no", patch: { stage: "new" }, street: "25 Alder St", now: T0 });
+  await markSeller({ store, locationId: L, contactId: "s-ask", patch: { stage: "closed" }, now: T0 + 3000 });
+  const last = await answeredOwners({ store, locationId: L, now: T0 + 4000 });
+  assert.deepEqual(last.leads.map((x) => x.contactId).sort(), ["s-no", "s-priced"], "Matt can put anyone on the board, and take anyone off");
+  assert.deepEqual(last.owners, []);
 });

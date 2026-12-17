@@ -10,7 +10,7 @@ It only reads GHL tab **addresses**, never GHL page content. Chrome lets it see 
 3. Pin **Shep Flips Companion** from the puzzle-piece menu.
 
 ## Use
-- In the app, click **Companion** in the header (top right). A narrow window opens. Put it beside GHL.
+- In the app, click **More → Side window for GoHighLevel**. A narrow window opens. Put it beside GHL.
 - Open contacts or conversations in GHL. The companion switches to each one.
 - The dot at the top of the companion is green when this extension is talking to it.
 - The toolbar button brings the companion forward, or reopens it.

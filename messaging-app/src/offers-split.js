@@ -1,10 +1,11 @@
-// offers-split.js — the Offers page's split: open an offer and the table
+// offers-split.js — the Offers page's split: open an offer and the list
 // shrinks to a rail on the left, and the offer is worked in the same pane as
 // a Today row (Matt, 2026-10-01: "the offer and the person's contact were 2-3
 // separate pages"). Pure, so the stand-in row and the keys are pinned.
 
 import { keyIntent } from "./work-queue.js";
 import { TABLE_PARAMS } from "./app-nav.js";
+import { tabFromKey } from "./offer-place.js";
 
 const [FILTER_PARAM, SEARCH_PARAM] = TABLE_PARAMS;
 
@@ -20,6 +21,14 @@ export function offerPaneItem(o) {
   };
 }
 
+/**
+ * opensInSplit(o) → whether a row opens in the split (the thread beside the
+ * offer) rather than straight into the editor. A draft opens the editor; one
+ * somebody is waiting on opens the split, so what the agent said sits beside
+ * the number, and the editor is one key away (O; 2026-12-10, UX-7).
+ */
+export const opensInSplit = (o) => o?.status !== "draft" || Boolean(o?.needsMatt || o?.heldReply);
+
 const typing = (t) => {
   const tag = String(t?.tagName || "").toUpperCase();
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(t?.isContentEditable);
@@ -28,7 +37,7 @@ const typing = (t) => {
 /**
  * splitKey(e, { blocked, doc }) → "next" | "prev" | "reply" | "teach" | "offer" | "close" | null
  *
- * Today's keys (work-queue.js keyIntent) plus Esc to go back to the table.
+ * Today's keys (work-queue.js keyIntent) plus Esc to go back to the list.
  * Nothing fires while you type, while a menu or dialog is open, or while
  * the page has a window open over it (`blocked`: the Send, PSA and other
  * modals on this page don't all say they are modal).
@@ -66,20 +75,19 @@ export const writeOfferParam = (id) => {
 };
 
 /**
- * The table's slice, kept in the URL (2026-11-23 audit, edit-leaves-the-
+ * The list's slice, kept in the URL (2026-11-23 audit, edit-leaves-the-
  * table): `?filter=` the tab, `?q=` the search. A reload, or Back from a
- * page under More, lands on the same slice. An unknown tab reads as none
- * (the page's own default). Not `?tab=`: the deal window keeps its own tab
- * there (DealsView.jsx).
+ * page under More, lands on the same slice. A key from before the four tabs
+ * opens the tab its rows are in now (offer-place.js tabFromKey), with `older`
+ * set when they are under its fold; an unknown one reads as none. Not `?tab=`:
+ * the deal window keeps its own tab there (DealsView.jsx).
  *
- * readTableParams(search, validTabs) → { tab, q }
+ * readTableParams(search) → { tab, older, q }
  * tableParamsSearch(search, { tab, q }) → the search string with them set
  */
-export function readTableParams(search = "", validTabs = null) {
-  let p;
-  try { p = new URLSearchParams(search); } catch { return { tab: null, q: "" }; }
-  const tab = p.get(FILTER_PARAM) || null;
-  return { tab: tab && (!validTabs || validTabs.has(tab)) ? tab : null, q: (p.get(SEARCH_PARAM) || "").slice(0, 200) };
+export function readTableParams(search = "") {
+  const p = new URLSearchParams(search);
+  return { ...tabFromKey(p.get(FILTER_PARAM) || ""), q: (p.get(SEARCH_PARAM) || "").slice(0, 200) };
 }
 export function tableParamsSearch(search = "", { tab = null, q = "" } = {}) {
   const p = new URLSearchParams(search);

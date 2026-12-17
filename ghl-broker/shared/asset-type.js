@@ -306,7 +306,7 @@ export function ruralHold(lotSqft) {
 /**
  * agentFocusRule(focusKinds) → the line the agent-side bot reads about what
  * we buy. Single-family only (the default): a condo, a townhouse, a mobile
- * home, a multi-family or land is said no to plainly, and the agent is asked
+ * home or a multi-family is said no to plainly, and the agent is asked
  * for single-family fixers instead — never strung along with "let me run
  * numbers" on a house the underwrite will hold.
  *
@@ -314,12 +314,18 @@ export function ruralHold(lotSqft) {
  * purpose ("Underwrite anyway" on Today, or an offer built by hand). Named, so
  * the bot talks numbers on them instead of turning them down (Matt,
  * 2026-10-02). See pricedOutsideFocus in ghl-broker/conversation-context.js.
+ *
+ * Land is not on the turn-away list (2026-12-10): it is a kind Matt prices by
+ * hand and sells to the builders (goesToBuilders above), shared/lane-holds.js
+ * holds any reply that turns it down, and the buy box tells the model to ask
+ * the lot size instead. Until then this rule was cut before it reached the
+ * model, so the contradiction never showed.
  */
 export function agentFocusRule(focusKinds = FOCUS_KINDS_DEFAULT, { pricedAnyway = [] } = {}) {
   const focus = normalizeFocusKinds(focusKinds);
   const buy = focus.map((k) => ({ sfr: "single-family houses", multi_family: "multi-family (2-4 units)" }[k])).join(" and ");
   const skip = ["condos", "townhouses", "mobile or manufactured homes",
-    ...(focus.includes("multi_family") ? [] : ["multi-family"]), "land"].join(", ");
+    ...(focus.includes("multi_family") ? [] : ["multi-family"])].join(", ");
   return `WHAT WE BUY RIGHT NOW: ${buy} only. If the agent's house is plainly one of these — ${skip} — don't promise numbers on it: ` +
     `say kindly that we're only buying ${buy} right now and ask if they have any ${focus.includes("sfr") ? "single-family fixers" : buy} coming up. ` +
     "If you can't tell what kind of house it is, treat it as a house. " +

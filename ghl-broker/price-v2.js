@@ -9,6 +9,7 @@
 //
 // Switch: settings.pricingV2.shadow, off. No names, numbers or message text are logged here.
 
+import { scopeComparison } from "./shared/rehab-guide.js";
 import { priceHouse, normalizePricingV2 } from "./shared/price-engine.js";
 import { KC_FLIP_RATIOS } from "./shared/kc-flip-ratios.js";
 import { houseKey } from "./shared/current-offer.js";
@@ -16,7 +17,7 @@ import { oneAgentsHouse, parseUsAddress, normalizeUsAddress } from "./shared/us-
 import { streetMentions } from "./shared/mentioned-houses.js";
 import { engineOn } from "./shared/needs-matt.js";
 
-export const ENGINE_VERSION = "v2.0";
+export const ENGINE_VERSION = "v2.1";
 const HISTORY_MAX = 10;
 const TEXT_MAX = 1500;
 // Their words about this house: the triggering text plus their own lines since the house was
@@ -133,14 +134,25 @@ const saidOf = (message, lines) => {
 export function readsFrom({ address = "", message = "", listPrice = 0, askingPrice = 0, b = null, listing = null, facts = null, subject = null, comps = null, scope = null,
   events = [], offer = null, dossier = null, thread = "", now = Date.now() } = {}) {
   const key = houseKey(address);
-  const mine = (events || []).filter((e) => !e?.address || houseKey(e.address) === key);
-  const newest = (type, field) => mine.filter((e) => e?.type === type && num(e?.data?.[field]))
+  const subjectAddress = parseUsAddress(address);
+  const mine = (events || []).filter(e => {
+    if (!key || !e?.address || houseKey(e.address) !== key) return false;
+    const other = parseUsAddress(e.address);
+    const norm = x => String(x || "").trim().toLowerCase();
+    if (!subjectAddress.houseNo || norm(subjectAddress.unit) !== norm(other.unit)) return false;
+    return ["city","state","zip"].every(k => !subjectAddress[k] || !other[k] || norm(subjectAddress[k]) === norm(other[k]));
+  });
+  // Estimates must identify this house. An agent can send several in a thread.
+  const newest = (type, field) => mine.filter((e) => e.type === type && num(e?.data?.[field]) > 0)
     .sort((x, y) => String(y.at || "").localeCompare(String(x.at || "")))[0]?.data?.[field];
   const s = subject || b?.subject || {};
   const year = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now()).getUTCFullYear();
   return {
     list: num(listPrice) || num(listing?.listPrice) || num(askingPrice),
     sellerNumber: sellerNumberFor({ address, events, offer, dossier })?.amount || 0,
+    theirArv: num(newest("agent_estimate", "arv")),
+    countyCondition: [1,2,3,4,5].includes(Number(facts?.countyCondition)) && typeof facts?.countyCondition !== "boolean"
+      ? Number(facts.countyCondition) : null,
     theirRepairs: num(newest("agent_estimate", "rehab")),
     zip: zipOf(address),
     sqft: num(facts?.sqft) || num(s.sqft),
@@ -291,7 +303,13 @@ export async function shadowPrice({ store, locationId, saved = {}, job = {}, add
     const reads = readsFrom({ address, message: job.message, listPrice, askingPrice: job.askingPrice, b, listing, facts, subject, comps, scope, events, offer, dossier, thread, now });
     const priorRehab = priorRehabOf(prev?.doc, now);
     const v2 = priceHouse(priorRehab ? { ...reads, priorRehab } : reads, saved.pricingV2 || {}, { ratios: KC_FLIP_RATIOS });
+    const {maoPct, minFee, targetFee} = normalizePricingV2(saved.pricingV2);
+    v2.policy = {maoPct, minFee, targetFee};
+    const comparison = scopeComparison(reads, v2);
+    if (comparison) v2.scopeComparison = comparison;
     const doc = nextRecord(prev?.doc, { address, contactId: job.contactId, offerId: job.offerId, leadSource: job.leadSource, reads, v2, at: new Date(now).toISOString() });
+    const samples=[...(prev?.doc?.resaleSamples||[]),...(job.resaleSamples||[])];
+    if(samples.length)doc.resaleSamples=[...new Map(samples.map(x=>[x.address+"|"+x.sold,x])).values()].slice(-50);
     await store.upsertHousePricing(locationId, key, doc);
     return doc;
   } catch (e) {

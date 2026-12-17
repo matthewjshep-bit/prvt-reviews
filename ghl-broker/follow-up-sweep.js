@@ -21,7 +21,7 @@
 //   The dedupe key is still the real defence — the cursor just stops us
 //   spending model calls on drafts that would be superseded anyway.
 
-import { OPEN_STATUSES, effectiveStatus, dealIsOver, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, pushesToPaper, asksForWriteUp, offerHeat, investorStatus } from "./shared/offer-status.js";
+import { OPEN_STATUSES, effectiveStatus, dealIsOver, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, pushesToPaper, asksForWriteUp, offerHeat, investorStatus, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { paperWent } from "./shared/paper-follows.js";
 import { addressKey } from "./shared/us-address.js";
 import { sameStreet } from "./shared/us-address.js";
@@ -35,11 +35,12 @@ import { focusOf, focusHolds, machineTexts, spacingHolds, lightTouchDue, pickAsi
 import { threadHealth } from "./shared/thread-health.js";
 import { soundsLikeSecondThoughts } from "./shared/conversation-ai.js";
 import { recordEvent } from "./contact-record.js";
-import { conversationConfig, startProactive } from "./reply-agent.js";
+import { conversationConfig, startProactive, startWaitsForYou } from "./reply-agent.js";
 import { waitingReason } from "./outbox-guard.js";
 import { callOwedReason } from "./agent-focus.js";
 import { botEventsByContact } from "./bot-hold.js";
 import { botHold, holdLine, paceOf, paceScale, MIN_PACE } from "./shared/bot-hold.js";
+import { nudgeReceipt } from "./shared/nudge-receipt.js";
 import { claimDailyRun, closeDailyRun } from "./daily-gate.js";
 import { normalizeTouchBudget } from "./shared/buyer-touch.js";
 import { buyerTouchLimit, slotWord } from "./buyer-touch.js";
@@ -154,7 +155,7 @@ export async function agentCandidates({ store, locationId, config, now = Date.no
     if (!startedAt) continue;
     out.push({
       kind: "offer_nudge", party: "agent", contactId: o.contactId, subjectId: o.id,
-      offerId: o.id, address: o.address, startedAt,
+      offerId: o.id, address: o.address, startedAt, attempts: o.followUps || [],
       sentSteps: (o.followUps || []).filter((f) => f?.kind === "offer_nudge").map((f) => f.step),
       ladder,
     });
@@ -990,7 +991,13 @@ async function runSweep(job, ctx) {
         // answer; whichever source saw them most recently wins.
         lastInboundAt = [lastInboundAt, fromDrafts].filter(Boolean).sort().at(-1) || null;
         lastTouchAt = [lastTouchAt, touched].filter(Boolean).sort().at(-1) || null;
-      } catch { /* no drafts to read is not a reason to skip a nudge */ }
+      } catch {
+        if (c.kind === "offer_nudge") {
+          job.skipped++;
+          push({ contactId: c.contactId, address: c.address, kind: c.kind, status: "skipped", reason: "could not verify inbound and send history" });
+          continue;
+        }
+      }
     }
 
     // They answered, we answered, it went quiet: the open offer is asked
@@ -1061,6 +1068,12 @@ async function runSweep(job, ctx) {
     // "floated, never heard back", a Float pressed by hand — is that day's
     // rung, or the sweep asks the same thing again two days later.
     if (c.kind === "offer_nudge") {
+      const receipt = nudgeReceipt({ ...c, anchor: c.startedAt, drafts: agentDrafts, locationId, now });
+      if (receipt?.blocked) {
+        job.skipped++;
+        push({ contactId: c.contactId, address: c.address, kind: c.kind, status: "skipped", reason: receipt.reason });
+        continue;
+      }
       const covered = rungsCovered({ steps: c.ladder.steps, repeatEvery: c.ladder.repeatEvery, startedAt: c.startedAt, texts: nudgeTimes(agentDrafts, c.offerId), pace });
       if (covered.length) c.sentSteps = [...new Set([...c.sentSteps, ...covered])];
     }
@@ -1190,6 +1203,18 @@ async function runSweep(job, ctx) {
       if (check.address) c.address = check.address;
     }
 
+    // Our number, nobody has checked it and they were never given it (manual
+    // pricing): startProactive would refuse it after the claim, and the rung
+    // would be spent. Asked first, unclaimed: it goes once someone has.
+    if (OFFER_KINDS.has(c.kind) && c.offerId) {
+      const offer = await store.getOffer(c.offerId).catch(() => null);
+      if (offer && await startWaitsForYou({ client, store, locationId, saved, contactId: c.contactId, kind: c.kind, offer })) {
+        job.skipped++;
+        push({ contactId: c.contactId, address: c.address, kind: c.kind, step: d.step, status: "skipped", reason: WAITS_FOR_PERSON_LINE });
+        continue;
+      }
+    }
+
     if (job.dryRun) {
       push({ contactId: c.contactId, address: c.address, kind: c.kind, step: d.step, status: "would send", ...(aside ? { aside: aside.address } : {}), ...(c.ghl ? { ghl: true, county: c.county || "" } : {}) });
       if (c.party === "agent") startedFor.set(c.contactId, KIND_WORD[c.kind] || c.kind);
@@ -1252,7 +1277,7 @@ async function runSweep(job, ctx) {
         if (OFFER_KINDS.has(c.kind) && c.offerId) {
           const full = await store.getOffer(c.offerId).catch(() => null);
           if (full) {
-            full.followUps = [...(full.followUps || []), { kind: c.kind, step: d.step, at: iso(now), jobId: r?.job?.id || null }];
+            full.followUps = [...(full.followUps || []), { kind: c.kind, step: d.step, at: iso(now), ...(c.kind === "offer_nudge" ? { tracking: 1 } : {}), jobId: r?.job?.id || null }];
             await store.updateOffer(full.id, full).catch(() => {});
           }
         }
@@ -1334,13 +1359,14 @@ export async function maybeStartFollowUpSweep({ client, locationId, saved, store
   // Once a day, and back again the same morning if a deploy killed it
   // (daily-gate.js). A finished day never runs twice.
   const gate = await claimDailyRun({ store, locationId, cursorName: CURSOR_NAME, now, hourNow: h, startHour: utcHour,
-    windowHours: DAILY_WINDOW_HOURS, running: jobs.get(locationId)?.status === "running" });
+    strict: true, windowHours: DAILY_WINDOW_HOURS, running: jobs.get(locationId)?.status === "running" });
   if (!gate.go) return false;
   startFollowUpSweep({ client, locationId, saved, store, sendsEnabled, now, deps, trigger: "daily",
-    onDone: (job) => closeDailyRun({ store, locationId, cursorName: CURSOR_NAME, failed: job.status === "error", error: job.error,
+    onDone: (job) => closeDailyRun({ store, locationId, cursorName: CURSOR_NAME, claimedAt: new Date(now).toISOString(), failed: job.status === "error", error: job.error,
       last: { id: job.id, status: job.status, considered: job.considered, due: job.due, started: job.started, skipped: job.skipped, errors: job.errors, emailed: job.emailed, finishedAt: job.finishedAt,
         readTruncated: Boolean(job.readTruncated) } }) });
   return true;
 }
-// The morning's window for the sweep, from its hour.
-export const DAILY_WINDOW_HOURS = 3;
+// Catch missed mornings through 22:59 UTC. Existing daily limits,
+// workdays and send-time checks still apply to every scheduled item.
+export const DAILY_WINDOW_HOURS = 7;

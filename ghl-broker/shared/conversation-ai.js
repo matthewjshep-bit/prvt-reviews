@@ -423,7 +423,9 @@ export const AGENT_PAPER_RULE =
   "Never just say 'sounds good' or ask for a phone number as if the write-up were sorted. " +
   // 2026-10-15: only a number Matt approved goes to a write-up.
   "A house the offer book marks NOT APPROVED: don't ask them to write it up, use NWMLS forms or represent us on it yet — " +
-  "say you'll confirm the number on our side today and come right back. " +
+  // "Say you'll confirm the number on our side today and come right back" went
+  // (2026-12-12): it taught the promise PROMISE_RULE forbids.
+  "say the number isn't final on our side yet, with no time for it, and ask what the seller needs it to be. " +
   // 2026-10-21: the Bend market. Oregon agents write offers on OREF forms.
   "A house in Oregon is written up on OREF forms, not NWMLS: wherever these rules say NWMLS, an Oregon house's are OREF.";
 
@@ -455,7 +457,13 @@ export const AGENT_HONESTY_RULE =
   "WHAT YOU CAN'T DO: you cannot send an email, a document, a link or a calendar invite yourself — the app does that, and the context tells you " +
   "when it has. Never say something was sent, emailed, resent, forwarded, scheduled or fixed unless the context says it happened. If they ask for " +
   "something by email, say you'll get it over to them (the app sends it and corrects your wording when it has); if they say it never arrived, don't " +
-  "insist that it went — say you'll check and resend.";
+  "insist that it went — say you'll check and resend. " +
+  // 2026-12-12: "I'll call the alarm company this afternoon and have the service cancelled".
+  "You cannot call, text or email anyone but the person in this thread, and you run no errands: never say you'll call, reach out to or chase " +
+  "the seller, another agent, a company, escrow or an office. Say that one is yours to sort out by hand and set needsHuman with what they asked for. " +
+  // 2026-12-12: "lock it up for us with an inspection period".
+  "And you never buy a house in a text: no 'secure it for us', no 'we'll take it', no 'deal', no promise of a highest and best. Say you're " +
+  "interested, ask for what's missing, and set needsHuman when they're waiting on a yes.";
 
 // The funnel review (2026-10-15): in 37 of 58 dropped negotiations a promise
 // wasn't kept — "let me run it by my underwriting team", "my partner will get
@@ -470,18 +478,35 @@ export const PROMISE_RULE =
   "never a time or a day for a number we don't have (no \"I'll get back to you today\", no \"should have something " +
   "for you soon\"). Never invent someone to check with: no underwriting team, no partner, no 'my team'. Terms, a " +
   "price we don't have, a time, anything you'd settle by phone: never promise a call or name a time to talk; answer " +
-  `what you can and say they can call you whenever ("${CALL_INVITE}"), and set needsHuman.`;
+  `what you can and say they can call you whenever ("${CALL_INVITE}"), and set needsHuman. ` +
+  // The 2026-12-10 replay (st04): a seller's counter sat unanswered, and the
+  // reply said "I'm confirming the number on our side today".
+  "An open counter of theirs, a number or terms we haven't answered, is a number we don't have: never say you'll confirm, " +
+  "answer or come back on it today, or by any time; say you have it, and set needsHuman. " +
+  // The 2026-12-12 audit: a number promised on a house nobody had asked the address of.
+  "A HOUSE WITH NO ADDRESS CAN'T BE PRICED: when they have a house and nobody has said where it is, ask for the full address first, before the " +
+  "price, the work or the timing, and promise nothing on it until you have it. Never say the number is being finalized, worked up, put together " +
+  "or waiting on some unnamed information. NEVER ASK WHAT THEY JUST TOLD YOU: when their words already give the price, the work or the timing, use it and " +
+  "ask only for what's still missing, or ask nothing.";
 
-// Agents work for us (2026-10-15). In the funnel review the agents we let
-// represent us on the buy became our off-market sources. The words the bot
-// may use, and when: the reply to their first answer, a check-in, a house
-// they bring us. Never in a text with a number of ours (the write-up gate in
-// reply-agent.js reads "represent us" beside a price as a write-up ask).
-export const REPRESENT_US_LINE = "we'd love to have you represent us on the purchase, so you'd earn the buyer side too";
+// Agents work for us (2026-10-15): the agents we let represent us on the buy
+// became our off-market sources. But "when it fits — your reply to their
+// first answer, a check-in, a house they bring us" had the bot pitch the
+// buyer side to agents who hadn't asked, once the rules reached the model (the
+// 2026-12-10 replay: 9 takes, among them a buy-box answer, a backup offer and
+// three to an agent whose seller's price assumed no buyer-side commission).
+// Asking them to represent us is the write-up step, and only that.
+// When they offer to represent us themselves, BUYER_AGENT_RULE answers it.
 export const AGENT_REPRESENT_RULE =
-  "AGENTS WORK FOR US: when it fits — your reply to their first answer, a check-in, a house they bring us — say " +
-  `something like "${REPRESENT_US_LINE}". Once in a thread at most, never as a condition of anything, and never in ` +
-  "the same text as a number of ours.";
+  "REPRESENTING US IS THE WRITE-UP STEP: asking them to represent us, to write it up on NWMLS forms for us to sign, or saying they'd " +
+  "earn the buyer side, is step 5 and nothing else. Raise it only once the agent has agreed to our number on a house the offer book " +
+  "doesn't mark NOT APPROVED, or asks how we'd go ahead (who writes it, who our agent is, whether we have a buyer's agent). " +
+  "Never before that step: not in a reply to their first answer, a check-in, an answer about what we buy, a house they bring us, " +
+  "a price or a counter they give, a backup offer, or a status reply. And never when the thread says the seller won't pay a " +
+  "buyer-side commission (or their price assumes none), or the agent says they can't or won't represent us. When they ask whether " +
+  "the seller would have to pay a buyer's agent commission and haven't offered to represent us, say plainly we don't have an agent " +
+  "on this one, so there's no buyer-side commission, and don't offer them the buyer side. When they offer to represent us " +
+  "themselves, THE BUYER'S AGENT rule answers it.";
 
 // Where every listing-agent conversation is going — fixed beside the paper
 // rule for the same reason. Each step has one job; the bot's reply should move
@@ -494,7 +519,8 @@ export const AGENT_GOAL_RULE =
   "say they can call you whenever, never promise a call; " +
   "(4) get to a number both sides can live with — any sign the agent thinks it could work ('might work', 'that's closer', " +
   "'I can take that to them', 'let me present it') is progress: acknowledge it and move straight to the next step, " +
-  "don't reopen the price; (5) get the AGENT to write it up — ask them to represent us and put it on NWMLS forms for us to sign. " +
+  "don't reopen the price; (5) once the agent has agreed to our number on an approved house, or asks how we'd go ahead, " +
+  "get the AGENT to write it up — ask them to represent us and put it on NWMLS forms for us to sign. " +
   "Every reply to a listing agent should be doing one of those five things. When the thread is at step 4 or 5, keep it short and keep it moving: " +
   "the only open question is who writes it and when. " + AGENT_REPRESENT_RULE;
 
@@ -546,14 +572,24 @@ export function buyBoxMarkets(saved = {}) {
  * Single-family unless settings.focusKinds also ticks multi-family, so it
  * never says less than the WHAT WE BUY RIGHT NOW rule (agentFocusRule).
  */
+//
+// Lots, land and teardowns (D1, the 2026-12-05 eval; shipped with the rules
+// reaching the model, 2026-12-10): never turned away. Land is a kind Matt
+// prices by hand and sells to builders (shared/asset-type.js), and
+// shared/lane-holds.js holds any reply that turns one down.
 export function buyBoxRule(saved = {}) {
   const where = buyBoxMarkets(saved);
   const multi = normalizeFocusKinds(saved?.focusKinds).includes("multi_family");
   const what = multi ? OUR_BOX_WORDS.replace(/^single-family houses/, "single-family houses and small multi-family (2-4 units)") : OUR_BOX_WORDS;
   return `WHAT WE BUY: ${what}${where ? `, in ${where}` : ""}. The work has to be real, more than a refresh. We pass on mobile homes, short sales, bank-owned, ` +
-    `wholesaler deals and condos; rural lots of ${RURAL_LOT_ACRES}+ acres are usually out. Never say we take anything else. ` +
+    `wholesaler deals and condos; rural houses on ${RURAL_LOT_ACRES}+ acres are usually out. ` +
+    "We also look at lots, land and teardowns. Never turn one away: ask the lot size and what the seller wants, and set needsHuman. " +
+    "Never say we take any other kind of house. " +
     "When they ask what we buy, our buy box, our price point or where we buy, answer with exactly that in a few plain words: " +
-    "never widen it to any price, any area or any condition" + (where ? ", and never name an area that isn't on that list." : ".");
+    "never widen it to any price, any area or any condition" + (where ? ", and never name an area that isn't on that list." : ".") +
+    // The 2026-12-10 replay (bb01, bb03): "we'd love to have you represent us
+    // on any of them" rode on the buy box. That is the write-up step's.
+    " An answer about what we buy never asks them to represent us or offers the buyer side.";
 }
 export const BUY_BOX_RULE = buyBoxRule({});
 
@@ -1132,6 +1168,10 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // instructions. It never applies one; a person does, from Today. Off until
   // switched on, and the autonomy dial leaves it alone — it sends nothing.
   coach: { enabled: false, hour: 20 },
+  // What Matt already corrected (an edit he sent, a note on a draft's words, a
+  // saved example past the twelfth), shown to the bot on the next text of the
+  // same kind in the same lane (shared/reviewed-lessons.js). Off until switched on.
+  learnFromReviews: { enabled: false },
   // The voice check (shared/voice.js, 2026-11-09, Matt: check-ins that read
   // like him, not like AI). `lint`: every text and email the machine sends
   // passes one check, at draft, at queue and as it leaves by itself; a hard
@@ -1152,14 +1192,33 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // of contacts (by contact id), the rest the control. It is new automation
   // and ships off. `skipEmpty` (composer on only): nothing real to name, the
   // check-in waits `skipDays`. `personal`: a detail they shared may be it.
+  // `buyerFallback` (2026-12-11): a buyer with nothing real to name gets the
+  // standard buyer check-in instead of waiting; agents still wait. Ships off.
   checkIns: { lint: true, pools: "v2",
     noRepeat: true, repeatTouches: 6, respectLastWord: true, afterNoDays: 30, aiComplaintDays: 30,
-    composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true },
+    composer: "off", composerShare: 100, skipEmpty: true, skipDays: 14, personal: true, buyerFallback: false },
   // The delivery check (ghl-broker/delivery-watch.js, 2026-11-09): reads back
   // whether each app text arrived. A blocked answer goes on Needs Matt and
   // Slack #machine, a dead number stops getting machine texts. Off until Matt
   // switches it on; it reads GHL and never sends anything.
   deliveryWatch: { enabled: false },
+  // Held replies to Needs Matt (shared/needs-matt.js heldReplyReason and
+  // flaggedSentRows, the 2026-12-10 audit): a reply to an agent's text held
+  // for a person 4 working hours puts the agent's card on Needs Matt with the
+  // hold's reason. `sentFlagged`: so does a reply that sent with needsHuman
+  // set, on its own switch (PR #39 review: nobody has counted those yet; the
+  // Needs Matt dry run's `sentFlagged` does). Both off until Matt switches
+  // them on; they never send or hold anything.
+  // `stranded` (2026-12-12): an ask of theirs held for a reason nobody is told
+  // about (shared/stranded-asks.js) lands too. Its own switch, off; the dry
+  // run's `stranded` counts what it would add.
+  heldToNeedsMatt: { enabled: false, sentFlagged: false, stranded: false },
+  // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
+  // 2026-12-10): once a night, each sent draft judged by what came of it in
+  // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
+  // with a 90-day history. Reads only; sends and spends nothing. Off until
+  // Matt switches it on.
+  outcomes: { enabled: false },
   // The lane breaker (shared/lane-breaker.js, ghl-broker/lane-breaker.js,
   // 2026-11-23): a kind of machine text whose sends get carrier-blocked or
   // STOPped goes back to drafts until Matt clears it. ON by default: it only
@@ -1327,6 +1386,10 @@ function normalizePlaybook(p, party, seed = {}) {
       const docs = list(so.docs, { max: 6, each: 20, lower: true }).filter((d) => OFFER_DOC_KEYS.includes(d));
       const af = so.afterFloat && typeof so.afterFloat === "object" ? so.afterFloat : {};
       return {
+        ...(party === "agent" && typeof so.directGradeBFrom === "string" && Number.isFinite(Date.parse(so.directGradeBFrom))
+          ? { directGradeBFrom: new Date(so.directGradeBFrom).toISOString() } : {}),
+        ...(party === "agent" && typeof so.directGradeAFrom === "string" && Number.isFinite(Date.parse(so.directGradeAFrom))
+          ? { directGradeAFrom: new Date(so.directGradeAFrom).toISOString() } : {}),
         onClearUnderwrite: bool(so.onClearUnderwrite, false), channels: channels.length ? channels : ["sms"], docs: docs.length ? docs : ["image", "pdf"],
         // The written offer after a float (shared/paper-follows.js). An
         // investor playbook never carries it switched on.
@@ -1518,6 +1581,8 @@ export function normalizeConversationAi(doc, seed = {}) {
     examples.push({
       id: str(ex.id, 40) || `ex-${i + 1}`,
       party: oneOf(ex.party, [...PARTIES, "any"], "any"),
+      // Only the homeowner and builder lanes are marked; their examples stay in them.
+      ...(["owner", "builder"].includes(ex.lane) ? { lane: ex.lane } : {}),
       theySaid, weSay,
     });
     if (examples.length >= 30) break;
@@ -1602,6 +1667,7 @@ export function normalizeConversationAi(doc, seed = {}) {
         skipEmpty: bool(c.skipEmpty, C.skipEmpty),
         skipDays: int(c.skipDays, C.skipDays, 7, 60),
         personal: bool(c.personal, C.personal),
+        buyerFallback: bool(c.buyerFallback, C.buyerFallback),
       };
     })(),
     driver: (() => {
@@ -1733,6 +1799,13 @@ export function normalizeConversationAi(doc, seed = {}) {
       offDays: normalizeOffDays(auto.offDays),
     },
     deliveryWatch: { enabled: bool(d.deliveryWatch?.enabled, D.deliveryWatch.enabled) },
+    heldToNeedsMatt: {
+      enabled: bool(d.heldToNeedsMatt?.enabled, D.heldToNeedsMatt.enabled),
+      sentFlagged: bool(d.heldToNeedsMatt?.sentFlagged, D.heldToNeedsMatt.sentFlagged),
+      stranded: bool(d.heldToNeedsMatt?.stranded, D.heldToNeedsMatt.stranded),
+    },
+    outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
+    learnFromReviews: { enabled: bool(d.learnFromReviews?.enabled, D.learnFromReviews.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),
   };
   // Version 1 → 2, once. A deploy never edits a saved setting — except this

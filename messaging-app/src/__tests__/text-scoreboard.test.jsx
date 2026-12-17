@@ -21,7 +21,7 @@ test("the scoreboard shows each first text with its own replies and STOPs, small
   expect(html).toContain("A fixed text (bbb)");
   expect(html).toContain("25%");
   expect(html).toContain("few");
-  expect(html).toContain("report only, nothing retires itself");
+  expect(html).toContain("worked out");
   expect(html).toContain("Groups under 30 sends are greyed");
 });
 

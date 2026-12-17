@@ -274,7 +274,7 @@ const packOf = (lines, context = {}, subject = {}) => checkInPack(thread(lines),
 
 test("the composer ships off, and its settings survive a save", () => {
   const c = normalizeConversationAi({}).checkIns;
-  assert.deepEqual({ composer: c.composer, composerShare: c.composerShare, skipEmpty: c.skipEmpty, skipDays: c.skipDays, personal: c.personal },
+  assert.deepEqual({ composer: c.composer, composerShare: c.composerShare, skipEmpty: c.skipEmpty, skipDays: c.skipDays, personal: c.personal, buyerFallback: c.buyerFallback },
     { ...CHECK_IN_COMPOSER_DEFAULTS });
   assert.equal(c.composer, "off");
   const typed = normalizeConversationAi({ checkIns: { composer: "loud", composerShare: 250, skipDays: 1, personal: "false" } }).checkIns;
@@ -390,6 +390,30 @@ test("with the composer on and nothing real to say, a general check-in waits two
   assert.ok(!nothingToSay({ reply: "Hey", humanReason: "nothing real to say" }));
 });
 
+test("a buyer with nothing new still gets the standard check-in once Matt says so, and agents still wait", () => {
+  const empty = { pack: { hooks: [] }, contactId: "a1", now: NOW };
+  // Off by default: the buyer pulse waits like everyone else.
+  assert.equal(CHECK_IN_COMPOSER_DEFAULTS.buyerFallback, false);
+  assert.equal(normalizeCheckInComposer({}).buyerFallback, false);
+  assert.equal(composeRoute({ ...empty, kind: "buyer_pulse", settings: { composer: "on" } }).mode, "skip");
+  // On: the buyer gets the classic check-in, with nothing invented to name.
+  const on = { composer: "on", buyerFallback: true };
+  const b = composeRoute({ ...empty, kind: "buyer_pulse", settings: on });
+  assert.equal(b.mode, "fallback");
+  assert.equal(b.hook, null);
+  assert.equal(b.arm, "model");
+  // An agent's general check-in still waits two weeks.
+  assert.equal(composeRoute({ ...empty, kind: "agent_pulse", reason: "general", settings: on }).mode, "skip");
+  assert.equal(composeRoute({ ...empty, kind: "checkin_due", sourceKind: "source", settings: on }).mode, "skip");
+  // A buyer with something real to name is still the model's.
+  const hook = { kind: "quote", line: "Only want Halden under 600", from: "their words" };
+  assert.equal(composeRoute({ ...empty, pack: { hooks: [hook] }, kind: "buyer_pulse", settings: on }).mode, "model");
+  // The switch survives a save, and a typed "true" reads as on.
+  assert.equal(normalizeCheckInComposer({ buyerFallback: "true" }).buyerFallback, true);
+  assert.equal(normalizeConversationAi({}).checkIns.buyerFallback, false);
+  assert.equal(normalizeConversationAi(normalizeConversationAi({ checkIns: { buyerFallback: true } })).checkIns.buyerFallback, true);
+});
+
 test("the weekly deal-source check-in skips a week with nothing new", () => {
   // Their words came before our last check-in: nothing new since.
   const lines = [[16, "THEM", "Will keep you in mind, Halden has been quiet lately"], [7, "US", "Hey Wren, anything turn up this week?"]];
@@ -497,4 +521,38 @@ test("a one thing only the shadow or the control arm saw is still there for the 
   const r = checkInReport([texted("shadow", "personal:a"), texted("model", "personal:c")].map((e, i) => ({ ...e, contactId: `c${i}` })), { days: 30, now: NOW });
   assert.equal(r.hooks.personal.sent, 1);
   assert.equal(r.arms.shadow.sent, 1);
+});
+
+test("a short thanks keeps a recent unused agent market detail, never a prior refusal or house", () => {
+  const detail = "The Halden market has a lot of fixers this month";
+  const read = (text,opts={})=>packOf([[15,"THEM",text],[14,"US","Appreciate the update"],[14,"THEM","Thanks!"]],opts);
+  const hook = read(detail).hooks[0];
+  assert.equal(hook?.kind,"their_words");
+  assert.ok(!read(detail,{spent:[hook.key]}).hooks.length);
+  assert.ok(!read(detail,{party:"investor"}).hooks.length);
+  for (const text of ["No fixers on the market right now","The market at 123 Main St has gone quiet","Please stop texting about fixers"])
+    assert.ok(!read(text).hooks.length);
+});
+
+test("agent outcomes exclude buyers, partial weeks, and duplicate address events", () => {
+  const e = (type,days,data={}) => ({type,contactId:"agent",at:new Date(NOW-days*86400000).toISOString(),data});
+  const house = {...e("house_mentioned",8,{heard:"text"}),address:"12 Main"};
+  const report = checkInReport([e("agent_pulse_texted",10),e("pulse_texted",9),house,house,e("offer_sent",6),e("agent_pulse_texted",1)],{now:NOW});
+  assert.deepEqual(report.agentResults.other,{sent:1,replies:0,properties:1,fresh:1,offers:1,stops:0});
+});
+
+test("recent agent market SMS leads an older call unless already used",()=>{
+  const calls=[{at:ago(18),data:{transcribed:true,summary:"She said the Halden market is slow and her sellers are holding out for spring."}}];
+  const lines=[[12,"THEM","Inventory is picking up with more fixers in Halden"]];
+  const p=packOf(lines,{calls});
+  assert.deepEqual(p.hooks.slice(0,2).map(x=>x.kind),["their_words","call"]);
+  assert.equal(packOf(lines,{calls,spent:[p.hooks[0].key]}).hooks[0].kind,"call");
+});
+test("a known street from a different contact in the lookback is not fresh",()=>{
+  const events=[{at:ago(32),type:"house_mentioned",address:"123 Pine Street",contactId:"b"},
+    {at:ago(29),type:"agent_pulse_texted",contactId:"a"},
+    {at:ago(28),type:"house_mentioned",contactId:"a",address:"123 Pine St",data:{heard:"text"}}];
+  const results=checkInReport(events,{now:NOW,days:30}).agentResults.other;
+  assert.equal(results.properties,1);
+  assert.equal(results.fresh,0);
 });

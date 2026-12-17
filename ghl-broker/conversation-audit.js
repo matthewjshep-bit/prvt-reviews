@@ -10,11 +10,11 @@
 // lands next morning. Matt, 2026-09-16.
 
 import { store as defaultStore } from "./store.js";
-import { auditConversations, auditDedupeKey, quietHolds, isCloser, isPlainNo, AUDIT_EVENT_TYPES, HELD_SWEEP_KINDS, MAX_REDRAFT_TRIES, REDRAFT_RETRY_AFTER_MS } from "./shared/conversation-audit.js";
+import { auditConversations, auditDedupeKey, quietHolds, markCarried, seenMap, owedFinding, carriedFinding, isCloser, isPlainNo, AUDIT_EVENT_TYPES, HELD_SWEEP_KINDS, MAX_REDRAFT_TRIES, REDRAFT_RETRY_AFTER_MS } from "./shared/conversation-audit.js";
 import { isAutoReply } from "./shared/brush-offs.js";
 import { botEventsByContact } from "./bot-hold.js";
 import { mergeEvents } from "./shared/bot-hold.js";
-import { effectiveStatus, OPEN_STATUSES, dealIsOver } from "./shared/offer-status.js";
+import { effectiveStatus, OPEN_STATUSES, dealIsOver, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { buildPipeline } from "./shared/pipeline.js";
 import { conversationConfig, startReply as defaultStartReply, RA_TAGS, INBOUND_RECEIVED, listJobs as listReplyJobs } from "./reply-agent.js";
 import { answersInbound } from "./shared/follow-up.js";
@@ -23,7 +23,7 @@ import { startFollowUpSweep as defaultStartFollowUpSweep } from "./follow-up-swe
 import { recordEvent } from "./contact-record.js";
 import { workHour } from "./outreach-sweep.js";
 import { nextSendTime } from "./conversation-scheduler.js";
-import { startProactive as defaultStartProactive } from "./reply-agent.js";
+import { startProactive as defaultStartProactive, startWaitsForYou } from "./reply-agent.js";
 import { sweepHeldUnderwrites } from "./held-underwrites.js";
 import { liveDealHold } from "./conversation-context.js";
 import { threadHealth, STOP_LABEL } from "./shared/thread-health.js";
@@ -328,6 +328,13 @@ export async function runConversationAudit({ client, locationId, saved = {}, sto
         const waiting = await waitingReason({ store, locationId, contactId: f.contactId });
         if (waiting) { row.status = "skipped"; row.reason = waiting; continue; }
       }
+      // A nudge at our number, nobody has checked it and they were never given
+      // it (manual pricing): startProactive would refuse it after the claim.
+      // Unclaimed, so a later pass can nudge once someone has.
+      if (a.type === "nudge_offer") {
+        const offer = await offerFor(f);
+        if (offer && await startWaitsForYou({ client, store, locationId, saved, contactId: f.contactId, kind: "offer_nudge", offer })) { row.status = "skipped"; row.reason = WAITS_FOR_PERSON_LINE; continue; }
+      }
       // Everything that ends in a text is claimed first, so a second audit
       // the same night — or the morning sweep — starts nothing twice.
       const c = await claim(f, "audit_action", { dedupeKey: redraftKey || auditDedupeKey(f), data: { kind: f.kind, action: a.type, why: f.why } });
@@ -359,7 +366,8 @@ export async function runConversationAudit({ client, locationId, saved = {}, sto
       } else if (a.type === "requote") {
         if (typeof deps.requoteFromAgentNumbers !== "function") { row.status = "skipped"; row.reason = "re-quoting is not wired"; continue; }
         const r = await deps.requoteFromAgentNumbers({ contactId: f.contactId, addressHint: f.address });
-        if (r?.ok === false) {
+        if (r?.waitsForYou) handToMatt(f, row, r.reason);
+        else if (r?.ok === false) {
           // Nothing to re-run on after all (their take predates our last
           // price — Mike Renard, 2026-09-16): keep it alive the other way.
           row.reason = r.reason || "re-quote declined";
@@ -431,6 +439,12 @@ export function startConversationAudit({ client, locationId, saved = {}, store =
   stamp({ run: { id: job.id, trigger, startedAt: job.startedAt } })
     .then(() => runConversationAudit({ client, locationId, saved, store, sendsEnabled, deps, now, dryRun, job, pace, mode }))
     .then(async ({ result, acted, reason }) => {
+      // What an earlier run already reported (report only). `seen` is only
+      // written here, when a run finishes, so a failed one can't reset it.
+      const prior = (await store.getJobCursor?.(locationId, cursorName).catch(() => null))?.doc || {};
+      result.findings = markCarried(result.findings, prior.last || null, { runAt: job.startedAt, seen: prior.seen || null });
+      result.counts = { ...result.counts, carried: result.findings.filter((f) => owedFinding(f) && carriedFinding(f, job.startedAt)).length };
+      const seen = seenMap(result.findings, prior.seen || null, { keepOld: result.ghlRead === false });
       job.counts = result.counts; job.findings = result.findings; job.acted = acted; job.quietWins = result.quietWins; job.ghlRead = result.ghlRead; job.reason = reason;
       // The night's leak count (the Line view's own arithmetic), for "Leaks
       // last night" on Today. Best-effort: the audit is done either way.
@@ -442,7 +456,7 @@ export function startConversationAudit({ client, locationId, saved = {}, store =
         } catch { job.leaks = null; }
       }
       job.status = "done"; job.phase = ""; job.finishedAt = new Date().toISOString();
-      await stamp({ run: null, last: summary() });
+      await stamp({ run: null, last: summary(), seen });
     })
     .catch(async (e) => {
       job.status = "error"; job.phase = ""; job.error = String(e?.message || e).slice(0, 300); job.finishedAt = new Date().toISOString();

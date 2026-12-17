@@ -263,6 +263,15 @@ export function voiceFlags({ text = "", channel = "sms", kind = "", prior = [], 
   // line and a postal address are the frame, not the voice.
   const t = sms ? raw : emailCore(raw) || raw;
 
+  if (machine && sms && !reply) {
+    if (/\b(?:ex[- ]?(?:girlfriend|boyfriend|wife|husband|partner)|custody battle)\b/i.test(t)) add("private relationship detail");
+    const permits=/\bpermits?\b/i;
+    if (permits.test(t) && /\b(?:still|chasing|tracking|working on|taking longer)\b/i.test(t) &&
+        list.filter(p=>permits.test(p.text)).length>=2) add("repeated permit update");
+    const address=/\b(?:full|exact|complete|street) address\b/i;
+    if (kind==="address_chase" && address.test(t) && list.filter(p=>address.test(p.text)).length>=2) add("repeated address request");
+  }
+
   for (const [key, rx, level] of TELLS) {
     if (!rx.test(t)) continue;
     // The one day-2 text that names their house may say it (34% replies, no

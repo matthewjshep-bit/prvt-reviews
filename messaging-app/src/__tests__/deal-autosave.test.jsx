@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DealModal } from "../DealsView.jsx";
+import DealModal from "../DealModal.jsx";
 import DealAccess from "../DealAccess.jsx";
 import WalkthroughCard from "../WalkthroughCard.jsx";
 import { termsFrom, termsChanges, settleTerms, revertTerms, sameWindows, savedLine } from "../deal-autosave.js";

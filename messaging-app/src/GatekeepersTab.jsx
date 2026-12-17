@@ -1,11 +1,12 @@
-// GatekeepersTab.jsx — Autopilot → Gatekeepers (2026-10-26): the people
+// GatekeepersTab.jsx — "Attorneys, title & escrow", opened from Automation →
+// Agent texts (2026-10-26; the code calls them gatekeepers): the people
 // other than listing agents who see a house before it's listed. The
 // attorney on an estate comes off the probate Notice to Creditors (pasted
 // here, or the notice site's daily alert email); title and escrow officers
 // come from our own closings or are typed in. Ranked by this quarter's
 // estates with a house, imported to GHL tagged apart from agents.
 //
-// Nothing here texts or emails anyone. Import is a dry run until the
+// Nothing here texts or emails anyone. Import is a practice run until the
 // broker's OUTREACH_IMPORTS_ENABLED is on and you press the live button.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -48,7 +49,7 @@ function SequencePanel({ onSettingsSaved }) {
   const [err, setErr] = useState("");
   const load = useCallback(() => Promise.all([getSettings(), getGatekeeperSweep().catch(() => null)])
     .then(([s, sw]) => { setG(normalizeGatekeepers(s?.outreachAutopilot?.gatekeepers)); setSweep(sw); setErr(""); })
-    .catch((e) => setErr(e.message || "Couldn't load the sequence settings.")), []);
+    .catch((e) => setErr(e.message || "Couldn't load these settings.")), []);
   useEffect(() => { load(); }, [load]);
   if (!g) return err ? <ErrorBar>{err}</ErrorBar> : null;
 
@@ -80,9 +81,9 @@ function SequencePanel({ onSettingsSaved }) {
       const st = r.job?.steps || {};
       const by = {};
       for (const row of r.job?.rows || []) if (row.would) by[row.would] = (by[row.would] || 0) + 1;
-      setMsg(`Dry run: ${st.would || 0} notes would be written${Object.keys(by).length ? ` (${Object.entries(by).map(([k, n]) => `${n} ${k}`).join(", ")})` : ""}${r.job?.imported?.picked === 0 ? ", nobody new to import" : ""}.`);
+      setMsg(`Practice run: ${st.would || 0} notes would be written${Object.keys(by).length ? ` (${Object.entries(by).map(([k, n]) => `${n} ${k}`).join(", ")})` : ""}${r.job?.imported?.picked === 0 ? ", nobody new to import" : ""}.`);
       await load();
-    } catch (e) { setErr(e.message || "The dry run failed."); } finally { setBusy(""); }
+    } catch (e) { setErr(e.message || "The practice run failed."); } finally { setBusy(""); }
   };
   const last = sweep?.last;
   const examples = g.voiceExamples.length < MAX_VOICE_EXAMPLES ? [...g.voiceExamples, ""] : g.voiceExamples;
@@ -90,18 +91,18 @@ function SequencePanel({ onSettingsSaved }) {
   return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-        Sequence: {g.enabled ? (g.dryRun ? "on, dry run" : g.autoSend ? "on, notes send themselves" : "on, notes wait for you") : "off"}
+        Texts and emails: {g.enabled ? (g.dryRun ? "on, practice run" : g.autoSend ? "on, notes send themselves" : "on, notes wait for you") : "off"}
       </summary>
       <div className="mt-3 space-y-3">
         <p className="max-w-3xl text-xs text-slate-600">
-          Each weekday at 9am: read the notice email, import the day's best new gatekeepers, then write each one's next note: an email about their estate or our closing first, a short text the day after it goes, and a check-in a month on only when there's something new. A reply from a gatekeeper is never answered by the bot. It's yours, and the machine stops writing to them.
+          Each weekday at 9am: read the notice email, import the day's best new people, then write each one's next note: an email about their estate or our closing first, a short text the day after it goes, and a check-in a month on only when there's something new. The bot never answers their replies. Those are yours, and the automatic notes to them stop.
         </p>
         {err && <ErrorBar>{err}</ErrorBar>}
         {msg && <p className="text-sm text-blue-800" role="status">{msg}</p>}
         <div className="grid gap-2 sm:grid-cols-3">
           {check("enabled", "On", "Runs each weekday morning.")}
-          {check("dryRun", "Dry run", "Says what it would import and write; writes nothing.")}
-          {check("autoSend", "Notes send themselves", "Off: every note waits for your Send in the Companion window.")}
+          {check("dryRun", "Practice run", "Says what it would import and write; writes nothing.")}
+          {check("autoSend", "Notes send themselves", "Off: every note waits for your Send in the side window for GoHighLevel.")}
         </div>
         <div className="grid gap-2 sm:grid-cols-4">
           {num("dailyNew", "New per day", 0, 100)}
@@ -133,7 +134,7 @@ function SequencePanel({ onSettingsSaved }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={BTN_PRIMARY} disabled={!!busy} onClick={save}>{busy === "save" && <Loader2 size={14} className="animate-spin" aria-hidden="true" />} Save</button>
-          <button type="button" className={BTN} disabled={!!busy} onClick={tryIt}>{busy === "run" && <Loader2 size={12} className="animate-spin" aria-hidden="true" />} Dry run now</button>
+          <button type="button" className={BTN} disabled={!!busy} onClick={tryIt}>{busy === "run" && <Loader2 size={12} className="animate-spin" aria-hidden="true" />} Practice run now</button>
           {last && <span className="text-xs text-slate-500">Last run {String(last.finishedAt || last.startedAt || "").slice(0, 16).replace("T", " ")} UTC · {last.status}{last.error ? `: ${last.error}` : ""}</span>}
         </div>
       </div>
@@ -155,7 +156,7 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
 
   const load = useCallback(() => getGatekeepers()
     .then((r) => { setData(r); setError(""); })
-    .catch((e) => setError(e.message || "Couldn't load gatekeepers.")), []);
+    .catch((e) => setError(e.message || "Couldn't load the list.")), []);
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => (data?.gatekeepers || []).filter((g) => kind === "all" || g.kind === kind), [data, kind]);
@@ -190,7 +191,7 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
     if (r.dryRun) {
       const create = r.results.filter((x) => x.wouldCreate).length;
       const update = r.results.filter((x) => x.wouldUpdate).length;
-      return `Dry run: would create ${create}, would tag ${update} already in GHL${failed.length ? `, ${failed.length} can't (${failed[0].error})` : ""}.${dryRun ? "" : " Imports are switched off on the broker."}`;
+      return `Practice run: would create ${create}, would tag ${update} already in GHL${failed.length ? `, ${failed.length} can't (${failed[0].error})` : ""}.${dryRun ? "" : " Imports are switched off on the broker."}`;
     }
     setPicked(new Set());
     return `Imported: ${r.created} created, ${r.updated} already in GHL tagged${failed.length ? `, ${failed.length} failed (${failed[0].error})` : ""}.`;
@@ -199,9 +200,8 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
   return (
     <div className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold text-slate-900">Gatekeepers</h2>
         <p className="max-w-3xl text-sm text-slate-600">
-          The attorney on an estate sees the house before anyone lists it, the way a listing agent does. Paste probate notices to creditors and the attorneys on them land here, ranked by this quarter's estates that own a house. Title and escrow officers come from our own closings, or add them by hand. They are sequenced on their own, apart from agents.
+          People who hear about a house before it's listed. Paste probate notices to creditors and the attorneys on them land here, the ones with the most estates that own a house first. Title and escrow officers come from our own closings, or add them by hand. Their notes are separate from the agent texts.
         </p>
       </div>
 
@@ -221,7 +221,7 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
           return `From ${count(r.deals, "deal")}: ${count(r.gatekeepers.created, "new title or escrow contact")}, ${count(r.closings.created, "closing")} added.`;
         })}>{busy === "seed" && <Loader2 size={12} className="animate-spin" aria-hidden="true" />} Add from our closings</button>
         <button type="button" className={BTN} onClick={() => setAdding((v) => !v)}><Plus size={12} aria-hidden="true" /> Add title / escrow</button>
-        <span className="ml-auto text-xs text-slate-500">{data?.importsLive ? "Imports are live on the broker" : "Imports are dry runs (switched off on the broker)"}</span>
+        <span className="ml-auto text-xs text-slate-500">{data?.importsLive ? "Import saves them to GoHighLevel" : "Importing is switched off on the server, so Import only does a practice run"}</span>
       </div>
 
       {pasting && (
@@ -275,10 +275,10 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
         <div className="ml-auto flex items-center gap-2">
           <span className="text-xs text-slate-500">{picked.size} picked</span>
           <button type="button" className={BTN} disabled={!picked.size || !!busy} onClick={() => doImport(true)}>
-            {busy === "dry" && <Loader2 size={12} className="animate-spin" aria-hidden="true" />} Dry run
+            {busy === "dry" && <Loader2 size={12} className="animate-spin" aria-hidden="true" />} Practice run
           </button>
           <button type="button" className={BTN_PRIMARY} disabled={!picked.size || !!busy || !data?.importsLive} onClick={() => doImport(false)}
-            title={data?.importsLive ? "Create them in GHL, tagged gatekeeper" : "Imports are switched off on the broker"}>
+            title={data?.importsLive ? "Create them in GHL, tagged gatekeeper" : "Importing is switched off on the server"}>
             {busy === "live" && <Loader2 size={14} className="animate-spin" aria-hidden="true" />} Import to GHL
           </button>
         </div>
@@ -300,7 +300,7 @@ export default function GatekeepersTab({ onSettingsSaved } = {}) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.length === 0 && (
-                <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-slate-500">No gatekeepers yet. Paste a few probate notices or add from our closings.</td></tr>
+                <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-slate-500">Nobody here yet. Paste a few probate notices or add from our closings.</td></tr>
               )}
               {rows.map((g) => {
                 const pickable = g.status === "new" || g.status === "skipped";

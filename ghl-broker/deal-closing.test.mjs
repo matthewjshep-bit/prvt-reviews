@@ -19,7 +19,7 @@ delete process.env.CARD_SENDS_ENABLED;
 const { default: express } = await import("express");
 const { store } = await import("./store.js");
 const { default: createOffersRouter } = await import("./routes/offers.js");
-const { CHECKLIST_TEMPLATE } = await import("./shared/deal-checklist.js");
+const { CHECKLIST_TEMPLATE, resolveChecklist } = await import("./shared/deal-checklist.js");
 
 const LOC = "loc-deal-closing-test";
 const app = express();
@@ -50,6 +50,18 @@ test("a new deal starts with the standard closing checklist written down", async
   const deal = (await store.getOffer(o.id)).deal;
   assert.equal(deal.checklist.items.length, CHECKLIST_TEMPLATE.length);
   assert.equal(deal.checklist.items[0].id, "psa_signed");
+});
+
+test("a deal marked under contract doesn't show 'PSA signed' overdue the next day: marking it is the signing", async () => {
+  const o = await mkOffer();
+  const r = await req("POST", `/api/offers/${o.id}/deal`, { contractPrice: 400000, assignmentFee: 21000 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const deal = (await store.getOffer(o.id)).deal;
+  const psa = deal.checklist.items.find((i) => i.id === "psa_signed");
+  assert.equal(psa.done, true);
+  assert.equal(psa.doneAt, deal.createdAt);
+  const next = resolveChecklist(deal, { now: Date.parse(deal.createdAt) + 3 * 86400000 }).next;
+  assert.notEqual(next?.id, "psa_signed");
 });
 
 test("a party edit touches only the role it names, and null brings the default back", async () => {

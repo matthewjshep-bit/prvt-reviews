@@ -8,7 +8,7 @@ import { normalizeConversationAi } from "./shared/conversation-ai.js";
 
 const NOW = Date.parse("2026-09-17T18:05:00Z");
 const ago = (h) => new Date(NOW - h * 3600000).toISOString();
-const saved = (on = true) => ({ aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: on } } }) });
+const saved = (on = true) => ({ autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: on } } }) });
 const ready = (over = {}) => ({ id: "o1", contactId: "c1", contactName: "Sarah", address: "12 Elm St, Renton, WA", cashAmount: 265000, status: "new", sends: [], createdAt: ago(6), autoUnderwrite: { jobId: "j1", held: [], finishedAt: ago(6) }, ...over });
 const quiet = (over = {}) => ({ id: "o2", contactId: "c2", address: "44 Pine St, Kent, WA", cashAmount: 300000, status: "sent", statusAt: ago(40 * 24), createdAt: ago(41 * 24), sends: [{ ts: ago(40 * 24) }], ...over });
 

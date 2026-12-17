@@ -343,3 +343,135 @@ test("the digest does not compare groups the metric cannot tell apart", () => {
   assert.equal(apart.metrics.find((m) => m.key === "buyerPctOfArv").separates, true);
   assert.match(apart.digest, /Deals that fell through asked buyers for 72% of ARV; deals that sold asked 62%\./);
 });
+
+// Audit 2026-12-10 (ARC-02, L9): with the offer engine pricing, Lessons still
+// read the old calculator's 75% and fee, and the digest said 75%.
+test("in engine mode the lessons read the engine's line and say the old dials change hand pricing only", () => {
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const pms = [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE }));
+  const controls = [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE }));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  assert.match(L.digest, /The engine walks away at 70% of ARV less rehab and the fee\./);
+  assert.doesNotMatch(L.digest, /75%/, "the digest says the engine's line, not the old 75%");
+  assert.match(L.recommendations.find((r) => r.id === "ceiling_rule").title, /at or under the engine's 70% of ARV/);
+  for (const id of ["mao_pct", "fee_reality", "underwrite_mode"]) {
+    const r = L.recommendations.find((x) => x.id === id);
+    assert.equal(r.affects, "hand", id);
+    assert.match(r.affectsNote, /Hand pricing only: the offer engine prices at 70% of ARV less rehab, opens with a \$30,000 fee and walks away at \$15,000/, id);
+  }
+  assert.equal(L.recommendations.find((r) => r.id === "rehab_floor").affects, undefined, "a process lesson names no dial");
+  assert.deepEqual(L.current.engine, { maoPct: 70, targetFee: 30000, minFee: 15000 });
+  assert.match(L.engineLine.text, /^Buyers paid 70\.9% of ARV all-in on the deals that sold \(2\); the engine prices at 70%\./);
+  assert.match(L.engineLine.text, /Fees buyers paid: \$14,000 at the median; the engine opens with \$30,000 and walks away at \$15,000\./);
+  // The old calculator's mode: the dials drive every offer, and there is no engine line.
+  const old = lessons({ postMortems: pms, controls, settings: SETTINGS });
+  assert.equal(old.recommendations.find((r) => r.id === "mao_pct").affects, "all");
+  assert.equal(old.engineLine, null);
+  assert.equal(old.current.engine, null);
+});
+
+// Review of PR #42: the engine's 70% went into the digest as "Buyers pay at
+// most about 70%", while the deals that sold paid between 70% and 75%. The
+// second round then put 72.5%, the median of the deals' old ceilings, into the
+// rule as the line to compute; no setting holds 72.5%.
+test("in engine mode the buyer line to compute is the engine's own %, not a median of old ceilings no setting holds", () => {
+  const at = (pct) => (o) => ({ ...o, calc: { ...o.calc, settings: { ...o.calc.settings, maoPctOfArv: pct } } });
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  // Measured at 75, 72.5 and 70: a median of 72.5 that is neither the calculator's dial nor the engine's.
+  const pms = [[bellevue, 75], [edmonds, 72.5], [seattle, 70]].map(([o, pct]) => buildPostMortem({ offer: at(pct)(o), settings: ENGINE }));
+  const controls = [vashon, snohomish].map((o) => dealScorecard({ offer: at(75)(o), settings: ENGINE }));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  const rule = L.recommendations.find((r) => r.id === "ceiling_rule");
+  assert.match(rule.title, /at or under the engine's 70% of ARV minus repairs/);
+  assert.doesNotMatch(rule.title, /72\.5/);
+  assert.match(rule.negotiationRule, /^Before any counter, compute 70% × ARV − repairs, the engine's walk-away line\./);
+  assert.doesNotMatch(rule.negotiationRule, /72\.5/);
+  // Each deal's evidence still says the % it was measured at.
+  const ev = (street) => rule.evidence.find((l) => l.startsWith(street));
+  assert.match(ev("10836 Northeast 12th Place"), /a 75% ceiling of \$/);
+  assert.match(ev("22018 76th Avenue West"), /a 72\.5% ceiling of \$/);
+  assert.match(ev("2010 Northeast 54th Street"), /a 70% ceiling of \$/);
+  assert.doesNotMatch(L.digest, /Buyers pay at most about 70%/, "the engine's dial is not what buyers pay");
+  assert.match(L.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold[.;] /);
+  assert.match(L.digest, /The engine walks away at 70% of ARV less rehab and the fee\./);
+  // The calculator's mode reads its own dial, as it did.
+  const old = lessons({ postMortems: pms, controls, settings: SETTINGS });
+  assert.match(old.recommendations.find((r) => r.id === "ceiling_rule").title, /^Contract price \+ fee must sit at or under 72\.5% of ARV minus repairs$/);
+});
+
+// Review of PR #42, round 2: on the 12-10 book the deals that fell through
+// asked a median 73.15% all-in, under the 74.8% the deals that sold paid, and
+// the digest still said they "asked more than 72.5%" beside it. Read together,
+// that says asking more sells, and the digest goes to the reply agent once saved.
+test("in engine mode the digest does not say the deals that fell through asked more when they asked less than the deals that sold paid", () => {
+  const ENGINE = { ...SETTINGS, maoPctOfArv: 75, autoUnderwriteMode: "engine", pricingV2: { maoPct: 70, targetFee: 30000, minFee: 15000 } };
+  const asked = (o, contractPrice, assignmentFee) => ({ ...o, deal: { ...o.deal, contractPrice, assignmentFee } });
+  // Fell through over their own 70% ceilings, but at about 72% all-in.
+  const failedOffers = [asked(bellevue, 1600000, 44000), asked(edmonds, 465000, 9000), asked(seattle, 738000, 10000)];
+  const pms = failedOffers.map((offer) => buildPostMortem({ offer, settings: ENGINE }));
+  // Sold at about 75% all-in.
+  const controls = [
+    { ...vashon, deal: { ...vashon.deal, outcome: { ...vashon.deal.outcome, price: 430000 } } },
+    { ...snohomish, deal: { ...snohomish.deal, investors: snohomish.deal.investors.map((i) => (i.agreedPrice ? { ...i, agreedPrice: { amount: 470000 } } : i)) } },
+  ].map((offer) => dealScorecard({ offer, settings: ENGINE }));
+  const L = lessons({ postMortems: pms, controls, settings: ENGINE });
+  assert.ok(L.recommendations.some((r) => r.id === "ceiling_rule"), "the deals that fell through sat over their ceilings");
+  assert.equal(L.metrics.find((m) => m.key === "allInPctOfArv").separates, false);
+  assert.doesNotMatch(L.digest, /fell through asked more than|fell through asked [\d.]+% all-in/, L.digest);
+  assert.match(L.digest, /^Buyers paid about 7\d(\.\d)?% of ARV all-in on the deals that sold\. The engine walks away at 70% of ARV less rehab and the fee\. Our contract price plus our fee has to sit under what buyers pay\./, L.digest);
+  // When the deals that fell through did ask more all-in, the digest says how much, from the data.
+  const apart = lessons({ postMortems: [bellevue, edmonds, seattle].map((offer) => buildPostMortem({ offer, settings: ENGINE })), controls: [vashon, snohomish].map((offer) => dealScorecard({ offer, settings: ENGINE })), settings: ENGINE });
+  assert.equal(apart.metrics.find((x) => x.key === "allInPctOfArv").separates, true);
+  assert.match(apart.digest, /^Buyers paid about 70\.9% of ARV all-in on the deals that sold; the deals that fell through asked 7\d(\.\d)?% all-in\. /, apart.digest);
+});
+
+// Audit 2026-12-10 DD-3: a hand-priced offer keeps its ARV on the draft as
+// the text you typed ("600,000"), with no calc. The ceiling read it as
+// nothing, so two contracts were signed with it blind.
+test("a hand-typed ARV with commas still gives the buyer ceiling", () => {
+  const typed = { address: "12 Test Ln, Kent, WA", draft: { inputs: { arv: "600,000", repairs: "$130,000" } } };
+  const c = buyerCeiling({ offer: typed, settings: { maoPctOfArv: 75, wholesaleFee: 20000 } });
+  assert.equal(c.computable, true, c.reason);
+  assert.equal(c.arv, 600000);
+  assert.equal(c.repairs, 130000);
+  assert.equal(c.noFee, 320000);                  // 0.75 × 600k − 130k
+  assert.match(c.note, /typed by hand/);
+  // The underwrite still wins over the draft when both are there.
+  const both = buyerCeiling({ offer: { ...typed, calc: { inputs: { arv: 500000, repairs: 50000 } } }, settings: { maoPctOfArv: 75 } });
+  assert.equal(both.arv, 500000);
+  assert.equal(both.note, "");
+  // A "450k"-style entry is read as money, never as 450 dollars.
+  assert.equal(buyerCeiling({ offer: { draft: { inputs: { arv: "450k" } } }, settings: {} }).arv, 450000);
+  // The scorecard reads the same ARV, so the deal counts in the ARV lessons.
+  assert.equal(dealScorecard({ offer: typed, settings: {} }).arv, 600000);
+});
+
+// Review of PR #37: the hand-priced draft's own fee ("20,000" in the fee box)
+// was ignored for the location's fee, so the pre-contract panel warned
+// "over the buyer ceiling" on drafts that priced a smaller fee.
+test("a hand-priced draft's typed fee sets the buyer ceiling, not the location's fee", () => {
+  const typed = { address: "12 Test Ln, Kent, WA", draft: { feeOverride: "20,000", inputs: { arv: "600,000", repairs: "130,000" } } };
+  const c = buyerCeiling({ offer: typed, settings: { maoPctOfArv: 75, wholesaleFee: 35000 } });
+  assert.equal(c.fee, 20000);
+  assert.equal(c.withFee, 300000);                // 320k − the typed 20k
+  // A typed zero fee is a fee of zero, not "use the setting".
+  assert.equal(buyerCeiling({ offer: { draft: { ...typed.draft, feeOverride: "0" } }, settings: { wholesaleFee: 35000 } }).fee, 0);
+  // A blank fee box falls back to the setting.
+  assert.equal(buyerCeiling({ offer: { draft: { ...typed.draft, feeOverride: "" } }, settings: { wholesaleFee: 35000 } }).fee, 35000);
+  // The deal's own fee and a fee passed in both still win over the draft's.
+  assert.equal(buyerCeiling({ offer: { ...typed, deal: { assignmentFee: 25000 } }, settings: {} }).fee, 25000);
+  assert.equal(buyerCeiling({ offer: typed, settings: {}, fee: 10000 }).fee, 10000);
+  // An underwritten offer keeps its snapshot's fee; a leftover draft fee box doesn't count.
+  const priced = { ...typed, calc: { inputs: { arv: 600000, repairs: 130000 }, settings: { maoPctOfArv: 75, wholesaleFee: 30000 } } };
+  assert.equal(buyerCeiling({ offer: priced, settings: {} }).fee, 30000);
+});
+
+test("land or a luxury lot typed by hand gets no flipper ceiling from its draft", () => {
+  const land = { asset: { type: "land" }, draft: { inputs: { arv: "20,000,000", repairs: "11,000,000" } } };
+  assert.equal(buyerCeiling({ offer: land, settings: {} }).computable, false);
+  const lot = { asset: { type: "sfr", lane: "luxury" }, draft: { inputs: { arv: "2,400,000" } } };
+  assert.equal(buyerCeiling({ offer: lot, settings: {} }).computable, false);
+  const lotModel = { draft: { model: "lot", inputs: { arv: "2,400,000" } } };
+  assert.equal(buyerCeiling({ offer: lotModel, settings: {} }).computable, false);
+  assert.equal(dealScorecard({ offer: land, settings: {} }).arv, 0);
+});

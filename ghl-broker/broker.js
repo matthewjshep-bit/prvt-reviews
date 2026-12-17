@@ -6,9 +6,9 @@
 import express from "express";
 import path from "node:path";
 import fs from "node:fs";
-import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { makeClient } from "./ghl.js";
+import { makeResolveLocation } from "./location-access.js";
 import createPostMortemRouter from "./routes/post-mortem.js";
 import { maybeStartNightlySweep } from "./enrich-sweep.js";
 import createOffersRouter from "./routes/offers.js";
@@ -16,6 +16,7 @@ import createOutreachRouter from "./routes/outreach.js";
 import createGatekeepersRouter from "./routes/gatekeepers.js";
 import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
 import createLotFinderRouter from "./routes/lot-finder.js";
+import createLuxuryRouter from "./routes/luxury.js";
 import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
 import createDispoRouter from "./routes/dispo.js";
@@ -38,10 +39,11 @@ import { releaseMisreadHolds } from "./misread-holds.js";
 import { maybeRunPriceWatch } from "./price-watch.js";
 import { maybeRunPriceScorecard } from "./price-scorecard.js";
 import { maybeRunOutreachScorecard } from "./outreach-scorecard.js";
+import { maybeRunReplyOutcomes } from "./reply-outcomes.js";
 import { maybeRunThreadReads } from "./thread-reads.js";
 import { maybeRunTierCheck, syncChangedCards } from "./tier-check.js";
 import { sweepPassNotes } from "./pass-note.js";
-import { maybeUnderwriteTierOne } from "./tier-one.js";
+
 import { maybeStartDispoSweep, DISPO_SWEEP_UTC_HOUR } from "./dispo-autopilot.js";
 import { maybeRunBookSync } from "./investor-sync.js";
 import { maybeRunInvestorReads } from "./investor-read.js";
@@ -58,6 +60,7 @@ import { maybeRunLaneBreaker, laneHoldsFor } from "./lane-breaker.js";
 import createLaneBreakerRouter from "./routes/lane-breaker.js";
 import { recordError } from "./app-errors.js";
 import { maybeRunCoach } from "./coach.js";
+import { queueRead, recordOperations } from "./operations.js";
 import { runLocationTick } from "./tick.js";
 import { maybeRunAgentPulse, maybeRunMattsFifteen } from "./agent-pulse.js";
 import { maybeRunShowingSweep } from "./showing-sweep.js";
@@ -116,12 +119,6 @@ function getTokenFor(locationId) {
   return "";
 }
 
-function timingSafeEq(a, b) {
-  const ab = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
-}
-
 const app = express();
 // 30mb: the AI rehab scan accepts user-uploaded listing photos as data URLs.
 app.use(express.json({ limit: "30mb" }));
@@ -148,33 +145,8 @@ app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "1d" }));
 // means a new column is missing; the error is in #machine under db:migrate).
 app.get("/", rootHandler({ commit: COMMIT, backend: dbEnabled ? "pg" : "file", schema: schemaState }));
 
-// Resolve + validate the location for an incoming request.
-function resolveLocation(req) {
-  const loc = req.query.location_id || req.body?.location_id || "";
-  if (!loc) {
-    const e = new Error("missing location_id");
-    e.http = 400;
-    throw e;
-  }
-  const token = getTokenFor(loc);
-  if (!token) {
-    // Unknown location — a token only exists for onboarded tenants, so this
-    // also rejects spoofed IDs.
-    const e = new Error("location not permitted");
-    e.http = 403;
-    throw e;
-  }
-  const requiredKey = GHL_LOCATION_KEYS[loc];
-  if (requiredKey) {
-    const got = req.query.location_key || req.body?.location_key || "";
-    if (!timingSafeEq(got, requiredKey)) {
-      const e = new Error("bad or missing location key");
-      e.http = 403;
-      throw e;
-    }
-  }
-  return { locationId: loc, client: makeClient(token) };
-}
+// Resolve + validate the location for an incoming request (location-access.js).
+const resolveLocation = makeResolveLocation({ getTokenFor, keys: GHL_LOCATION_KEYS, makeClient });
 
 const CONVERSATION_SENDS_LIVE = process.env.CARD_SENDS_ENABLED === "true";
 const offersRouter = createOffersRouter({ resolveLocation, uploadDir: UPLOAD_DIR, publicBaseUrl: PUBLIC_BASE_URL, dataroomBaseUrl: DATAROOM_BASE_URL });
@@ -205,6 +177,8 @@ const gatekeepersRouter = createGatekeepersRouter({ resolveLocation });
 app.use("/api/gatekeepers", gatekeepersRouter);
 // The luxury teardown lane's front end: parcels → skip trace → owner texts.
 app.use("/api/lot-finder", createLotFinderRouter({ resolveLocation }));
+// The Luxury page's hand-picked seller and builder stages. Never sends.
+app.use("/api/luxury", createLuxuryRouter({ resolveLocation }));
 // The lane breaker's strip on the Offers page: which lanes are stopped, and
 // Matt's one click to let one go again (lane-breaker.js). Never sends.
 app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation }));
@@ -394,6 +368,13 @@ const TICK_JOBS = [
     const r = await maybeRunOutreachScorecard({ store, locationId, saved });
     if (r) console.log(`text scoreboard for ${locationId}: ${JSON.stringify(r)}`);
   } },
+  // Once a night (5am Pacific), with conversationAi.outcomes on: what came
+  // of each text the bot sent (a useful answer, a STOP, you stepping in),
+  // per intent, kept with a 90-day history for Conversation AI. Reads only.
+  { area: "reply-outcomes", run: async ({ locationId, saved }) => {
+    const r = await maybeRunReplyOutcomes({ store, locationId, saved });
+    if (r) console.log(`reply outcomes for ${locationId}: ${JSON.stringify(r)}`);
+  } },
   // Once a day: every agent's tier tag agrees with their Acquisitions card.
   { area: "tier-check", run: async ({ client, locationId, saved }) => {
     const tiered = await maybeRunTierCheck({ client, locationId, store, saved, operatorStatus: (a) => offersRouter.applyOperatorStatus?.(a) });
@@ -416,8 +397,7 @@ const TICK_JOBS = [
   // Tier 1 → Draft: a Tier 1 card with a house and nothing priced underwrites
   // itself, hourly in the day (tier-one.js). Off until tierOne.autoUnderwrite.
   { area: "tier-one-underwrite", run: async ({ client, locationId, saved }) => {
-    const r = await maybeUnderwriteTierOne({ client, locationId, saved, store,
-      deps: { startUnderwrite: offersRouter.conversationDepsFor({ locationId, client, saved }).startUnderwrite } });
+    const r = await offersRouter.reviewMissing({client,locationId,saved});
     if (r?.started) console.log(`tier 1 underwrites for ${locationId}: ${r.started} started of ${r.planned}`);
   } },
   // Addresses that came in past the daily underwrite cap, once it resets.
@@ -547,7 +527,11 @@ const runTick = guarded(async () => {
       const token = getTokenFor(locationId);
       if (!token) continue;
       const saved = await store.getOfferSettings(locationId);
-      await runLocationTick({ locationId, saved, client: makeClient(token) }, TICK_JOBS, { store, recordError });
+      const { failed } = await runLocationTick({ locationId, saved, client: makeClient(token) }, TICK_JOBS, { store, recordError });
+      const config = conversationConfig(saved || {});
+      await recordOperations({ store, locationId, failed, hour: FOLLOW_UP_UTC_HOUR,
+        expected: Boolean(config.enabled && saved?.aiApiKey && config.parties.agent?.followUp?.enabled),
+        live: Boolean(CONVERSATION_SENDS_LIVE && config.enabled) });
     } catch (e) {
       // Only the settings read can land here now; every job fails on its own.
       console.error(`tick failed for ${locationId}: ${e.message}`);
@@ -615,7 +599,7 @@ const sendLoop = guarded(async () => {
       .filter((l) => l.token)
       .map(({ locationId, token }) => ({ locationId, client: makeClient(token) }));
     const r = await sendDueDrafts({
-      store, locations, live: CONVERSATION_SENDS_LIVE, send: sendReplyDraft, log: console.log,
+      store, locations, onRead: queueRead, live: CONVERSATION_SENDS_LIVE, send: sendReplyDraft, log: console.log,
       enabledFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).enabled,
       // What the machine started waits for its own hours (machineUntil, 5pm).
       windowFor: async (locationId) => conversationConfig((await store.getOfferSettings(locationId)) || {}).autoSend,

@@ -1,45 +1,59 @@
-// OwnersAnswered.jsx — the Luxury page's "Owners who answered" strip
-// (2026-11-24). A homeowner who answers a lot text is Matt's call: he prices
-// every lot himself, and the Desk row that used to say "call now" is gone.
-// This lists each owner who answered with no lot offer from him yet, newest
-// first; a name opens their record. One cheap read
-// (GET /api/lot-finder/answered); nothing here sends anything.
+// OwnersAnswered.jsx — the read of the owners who answered a lot text, the
+// Luxury pill's count and the gist of what each said. The list itself is
+// Luxury → Sellers (LuxuryDirectory.jsx). One read (GET
+// /api/lot-finder/answered), made by the shell so the pill can count: on app
+// load it takes the broker's few-minute copy, coming into Luxury a fresh one.
+// Nothing here sends anything.
 
-import React, { useEffect, useState } from "react";
-import { PhoneCall } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { shortMoney } from "@shared/deal-pulse.js";
+import { SELLER_READS, sellersWaiting } from "@shared/seller-leads.js";
 import { getAnsweredLotOwners } from "./api.js";
-import ContactLink from "./ContactLink.jsx";
-import { ago } from "./ui.jsx";
 
-/** The strip itself, from the rows (exported for the test). Nothing when no one is waiting. */
-export function OwnersAnsweredStrip({ owners = [] }) {
-  if (!owners.length) return null;
-  return (
-    <section aria-label="Owners who answered" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-      <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
-        <PhoneCall size={15} aria-hidden="true" />
-        <span>Owners who answered · {owners.length}</span>
-        <span className="font-normal text-amber-800">yours to call and price</span>
-      </div>
-      <ul className="mt-2 flex flex-wrap gap-2">
-        {owners.map((o) => (
-          <li key={o.contactId} className="flex min-w-0 items-center gap-1.5 rounded-full border border-amber-200 bg-white px-3 py-1 text-sm text-slate-700">
-            <ContactLink contactId={o.contactId} name={o.name || o.street || "Lot owner"} party="owner" className="font-medium text-slate-900" />
-            {o.name && o.street && <span className="truncate text-slate-500">{o.street}</span>}
-            <span className="whitespace-nowrap text-xs text-slate-400">{ago(o.at)}{o.replies > 1 ? ` · ${o.replies} texts` : ""}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+/**
+ * saidLabel(said) → the gist as a word or two ("said no", "named $2.4M",
+ * "called"), or "" when unknown. A number named before their newest answer
+ * reads "named $2.4M earlier" ("called; named $2.4M earlier" after a call).
+ */
+export function saidLabel(said) {
+  if (!said) return "";
+  if (said.kind === "no") return "said no";
+  if (said.kind === "number") {
+    const named = Number(said.amount) > 0 ? `named ${shortMoney(said.amount)}` : "named a number";
+    if (!said.earlier) return named;
+    return `${said.call ? "called; " : ""}${named} earlier`;
+  }
+  if (said.kind === "call") return "called";
+  if (SELLER_READS[said.kind]) return SELLER_READS[said.kind];
+  return "";
 }
 
-export default function OwnersAnswered() {
-  const [owners, setOwners] = useState([]);
+/** Someone whose answer nobody could place: not a no, not a number, not a call. */
+export const worthARead = (owner) => !saidLabel(owner?.said);
+
+/** What the count on the Luxury pill is, on hover. */
+export const sellersChipTitle = (n) => `${n} seller${n === 1 ? "" : "s"} to talk to, make an offer to or follow up with today: show them`;
+
+const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, his day
+
+/**
+ * useAnsweredOwners(enabled, lane) → { owners, more, leads, waiting, reload } — read once
+ * when the shell mounts (the broker's few-minute copy, unless it opens on
+ * Luxury) and fresh each time Matt comes into Luxury, never on a timer.
+ * `waiting` is the sellers who need something from us (sellersWaiting).
+ */
+export function useAnsweredOwners(enabled, lane) {
+  const [state, setState] = useState({ owners: [], more: 0, leads: [] });
+  const load = useCallback((fresh) => getAnsweredLotOwners({ fresh })
+    .then((r) => setState({ owners: Array.isArray(r?.owners) ? r.owners : [], more: Math.max(0, Number(r?.more) || 0), leads: Array.isArray(r?.leads) ? r.leads : [] }))
+    .catch(() => {}), []);
+  const inLuxury = lane === "luxury";
+  const first = useRef(true);
   useEffect(() => {
-    let live = true;
-    getAnsweredLotOwners().then((r) => { if (live) setOwners(Array.isArray(r?.owners) ? r.owners : []); }).catch(() => {});
-    return () => { live = false; };
-  }, []);
-  return <OwnersAnsweredStrip owners={owners} />;
+    if (!enabled) return;
+    if (first.current || inLuxury) load(inLuxury);
+    first.current = false;
+  }, [enabled, inLuxury]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const reload = useCallback(() => load(true), [load]);
+  return { ...state, reload, waiting: sellersWaiting(state.leads, today()) };
 }

@@ -5,6 +5,7 @@
 //    RehabPane UI renders.
 
 import { unitsFromDetail, streetKey } from "./comps-zillow.js";
+import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { ALL_REHAB_ITEMS, BATH_TIERS, BED_TIERS, lineCost, rehabBand } from "./shared/rehab-catalog.js";
 import { addressQueryVariants, parseUsAddress, zillowLookupForms } from "./shared/us-address.js";
@@ -221,6 +222,9 @@ async function fetchZillowDetail(address, apifyToken, { houseNo = "" } = {}) {
       // garage, the basement, sewer or septic, how long it's been listed.
       // For the buyer-view checks and the package (houseFactsFromDetail).
       house: houseFactsFromDetail(item),
+      // Whose facts these are, as Zillow writes it: checked against the house
+      // being priced (shared/evidence-conflicts.js), never adopted by itself.
+      zillow: item.address?.streetAddress ? { street: String(item.address.streetAddress), city: item.address.city || "", state: item.address.state || "", zip: String(item.address.zipcode || "") } : null,
       // Zillow's own point for the house: comps are measured from Zillow's
       // coordinates, so the street check measures the subject the same way.
       point: Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude)) && Number(item.latitude) !== 0
@@ -270,6 +274,52 @@ export async function fetchZillowListings(addresses = [], apifyToken) {
       lastSoldDate: item.dateSold ? new Date(item.dateSold).toISOString().slice(0, 10) : null,
     });
   }
+  return out;
+}
+
+/**
+ * fetchZestimates(addresses, apifyToken) → Map(streetKey → zestimate)
+ *
+ * Zillow's Zestimate for each house, off the same detail actor, in runs of
+ * MAX_LISTING_LOOKUPS, `parallel` at a time, for at most `budgetMs` (the lot
+ * finder's follow-ups quote it; Matt, 2026-12-10). A house Zillow can't read,
+ * or has no Zestimate for, is absent. A run that fails ends the lookups; what
+ * came back before it is kept.
+ */
+export async function fetchZestimates(addresses = [], apifyToken, { parallel = 4, budgetMs = 20 * 60000 } = {}) {
+  const list = [...new Set(addresses.filter(Boolean))];
+  const out = new Map();
+  if (!list.length || !apifyToken) return out;
+  const parts = [];
+  for (let i = 0; i < list.length; i += MAX_LISTING_LOOKUPS) parts.push(list.slice(i, i + MAX_LISTING_LOOKUPS));
+  const until = Date.now() + budgetMs;
+  let failed = null;
+  const one = async (part) => {
+    const r = await fetch(
+      `https://api.apify.com/v2/acts/${APIFY_ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}&timeout=180`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ addresses: part }), signal: AbortSignal.timeout(200000) }
+    );
+    if (!r.ok) throw new Error(`Zestimate lookup failed (Apify ${r.status})`);
+    const items = await r.json();
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item || item.isValid === false) continue;
+      const a = item.address && typeof item.address === "object" ? item.address : null;
+      const key = streetKey(a?.streetAddress || item.streetAddress || item.addressOrUrlFromInput || "");
+      const z = Number(item.zestimate);
+      if (key && z > 0) out.set(key, Math.round(z));
+    }
+  };
+  // A few runs at once, and none started past the budget: the lot finder's
+  // run is called stale at 45 minutes and would be retried.
+  let next = 0;
+  const worker = async () => {
+    while (next < parts.length && !failed && Date.now() < until) {
+      const part = parts[next++];
+      await one(part).catch((e) => { failed = e; });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker));
+  if (failed && !out.size) throw failed;
   return out;
 }
 
@@ -374,6 +424,7 @@ function factsFromDetail(item) {
     units: unitsFromDetail(item) || null,
     lastSoldPrice: Number(item.lastSoldPrice ?? item.resoFacts?.lastSoldPrice) || null,
     lastSoldDate: item.dateSold ? new Date(item.dateSold).toISOString().slice(0, 10) : null,
+    ...(item.isNewConstruction || item.resoFacts?.isNewConstruction || item.newConstruction ? {isNewConstruction:true} : {}),
     // The listing's own words, for the comp's finish (shared/comp-match.js remodelSignal).
     description: String(item.description || "").slice(0, 800) || null,
     // Every sale on the page, newest first (the lot finder reads a new
@@ -465,7 +516,7 @@ export async function fetchZillowFacts(addresses = [], apifyToken, { now = Date.
   for (const a of new Set(addresses.filter(Boolean))) {
     const key = streetKey(a);
     if (!key) continue;
-    const hit = factsCache.get(key);
+    const hit = factsCache.get(String(a).trim().toLowerCase());
     if (hit && now - hit.at <= FACTS_CACHE_TTL_MS) { out.set(key, hit.facts); continue; }
     want.push(a);
   }
@@ -487,13 +538,20 @@ export async function fetchZillowFacts(addresses = [], apifyToken, { now = Date.
     if (!item || item.isValid === false) continue;
     const a = item.address && typeof item.address === "object" ? item.address : null;
     const key = streetKey(a?.streetAddress || item.streetAddress || item.addressOrUrlFromInput || "");
-    if (key) found.set(key, factsFromDetail(item));
+    if (key) {
+      const facts=factsFromDetail(item);
+      // Private to enrichment. Never put listing photo arrays on a saved offer.
+      const photos=(item.listingPhotos?.length ? item.listingPhotos : item.photos || item.responsivePhotos || [])
+        .slice(0,6).map(bestPhotoUrl).filter(u=>/^https:\/\/([a-z0-9-]+\.)*zillowstatic\.com\//i.test(u));
+      if (photos.length) Object.defineProperty(facts,"salePhotos",{value:photos});
+      found.set(key,facts);
+    }
   }
   if (factsCache.size >= FACTS_CACHE_MAX) factsCache.clear();
   for (const a of list) {
     const key = streetKey(a);
     const facts = found.get(key) ?? null;
-    factsCache.set(key, { at: now, facts });
+    factsCache.set(String(a).trim().toLowerCase(), { at: now, facts });
     out.set(key, facts);
   }
   return out;
@@ -733,7 +791,9 @@ const SYSTEM_PROMPT =
   "stay inside one; the bands are a sanity check, not a target.";
 
 // Run the scan. settings must carry aiApiKey; subject: {beds, baths, sqft, yearBuilt}.
-export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, client = new Anthropic({ apiKey: aiApiKey }) }) {
+const scopes = new Map();
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+export async function scanRehabFromPhotos({ photos, listing, subject, locationId, address, aiApiKey, client = new Anthropic({ apiKey: aiApiKey }) }) {
 
   // Quote the catalog at THIS house's prices, not the 1,500 sqft baseline —
   // otherwise the model reasons about totals the app will never compute.
@@ -763,8 +823,10 @@ export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, 
   // either way they go over as bytes — see loadImageBlocks. A scan with no
   // pictures at all would be a scope of work invented from the remarks, so
   // that is an error rather than a cheaper call.
-  const images = await loadImageBlocks(photos.slice(0, MAX_PHOTOS));
-  if (photos.length && !images.length) {
+  const blocks = await loadImageBlocks([...new Set(photos)].slice(0, MAX_PHOTOS));
+  const unique = new Map(blocks.filter(b => b.source.data).map(b => [digest(b.source.data), b]));
+  const images = [...unique.values()];
+  if (!images.length) {
     throw Object.assign(
       new Error(`none of the ${photos.length} listing photos could be downloaded — the scope of work can't be scanned`),
       { http: 502 }
@@ -811,61 +873,80 @@ export async function scanRehabFromPhotos({ photos, listing, subject, aiApiKey, 
     },
   ];
 
-  // Sonnet 5, not Opus: the scope is the biggest cost in an underwrite (up to 40
-  // photos a run), and Matt chose the cheaper model on 2026-09-15.
-  //
-  // 16k tokens was not enough for a 40-photo house: the thinking spent the
-  // budget before the scope was written, and three runs on 2026-09-29 ended
-  // "AI scan output truncated" while every house with 33 photos or fewer
-  // passed. The SDK refuses a budget this size without streaming, hence
-  // stream().finalMessage() — the scan still reads as one response.
-  const runScan = (schema) =>
-    client.messages.stream({
-      model: VISION_MODEL,
-      max_tokens: SCAN_MAX_TOKENS,
-      thinking: { type: "adaptive" },
-      system: SYSTEM_PROMPT,
-      output_config: { format: { type: "json_schema", schema } },
-      messages: [{ role: "user", content }],
-    }).finalMessage();
+  // Cache successful reads only. The key includes the exact photo bytes,
+  // facts, remarks and catalog sent to the model. Never retain image data.
+  const key = locationId && address ? digest(JSON.stringify([locationId, address, VISION_MODEL,
+    content.at(-1).text, [...unique.keys()]])) : null;
+  const cached = key && scopes.get(key);
+  if (cached && Date.now() < cached.until) return { ...structuredClone(await cached.result), reused: true };
+  const run = async () => {
+    // Sonnet 5, not Opus: the scope is the biggest cost in an underwrite (up to 40
+    // photos a run), and Matt chose the cheaper model on 2026-09-15.
+    //
+    // 16k tokens was not enough for a 40-photo house: the thinking spent the
+    // budget before the scope was written, and three runs on 2026-09-29 ended
+    // "AI scan output truncated" while every house with 33 photos or fewer
+    // passed. The SDK refuses a budget this size without streaming, hence
+    // stream().finalMessage() — the scan still reads as one response.
+    const runScan = (schema) =>
+      client.messages.stream({
+        model: VISION_MODEL,
+        max_tokens: SCAN_MAX_TOKENS,
+        thinking: { type: "adaptive" },
+        system: SYSTEM_PROMPT,
+        output_config: { format: { type: "json_schema", schema } },
+        messages: [{ role: "user", content }],
+      }).finalMessage();
 
-  let response;
-  try {
-    response = await runScan(makeScanSchema({ bathCount, bedCount }));
-  } catch (e) {
-    if (!isGrammarTooLarge(e)) throw e;
-    // Count-keyed schema blew the API's grammar-size limit — the array form is
-    // a fraction of the size, and the prompt still states the room counts.
-    response = await runScan(makeScanSchema());
-  }
-  // The biggest single call in an underwrite (up to 40 photos) — metered
-  // since 2026-09-30, when it turned out to be missing from every report.
-  meterAi("photo_scan", response, { model: VISION_MODEL });
+    let response;
+    try {
+      response = await runScan(makeScanSchema({ bathCount, bedCount }));
+    } catch (e) {
+      if (!isGrammarTooLarge(e)) throw e;
+      // Count-keyed schema blew the API's grammar-size limit — the array form is
+      // a fraction of the size, and the prompt still states the room counts.
+      response = await runScan(makeScanSchema());
+    }
+    // The biggest single call in an underwrite (up to 40 photos) — metered
+    // since 2026-09-30, when it turned out to be missing from every report.
+    meterAi("photo_scan", response, { model: VISION_MODEL });
 
-  if (response.stop_reason === "max_tokens") {
-    throw Object.assign(new Error("AI scan output truncated — try again"), { http: 502 });
+    if (response.stop_reason === "max_tokens") {
+      throw Object.assign(new Error("AI scan output truncated — try again"), { http: 502 });
+    }
+    if (response.stop_reason === "refusal") {
+      throw Object.assign(new Error("AI scan was declined"), { http: 502 });
+    }
+    const text = response.content.find((b) => b.type === "text")?.text;
+    if (!text) throw new Error("No scope returned by photo scan");
+    const parsed = JSON.parse(text);
+    // Count-enforced rooms/areas come back as keyed objects (see makeScanSchema)
+    // — normalize to the arrays the app and PDF expect.
+    const roomList = (v) =>
+      Array.isArray(v)
+        ? v
+        : v && typeof v === "object"
+        ? Object.keys(v)
+            .sort((a, b) => (parseInt(a.split("_").pop(), 10) || 0) - (parseInt(b.split("_").pop(), 10) || 0))
+            .map((k) => v[k])
+        : [];
+    parsed.bathrooms = roomList(parsed.bathrooms);
+    parsed.bedrooms = roomList(parsed.bedrooms);
+    parsed.areas = Array.isArray(parsed.areas)
+      ? parsed.areas
+      : SCAN_AREAS.filter((a) => parsed.areas?.[a]).map((a) => ({ area: a, ...parsed.areas[a] }));
+    if (!Array.isArray(parsed.items)) throw new Error("Invalid rehab scope");
+    return { ...parsed, photosAnalyzed: images.length };
+  };
+  const result = run();
+  if (!key) return result;
+  if (scopes.size >= 128) scopes.delete(scopes.keys().next().value);
+  scopes.set(key, { result, until: Date.now() + 86400000 });
+  try { return structuredClone(await result); }
+  catch (e) {
+    if (scopes.get(key)?.result === result) scopes.delete(key);
+    throw e;
   }
-  if (response.stop_reason === "refusal") {
-    throw Object.assign(new Error("AI scan was declined"), { http: 502 });
-  }
-  const text = response.content.find((b) => b.type === "text")?.text || "{}";
-  const parsed = JSON.parse(text);
-  // Count-enforced rooms/areas come back as keyed objects (see makeScanSchema)
-  // — normalize to the arrays the app and PDF expect.
-  const roomList = (v) =>
-    Array.isArray(v)
-      ? v
-      : v && typeof v === "object"
-      ? Object.keys(v)
-          .sort((a, b) => (parseInt(a.split("_").pop(), 10) || 0) - (parseInt(b.split("_").pop(), 10) || 0))
-          .map((k) => v[k])
-      : [];
-  parsed.bathrooms = roomList(parsed.bathrooms);
-  parsed.bedrooms = roomList(parsed.bedrooms);
-  parsed.areas = Array.isArray(parsed.areas)
-    ? parsed.areas
-    : SCAN_AREAS.filter((a) => parsed.areas?.[a]).map((a) => ({ area: a, ...parsed.areas[a] }));
-  return parsed;
 }
 
 /* ---------- comp condition grading (for ARV accuracy) ---------- */
@@ -887,7 +968,7 @@ const GRADE_SYSTEM_PROMPT =
 // sqft, beds, baths, saleDate, photos: [url...], description}. Returns
 // { grades: [{id, condition, confidence, note}] } — one entry per comp,
 // enforced by the schema.
-export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
+export async function gradeCompConditions({ subjectAddress, comps, aiApiKey, requirePhotos=false }) {
   const client = new Anthropic({ apiKey: aiApiKey });
 
   // One required key per comp id — the structured-output API rejects
@@ -940,10 +1021,12 @@ export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
 
   // Every comp gets an equal slice of the request's image budget, so a
   // photo-heavy comp early in the list can't crowd out the ones after it.
+  const imagesRead=new Map();
   const perComp = Math.floor(MAX_REQUEST_IMAGE_BYTES / Math.max(1, comps.length));
   const content = [];
   for (const c of comps) {
     const images = await loadImageBlocks((c.photos || []).slice(0, 6), { budget: perComp });
+    imagesRead.set(String(c.id),images.length);
     const header = [
       `COMP ${c.id} — ${c.address}.`,
       c.saleDate || c.price ? `Sold${c.saleDate ? ` ${c.saleDate}` : ""}${c.price ? ` for $${Number(c.price).toLocaleString()}` : ""}.` : "",
@@ -990,11 +1073,9 @@ export async function gradeCompConditions({ subjectAddress, comps, aiApiKey }) {
   const parsed = JSON.parse(text);
   // Keyed object (or the fallback's array, which already carries id) → the
   // [{id, ...grade}] list the route expects.
-  return {
-    grades: Array.isArray(parsed.grades)
-      ? parsed.grades
-      : Object.entries(parsed.grades || {}).map(([id, g]) => ({ id, ...g })),
-  };
+  const grades=Array.isArray(parsed.grades) ? parsed.grades :
+    Object.entries(parsed.grades || {}).map(([id, g]) => ({ id, ...g }));
+  return {grades:requirePhotos ? grades.map(g=>({...g,imagesRead:imagesRead.get(String(g.id))||0})) : grades};
 }
 
 // Map Anthropic SDK errors to clean HTTP responses.

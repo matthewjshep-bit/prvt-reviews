@@ -600,14 +600,18 @@ test("an agreed price at a number we haven't approved tells the bot not to ask f
   assert.equal(ok.numbers[0].approved, true);
 });
 
-test("a house drafted for Matt to price tells the bot he's pricing it himself, with no figure and no time", () => {
+test("a house drafted for Matt to price tells the bot there's no number yet and never to say it's being worked on, with no figure and no time", () => {
   // Draft only (2026-10-16): 71 "I'll have your number today" promises went unkept.
+  // 2026-12-10 audit (BOT-3): "you are looking at it yourself" had the bot say
+  // it was working on a number nobody was working on.
   const drafted = { id: "d1", contactId: "c", address: "4417 Somerset Ln, Everett, WA 98203", cashAmount: null, status: "draft",
     createdAt: "2026-10-16T20:00:00Z",
     autoUnderwrite: { draftOnly: true, held: ["ready for your comps — the app made the draft, you price it"] } };
   const book = summarizeOffers([drafted], { now: Date.parse("2026-10-16T21:00:00Z") });
-  assert.match(book.text, /MATT IS PRICING THIS ONE HIMSELF \(no number yet\)/);
-  assert.match(book.text, /Never give a figure, a range, a time or a day for it/);
+  assert.match(book.text, /NO NUMBER YET \(priced by hand\): never a figure, a range, a time or a day/);
+  assert.match(book.text, /never say you're working on it, looking at it, running numbers or getting back to them/);
+  assert.match(book.text, /Say there's no number on it yet only if they ask/);
+  assert.doesNotMatch(book.text, /looking at it yourself|PRICING THIS ONE HIMSELF/);
   assert.doesNotMatch(book.text, /our team's review/);
   const heldRun = { ...drafted, id: "d2", autoUnderwrite: { held: ["only 1 listing photo to scan"] } };
   assert.match(summarizeOffers([heldRun]).text, /numbers held for a second look on our side \(no number yet\)/, "a held run reads as before, with no team in it");
@@ -619,7 +623,7 @@ test("a house nobody has priced tells the bot never to say when, or that it'll g
   const drafted = { id: "d1", contactId: "c", address: "88 Larkspur Ln, Tacoma, WA 98404", cashAmount: null, status: "draft",
     createdAt: "2026-11-08T20:00:00Z", autoUnderwrite: { draftOnly: true, held: ["ready for your comps — the app made the draft, you price it"] } };
   const priced = summarizeOffers([drafted], { now: Date.parse("2026-11-09T18:00:00Z") }).text;
-  assert.match(priced, /never say you'll get back to them/);
+  assert.match(priced, /never say you're working on it, looking at it, running numbers or getting back to them/);
   assert.match(priced, /If the seller's number is unknown, ask it once; otherwise ask about their timing/);
   assert.doesNotMatch(priced, /get back to them —/);
   for (const o of [{ ...drafted, autoUnderwrite: { held: ["only 1 listing photo to scan"] } }, { ...drafted, autoUnderwrite: null }]) {

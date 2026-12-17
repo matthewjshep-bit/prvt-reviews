@@ -21,6 +21,7 @@
 import { MACHINE_STARTED_KINDS } from "./follow-up.js";
 import { sameHouse } from "./us-address.js";
 import { PACE_LABEL, pauseDay } from "./bot-hold.js";
+import { deliveryFailed, classifyFailure, failureWords } from "./delivery.js";
 
 const ms = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; };
 const HOUR_MS = 3600000;
@@ -118,6 +119,14 @@ export function dealMoments({ contactId = "", offer = null, events = [], drafts 
     if (String(x.inbound || "").trim()) add(x.createdAt, "they_wrote", "they wrote", "them");
     if (x.status !== "sent" || !x.sentAt) continue;
     const kind = x.outbound?.kind;
+    // Sent and never arrived (the delivery watch's verdict, shared/delivery.js):
+    // not a reply or a nudge, and said so (2026-12-10 audit, R4).
+    if (deliveryFailed(x)) {
+      const answer = String(x.inbound || "").trim() && !(kind && MACHINE_STARTED_KINDS.has(kind));
+      const what = answer ? (x.autoSent ? "bot reply" : "our reply") : "our text";
+      add(x.sentAt, "didnt_arrive", `${what} didn't arrive (${failureWords(classifyFailure(x.delivery?.code, x.channel))})`, x.autoSent === false ? "us" : "machine");
+      continue;
+    }
     if (kind && MACHINE_STARTED_KINDS.has(kind) && !String(x.inbound || "").trim()) {
       const [k, label] = MACHINE_LABEL[kind] || ["nudge", kind.replace(/_/g, " ")];
       add(x.sentAt, k, label, x.autoSent === false ? "us" : "machine");
@@ -171,7 +180,9 @@ export function dealMoments({ contactId = "", offer = null, events = [], drafts 
     let into = null;
     for (let i = collapsed.length - 1; i >= 0; i--) {
       const c = collapsed[i];
-      if (c.kind === m.kind && c.who === m.who && !c.amount && !m.amount && within(c, m)) { into = c; break; }
+      // A text that didn't arrive keeps its reason: only the same words collapse.
+      const same = c.kind === m.kind && (m.kind !== "didnt_arrive" || c.base === m.label);
+      if (same && c.who === m.who && !c.amount && !m.amount && within(c, m)) { into = c; break; }
       // Only a conversation run is looked through; anything else ends it.
       if (!(CONVERSATION.has(c.kind) && CONVERSATION.has(m.kind))) break;
     }

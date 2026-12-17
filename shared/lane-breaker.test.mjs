@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import {
   normalizeLaneBreaker, laneVerdict, stoppedSends, carrierBlocked, sendRead, heldKinds, holdFlag, isHoldFlag, slackTripLine,
   laneRunGate, laneSince, pacificDayStart, pacificDay, LANE_BREAKER_DEFAULTS, LANE_MAX_DAILY_TRIES, LANE_STALE_RUN_MS, LANE_KINDS,
-  baselineDoc, goesBackOnClock, backOnClockDraft, heldDraft,
+  baselineDoc, goesBackOnClock, backOnClockDraft, heldDraft, lanePage, tripReason, plainHold,
 } from "./lane-breaker.js";
 import { normalizeConversationAi } from "./conversation-ai.js";
 
@@ -66,11 +66,21 @@ test("a STOP the day after a nudge counts against the nudge, not the first text"
   assert.deepEqual([...stoppedSends([nudge], [{ ...stop, at: minsAgo(60 * 8) }])], [], "a STOP before the text isn't the text's");
 });
 
+// 2026-12-11 (audit O1): the day-2 lane stood ten days because agents who
+// said "no" to "should I take you off my list" were counted as STOPs. They
+// are still taken off; they just aren't the carrier's view of us.
+test("an agent who says no to the last word doesn't count as a STOP against the nudge lane, and a real STOP still does", () => {
+  const nudge = { id: "n1", contactId: "c1", sentAt: minsAgo(60 * 6), kind: "outreach_nudge" };
+  const no = { contactId: "c1", at: minsAgo(60 * 2), type: "unsubscribed", data: { via: "last_word_no" } };
+  assert.deepEqual([...stoppedSends([nudge], [no])], [], "a no to the last word");
+  assert.deepEqual([...stoppedSends([nudge], [{ ...no, data: { via: "sms_keyword" } }])], ["n1"], "STOP");
+});
+
 test("four STOPs in the first twenty of a kind today trip it, and three do not", () => {
   const early = Array.from({ length: 12 }, (_, i) => send(i, { kind: "outreach_nudge" }));
   const v = laneVerdict({ kind: "outreach_nudge", early, recent: early, stopped: new Set(["s2", "s5", "s9", "s11"]) });
   assert.equal(v.rule, "early_stops");
-  assert.match(v.why, /4 of the first 12 agent nudges today got a STOP/);
+  assert.match(v.why, /4 of the first 12 follow-ups to new agents today got a STOP/);
   assert.equal(laneVerdict({ kind: "outreach_nudge", early, recent: early, stopped: new Set(["s2", "s5", "s9"]) }).trip, false);
 });
 
@@ -102,7 +112,9 @@ test("a held kind is only held while the breaker is on, and the flag says why wi
   assert.ok(isHoldFlag(f));
   assert.match(f, /^held: /);
   const line = slackTripLine({ kind: "lot_owner_open", why: "4 of the first 8 were blocked", held: 212, mattUserId: "U0MATT123" });
-  assert.match(line, /^<@U0MATT123> Lane breaker: lot owner first texts are stopped\. 4 of the first 8 were blocked\. 212 queued texts went back to drafts/);
+  assert.match(line, /^<@U0MATT123> Automatic texts stopped themselves: lot owner first texts\. 4 of the first 8 were blocked\. 212 queued texts went back to drafts/);
+  // "Let it send again" is on Automation; both used to send Matt to the Offers page.
+  for (const s of [f, line]) { assert.match(s, /on the Automation page/); assert.doesNotMatch(s, /Offers page/); }
   assert.match(line, /Nothing was sent/);
 });
 
@@ -165,4 +177,25 @@ test("a held text goes back on its clock when the lane is cleared, unless it has
   assert.equal(b.laneHold, undefined);
   assert.deepEqual(b.flags, ["reads fine"], "only the breaker's flag comes off");
   assert.equal(b.autoSend.decided, true);
+});
+
+test("a stopped kind shows on the page whose work it holds up, and a kind nobody placed shows on Offers", () => {
+  assert.deepEqual(LANE_KINDS.filter((k) => lanePage(k) === "luxury"), ["lot_owner_open", "lot_owner_follow"]);
+  assert.deepEqual(LANE_KINDS.filter((k) => lanePage(k) === "deals"), ["buyer_pulse", "blast_open", "blast_nudge"]);
+  assert.equal(lanePage("outreach_nudge"), "offers");
+  assert.equal(lanePage("something_new"), "offers");
+});
+
+test("why a kind stopped reads in plain words off its own counts, and falls back to the line it was stored with", () => {
+  assert.equal(tripReason({ rule: "rolling_stops", why: "4 of the last 50 agent nudges got a STOP within 72 hours", counts: { rolling: { stops: 4, stopSent: 50 } } }), "4 of the last 50 got a STOP back");
+  assert.equal(tripReason({ rule: "early_blocked", counts: { early: { blocked: 4, sent: 8 } } }), "4 of today's first 8 were blocked by the phone carrier");
+  assert.equal(tripReason({ rule: "early_blocked", why: "blocked today" }), "blocked today");
+  assert.equal(tripReason(), "");
+});
+
+test("a hold written before the pages were renamed still reads right, and what is stored is left alone", () => {
+  assert.equal(plainHold("reads like a machine: a greeting with no name"), "sounds automated: a greeting with no name");
+  assert.equal(plainHold("held: the lane breaker stopped agent nudges — 4 of the last 50. Nothing sent; clear it on the Offers page to let the lane go again"),
+    "held: agent nudges stopped themselves — 4 of the last 50. Nothing sent; let them send again on the Automation page");
+  assert.equal(plainHold("you replied to them 24 minutes ago"), "you replied to them 24 minutes ago");
 });

@@ -17,17 +17,31 @@ const { switches } = autopilotSummary({ config, sendsEnabled: true, outreach: { 
 
 test("the agent chart shows the first text and each follow-up as an agent would read them, with what sends itself", () => {
   const html = renderToStaticMarkup(<FlowChart steps={agentFlow({ settings: { outreachAutopilot: { enabled: true } }, config, switches })} onEdit={() => {}} />);
-  for (const t of ["A new listing agent is found", "First text", "Wait until day 2", "Follow-up 1", "Then check in every 14 days", "They reply", "Check in every 21 days"]) expect(html).toContain(t);
+  for (const t of ["A new listing agent is found", "First text", "Wait until day 2", "Follow-up 1", "If they never reply: check in every 14 days", "They reply", "If they have replied before: check in every 21 days"]) expect(html).toContain(t);
   expect(html).toContain("Hi Brenda, saw your listing at 14820 SE 172nd St.");
   expect(html).toContain("Hey Brenda, circling back on 14820 SE 172nd St.");
   expect(html).toContain("Hi Brenda, any houses around Renton that need real work lately?");
   // No email step on the agent chart since the agent emails were retired (2026-11-30).
   expect(html).not.toContain("Intro email");
   expect(html).not.toContain("Check-in email");
-  expect(html).toContain("Sends itself");
-  expect(html).toContain("Drafts for you");
+  expect(html).toContain("Sends by itself");
+  expect(html).toContain("Waits for you");
   expect(html).not.toContain("{first}");
   expect(html).toContain("Edit");
+});
+
+// The page printed all thirty-two sample texts before the agent list.
+test("a step with many versions shows the first and a button for the rest, and still says when a hidden one sounds automated", () => {
+  const texts = ["Hi {first}, any houses near {address}?", "Second one, {first}", "Third one, {first}", "I'm all ears if you have others, {first}!"];
+  const steps = [{ id: "first", type: "text", title: "First text", status: "on", texts }];
+  const html = renderToStaticMarkup(<FlowChart steps={steps} voiceKindFor={() => "outreach_open"} />);
+  expect(html).toContain("Hi Brenda, any houses near");
+  expect(html).not.toContain("Second one");
+  expect(html).toContain("See all 4");
+  expect(html).toContain("1 of these sounds automated.");
+  const few = renderToStaticMarkup(<FlowChart steps={[{ ...steps[0], texts: texts.slice(0, 3) }]} />);
+  expect(few).toContain("Third one");
+  expect(few).not.toContain("See all");
 });
 
 // 2026-11-09: what the voice check sees in a text Matt saved is said beside
