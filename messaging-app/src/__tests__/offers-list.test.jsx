@@ -122,3 +122,35 @@ test("an open offer has one way to step through the list: the row with Back to l
   expect(html).toContain("Back to list");
   for (const s of ['aria-label="Previous offer"', 'aria-label="Next offer"']) expect(html.split(s)).toHaveLength(2);
 });
+
+// 2026-12-17, Matt: a ★ on every offer to mark what deserves his focus. A star is Hot.
+test("every open offer has a star: off on a plain one, on when it's Hot, and none on a deal or a finished offer", () => {
+  const hotElm = book.map((o) => (o.id === "elm" ? { ...o, hot: { at: ago(1), by: "operator" } } : o));
+  const all = at("?filter=all", () => render({ initialOffers: hotElm }));
+  expect(all).toContain('aria-label="Star 4 Oak Ave"');
+  expect(all).toMatch(/aria-pressed="true"[^>]*aria-label="Unstar 12 Elm St"|aria-label="Unstar 12 Elm St"[^>]*aria-pressed="true"/);
+  expect(all).not.toContain("Star 7 Cedar Ct");   // the deal
+  expect(all).not.toContain("Star 3 Fir St");     // they passed
+});
+
+test("a starred offer sits at the top of its tab", () => {
+  const twoOut = [
+    { ...book[0], id: "soon", nextFollowUp: { ...book[0].nextFollowUp, at: ahead(1) } },
+    { ...book[0], id: "later", contactId: "x", address: "9 Spruce Rd, Kent, WA 98030", nextFollowUp: { ...book[0].nextFollowUp, at: ahead(4) }, hot: { at: ago(1), by: "operator" } },
+  ];
+  // Starred and Hot: on Negotiating, at the top.
+  expect(shown(at("?filter=negotiating", () => render({ initialOffers: twoOut })))).toEqual(["later"]);
+  // A star on a draft: top of Not sent yet, above a newer one.
+  const drafts = [
+    { id: "new1", contactId: "p", address: "2 Pine Pl, Kent, WA 98030", cashAmount: 0, status: "draft", createdAt: ago(1) },
+    { id: "old1", contactId: "q", address: "5 Yew Way, Kent, WA 98030", cashAmount: 0, status: "draft", createdAt: ago(5), hot: { at: ago(1), by: "operator" } },
+  ];
+  expect(shown(at("?filter=notsent", () => render({ initialOffers: drafts })))).toEqual(["old1", "new1"]);
+});
+
+test("starring a priced offer that hasn't gone out puts it on Needs you, to send: Hot has always done that", () => {
+  const priced = [{ id: "p1", contactId: "p", address: "2 Pine Pl, Kent, WA 98030", cashAmount: 250000, status: "new", createdAt: ago(1), pdfUrl: "x.pdf", hot: { at: ago(0), by: "operator" } }];
+  const html = render({ initialOffers: priced });
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Needs you <b>1<\/b>/);
+  expect(html).toContain("Hot, and our number hasn&#x27;t gone out");
+});

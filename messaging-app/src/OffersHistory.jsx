@@ -43,6 +43,7 @@ import { useLightPoll } from "./light-poll.js";
 import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
 import { ALL, FRESH_DAYS, TABS, askOf, byNeed, isRecent, matches, needsYou, negotiating, orderOf, placeOf, statusWord } from "./offer-place.js";
 import { ListHead, OfferRow, PeopleFound, PersonRow } from "./OfferList.jsx";
+import { starOf } from "./StarButton.jsx";
 import { BTN, BTN_PRIMARY, EmptyState, ErrorBar, SearchInput, SkeletonRows, compareBy, passNoteLine } from "./ui.jsx";
 import "./offers-list.css";
 
@@ -70,6 +71,11 @@ const NOTHING = {
 // Search results: what's still open first, then finished, deals and replaced ones.
 const FOUND_ORDER = ["needs", "negotiating", "active", "notsent", "done"];
 const foundRank = (place, o) => (place ? FOUND_ORDER.indexOf(place) : o.deal ? 4 : 5);
+
+// A ★ (StarButton.jsx: a star is Hot) puts the offer at the top of its tab,
+// each tab's own order kept under it. A column you sort by wins over it.
+const starred = (l) => (l.offer && starOf(l.offer)?.on ? 1 : 0);
+const starredFirst = (cmp) => (a, b) => starred(b) - starred(a) || cmp(a, b);
 
 const urlSlice = () => readTableParams(typeof window !== "undefined" ? window.location.search : "");
 const samePerson = (a, b) => (a.contactId ? a.contactId === b.contactId : !b.contactId && (a.contactName || "") === (b.contactName || ""));
@@ -145,14 +151,14 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
     const { rows, people } = needsYou(scoped, needs, heldReplies, { replied: answered, now: ctx.now });
     const lines = rows.map((offer) => ({ key: offer.id, offer, place: placeOf(offer, ctx), ask: askOf(offer, ctx) }));
     const asks = people.map((person) => ({ key: `p:${person.contactId}`, person, place: "needs", ask: person.ask }));
-    const of = (place) => lines.filter((l) => l.place === place).sort((a, b) => orderOf(place, ctx)(a.offer, b.offer));
+    const of = (place) => lines.filter((l) => l.place === place).sort(starredFirst((a, b) => orderOf(place, ctx)(a.offer, b.offer)));
     const drafts = of("notsent");
     return {
       rows, lines, asks,
-      needs: [...lines.filter((l) => l.place === "needs"), ...asks].sort((a, b) => byNeed(a.ask, b.ask)),
+      needs: [...lines.filter((l) => l.place === "needs"), ...asks].sort(starredFirst((a, b) => byNeed(a.ask, b.ask))),
       notsent: drafts.filter((l) => isRecent(l.offer, ctx)), older: drafts.filter((l) => !isRecent(l.offer, ctx)),
       // Every hot or countered offer, the ones on Needs you too.
-      negotiating: lines.filter((l) => negotiating(l.offer)).sort((a, b) => orderOf("negotiating", ctx)(a.offer, b.offer)),
+      negotiating: lines.filter((l) => negotiating(l.offer)).sort(starredFirst((a, b) => orderOf("negotiating", ctx)(a.offer, b.offer))),
       active: of("active"), done: of("done"),
     };
   }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -582,7 +588,8 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
           <ListHead sort={sort} onSort={onSort} />
           <ul aria-label={needle ? "Offers found" : tabLabel}>
             {listed.slice(0, limit).map((l) => (l.offer ? (
-              <OfferRow key={l.key} offer={l.offer} ctx={ctx} busy={opening === l.key} onOpen={() => openRow(l.offer)} onAct={act} />
+              <OfferRow key={l.key} offer={l.offer} ctx={ctx} busy={opening === l.key} onOpen={() => openRow(l.offer)} onAct={act}
+                onStar={changeStatus} starBusy={statusBusy === l.offer.id} />
             ) : (
               <PersonRow key={l.key} person={l.person} onOpen={() => openPerson(l.person.contactId, l.person.name)}
                 onAct={(p) => setSheet({ offer: null, contactId: p.contactId, address: p.address })} />

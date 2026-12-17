@@ -14,6 +14,11 @@
 .sf-row strong{font-weight:650;color:#14343a}
 .sf-row small{display:block;font-size:12px;color:#526770}
 .sf-open{min-width:0;text-align:left;overflow-wrap:anywhere}
+/* The ★ (StarButton.jsx: a star is Hot) beside the house. */
+.sf-lead{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.sf-star-spot{flex:0 0 26px;display:flex;justify-content:center}
+.sf-lead .sf-star{width:26px;height:26px;margin-top:-2px}
+.sf-head button:first-child{padding-left:32px}
 .sf-open[aria-busy]{opacity:.55}
 .sf-money{font-variant-numeric:tabular-nums;white-space:nowrap}
 .sf-next{display:flex;flex-direction:column;align-items:flex-start;gap:3px;grid-column:4;grid-row:1/span 2}
@@ -69,7 +74,8 @@
   .sf-offers li:first-child{border-top:0}
   .sf-row{grid-template-columns:minmax(0,1fr) auto;row-gap:6px;padding:12px 14px}
   .sf-money{text-align:right;align-self:start}
-  .sf-open{grid-row:1/span 2;align-self:start}
+  .sf-lead{grid-row:1/span 2;align-self:start}
+  .sf-star{width:34px;height:34px;margin:-6px 0 0 -6px}
   .sf-word{grid-column:2;justify-self:end;align-self:start}
   .sf-why{grid-column:1/-1;margin-top:0}
   .sf-next{grid-column:1/-1;grid-row:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 12px}
