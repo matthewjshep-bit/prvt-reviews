@@ -177,3 +177,12 @@ test("starring a priced offer that hasn't gone out puts it at the top of Not sen
   expect(shown(html)).toEqual(["p1", "p0"]);
   expect(html).toContain('aria-label="Send: 2 Pine Pl"');
 });
+
+// 2026-12-17, Matt: "need to be able to easily edit the offer from within the
+// offers page". The old table had Edit on every row; the simpler list lost it.
+test("every offer row has Edit offer, except a deal and a row whose one button already opens the editor", () => {
+  const all = at("?filter=all", () => render());
+  for (const street of ["12 Elm St", "4 Oak Ave", "3 Fir St"]) expect(all, street).toContain(`aria-label="Edit offer: ${street}"`);
+  expect(all).not.toContain('aria-label="Edit offer: 7 Cedar Ct"');   // the deal: Open deal
+  expect(all).not.toContain('aria-label="Edit offer: 1 Birch Ln"');   // Price it opens the editor
+});

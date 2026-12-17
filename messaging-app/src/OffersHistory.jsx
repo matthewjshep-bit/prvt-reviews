@@ -450,7 +450,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   // The row's one button. It only opens things: the sending and the approving
   // are inside, where you can see what goes.
   function act(action, o) {
-    if (action === "price") openEdit(o);
+    if (action === "price" || action === "edit") openEdit(o);
     else if (action === "send") openWith(o, setSending);
     else if (action === "deal-open") onDeal?.(o);
     else {

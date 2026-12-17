@@ -46,12 +46,13 @@ test("a draft's button says whether the number is missing, automatic or yours", 
   expect(draftButton(sent())).toBe(null);
 });
 
-test("the open offer says why it needs you from its own row, and when it passes by itself", () => {
+test("the open offer says why it needs you from its own row, and when a house waiting for its price passes by itself", () => {
+  // A price isn't on Needs you since 2026-12-17: no "Needs you", no "waited", only the day it passes.
   const html = pane(draft(), { need: { kind: "price", why: "Price it on 12 Elm St: the agent has waited 8 days for our number", passAt: "2030-01-03T08:00:00Z" } });
-  expect(html).toContain("The agent has waited 8 days for our number");
+  expect(html).not.toMatch(/waited 8 days|Needs you:/);
   expect(html).toMatch(/Passes automatically .+ unless you price it/);
   // The list puts it on the row (offer.needsMatt) without passing anything.
-  expect(pane(sent({ needsMatt: { kind: "paper", why: "They asked for proof of funds" } }))).toContain("They asked for proof of funds");
+  expect(pane(sent({ needsMatt: { kind: "paper", reason: "proof_of_funds", why: "They asked for proof of funds" } }))).toContain("They asked for proof of funds");
   // A held reply says why ours didn't go.
   expect(pane(sent({ heldReply: { contactId: "c1", reason: "repeats us", text: "Any update?" } }))).toContain("it says something we already sent them");
 });
