@@ -203,6 +203,35 @@ test("a time Matt texted to call, like 'at 430,', read as a number the agent had
   }
 });
 
+// The fix above went too far: it took a number as ours only when its whole
+// sentence talked money and named no time anywhere, so a price with "today",
+// "call" or "under ask" later in the sentence was dropped again. Only a figure
+// that is itself a time (right after "call you at", "free at", "I'll be
+// around", "fit you in at") or a house number ("925 I St") is left out;
+// "I'd be around 260" is how Matt texts a price.
+test("a price Matt typed by hand, with 'today' or 'call you' later in the sentence, read as if the agent had no number from us", async () => {
+  for (const words of [
+    "Thanks for the photos of 2210 Quarry. We'd be at 375, I can send it over today.",
+    "Thanks for the photos of 2210 Quarry. How about 375, I can call you to go over it?",
+    "On 2210 Quarry we're at 375, I can have paper to you tomorrow.",
+    "Thanks for the photos of 2210 Quarry. Could you take it to them at 375, I know it's under ask?",
+    "Thanks for the photos of 2210 Quarry. Can we go 375, I think it works for everyone?",
+    "Thanks for the photos of 2210 Quarry. We can do 375, I think that's fair.",
+    "On 2210 Quarry I'd be around 375, I think.",
+  ]) {
+    for (const status of ["draft", "new"]) {
+      const rows = [app({ status }), other()];
+      const transcript = `[2026-12-04 18:00] US sms: ${words}`;
+      const [was, now] = [await read(rows, { transcript, manual: false }), await read(rows, { transcript })];
+      assert.equal(now.text, was.text, `${status}: ${words}`);
+      assert.doesNotMatch(now.text, /2210 Quarry[^\n]*NO NUMBER YET/, `${status}: ${words}`);
+      assert.deepEqual(now.offers.numbers, was.offers.numbers, `${status}: ${words}`);
+      assert.deepEqual(now.claims, was.claims, `${status}: ${words}`);
+      assert.ok(!now.amounts.includes(367500), `${status}: they were told 375, not the app's number`);
+    }
+  }
+});
+
 test("the letter they have is still our number when the app has re-priced the house since", async () => {
   const letter = app({ id: "o0", cashAmount: 340000, status: "sent", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-20T19:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }] });
   const ctx = await read([app(), letter]);
