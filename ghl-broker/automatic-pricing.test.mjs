@@ -465,8 +465,8 @@ test("a machine's re-issue at their counter, an in-the-realm mark or an accepted
   const marks = {
     "re-issue": (d, by) => d.reviseOfferToCounter({ contactId: "a1", addressHint: ADDRESS, amount: 260000, by: by === "you" ? "you" : "walkaway" }),
     "move": (d, by) => d.reviseOfferToCounter({ contactId: "a1", addressHint: ADDRESS, amount: 257500, by: by === "you" ? "you" : "walkaway", move: true }),
-    "realm": (d, by) => d.setOfferRealm({ contactId: "a1", addressHint: ADDRESS, answer: "yes", ...(by === "you" ? {} : { machine: true }) }),
-    "agreed": (d, by, o) => d.markOfferAgreed({ contactId: "a1", offerId: o.id, ...(by === "you" ? {} : { machine: true }) }),
+    "realm": (d, by) => d.setOfferRealm({ contactId: "a1", addressHint: ADDRESS, answer: "yes", ...(by === "you" ? { byPerson: true } : {}) }),
+    "agreed": (d, by, o) => d.markOfferAgreed({ contactId: "a1", offerId: o.id, ...(by === "you" ? { byPerson: true } : {}) }),
   };
   for (const [what, mark] of Object.entries(marks)) {
     await fresh();

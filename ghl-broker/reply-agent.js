@@ -6687,7 +6687,9 @@ async function runReply(job, ctx) {
   // (2026-11-04) prices every one of them the same way, on our own comps.
   if (party === "agent" && everyNamedHouse(saved) && !notOurKind && !bankSale && !replyPassed && !qualifyHeld) {
     const planned = plan.auto.filter((x) => x.type === "start_underwrite").map((x) => x.address || draft.propertyAddress || "").filter(Boolean);
-    for (const h of (await skeletonHouses()).filter((x) => !planned.some((p) => addressKey(p) === addressKey(x.address) || oneAgentsHouse(p, x.address)))) {
+    // Pricing by hand, one row per house: the street said short is the same house. On, as it always was.
+    const manual = underwriteMode(saved) === "manual";
+    for (const h of (await skeletonHouses()).filter((x) => !planned.some((p) => addressKey(p) === addressKey(x.address) || (manual && oneAgentsHouse(p, x.address))))) {
       plan.auto.push({ id: `a-sk-${job.id}-${addressKey(h.address).slice(0, 24)}`, type: "start_underwrite", mode: "auto", status: "pending", party,
         address: h.address, askingPrice: h.sellerAsk || 0, why: underwriteMode(saved) === "engine" ? `they named ${h.address} — priced on our own comps and photo scope`
           : underwriteMode(saved) === "manual" ? `they named ${h.address} — yours to price` : `they named ${h.address} — a skeleton for you to look at` });
@@ -7763,7 +7765,7 @@ async function runReply(job, ctx) {
   }
   // A house waiting for a person to price: what they just told us goes on its
   // row, beside the form and never in it.
-  if (namedKnown?.status === "draft" && !rerunHeld) {
+  if (namedKnown?.status === "draft" && !rerunHeld && !machineMayPrice(saved, namedKnown.createdAt)) {
     await noteTheirNumbers({ store, locationId, offerId: namedKnown.id }).catch((e) => warnings.push(`their numbers: ${String(e?.message || e).slice(0, 120)}`));
   }
   // Nothing to re-run: we already have numbers (or a draft a person is

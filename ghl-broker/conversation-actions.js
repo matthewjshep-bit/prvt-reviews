@@ -194,7 +194,7 @@ const EXECUTORS = {
   async mark_offer_realm_yes({ deps, contactId, draft, action }) {
     if (typeof deps?.setOfferRealm !== "function") throw new Error("offer realm is not wired on this broker");
     const r = await deps.setOfferRealm({ contactId, addressHint: draft?.propertyAddress || "", answer: "yes", note: String(draft?.summary || "").slice(0, 200),
-      ...(action?.mode === "auto" && !deps?.byPerson ? { machine: true } : {}) });
+      ...(action?.mode === "auto" && !deps?.byPerson ? {} : { byPerson: true }) });
     if (!r?.ok) return r?.reason || "no open offer to note";
     return `${r.address}: in the realm — send the formal offer`;
   },
@@ -204,7 +204,7 @@ const EXECUTORS = {
   async mark_offer_agreed({ deps, contactId, draft, action }) {
     if (typeof deps?.markOfferAgreed !== "function") throw new Error("agreed prices are not wired on this broker");
     const r = await deps.markOfferAgreed({ contactId, offerId: action?.offerId, draftId: draft?.id || null, note: String(draft?.summary || "").slice(0, 200),
-      ...(action?.mode === "auto" && !deps?.byPerson ? { machine: true } : {}) });
+      ...(action?.mode === "auto" && !deps?.byPerson ? {} : { byPerson: true }) });
     if (!r?.ok) return r?.reason || "no offer to note";
     if (r.unchanged) return `${r.address}: already agreed at ${fmtMoney(r.amount)}`;
     return `${r.address}: the seller accepted ${fmtMoney(r.amount)}${r.revived ? " (brought back from their pass)" : ""} — pushing it to paper`;

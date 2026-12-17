@@ -6363,12 +6363,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     },
     // "In the realm": remembered on the offer, so the book says so next time
     // and History can show which offers are cleared to send.
-    setOfferRealm: async ({ contactId, addressHint, answer, note = "", machine = false }) => {
+    // `byPerson`: a person applied it from the row. The machine's own mark checks the number first.
+    setOfferRealm: async ({ contactId, addressHint, answer, note = "", byPerson = false }) => {
       const offer = pickOfferForStatus(await currentOffersFor(locationId, contactId), addressHint, "realm");
       if (!offer?.id) return { ok: false, reason: offer?.reason || "no open offer to note" };
       const full = await store.getOffer(offer.id);
       if (!full) return { ok: false, reason: "offer vanished" };
-      if (machine && answer === "yes") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
+      if (!byPerson && answer === "yes") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const ts = new Date().toISOString();
       full.realm = { answer: answer === "yes" ? "yes" : "no", ts, note: dealStr(note, 200) };
       // "That number works": the price is agreed and locked from here.
@@ -6385,11 +6386,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // (hot_push) picks the offer up. `acceptanceSignal` is what the acceptance
     // band's once-per-offer check reads — until 2026-09-29 nothing wrote it.
     // Only the reply agent injects this, after acceptanceAtOurNumber passed.
-    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "", machine = false }) => {
+    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "", byPerson = false }) => {
       const full = offerId ? await store.getOffer(offerId) : null;
       if (!full || full.locationId !== locationId || full.contactId !== contactId) return { ok: false, reason: "no such offer" };
       if (full.deal) return { ok: false, reason: "it is already a deal" };
-      if (machine) { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
+      if (!byPerson) { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const status = effectiveStatus(full);
       if (status === "we_passed" || status === "draft") return { ok: false, reason: `the offer is ${status.replace(/_/g, " ")}` };
       const amount = Math.round(Number(full.cashAmount) || 0);
