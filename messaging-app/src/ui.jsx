@@ -288,8 +288,8 @@ export function StatusMenu({ offer, onSelect, busy, onDealNav, settings = null }
   const heat = offerHeat(offer);
   if (!DEAD_STATUSES.has(current) && current !== "accepted") {
     items.push(heat
-      ? { key: HOT_OFF, label: "Not hot anymore", onSelect: () => onSelect?.(HOT_OFF) }
-      : { key: HOT_ON, label: "Hot: close to a contract", icon: <Flame size={13} />, onSelect: () => onSelect?.(HOT_ON) });
+      ? { key: HOT_OFF, label: "Unstar · not hot anymore", onSelect: () => onSelect?.(HOT_OFF) }
+      : { key: HOT_ON, label: "Star · Hot: close to a contract", icon: <Flame size={13} />, onSelect: () => onSelect?.(HOT_ON) });
   }
   // Off-market: how the house came to us, on any offer (a deal's is set from
   // the offer before it was promoted).

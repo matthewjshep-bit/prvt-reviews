@@ -25,6 +25,7 @@ import { getContactProfile, ghlContactUrl, zillowUrl } from "./api.js";
 import { CHANNEL_LABELS } from "./SendModal.jsx";
 import { AttachWarning, ChecksLine, CurrentPill, PaperHeldBanner, StagePill, StatusMenu, StatusPill } from "./ui.jsx";
 import LuxuryLotToggle from "./LuxuryLotToggle.jsx";
+import StarButton from "./StarButton.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent } from "@shared/current-offer.js";
 import { modeWords } from "./page-words.js";
@@ -401,6 +402,7 @@ export default function OfferDetailModal({
                     so it's where you should be able to record it. A draft has
                     no outcome to set (the server rejects one), so it stays a
                     label until the offer is created. */}
+                {onStatus && !draft && <StarButton offer={menuOffer} busy={Boolean(statusBusy)} onToggle={(o, key) => onStatus(offer, key)} />}
                 {onStatus && !draft
                   ? <StatusMenu offer={menuOffer} busy={statusBusy} onDealNav={onDealNav} settings={settings}
                       onSelect={(status) => (status === "accepted" ? setSigning({ id: offer.id, run: () => onStatus(offer, status) }) : onStatus(offer, status))} />

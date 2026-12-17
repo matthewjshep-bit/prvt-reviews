@@ -26,6 +26,7 @@ import { BTN, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
 import { heldLine, needWhy, passesLine } from "./needs-view.js";
 import { draftButton } from "./pane-model.js";
 import { passAtOf } from "./offer-place.js";
+import StarButton from "./StarButton.jsx";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { getContactTimeline, getGhlCard, ghlContactUrl, setGhlCardStage, setOfferStatus } from "./api.js";
@@ -335,6 +336,7 @@ export function PaneActions({ pane, item, targets, rowOfferId = null, status, se
     // On a phone the buttons run on from the main one, a row shorter.
     <div className="contents md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1.5">
       {note && <span className={`text-xs ${note.tone === "red" ? "text-red-700" : note.tone === "amber" ? "text-amber-700" : "text-emerald-700"}`}>{note.text}</span>}
+      {menuOffer && <StarButton offer={menuOffer} busy={Boolean(busy)} onToggle={(o, key) => onStatus(key)} />}
       {menuOffer && (
         <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1" title="Status, Hot and Current for this offer">
           {/* Another of their offers is showing: say which one the menu changes. */}

@@ -12,6 +12,7 @@ import { agreedNumber, nextStep, statusWord, theirNumber } from "./offer-place.j
 import { passWhen } from "./needs-view.js";
 import NextStep, { StatusWord } from "./NextFollowUp.jsx";
 import { searchContacts } from "./api.js";
+import StarButton from "./StarButton.jsx";
 
 const day = (iso) => {
   const t = Date.parse(iso || "");
@@ -36,8 +37,11 @@ function Given({ offer }) {
   return <span className="sf-given">{facts.join(" · ")}{facts.length && words ? " · " : ""}{words && `They said: “${words}”`}</span>;
 }
 
-/** <OfferRow offer ctx onOpen onAct busy /> — onAct(action, offer) is the button's press. */
-export function OfferRow({ offer: o, ctx, onOpen, onAct, busy = false }) {
+/**
+ * <OfferRow offer ctx onOpen onAct onStar busy starBusy /> — onAct(action, offer) is the button's
+ * press; onStar(offer, HOT_ON | HOT_OFF) the ★'s (StarButton.jsx: a star is Hot).
+ */
+export function OfferRow({ offer: o, ctx, onOpen, onAct, onStar = null, busy = false, starBusy = false }) {
   const [street, ...city] = String(o.address || "No address yet").split(",");
   const step = nextStep(o, ctx);
   const ask = step?.who === "you" && step.why ? step : null;
@@ -46,10 +50,14 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, busy = false }) {
   const pricing = step?.action === "price" && !(Number(o.cashAmount) > 0);
   return (
     <li className="sf-row" onClick={onOpen}>
-      <button type="button" className="sf-open" data-offer-row={o.id} aria-busy={busy || undefined}>
-        <strong>{street}</strong> <span className="sf-locality">{city.join(",").trim()}</span>
-        <small>{[o.contactName || "No contact", waitLine(ask) || day(o.createdAt)].filter(Boolean).join(" · ")}</small>
-      </button>
+      {/* The ★ beside the house; the spot is kept on a row that can't take one, so the streets line up. */}
+      <span className="sf-lead">
+        <span className="sf-star-spot">{onStar && <StarButton offer={o} onToggle={onStar} busy={starBusy} />}</span>
+        <button type="button" className="sf-open" data-offer-row={o.id} aria-busy={busy || undefined}>
+          <strong>{street}</strong> <span className="sf-locality">{city.join(",").trim()}</span>
+          <small>{[o.contactName || "No contact", waitLine(ask) || day(o.createdAt)].filter(Boolean).join(" · ")}</small>
+        </button>
+      </span>
       <span className="sf-money">
         <strong>{Number(o.cashAmount) > 0 ? fmtMoney(Math.round(o.cashAmount)) : "—"}</strong>
         {theirs > 0 && <small>They want {fmtMoney(theirs)}</small>}
@@ -78,10 +86,13 @@ export function PersonRow({ person: p, onOpen, onAct }) {
   const passes = p.ask.passAt ? `Passes automatically ${passWhen(p.ask.passAt)}` : "";
   return (
     <li className="sf-row" onClick={onOpen}>
-      <button type="button" className="sf-open" data-person-row={p.contactId}>
-        <strong>{name}</strong>
-        <small>{[street || (p.houses > 1 ? `${p.houses} open offers` : p.houses === 1 ? "1 open offer" : "No open offer"), waitLine(p.ask)].filter(Boolean).join(" · ")}</small>
-      </button>
+      <span className="sf-lead">
+        <span className="sf-star-spot" />
+        <button type="button" className="sf-open" data-person-row={p.contactId}>
+          <strong>{name}</strong>
+          <small>{[street || (p.houses > 1 ? `${p.houses} open offers` : p.houses === 1 ? "1 open offer" : "No open offer"), waitLine(p.ask)].filter(Boolean).join(" · ")}</small>
+        </button>
+      </span>
       <span className="sf-why"><span title={p.ask.title || undefined}>{p.ask.why}</span>{p.ask.note && <span className="sf-given">{p.ask.note}</span>}</span>
       <span className="sf-next" onClick={own}><NextStep step={{ ...p.ask, who: "you", label, passes }} onAct={() => (toForm ? onAct(p) : onOpen())} subject={name} /></span>
     </li>
