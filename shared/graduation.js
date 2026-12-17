@@ -231,7 +231,9 @@ export function autopilotSummary({
   add("agent", "driver:promises", "Follows through when we promised a number", sendsIf(driver.promises?.enabled, canSend),
     driver.promises?.enabled ? "Texts the number once it's ready, and asks for what's missing." : "", { typed: true });
   const timers = driver.timers || {}, daytime = driver.daytime || {};
-  add("agent", "driver:timers", "Texts a price that has sat unsent", sendsIf(timers.enabled && daytime.enabled, canSend),
+  // Its text is our number (the float), so it goes by itself only when that
+  // row's does (2026-12-16, review W5: the Offers row reads the same rule).
+  add("agent", "driver:timers", "Texts a price that has sat unsent", sendsIf(timers.enabled && daytime.enabled, canSend && before === "on"),
     timers.enabled && daytime.enabled ? `After ${timers.floatAfterHours} hours; marks an offer "no response" after ${timers.goneQuietDays} quiet days` : "", { typed: true });
 
   const offerLadders = [["offer_nudge", "an open offer"], ["passed_checkin", "one they passed on"], ["hot_push", "an agreed price"]]

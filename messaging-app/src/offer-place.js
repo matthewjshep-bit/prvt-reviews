@@ -312,6 +312,10 @@ function automaticText(o, now) {
   if (at == null) return null;
   const when = lower(whenText(n.at, now));
   if (n.who === "you") return { text: `You · follow up ${when}`, title };
+  // The float's text can't go by itself (sending is off, or our number isn't on
+  // the list that sends itself): the server says so (offers-list.js
+  // markFloatWaits), and the row says what Automation says (2026-12-16, W5).
+  if (n.kind === "float" && n.waits === "drafts") return { text: `Automatic · writes our number ${at < now ? "today" : when}, waits for you`, title: [title, n.waitsWhy].filter(Boolean).join(" · ") };
   return { text: `Automatic · ${AUTO_WORDS[n.kind] || "follow-up"} ${at < now ? "today" : when}`, title };
 }
 // "Today" mid-sentence; a weekday or a month keeps its capital.
@@ -341,7 +345,9 @@ export function nextStep(o, ctx = {}) {
   const { label, action } = sendStep(o, ctx);
   if (word === "check") return step(label, action);
   const n = o.nextFollowUp;
-  if (n?.who === "machine" && (n.stale || ms(n.at) > now || n.kind === "queued")) return { who: "auto", ...automaticText(o, now) };
+  // A float nothing will write (offers-list.js markFloatWaits): Send is yours.
+  const writes = !(n?.kind === "float" && n.waits === "off");
+  if (n?.who === "machine" && writes && (n.stale || ms(n.at) > now || n.kind === "queued")) return { who: "auto", ...automaticText(o, now) };
   return step(label, action);
 }
 

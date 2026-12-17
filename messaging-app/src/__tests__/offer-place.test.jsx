@@ -438,3 +438,16 @@ test("a house an agent sent us waits in Needs you for its price, even before the
   expect(placeOf({ ...sent, status: "we_passed" }, ctx)).toBe("done");
   expect(placeOf({ ...sent, createdAt: ago(30), updatedAt: ago(30) }, ctx)).toBe("notsent");
 });
+
+// 2026-12-16 round 3 walk W5: Send makes the letter first; closed without sending, the float timer texts
+// our number by itself (the same on origin/main). With sending off on the server, or our number not on the
+// list that sends itself, that text waits for you — the server marks the row (offers-list.js markFloatWaits)
+// and the row says so, as Automation does, instead of "texts our number today".
+test("a priced offer nobody sent says the bot's number text waits for you when it can't go by itself", () => {
+  const priced = (next) => row({ status: "new", pdfUrl: "x.pdf", approved: { amount: 300000, at: ago(0.1), by: "publish" }, ...AI,
+    nextFollowUp: { who: "machine", kind: "float", label: "Float our number", at: inDays(0.05), ...next } });
+  expect(nextStep(priced({}), ctx)).toMatchObject({ who: "auto", text: "Automatic · texts our number today" });
+  expect(nextStep(priced({ waits: "drafts" }), ctx)).toMatchObject({ who: "auto", text: "Automatic · writes our number today, waits for you" });
+  // Nothing is written at all: Send is yours.
+  expect(nextStep(priced({ waits: "off" }), ctx)).toMatchObject({ who: "you", label: "Send" });
+});

@@ -190,3 +190,20 @@ test("a read of drafts that hit its cap says it covers only its newest days", as
   // Nothing read: still the window, never capped.
   assert.deepEqual(readSpan([], { since, limit: 1000, now }), { n: 0, limit: 1000, capped: false, from: since, days: 30 });
 });
+
+// 2026-12-16 round 3 walk W5: the timer floats a priced offer nobody sent by texting our number, and that
+// text goes by itself only when "Texts our number before the written offer" does. The timer's row said
+// "Sends by itself" while that row said "Waits for you", and the Offers row reads the same rule.
+test("the row for a price that sat unsent waits for you when our number text does", () => {
+  const timers = { driver: { timers: { enabled: true, floatAfterHours: 4, goneQuietDays: 14 }, daytime: { enabled: true } } };
+  const agent = (intents) => ({ ...timers, parties: { agent: { realmCheck: { enabled: true }, takeCheck: { enabled: true }, autoSend: { enabled: true, intents } } } });
+  const on = rows({ config: agent(["realm_check", "take_check"]) }).by;
+  assert.equal(on.number_first.state, "on");
+  assert.equal(on["driver:timers"].state, "on");
+  const waits = rows({ config: agent(["offer_nudge"]) }).by;
+  assert.equal(waits.number_first.state, "drafting");
+  assert.equal(waits["driver:timers"].state, "drafting", "the same answer as the number text it sends");
+  const sendsOff = rows({ config: agent(["realm_check", "take_check"]), sendsEnabled: false }).by;
+  assert.equal(sendsOff.number_first.state, "drafting");
+  assert.equal(sendsOff["driver:timers"].state, "drafting");
+});
