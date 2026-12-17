@@ -44,8 +44,8 @@ test("a house waiting on a price shows what the agent gave us to price it from",
 });
 
 test("a countered row says what they want beside our number", () => {
-  const html = at("?filter=active", () => render());
-  expect(shown(html)).toEqual(["oak", "elm"]);
+  const html = at("?filter=negotiating", () => render());
+  expect(shown(html)).toEqual(["oak"]);
   expect(html).toContain("$590,000");
   expect(html).toContain("They want $655,000");
   expect(html).toContain("Automatic · follow-up text");
@@ -61,10 +61,24 @@ test("an agreed house shows the agreed price, not their old counter", () => {
   expect(html).not.toContain("They want $345,000");
 });
 
-test("with nothing waiting it opens on Active, not on an empty list", () => {
+test("with nothing waiting it opens on Negotiating, or on Active when nothing is hot or countered, not on an empty list", () => {
   const html = render();
-  expect(html).toMatch(/aria-pressed="true"[^>]*>Active <b>2<\/b>/);
-  expect(shown(html)).toEqual(["oak", "elm"]);
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Negotiating <b>1<\/b>/);
+  expect(shown(html)).toEqual(["oak"]);
+  const quiet = render({ initialOffers: book.filter((o) => o.id !== "oak") });
+  expect(quiet).toMatch(/aria-pressed="true"[^>]*>Active <b>1<\/b>/);
+  expect(shown(quiet)).toEqual(["elm"]);
+});
+
+test("a countered offer that needs you is on Needs you and on Negotiating, so every deal we're negotiating is in one place", () => {
+  const stuck = book.map((o) => (o.id === "oak" ? { ...o, nextFollowUp: { kind: "none", at: null } } : o));
+  const needsTab = render({ initialOffers: stuck });
+  expect(needsTab).toMatch(/aria-pressed="true"[^>]*>Needs you <b>1<\/b>/);
+  expect(shown(needsTab)).toEqual(["oak"]);
+  const neg = at("?filter=negotiating", () => render({ initialOffers: stuck }));
+  expect(shown(neg)).toEqual(["oak"]);
+  expect(neg).toContain("sf-act");   // its button is on this tab too
+  expect(neg).toMatch(/aria-pressed="true"[^>]*>Negotiating <b>1<\/b>/);
 });
 
 test("old drafts fold under Not sent yet with their count, and an old link to them opens the fold", () => {
@@ -104,7 +118,7 @@ test("Luxury keeps its sellers first, with no tabs of its own", () => {
 
 // 2026-12-16: the pane had its own arrows under the page's "offer 3 of 21".
 test("an open offer has one way to step through the list: the row with Back to list", () => {
-  const html = at("?offer=oak&filter=active", () => render());
+  const html = at("?offer=oak&filter=all", () => render());
   expect(html).toContain("Back to list");
   for (const s of ['aria-label="Previous offer"', 'aria-label="Next offer"']) expect(html.split(s)).toHaveLength(2);
 });

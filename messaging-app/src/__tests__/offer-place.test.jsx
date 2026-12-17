@@ -2,7 +2,7 @@
 // one next step, and who needs a person (offer-place.js). Names invented.
 import { test, expect } from "vitest";
 import { annotateCurrent } from "@shared/current-offer.js";
-import { ALL, TABS, askOf, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed, doneSince, offersNeedCount } from "../offer-place.js";
+import { ALL, TABS, askOf, negotiating, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed, doneSince, offersNeedCount } from "../offer-place.js";
 import { draftButton } from "../pane-model.js";
 
 // Tuesday 2026-12-15, 10am Pacific.
@@ -37,13 +37,14 @@ test("every current offer that isn't a deal is in exactly one tab; a deal and a 
   const inTab = (key) => Object.keys(place).filter((id) => place[id] === key);
   expect(inTab("needs")).toEqual(["stuck", "failed", "accepted-no-deal"]);
   expect(inTab("notsent")).toEqual(["unpriced", "priced", "auto", "old-draft"]);
-  expect(inTab("active")).toEqual(["sent", "texted", "countered", "hot"]);
+  expect(inTab("negotiating")).toEqual(["countered", "hot"]);
+  expect(inTab("active")).toEqual(["sent", "texted"]);
   expect(inTab("done")).toEqual(["they-passed", "we-passed", "gone", "quiet"]);
   // Each has a status word, and everything still open says what's next.
   for (const o of book) {
     expect(statusWord(o, ctx).label, o.id).toBeTruthy();
     if (["needs", "notsent"].includes(place[o.id])) expect(nextStep(o, ctx)?.label, o.id).toBeTruthy();
-    if (place[o.id] === "active") expect(nextStep(o, ctx).who, o.id).toBe("auto");
+    if (["active", "negotiating"].includes(place[o.id])) expect(nextStep(o, ctx).who, o.id).toBe("auto");
     if (place[o.id] === "done") expect(nextStep(o, ctx), o.id).toBe(null);
   }
 });
@@ -53,7 +54,8 @@ test("a link to one of the twenty old filters opens the tab those rows are in no
   const now = (k) => tabFromKey(k).tab;
   for (const k of ["needs-price", "needs-paper", "needs-yes", "focus", "nofollow", "letters"]) expect(now(k), k).toBe("needs");
   for (const k of ["draft", "ai", "olddraft", "filed", "duplicates"]) expect(now(k), k).toBe("notsent");
-  for (const k of ["sent", "hot", "countered", "negotiating", "automatic", "accepted"]) expect(now(k), k).toBe("active");
+  for (const k of ["hot", "countered", "negotiating"]) expect(now(k), k).toBe("negotiating");
+  for (const k of ["sent", "automatic", "accepted"]) expect(now(k), k).toBe("active");
   for (const k of ["responded", "passed", "offmarket"]) expect(now(k), k).toBe("done");
   expect(tabFromKey("olddraft").older).toBe(true);
   expect(now("all")).toBe(ALL.key);
@@ -521,4 +523,37 @@ test("a priced house nobody sent whose number text would wait for you keeps its 
   expect(nextStep(row({ status: "new", cashAmount: 300000, pdfUrl: null, nextFollowUp: { ...float, at: inDays(3) } }), ctx).why).toBe("Not sent. The bot writes our number in a text on Fri, and that text waits for you to send it.");
   // The bot's own text that goes by itself is still Automatic.
   expect(nextStep(row({ status: "new", nextFollowUp: { ...float, waits: undefined } }), ctx)).toMatchObject({ who: "auto", text: "Automatic · texts our number tomorrow" });
+});
+
+// 2026-12-17, Matt: the four tabs put hot offers in with every sent one, or on
+// Needs you, so there was no one place to see the deals we're negotiating.
+test("the offers we're negotiating, hot or countered, are on one Negotiating tab, the ones that need a reply included", () => {
+  expect(TABS.map((t) => t.key)).toEqual(["needs", "negotiating", "notsent", "active", "done"]);
+  expect(TABS.find((t) => t.key === "negotiating").label).toBe("Negotiating");
+  const hot = out({ id: "hot", hot: { at: ago(1), by: "operator" } });
+  const countered = out({ id: "countered", status: "countered", counter: { amount: 340000 } });
+  // Hot, and a reply waits on you: on Needs you, and still on Negotiating, with its button.
+  const hotStuck = out({ id: "hot-stuck", hot: { at: ago(2), by: "operator" }, nextFollowUp: { kind: "none", at: null } });
+  const sent = out({ id: "sent" });
+  const passed = row({ id: "passed", status: "passed", hot: { at: ago(1), by: "operator" } });
+  const deal = out({ id: "deal", status: "accepted", hot: { at: ago(1), by: "operator" }, deal: { stage: "under_contract" } });
+  const draftHot = row({ id: "draft-hot", status: "draft", hot: { at: ago(1), by: "operator" } });
+  const is = (o) => negotiating(o);
+  expect([hot, countered, hotStuck].every(is)).toBe(true);
+  expect([sent, passed, deal, draftHot].some(is)).toBe(false);
+  expect(placeOf(hotStuck, ctx)).toBe("needs");
+  expect(nextStep(hotStuck, ctx).who).toBe("you");
+  expect(placeOf(hot, ctx)).toBe("negotiating");
+  expect(placeOf(countered, ctx)).toBe("negotiating");
+});
+
+test("Negotiating reads hot first, then countered, the newest news first in each", () => {
+  const order = orderOf("negotiating", ctx);
+  const rows = [
+    out({ id: "counter-old", status: "countered", statusAt: ago(9) }),
+    out({ id: "hot-old", hot: { at: ago(6), by: "operator" } }),
+    out({ id: "counter-new", status: "countered", statusAt: ago(1) }),
+    out({ id: "hot-new", hot: { at: ago(1), by: "operator" } }),
+  ];
+  expect(rows.slice().sort(order).map((o) => o.id)).toEqual(["hot-new", "hot-old", "counter-new", "counter-old"]);
 });

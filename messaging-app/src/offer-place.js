@@ -2,24 +2,28 @@
 // in, its one status word, its one next step, and who needs a person.
 //
 // The page had three overlapping filter systems and six different counts of
-// "what needs me" (2026-12-16 audit). It has four tabs now, and this module is
+// "what needs me" (2026-12-16 audit). It has five tabs now, and this module is
 // the only thing that decides:
 //
 //   Needs you     a person must act: GHL's Needs Matt list, a reply the bot is
 //                 holding, a yes with no deal, a live offer that is stuck, a
 //                 house an agent sent that waits for its price
+//   Negotiating   hot or countered: the deals we're talking price on (Matt,
+//                 2026-12-17). One that also needs you is on Needs you too,
+//                 the only row on two tabs, so every hot deal is in one place
 //   Not sent yet  our number hasn't gone out
 //   Active        our number is out and the follow-up is automatic
 //   Done          passed, gone, or nobody answered
 //
-// Every current offer that isn't a deal is in exactly one. A row a newer offer
+// Every current offer that isn't a deal is in exactly one, Negotiating's
+// overlap with Needs you aside. A row a newer offer
 // on its house replaced is in none, and neither is a deal (it is on Deals);
 // search finds both. Read only: nothing here changes a status, a GHL card, a
 // follow-up or a send.
 //
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
-import { floatedAt, offerStage, sendWorked, wasSent } from "@shared/offer-stage.js";
+import { floatedAt, offerStage, offerStageAt, sendWorked, wasSent } from "@shared/offer-stage.js";
 import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isDraftOnly, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
 import { annotateCurrent, houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
@@ -232,20 +236,36 @@ const replyAsk = (h) => ({ label: "Reply", action: "reply", why: h.text ? `They 
 
 /* ---------- the tabs ---------- */
 
+/**
+ * negotiating(o) → whether we're talking price on it: hot or countered (the
+ * old page's Hot and Countered chips, its Negotiating view), not a deal, not
+ * replaced, not over. Whether it also needs you doesn't matter here.
+ */
+export function negotiating(o) {
+  if (!o || o.supersededBy || o.deal) return false;
+  const sub = offerStage(o).sub;
+  return sub === "hot" || sub === "countered";
+}
+
 export const TABS = [
   { key: "needs", label: "Needs you", hint: "Only a person can do these. Anyone who said yes is first, then a house about to pass by itself, then whoever has waited longest." },
+  { key: "negotiating", label: "Negotiating", hint: "Hot or countered: the deals we're talking price on. Hot first, newest news first. One that needs you is on Needs you too, with the same button." },
   { key: "notsent", label: "Not sent yet", hint: "Our number hasn't gone out. Newest first." },
-  { key: "active", label: "Active", hint: "They have our number. Follow-up goes by itself, and anything that needs you moves to Needs you." },
+  { key: "active", label: "Active", hint: "They have our number. Follow-up goes by itself. A counter or a hot one moves to Negotiating, and anything that needs you moves to Needs you." },
   { key: "done", label: "Done", hint: "Passed, gone, or no answer. Newest first." },
 ];
 /** Every offer, replaced ones and deals too: what search and old links read. Not a tab. */
 export const ALL = { key: "all", label: "All offers", hint: "Every offer on file, finished and replaced ones too." };
 
-/** placeOf(o, ctx) → "needs" | "notsent" | "active" | "done" | null (a deal, or a replaced row) */
+/**
+ * placeOf(o, ctx) → "needs" | "negotiating" | "notsent" | "active" | "done" | null (a deal, or a replaced row)
+ * The row's own tab. Negotiating also lists the ones placed on Needs you (negotiating()).
+ */
 export function placeOf(o, ctx = {}) {
   if (!o || o.supersededBy || o.deal) return null;
   if (askOf(o, ctx)) return "needs";
   if (over(o)) return "done";
+  if (negotiating(o)) return "negotiating";
   return numberOut(o) ? "active" : "notsent";
 }
 
@@ -254,7 +274,8 @@ export function placeOf(o, ctx = {}) {
 const ALIASES = {
   needs: ["needs-price", "needs-paper", "needs-yes", "focus", "nofollow", "letters"],
   notsent: ["draft", "ai", "olddraft", "filed", "duplicates"],
-  active: ["sent", "hot", "countered", "negotiating", "automatic", "accepted"],
+  negotiating: ["hot", "countered", "negotiating"],
+  active: ["sent", "automatic", "accepted"],
   done: ["responded", "passed", "offmarket"],
 };
 const OLDER_KEYS = new Set(["olddraft", "filed", "duplicates"]);
@@ -346,7 +367,7 @@ export function nextStep(o, ctx = {}) {
     return { who: "you", title: "", ...ask, passes: passesLine(ask.passAt, now) };
   }
   if (place === "done") return null;
-  if (place === "active") return { who: "auto", ...(automaticText(o, now) || { text: "", title: "" }) };
+  if (place === "active" || place === "negotiating") return { who: "auto", ...(automaticText(o, now) || { text: "", title: "" }) };
   const step = (label, action) => ({ who: "you", label, action, why: "", title: "", passes: "" });
   const word = statusWord(o, ctx).key;
   if (word === "needs_price") return step("Price it", "price");
@@ -545,6 +566,10 @@ const WORD_ORDER = { hot: 0, countered: 1, sent: 2 };
 export function orderOf(tab, ctx = {}) {
   if (tab === "needs") return (a, b) => byNeed(askOf(a, ctx), askOf(b, ctx));
   if (tab === "notsent") return (a, b) => (draftedAt(b) || 0) - (draftedAt(a) || 0);
+  if (tab === "negotiating") {
+    const news = (o) => Math.max(ms(o.hot?.at) || 0, offerStageAt(o) || 0);
+    return (a, b) => (WORD_ORDER[statusWord(a, ctx).key] ?? 3) - (WORD_ORDER[statusWord(b, ctx).key] ?? 3) || news(b) - news(a);
+  }
   if (tab === "active") {
     return (a, b) => (WORD_ORDER[statusWord(a, ctx).key] ?? 3) - (WORD_ORDER[statusWord(b, ctx).key] ?? 3)
       || asc(ms(a.nextFollowUp?.at), ms(b.nextFollowUp?.at));
