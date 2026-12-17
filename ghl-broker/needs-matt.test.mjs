@@ -300,6 +300,28 @@ test("turning automatic pricing off doesn't pass every house that was waiting on
   assert.deepEqual((await run(off, NOW + 900000)).passed, [], "and the next tick doesn't start them over or pass it");
 });
 
+// A review-only draft (review-recovery.js: the dry run that never prices or
+// sends) was off the pass clock on main for good: nothing retries it, and only
+// a person ends it. Automatic pricing off stops new ones and changes nothing
+// for the old: they wait for you, and no pass note goes to their agent.
+test("a review-only draft is never passed by the clock, with automatic pricing on or off, as before", async () => {
+  const ghl = ghlWith(STAGES);
+  const old = 24 + 72 + 1;
+  for (const [loc, saved] of [["loc-review-on", { ...ON, autoPricing: { enabled: true } }], ["loc-review-off", ON]]) {
+    await store.createOffer({ id: `o-rv-${loc}`, locationId: loc, contactId: "rv", address: "36 Alder St, Kent, WA 98031", status: "draft", cashAmount: 0,
+      autoUnderwrite: { reviewOnly: true, held: ["Recovered for review only. No automatic offer."] } });
+    const rows = [{ id: `price_it:o-rv-${loc}`, kind: "price_it", contactId: "rv", offerId: `o-rv-${loc}`, address: "x rv", readyAt: hoursAgo(old) }];
+    const run = (now, shift = 0) => runNeedsMatt({ store, locationId: loc, client: ghl, ghl, saved, now,
+      deps: { pipelineFor: pipelineFor(rows.map((x) => ({ ...x, readyAt: new Date(Date.parse(x.readyAt) - shift).toISOString() }))), syncAgentCard: syncStub().fn } });
+    await run(NOW - 73 * 3600000, 73 * 3600000);
+    const r = await run(NOW);
+    assert.equal(r.needs, 1, loc);
+    assert.deepEqual(r.passDue, [], loc);
+    assert.deepEqual(r.passed, [], loc);
+    assert.equal((await store.getOffer(`o-rv-${loc}`)).status, "draft", loc);
+  }
+});
+
 // 2026-11-23 review of the retry hold (AH-2): the pass clock held every
 // stopped-early draft until its retry, but some never get one — too old for
 // the timer, a rejected key nobody can name, the timers or the key check
