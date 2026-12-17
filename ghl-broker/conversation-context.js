@@ -569,23 +569,31 @@ export function lessonsContextText(digest = "") {
 
 // What went out before the part of the thread we read: a float is a number they
 // have, even one from before the offer was stamped with it (floatSentAt), and
-// so is one in an older text of ours (`onFile`).
-async function whatWentBefore({ store, locationId, contactId, rows, waits }) {
+// so is one in an older text of ours (`onFile`): off the drafts, and, while a
+// number still looks unsaid, off the older thread (`readOlder`), where a text
+// typed straight into GHL is.
+async function whatWentBefore({ store, locationId, contactId, rows, waits, transcript = "", events = [], readOlder = null }) {
   if (!rows.some((o) => waits(o))) return { waits, onFile: "" };
   const [sent, dismissed] = await Promise.all(["sent", "dismissed"].map((status) =>
     Promise.resolve(store.listReplyDrafts?.(locationId, { contactId, status, limit: 200 })).catch(() => []).then((d) => d || [])));
-  return { waits: (o) => waits(o) && !floatSentAt(sent, o.id), onFile: oursOnFile([...sent, ...dismissed]) };
+  const still = (o) => waits(o) && !floatSentAt(sent, o.id);
+  let onFile = oursOnFile([...sent, ...dismissed]);
+  if (typeof readOlder === "function" && rows.some((o) => still(o) && !numberGiven(o, `${onFile}\n${transcript}`, { offers: rows, events, exact: true }))) {
+    const older = await Promise.resolve().then(readOlder).catch(() => "");
+    if (older) onFile = `${onFile}\n${older}`;
+  }
+  return { waits: still, onFile };
 }
 
 // `numberByHand` (default: mattPrices) feeds only the reply gate's "no number
 // yet" check, so a lane with its own prompt (a lot owner) can be priced by hand
 // without the agent-worded MATT_PRICES_LINE landing in that prompt.
 export async function loadAgentContext({ store, locationId, contactId, custom = {}, now = Date.now(), showMath = false, transcript = "", focusKinds = undefined, highStakes = null, mattPrices = false,
-  engineMode = false, waits = null, numberByHand = mattPrices }) {
+  engineMode = false, waits = null, numberByHand = mattPrices, readOlder = null }) {
   const rows = await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => []);
   const { facts, events } = await loadRecord(store, locationId, contactId);
   let onFile = "";
-  if (waits) ({ waits, onFile } = await whatWentBefore({ store, locationId, contactId, rows, waits }));
+  if (waits) ({ waits, onFile } = await whatWentBefore({ store, locationId, contactId, rows, waits, transcript, events, readOlder }));
   return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode, waits, onFile }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
     // What went out and which calls happened, for the reply gates (shared/reply-claims.js).
     // A house whose number is left out of the book has no number here either.

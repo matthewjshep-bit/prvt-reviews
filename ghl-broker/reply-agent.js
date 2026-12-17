@@ -2903,7 +2903,9 @@ export async function assembleConversation({
       // prices it" line stays out: OWNER_PLAYBOOK says it to the owner.
       highStakes: lotOwner ? null : config.parties.agent?.realmCheck?.highStakes, mattPrices: lotOwner ? false : underwriteMode(saved) !== "full",
       numberByHand: lotOwner ? true : underwriteMode(saved) !== "full",
-      engineMode: savedUnderwriteMode(saved) === "engine", waits: (o) => appNumberUnchecked(o, saved) });
+      engineMode: savedUnderwriteMode(saved) === "engine", waits: (o) => appNumberUnchecked(o, saved),
+      // Asked only while a number still looks unsaid (manual pricing): was it given further back?
+      readOlder: () => olderThread(client, locationId, contactId) });
     if (lotOwner) context = { ...context, lane: "owner" };
     // The write-up terms' earnest money is a number the bot may say.
     if (config.writeUp?.earnestMoney) context = { ...context, amounts: [...new Set([...context.amounts, Math.round(config.writeUp.earnestMoney)])] };
@@ -3687,9 +3689,15 @@ export async function numberWaits({ client, store, locationId, saved, contactId,
     || (kind === "second_look" && (secondLookNumber({ offer, transcript: text }) || Infinity) < Number(offer.cashAmount) - 1000);
   if (has(transcript)) return "";
   try {
-    const { text } = await buildTranscript(client, locationId, contactId, { maxConversations: 2, maxPagesPerConvo: 1, maxMessages: 60, maxChars: 16000, maxCallTranscripts: 3 });
-    return has(text || "") ? "" : "waits";
+    return has(await olderThread(client, locationId, contactId, { maxCallTranscripts: 3 })) ? "" : "waits";
   } catch { return "unread"; }
+}
+// The thread as far back as the transcript reader goes, for one question only:
+// was the agent ever given this number? A text typed straight into GHL on a busy
+// thread sits further back than the 60 messages a reply reads.
+async function olderThread(client, locationId, contactId, { maxCallTranscripts = 0 } = {}) {
+  const { text } = await buildTranscript(client, locationId, contactId, { maxConversations: 2, maxPagesPerConvo: 3, maxMessages: 400, maxChars: 60000, maxCallTranscripts });
+  return text || "";
 }
 /** uncheckedNumber(...) → true when this text would be the first the agent hears of a number nobody checked. */
 const uncheckedNumber = async (args) => SAYS_OUR_NUMBER.has(args.kind) && Boolean(await numberWaits(args));

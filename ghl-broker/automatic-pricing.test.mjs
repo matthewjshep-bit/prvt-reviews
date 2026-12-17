@@ -33,7 +33,7 @@ mock.timers.enable({ apis: ["Date"], now: START });
 const { store } = await import("./store.js");
 const { default: createOffersRouter } = await import("./routes/offers.js");
 const { startUnderwrite, noteTheirNumbers, QUEUE_CURSOR, ALREADY_LISTED, _resetJobs } = await import("./auto-underwrite.js");
-const { sendReplyDraft, startProactive, startReply } = await import("./reply-agent.js");
+const { sendReplyDraft, startProactive, startReply, numberWaits } = await import("./reply-agent.js");
 const { sendDueDrafts } = await import("./conversation-scheduler.js");
 const { loadAgentContext } = await import("./conversation-context.js");
 const { runTodayTimers } = await import("./today-timers.js");
@@ -584,6 +584,18 @@ test("a number the agent already had from Matt, by text or on a call, was held b
     const timer = await runTodayTimers({ client, locationId: LOC, saved: await saved(), store, now: Date.now(), deps: t([]) });
     assert.notEqual(timer.results.find((x) => x.move === "float")?.reason, WAITS_FOR_PERSON_LINE, JSON.stringify(timer.results));
   }
+});
+
+// The doors read 60 messages; on a busy thread the text that gave them our
+// number is further back.
+test("a number Matt typed into GHL 70 messages back was taken for one the agent never had, so the doors held it", async () => {
+  await fresh();
+  const o = await enginePriced();
+  weTexted("On 2210 Quarry we can do 250k", 80 * HOUR);
+  for (let i = 0; i < 70; i++) thread.push({ id: `f${i}`, direction: i % 2 ? "outbound" : "inbound", messageType: "TYPE_SMS", body: i % 2 ? "Thanks, will check." : "Any news?", dateAdded: new Date(START - (70 - i) * HOUR).toISOString() });
+  assert.equal(await numberWaits({ client, store, locationId: LOC, saved: await saved(), contactId: "a1", offer: o }), "");
+  thread.length = 0;
+  assert.equal(await numberWaits({ client, store, locationId: LOC, saved: await saved(), contactId: "a1", offer: o }), "waits", "never given: it still waits");
 });
 
 test("a letter waiting to go was dropped although the agent had its number; a thread we can't read leaves it waiting", async () => {

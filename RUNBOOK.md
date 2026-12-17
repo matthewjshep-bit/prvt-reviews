@@ -1055,7 +1055,8 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
   thread and the timeline too: given means a letter, a float, a text, an email or a call (`numberGiven`, `shared/current-offer.js`),
   written any way you write it: "1.195M", "the 1.01 we were at", "an offer at $275", "the 360s".
   A text of ours from before the 60 messages the bot reads counts too: what the bot sent, what you edited and sent, and what
-  you answered by hand over a draft you dismissed (`answeredWith`), never a draft that didn't leave (`oursOnFile`).
+  you answered by hand over a draft you dismissed (`answeredWith`), never a draft that didn't leave (`oursOnFile`). While a number
+  still looks unsaid, the thread is read further back too (up to 400 messages), so a text you typed straight into GHL counts.
 - **The bot reads and says what it did before, less one thing:** a number the app made, that nobody approved and the agent was
   never given, on a house still open (`unsaidNumber`, `ghl-broker/conversation-context.js`). That house reads "NO NUMBER YET (priced by
   hand)", without our sums; the asking price, terms, counters, warmth, notes and "WE TEXTED" stay. A lower number you typed, a

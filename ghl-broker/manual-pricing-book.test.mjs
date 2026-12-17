@@ -30,9 +30,12 @@ const storeOf = (rows, { events = [], drafts = [] } = {}) => ({
   listOffers: async () => rows, getContactProfile: async () => null, listContactEvents: async () => events,
   listReplyDrafts: async (_l, { status = null } = {}) => drafts.filter((d) => !status || d.status === status),
 });
-const read = (rows, { transcript = "", manual = true, saved = {}, engineMode = false, ...rest } = {}) =>
+// `older`: the thread from before the 60 messages the bot reads, for readOlder.
+const olderReads = [];
+const read = (rows, { transcript = "", manual = true, saved = {}, engineMode = false, older = null, ...rest } = {}) =>
   loadAgentContext({ store: storeOf(rows, rest), locationId: "l", contactId: "a1", now: NOW, showMath: true, mattPrices: true, transcript, engineMode,
-    highStakes: { enabled: true, overAmount: 300000 }, waits: manual ? (o) => appNumberUnchecked(o, saved) : null });
+    highStakes: { enabled: true, overAmount: 300000 }, waits: manual ? (o) => appNumberUnchecked(o, saved) : null,
+    ...(older == null ? {} : { readOlder: async () => { olderReads.push(older); return older; } }) });
 // Before and with manual pricing: the text, what it may say, and the claims check.
 async function same(rows, opts, why) {
   const [was, now] = [await read(rows, { ...opts, manual: false }), await read(rows, opts)];
@@ -147,6 +150,22 @@ test("a number the bot or Matt texted was forgotten once 60 more messages had co
   await same([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "Let me look.", answeredWith: "On 2210 Quarry we can do 367,500." })] }, "one he answered himself");
   hides(await read([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "On 2210 Quarry we can do 367,500." })] }), "one that never left");
   hides(await read([app(), other()], { ...why, drafts: [sent({ reply: "On 418 Fern Hollow we can do 367,500." })] }), "another house");
+});
+
+// The drafts on file don't hold a text Matt typed straight into GHL. On a
+// busy thread it sat further back than the 60 messages the bot reads, so the
+// number read as never given (2 open houses and 2 passed in the 2026-12 replay).
+test("a number Matt typed straight into GHL was forgotten once 60 more messages had come and gone", async () => {
+  const why = { transcript: "[2026-12-04 18:00] US sms: Any update from the seller?" };
+  const older = "[2026-10-31 22:07] THEM sms: What can you do on 2210 Quarry?\n[2026-10-31 22:09] US sms: On 2210 Quarry we can do 367,500.";
+  for (const status of ["new", "countered", "passed", "we_passed"]) await same([app({ status }), other()], { ...why, older }, status);
+  // Read only when a number still looks unsaid, and never with pricing on.
+  olderReads.length = 0;
+  hides(await read([app(), other()], { ...why, older: "[2026-10-31 22:09] US sms: On 418 Fern Hollow we can do 367,500." }), "another house");
+  assert.equal(olderReads.length, 1);
+  await read([app(), other()], { transcript: "[2026-12-04 18:00] US sms: On 2210 Quarry we can do 367,500.", older });
+  await read([app(), other()], { ...why, older, manual: false });
+  assert.equal(olderReads.length, 1, "nothing to ask, nothing read");
 });
 
 test("the letter they have is still our number when the app has re-priced the house since", async () => {
