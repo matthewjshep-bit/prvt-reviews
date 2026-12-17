@@ -24,6 +24,7 @@ import { PROPERTY_DETAIL_FIELDS, propertyDossier, addressKey } from "@shared/con
 import { getContactProfile, ghlContactUrl, zillowUrl } from "./api.js";
 import { CHANNEL_LABELS } from "./SendModal.jsx";
 import { AttachWarning, ChecksLine, CurrentPill, PaperHeldBanner, StagePill, StatusMenu, StatusPill } from "./ui.jsx";
+import LuxuryLotToggle from "./LuxuryLotToggle.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent } from "@shared/current-offer.js";
 import { modeWords } from "./page-words.js";
@@ -293,6 +294,10 @@ export default function OfferDetailModal({
   onClose, onSelect, onEdit, onSend, onPsa, onContract, onAssignment, onNetSheet,
   onPromote, onDealNav, onOfferPage, onStatus, statusBusy = false,
   onRequote = null, requoting = false, settings = null,
+  // Set where the caller keeps the open copy in step (the Offers page): the
+  // Luxury lot button shows only then, so a peek inside the editor never
+  // changes the kind under the editor's own pick.
+  onUpdated = null,
 }) {
   // What a yes does once he's read what it starts: { id, run }, or null.
   const [signing, setSigning] = useState(null);
@@ -401,6 +406,7 @@ export default function OfferDetailModal({
                       onSelect={(status) => (status === "accepted" ? setSigning({ id: offer.id, run: () => onStatus(offer, status) }) : onStatus(offer, status))} />
                   : <StatusPill offer={offer} settings={settings} small />}
                 <AttachWarning offer={offer} />
+                {onUpdated && <LuxuryLotToggle offer={offer} onUpdated={onUpdated} />}
                 {canNavigate && index >= 0 && (
                   <>
                     <span aria-hidden="true">·</span>

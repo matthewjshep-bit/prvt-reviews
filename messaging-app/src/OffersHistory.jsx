@@ -475,6 +475,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
           onPromote={(o) => { setSelected(null); promote(o); }}
           onStatus={changeStatus}
           onRequote={requote} requoting={requoting}
+          onUpdated={patchOffer}
           statusBusy={statusBusy === selected.id} settings={settings}
           onDealNav={onDeal} />
       )}
