@@ -1111,7 +1111,10 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
   list to price"). With no address in the text or on the contact it is still asked for. Only the offer form's own lookup and
   the backtest (`fill`, `quiet`) still buy anything.
 - **A number nobody checked doesn't leave.** `waitsForPerson(offer, saved)` (`shared/offer-status.js`): the machine made it, no
-  person published, approved, pinned or revised it, and the agent hasn't been given it. Asked by the letter and the float at
+  person published, approved, pinned or revised it, and the agent hasn't been given it. A revision counts only when it moved the
+  price, the ARV or the repairs (`revisionMovedNumber`): a save in the form that only fixed a letter term or removed the itemized
+  list neither counts nor stamps `approved` on such a row (with automatic pricing on, no row waits, so a save approves as
+  before). Asked by the letter and the float at
   the end of a run, the send retry, the four-hour timer, kept promises, the letter after a float, every unattended
   `sendOfferDocs`, `startProactive`, the outbox scheduler as a text leaves, and the bot's own book. The reason reads "waiting for
   you to approve the number". Approve it, or press Float or Send, and it goes. A number the agent already has carries on, and so
