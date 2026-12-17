@@ -168,6 +168,24 @@ test("a number Matt typed straight into GHL was forgotten once 60 more messages 
   assert.equal(olderReads.length, 1, "nothing to ask, nothing read");
 });
 
+// A replay of the 2026-11 threads: Matt texted a round number of his own above
+// the app's, with a comma after it, and the reader passed over it. The next
+// reply was told the house had no number yet, where before it was told ours.
+test("a round number Matt typed by hand with a comma after it read as if the agent had no number from us", async () => {
+  for (const words of ["Repairs look heavy. On 2210 Quarry we could do 375, if the seller can get there.", "On 2210 Quarry we'd get to 375 I think"]) {
+    for (const status of ["draft", "new"]) {
+      const rows = [app({ status }), other()];
+      const transcript = `[2026-12-04 18:00] US sms: ${words}`;
+      const [was, now] = [await read(rows, { transcript, manual: false }), await read(rows, { transcript })];
+      assert.equal(now.text, was.text, `${status}: ${words}`);
+      assert.doesNotMatch(now.text, /2210 Quarry[^\n]*NO NUMBER YET/, `${status}: ${words}`);
+      assert.deepEqual(now.offers.numbers, was.offers.numbers, `${status}: ${words}`);
+      assert.deepEqual(now.claims, was.claims, `${status}: ${words}`);
+      assert.ok(!now.amounts.includes(367500), `${status}: the app's own number still isn't one to say: nobody approved it and they were told 375`);
+    }
+  }
+});
+
 test("the letter they have is still our number when the app has re-priced the house since", async () => {
   const letter = app({ id: "o0", cashAmount: 340000, status: "sent", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-20T19:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }] });
   const ctx = await read([app(), letter]);
