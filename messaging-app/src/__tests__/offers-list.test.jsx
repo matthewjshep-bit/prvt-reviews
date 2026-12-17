@@ -52,6 +52,15 @@ test("a countered row says what they want beside our number", () => {
   expect(html).not.toContain("sf-act");   // nothing for a person to press
 });
 
+// 2026-12-16 walk (W4): a house agreed at $322,000 still read "They want $345,000" under it.
+test("an agreed house shows the agreed price, not their old counter", () => {
+  const agreed = { ...book[1], cashAmount: 322000, counter: { amount: 345000 }, agreed: { amount: 322000, at: ago(0), via: "acceptance" } };
+  const html = at("?filter=all", () => render({ initialOffers: [agreed] }));
+  expect(html).toContain("$322,000");
+  expect(html).toContain("Agreed $322,000");
+  expect(html).not.toContain("They want $345,000");
+});
+
 test("with nothing waiting it opens on Active, not on an empty list", () => {
   const html = render();
   expect(html).toMatch(/aria-pressed="true"[^>]*>Active <b>2<\/b>/);

@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from "react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { shortMoney } from "@shared/deal-pulse.js";
-import { nextStep, statusWord, theirNumber } from "./offer-place.js";
+import { agreedNumber, nextStep, statusWord, theirNumber } from "./offer-place.js";
 import { passWhen } from "./needs-view.js";
 import NextStep, { StatusWord } from "./NextFollowUp.jsx";
 import { searchContacts } from "./api.js";
@@ -42,6 +42,7 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, busy = false }) {
   const step = nextStep(o, ctx);
   const ask = step?.who === "you" && step.why ? step : null;
   const theirs = theirNumber(o);
+  const agreed = agreedNumber(o);
   const pricing = step?.action === "price" && !(Number(o.cashAmount) > 0);
   return (
     <li className="sf-row" onClick={onOpen}>
@@ -52,6 +53,7 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, busy = false }) {
       <span className="sf-money">
         <strong>{Number(o.cashAmount) > 0 ? fmtMoney(Math.round(o.cashAmount)) : "—"}</strong>
         {theirs > 0 && <small>They want {fmtMoney(theirs)}</small>}
+        {agreed > 0 && <small>Agreed {fmtMoney(agreed)}</small>}
       </span>
       <span className="sf-word"><StatusWord word={statusWord(o, ctx)} /></span>
       {(ask || pricing) && (

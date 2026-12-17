@@ -103,8 +103,10 @@ function sendStep(o, ctx) {
   return hasPaper(o) ? { label: "Send", action: "send" } : { label: "Review and send", action: "price" };
 }
 
-/** Their number on a countered offer, or 0. */
-export const theirNumber = (o) => (effectiveStatus(o) === "countered" ? Math.round(Number(o.counter?.amount) || 0) : 0);
+/** The price agreed on this house, or 0. A deal's is on Deals. */
+export const agreedNumber = (o) => (o.deal ? 0 : Math.round(Number(priceAgreed(o)?.amount) || 0));
+/** Their number on a countered offer, or 0. Once a price is agreed, that is what counts. */
+export const theirNumber = (o) => (effectiveStatus(o) === "countered" && !agreedNumber(o) ? Math.round(Number(o.counter?.amount) || 0) : 0);
 
 /* ---------- what a person must do ---------- */
 

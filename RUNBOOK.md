@@ -3731,7 +3731,7 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
   didn't reach them is about a house we priced, so a new house they sent keeps
   its own **Price it** (2026-12-16 walk).
 - **A row** is the house and the person, our number ("They want $655,000"
-  under it on a counter), one status word (Needs a price, Check the price,
+  under it on a counter, "Agreed $322,000" once a price is agreed), one status word (Needs a price, Check the price,
   Priced, Sent, Hot, Countered, or how it ended), and one next step: a button
   when a person acts, "Automatic · follow-up text Thu" when it goes by itself.
   "Check the price" is a number worked out automatically that nobody has stood
