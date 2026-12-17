@@ -797,10 +797,17 @@ const restates = (n, amount) => nearly(n, amount) || [5000, 10000, 25000].some((
 const NOT_MONEY_AFTER = "(?![\\d,]|\\.\\d| ?(?:k|%|percent|x|acres?|ac|miles?|mi|baths?|ba|beds?|br|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|yrs?|sq|sf|ft|feet)\\b| ?%)";
 const DECIMAL_RX = new RegExp(`(?<![\\w.,$])\\$?(\\d{1,2}\\.\\d{1,3}|\\d{3}\\.\\d)${NOT_MONEY_AFTER}`, "g");
 const BARE_RX = new RegExp(`(?<![\\w.,$#-])(\\$\\d{3}|\\d{6,7})${NOT_MONEY_AFTER}(?!-)`, "g");
+// A rough number with a comma or an "I" after it, which the shorthand reader
+// passes over: "we could do 375, if the seller can get there", "we'd get to
+// 375 I think" (a round number Matt typed by hand above the app's, 2026-11
+// replay). Any number of ours it could be, not only the book's.
+const CUE_SHORT_RX = /(\b(?:at|to|for|do|of|around|about|pay|paying|offer|go|be|near|up\s+to)\s+)(\d{2,4})(?=,\s|\s+I\b)/gi;
 function writtenOut(transcript, amount) {
   const full = (n) => Math.round(n).toLocaleString("en-US");
   const ifOurs = (whole, n) => (nearly(n, amount) ? full(n) : whole);
+  const ifPrice = (whole, cue, n) => (!/^(?:19|20)\d\d$/.test(n) && n * 1000 >= amount * 0.4 && n * 1000 <= amount * 3 ? `${cue}${full(n * 1000)}` : whole);
   return String(transcript || "")
+    .replace(CUE_SHORT_RX, ifPrice)
     .replace(/(?<![\w.,$])\$?(\d{1,2}(?:\.\d{1,4})?) ?(?:mm?|mill?|million)\b/gi, (_, n) => full(Number(n) * 1e6))
     .replace(DECIMAL_RX, (w, n) => ifOurs(w, Number(n) * (Number(n) < 100 ? 1e6 : 1000)))
     .replace(BARE_RX, (w) => ifOurs(w, w[0] === "$" ? Number(w.slice(1)) * 1000 : Number(w)))
