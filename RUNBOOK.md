@@ -1007,9 +1007,16 @@ and tree status, utilities, geotech.
 **Reaching them, and the law:** RCW 19.190.060 bars a commercial text to any
 number assigned to a Washington resident, $500 a message, with no
 business-line carve-out in the text, and the TCPA's autodialer rules apply to
-any cell. So **no cold texts to builders through GHL**: call the L&I business
-line or email the company (their sites and LinkedIn name acquisitions
-people), and text only once they have replied. Cold-email benchmarks are
+any cell. **Matt lifted the old "no cold texts to builders" rule on
+2026-12-17** ("get rid of that rule") and accepts that risk: a builder found
+off the county deeds or a permit can get a hand-sent text about a real lot,
+one at a time from the app. Don't write a stop line into it: GHL adds "No
+worries if not can stop" to the first text a contact ever gets by itself, and
+a hand-typed one comes out doubled (12-17).
+That is not a mass text: the luxury lane's no-check-in rule below still
+stands, and an opted-out or do-not-disturb contact is never texted. Calling the
+L&I business line or emailing the company (their sites and LinkedIn name
+acquisitions people) still works when there's no cell. Cold-email benchmarks are
 vendor claims (1–6% reply, several touches over three weeks); naming the
 pocket and a real parcel is what gets an answer.
 
