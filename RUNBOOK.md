@@ -209,7 +209,14 @@ address lands on the real house.
   comps or a scope. A contact and an address alone are a look, not work. Until
   then the line under the title says what it still needs, never "Saved"
   (2026-12-16).
-- **A draft** saves onto itself (`POST /draft` with its id).
+- **A draft** saves onto itself (`POST /draft` with its id). A row the bot
+  moved past draft before anyone priced it (countered, passed, we passed) has
+  no paper, so it is a draft here too, and it opens from its draft workspace
+  (`restoredSnap`). It used to open blank, and the first edit saved the blank
+  over its address and comps. The broker also refuses to blank an address a
+  row already has: a `POST /draft` with no address answers the row unchanged
+  (`kept: "address"`), and what you typed saves once the address is back
+  (2026-12-16).
 - **An offer with paper** saves live (`PUT /api/offers/:id` with
   `live: true`): the letter, the agent's link and the bot's number follow
   what you type, as Save changes used to. Matt chose this over holding them
@@ -6438,7 +6445,12 @@ the sentences before something starts, are pure rules in
   the buyers' texts (`dispoAutopilot.autoBlastOnPromote`), the agent's
   walkthrough text.
 - **⋯** has Details, AI enrichment and, last and in red, **Delete this
-  offer…**, which asks in the page. A draft's is in its form's header too. A
+  offer…**, which asks in the page. A draft's is in its form's header too,
+  only while the row the form is on is still a bare draft (no letter, sends
+  or deal): once Send makes it the offer, the header stops offering it. The
+  broker deletes anything past a draft only when the caller says it means the
+  offer (`DELETE /api/offers/:id?kind=offer`, which **Delete this offer…**
+  sends); a draft's delete that reaches an offer gets a 409 (2026-12-16). A
   delete tells every open list and form (`offer-sync.js` `deleted`): the row
   leaves, and an open form stops saving so it can't write the draft back.
 - The conversation scrolls in its own box and the **reply box stays at the
