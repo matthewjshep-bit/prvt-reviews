@@ -109,7 +109,7 @@ async function run({ sqft = 1500, photos = 12, saved: extra = {} } = {}) {
   const locationId = `LOC-rough-${++n}`;
   const made = [];
   const floated = [];
-  const saved = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", ...extra };
+  const saved = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", ...extra };
   try {
     const createOffer = async ({ body }) => {
       const calc = calculateOffers(body.inputs, body.settings);

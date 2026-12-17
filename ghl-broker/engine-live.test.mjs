@@ -54,7 +54,7 @@ function stubFetch({ b = bricked(), price = 400000 } = {}) {
   return () => { globalThis.fetch = original; };
 }
 const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
-const base = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, brickedRepairsBySize: true,
+const base = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", brickedOnDrafts: true, brickedSendsConfident: true, brickedRepairsBySize: true,
   maoPctOfArv: 75, wholesaleFee: 30000, autoUnderwriteMode: "skeleton", pricingV2: { liveA: true } };
 
 async function run({ contactId, saved = {}, fetchOpts = {}, message = "needs a roof" }) {

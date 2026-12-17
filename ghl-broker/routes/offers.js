@@ -74,7 +74,7 @@ const PROMISE_SETTLING_STATUSES = new Set(["sent", "countered", "no_response", "
 import express from "express";
 import crypto from "node:crypto";
 import { store, offerWriteGeneration } from "../store.js";
-import { calculateOffers, effectiveSettings, fmtMoney, netComparison } from "../shared/offer-calc.js";
+import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, underwriteMode } from "../shared/offer-calc.js";
 import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
 import {
@@ -82,6 +82,7 @@ import {
   effectiveStatus, statusAfterSend, statusAfterUnpromote,
   INVESTOR_STATUSES, investorStatus, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, priceAgreed, priceLocked, REVIVABLE_STATUSES, weDecline, weWalkAway, dealIsOver,
   numberApproved, termsOnLetter, WE_PASS_REASONS, WE_PASS_REASON, normalizeWePassReason,
+  WAITS_FOR_PERSON_LINE,
 } from "../shared/offer-status.js";
 import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, resolveHouse, houseKey, pricedAt, holdNumber, rowOnHouse } from "../shared/current-offer.js";
 import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
@@ -132,7 +133,7 @@ import {
   startReply, startProactive, previewProactive, chooseProactiveKind, leadsWithNumber, floatStanceFor, listJobs as listReplyJobs, publicJob as publicReplyJob,
   sendReplyDraft, dismissReplyDraft, holdReplyDraft, applyDraftAction, previewConversation, conversationConfig, saveConversationConfig,
   stopMachineTextsForOffer, stopDealOutreach, RA_TAGS,
-  recordInbound,
+  recordInbound, numberWaits,
 } from "../reply-agent.js";
 import { attachmentUrls } from "../photo-addresses.js";
 import { normalizeConversationAi, draftStats, normalizePassReason, PASS_REASON_LABEL, writeUpTermsText } from "../shared/conversation-ai.js";
@@ -157,7 +158,7 @@ import { mergeAccess, accessFor } from "../shared/deal-access.js";
 import { normalizeChecklist, applyChecklistEdit, addChecklistItem, tickByDoc, tickById, GATES } from "../shared/deal-checklist.js";
 // A deal keeps its deadlines and records who bought it (2026-11-09).
 import { promoteDates, checklistForTerms, pacificYmd } from "../shared/deal-checklist.js";
-import { reopenAfterBackOut, BUYER_BACKED_OUT } from "../shared/offer-status.js";
+import { appNumberUnchecked, reopenAfterBackOut, revisionMovedNumber, BUYER_BACKED_OUT } from "../shared/offer-status.js";
 import { normalizeDealOutcome, normalizeBuyerRead } from "../shared/post-mortem.js";
 import { writtenTerms } from "../shared/offer-calc.js";
 import { psaTermsPrefill, PSA_EARNEST_DUE, normalizePsaEarnestDue } from "../shared/wa-psa-template.js";
@@ -956,11 +957,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // page opened before Lots saved can't put the old lotFinder back. A
       // request without `loaded` (a tab on an older build) writes them as sent.
       if (isPlain(loaded)) {
-        for (const k of [...PATCHABLE, "pricingV2", "wholesaleFee", "maoPctOfArv"]) {
+        for (const k of new Set([...PATCHABLE, ...PRICING_KEYS, "wholesaleFee", "maoPctOfArv"])) {
           const v = keepUnedited(loaded[k], k in incoming ? incoming[k] : loaded[k], current?.[k]);
           if (v === undefined) delete incoming[k]; else incoming[k] = v;
         }
       }
+      // A save that doesn't name one of these leaves it as it is.
+      for (const k of PRICING_KEYS) if (!(k in incoming) && current?.[k] !== undefined) incoming[k] = current[k];
+      incoming.autoPricing = stampAutoPricing(incoming.autoPricing, current?.autoPricing);
       const settings = effectiveSettings({ ...incoming, conversationAi: current?.conversationAi || null });
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -974,7 +978,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // else over a Setup form saved in between — or the form over the chart.
   // Arrays replace; objects merge. Only these sections, never conversationAi.
   // keyHealth (2026-11-23): { enabled } for the daily key check (key-health.js).
-  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne"];
+  // autoPricing (2026-12): { enabled }, the Automatic pricing switch.
+  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne", "autoPricing"];
+  // How the machine prices, which no page may put back by saving an old copy.
+  const PRICING_KEYS = ["autoPricing", "autoUnderwriteMode", "pricingV2", "brickedOnDrafts", "brickedSendsConfident", "brickedSendPct", "brickedSendMinConfidence", "brickedRepairsBySize"];
   const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v);
   const mergeInto = (base, patch) => {
     const out = isPlain(base) ? { ...base } : {};
@@ -1004,6 +1011,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const current = (await store.getOfferSettings(locationId)) || {};
       const next = { ...current };
       for (const k of PATCHABLE) if (isPlain(body[k])) next[k] = mergeInto(current[k], body[k]);
+      if (isPlain(body.autoPricing)) next.autoPricing = stampAutoPricing(next.autoPricing, current.autoPricing);
       const settings = effectiveSettings(next);
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -2628,8 +2636,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         // Lessons calibrates the underwriter on when a person moved them
         // (shared/calibration.js, 2026-10-15).
         revisions: reviseLedger(existing, fresh, { ts: created.toISOString(), by: revisedBy, live: Boolean(body.live) }),
-        ...(revisedBy === "you" ? { approved: { amount: Math.round(Number(fresh.cashAmount) || 0), at: created.toISOString(), by: "revise" } } : {}),
       };
+      // Only a person's revision approves the number. While a number the app
+      // made waits for a person ("Check the price", appNumberUnchecked), a save
+      // that left the price, the ARV and the repairs where they were (a letter
+      // term, the itemized list removed) is not that person: it doesn't
+      // approve. With automatic pricing on, no row waits, so this is as before.
+      const keptAppNumber = appNumberUnchecked(existing, saved) && !revisionMovedNumber(offer.revisions.at(-1));
+      if (revisedBy === "you" && !keptAppNumber) offer.approved = { amount: Math.round(Number(fresh.cashAmount) || 0), at: created.toISOString(), by: "revise" };
       await store.updateOffer(offer.id, offer);
     } else if (promote) {
       // The draft's own row, now with paper. Its form copy goes: from here
@@ -5333,7 +5347,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   //
   //   POST { contactId, address, askingPrice } → 202 { ok, jobId }
   router.reviewMissing = async ({client,locationId,saved,operator=false})=>{
-    if(!AUTO_UNDERWRITE_ENABLED || !conversationConfig(saved).enabled || saved?.autoUnderwriteMode!=="engine") return null;
+    if(!AUTO_UNDERWRITE_ENABLED || !conversationConfig(saved).enabled || underwriteMode(saved)!=="engine") return null;
     return maybeUnderwriteTierOne({client,locationId,saved,store,operator,deps:{
       reviewOnly:true,startUnderwrite:item=>startUnderwrite({...item,client,locationId,saved,store,reviewOnly:true,dryRun:true})
     }});
@@ -5540,6 +5554,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const offer = job && !created.autoUnderwrite
         ? { ...created, autoUnderwrite: { passed: !job.held?.length, compsUsedCount: job.compsUsed?.length || 0 } }
         : created;
+      // Automatic pricing went off while this run was going: nothing leaves,
+      // unless it is the number they already have.
+      if (await numberWaits({ client, store, locationId, saved: fresh, contactId: offer.contactId, offer })) { console.log(`nothing sent for ${offer.id}: ${WAITS_FOR_PERSON_LINE}`); return; }
 
       const cfg = conversationConfig(fresh);
       const so = cfg.parties.agent.sendOffer;
@@ -5650,7 +5667,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // dead end: it stays "priced, not floated", so the timers (or the driver)
     // float it once that row is dealt with. Any other skip is filed with why.
     // So is a stop (shared/bot-hold.js): it floats after Resume.
-    if (r.skipped && (r.blocked || r.held)) console.log(`${kind} waiting for ${offer.id}: ${r.skipped}`);
+    if (r.skipped && (r.blocked || r.held || r.waitsForYou)) console.log(`${kind} waiting for ${offer.id}: ${r.waitsForYou ? WAITS_FOR_PERSON_LINE : r.skipped}`);
     else if (r.skipped) { console.log(`${kind} skipped for ${offer.id}: ${r.skipped}`); await markFloatSkipped(offer.id, kind, r.skipped); }
     // A listed house asks the seller's number first: that went as a take check.
     else await markProactive(offer.id, r.job?.outbound || kind);
@@ -5766,6 +5783,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         delete full.autoSendPending;
         await store.updateOffer(full.id, { ...full, ...patch });
       };
+      // Queued before anyone checked the number (automatic pricing has gone
+      // off since). An agent's own yes ("audit") is exempt and still goes, and
+      // so does a number they have. A thread that can't be read is tried again.
+      const unchecked = await numberWaits({ client, store, locationId, saved: fresh, contactId: offer.contactId, offer });
+      if (unchecked === "unread") continue;
+      if (unchecked) { await clear({ autoSendGaveUp: { reason: WAITS_FOR_PERSON_LINE, at: new Date(now).toISOString() } }); continue; }
       // A clean-underwrite send needs its switch; one the nightly audit
       // queued (the agent said the number works and nothing went) rides on
       // the realm-yes rule instead, and goes at the morning's first open minute.
@@ -5902,7 +5925,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     const r = await drainUnderwriteQueue({
       store, locationId, saved, now,
       start: (item) => startUnderwrite({
-        client, locationId, saved, store, contactId: item.contactId, message: item.message, address: item.address,
+        client, locationId, saved, store, contactId: item.contactId, message: item.message, address: item.address, namedAt: item.at,
         askingPrice: 0, dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }),
       }),
     });
@@ -5927,7 +5950,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     return restartVanishedUnderwrites({
       store, locationId, now,
       start: (item) => startUnderwrite({
-        client, locationId, saved, store, contactId: item.contactId, message: item.message, address: item.address,
+        client, locationId, saved, store, contactId: item.contactId, message: item.message, address: item.address, namedAt: item.at,
         askingPrice: 0, dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }), queueIfCapped: true,
       }),
     });
@@ -5995,6 +6018,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     return move;
   }
 
+  // A mark or a re-issue the machine makes on its own: none of them on a number
+  // the app made that nobody approved and the agent never had (manual pricing,
+  // 2026-12-16). Each would make that number read as theirs, and the letter
+  // would follow. A person's press, and any number they have, go as before.
+  const machineMayMark = async ({ client, locationId, saved, contactId, offer }) => {
+    const fresh = (await store.getOfferSettings(locationId)) || saved || {};
+    if (!await numberWaits({ client, store, locationId, saved: fresh, contactId, offer })) return null;
+    return { ok: false, waitsForYou: true, address: offer.address, reason: `${String(offer.address || "").split(",")[0].trim()}: our number never went out to them, ${WAITS_FOR_PERSON_LINE}` };
+  };
   const conversationDeps = ({ client, locationId, saved }) => ({
     // GHL drips picked by hand as replaced by the agent check-in, while it's
     // on: a rule's add_to_workflow keeps agents out of these.
@@ -6063,7 +6095,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // Deliberately NOT startUnderwrite: that pipeline is comps, scrapes and
     // two vision calls, gated by a spend cap because each run costs money.
     // This is arithmetic on numbers we already have.
-    requoteFromAgentNumbers: async ({ contactId, addressHint, draftId = null }) => {
+    requoteFromAgentNumbers: async ({ contactId, addressHint, draftId = null, byPerson = false }) => {
       const fresh = (await store.getOfferSettings(locationId)) || saved || {};
       const band = conversationConfig(fresh).parties.agent.requote;
       const mine = (await currentOffersFor(locationId, contactId))
@@ -6093,6 +6125,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const ceiling = autoAcceptCeiling({ offer: full, settings: fresh }).ceiling;
       const plan = planRequote({ offer: full, take, band, settings: fresh, ceiling });
       if (!plan.ok) return { ok: false, reason: plan.reason, address: full.address };
+      // A new number by itself is automatic pricing. Off, it is offered on the
+      // row with what it comes to, and runs when a person presses it.
+      if (!byPerson && !autoPricingOn(fresh)) {
+        return { ok: false, waitsForYou: true, address: full.address, from: plan.from, to: plan.to,
+          reason: `on their numbers it comes to ${fmtMoney(plan.to)} (ours is ${fmtMoney(plan.from)}): re-quote it if you agree` };
+      }
 
       const out = await createOfferFromRequest({
         locationId, client, existing: full, revisedBy: "requote",
@@ -6106,7 +6144,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const revised = out?.offer || (await store.getOffer(full.id));
       revised.requotes = [...(revised.requotes || []),
         { ts: new Date().toISOString(), from: plan.from, to: plan.to, arv: plan.arv, repairs: plan.repairs,
-          clamped: plan.clamped, basis: plan.basis, draftId }];
+          clamped: plan.clamped, basis: plan.basis, draftId, ...(byPerson ? { by: "you" } : {}) }];
       // Clear the realm mark so the new number is allowed to go out: the last
       // one is no longer the number we are standing behind.
       revised.proactive = { ...(revised.proactive || {}), realmCheckAt: null };
@@ -6121,7 +6159,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // draft, never another row waiting in the outbox.
       const r = await startProactive({
         client, locationId, saved: fresh, store, contactId, kind: "realm_check", continues: draftId,
-        offer: revised, subject: { requote: true, address: revised.address },
+        offer: revised, subject: { requote: true, address: revised.address }, checked: byPerson,
         sendsEnabled: CARD_SENDS_ENABLED, deps: conversationDeps({ client, locationId, saved: fresh }),
       });
       if (r.skipped) console.log(`requote float skipped for ${revised.id}: ${r.skipped}`);
@@ -6164,6 +6202,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!offer) return { ok: false, reason: "more than one open offer and no address named" };
       const full = await store.getOffer(offer.id);
       if (!full) return { ok: false, reason: "offer vanished" };
+      if (by !== "you") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const revived = !OPEN_STATUSES.has(effectiveStatus(full));
       const out = await createOfferFromRequest({
         locationId, client, existing: full, revisedBy: by === "you" ? "you" : by === "walkaway" ? "walkaway" : "counter_band",
@@ -6330,11 +6369,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     },
     // "In the realm": remembered on the offer, so the book says so next time
     // and History can show which offers are cleared to send.
-    setOfferRealm: async ({ contactId, addressHint, answer, note = "" }) => {
+    // `byPerson`: a person applied it from the row. The machine's own mark checks the number first.
+    setOfferRealm: async ({ contactId, addressHint, answer, note = "", byPerson = false }) => {
       const offer = pickOfferForStatus(await currentOffersFor(locationId, contactId), addressHint, "realm");
       if (!offer?.id) return { ok: false, reason: offer?.reason || "no open offer to note" };
       const full = await store.getOffer(offer.id);
       if (!full) return { ok: false, reason: "offer vanished" };
+      if (!byPerson && answer === "yes") { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const ts = new Date().toISOString();
       full.realm = { answer: answer === "yes" ? "yes" : "no", ts, note: dealStr(note, 200) };
       // "That number works": the price is agreed and locked from here.
@@ -6351,10 +6392,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // (hot_push) picks the offer up. `acceptanceSignal` is what the acceptance
     // band's once-per-offer check reads — until 2026-09-29 nothing wrote it.
     // Only the reply agent injects this, after acceptanceAtOurNumber passed.
-    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "" }) => {
+    markOfferAgreed: async ({ contactId, offerId, draftId = null, note = "", byPerson = false }) => {
       const full = offerId ? await store.getOffer(offerId) : null;
       if (!full || full.locationId !== locationId || full.contactId !== contactId) return { ok: false, reason: "no such offer" };
       if (full.deal) return { ok: false, reason: "it is already a deal" };
+      if (!byPerson) { const held = await machineMayMark({ client, locationId, saved, contactId, offer: full }); if (held) return held; }
       const status = effectiveStatus(full);
       if (status === "we_passed" || status === "draft") return { ok: false, reason: `the offer is ${status.replace(/_/g, " ")}` };
       const amount = Math.round(Number(full.cashAmount) || 0);
@@ -6569,6 +6611,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         try { thread = (await buildTranscript(client, locationId, contactId, { maxCallTranscripts: 0 })).text || ""; }
         catch (e) { return { ok: false, held: true, threadUnread: true, address: offer.address, reason: `couldn't read the thread to check the number (${String(e.message || e).slice(0, 80)}) — held` }; }
       }
+      // Nobody pressed it and nobody has checked the number: no paper, unless
+      // the agent has already had that number from us.
+      const unchecked = unattended || machine ? await numberWaits({ client, store, locationId, saved: fresh, contactId, offer, transcript: thread }) : "";
+      if (unchecked) return { ok: false, held: true, waitsForYou: true, ...(unchecked === "unread" ? { threadUnread: true } : {}), address: offer.address, reason: WAITS_FOR_PERSON_LINE };
       const check = paperCheck({ offer, transcript: thread });
       if (!check.ok) {
         await markPaperHeld(offer, check, draftId);
@@ -6953,18 +6999,24 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // Used by the kill switch and by the autonomy dial when it turns down.
   async function holdScheduledDrafts(locationId, reason) {
     let held = 0;
-    const scheduled = await store.listReplyDrafts(locationId, { status: "scheduled", limit: 200 }).catch(() => []);
-    for (const d of scheduled) {
-      const ts = new Date().toISOString();
-      const ok = await store.updateReplyDraft(d.id, {
-        ...d, status: "draft", sendAt: null, heldAt: ts,
-        flags: [...(d.flags || []), `held: ${reason}`],
-        autoSend: { ...(d.autoSend || {}), decided: false, reason },
-        updatedAt: ts,
-      }).catch(() => false);
-      if (ok !== false) held++;
+    // Every one of them, a page at a time: a round queues more than one page.
+    // A held row leaves "scheduled", so the next page starts past the misses.
+    const size = 200;
+    let missed = 0;
+    for (;;) {
+      const scheduled = await store.listReplyDrafts(locationId, { status: "scheduled", offset: missed, limit: size }).catch(() => []);
+      for (const d of scheduled) {
+        const ts = new Date().toISOString();
+        const ok = await store.updateReplyDraft(d.id, {
+          ...d, status: "draft", sendAt: null, heldAt: ts,
+          flags: [...(d.flags || []), `held: ${reason}`],
+          autoSend: { ...(d.autoSend || {}), decided: false, reason },
+          updatedAt: ts,
+        }).catch(() => false);
+        if (ok !== false) held++; else missed++;
+      }
+      if (scheduled.length < size) return held;
     }
-    return held;
   }
 
   // The autonomy dial: Off / Cautious / Normal / Fully autonomous. One
@@ -7455,7 +7507,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           store.getOfferSettings(locationId), count("draft"), count("scheduled"),
           store.listReplyDrafts(locationId, {messageLane,status:"scheduled",dueBy:"9999-12-31T23:59:59.999Z",offset:detail==="scheduled"?offset:0,limit:detail==="scheduled"?size+1:1}),
           draftsWanted ? store.listReplyDrafts(locationId,{messageLane,status:"draft",answersOnly:detail==="replies",offset,limit:size+1}) : [],
-          draftsWanted ? heldRead() : null,
+          heldRead(),
         ]);
         const page = detail==="scheduled" ? queue : waiting;
         const rows = page.slice(0,size);
@@ -7463,7 +7515,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         res.set("Cache-Control","no-store");
         return res.json({ok:true, now:new Date().toISOString(), enabled:conversationConfig(saved || {}).enabled,
           sendsEnabled:CARD_SENDS_ENABLED, counts:countsOf(held,scheduled), next:first?.sendAt || null,offset,size,more:page.length>size,
-          lane:messageLane,show:detail, held:groups, rows:rows.map(d=>({
+          lane:messageLane,show:detail, held:draftsWanted?groups:null,
+          // For every page: how many replies wait for a person, and whether owner texts are paused.
+          replies:groups?.replies ?? null, ownersPaused:saved?.lotFinder?.focus==="builders", rows:rows.map(d=>({
             id:d.id, contactId:d.contactId, contactName:d.contactName, party:d.party, channel:d.channel,
             at:detail==="scheduled"?d.sendAt:d.createdAt, kind:d.outbound?.kind || "reply",
             property:d.propertyAddress, text:String(d.reply||"").slice(0,500),
@@ -8458,6 +8512,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // closure so it can reach the store, the ledger and the tag reconcile
   // together. Exposed rather than duplicated: two ways to record an outcome is
   // exactly the thing recordStatus exists to prevent.
+  router.underwriteDepsFor = underwriteDeps;
   router.conversationDepsFor = ({ locationId, client, saved }) => conversationDeps({ client, locationId, saved });
 
   return router;

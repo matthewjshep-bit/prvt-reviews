@@ -343,6 +343,34 @@ test("loose: a held holding-reply is scheduled at the next open minute, and a st
   assert.deepEqual(d.calls.find((c) => c[0] === "proactive"), ["proactive", "c2", "counter_nudge"]);
 });
 
+// While you price by hand (2026-12-16): the nudge was claimed for the night,
+// then startProactive refused it because nobody had checked the app's
+// number. Asked first now, and nothing claimed.
+test("a nudge on a floated number nobody checked was claimed and then refused, instead of waiting for your approval", async () => {
+  const floated = (over = {}) => ({ id: "o1", contactId: "c2", contactName: "Gabe", address: "3831 Bagley Ave N, Seattle, WA", cashAmount: 732000, status: "new", statusAt: ago(200), createdAt: ago(400),
+    sends: [], followUps: [], proactive: { realmCheckAt: ago(150) }, autoUnderwrite: { jobId: "uw1", startedAt: ago(401) }, ...over });
+  const LADDER = { ...SAVED, conversationAi: { version: 2, enabled: true, parties: { agent: { followUp: { enabled: true, ladders: { offer_nudge: { enabled: true } } } } } } };
+  const run = async (offer, saved = LADDER) => {
+    const store = fakeStore({ offers: [offer] });
+    store.getOffer = async (id) => (id === "o1" ? offer : null);
+    store.cursors.set("L|followUp", { at: ago(2) });
+    const d = deps({ ghlLastMessages: async () => new Map() });
+    const { acted } = await runConversationAudit({ client: {}, locationId: "L", saved, store, sendsEnabled: true, deps: d, now: NOW, pace: 0 });
+    return { row: acted.find((a) => a.action === "nudge_offer"), calls: d.calls.filter((c) => c[0] === "proactive"), claims: store.events.filter((e) => e.type === "audit_action") };
+  };
+  const waits = await run(floated());
+  assert.ok(waits.row, "the finding is still on the list");
+  assert.deepEqual(waits.calls, []);
+  assert.equal(waits.claims.length, 0, "nothing claimed, so the next night can still nudge it");
+  assert.match(waits.row.reason, /waiting for you to approve the number/);
+  for (const [why, offer, saved] of [["approved", floated({ approved: { amount: 732000, at: ago(10) } }), LADDER],
+    ["pricing on", floated(), { ...LADDER, autoPricing: { enabled: true, since: "2026-01-01T00:00:00.000Z" } }]]) {
+    const r = await run(offer, saved);
+    assert.deepEqual(r.calls, [["proactive", "c2", "offer_nudge"]], why);
+    assert.equal(r.claims.length, 1, why);
+  }
+});
+
 test("a run by hand at noon does not count as the night's run", async () => {
   _resetJobs();
   const store = fakeStore();

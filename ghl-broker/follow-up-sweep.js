@@ -21,7 +21,7 @@
 //   The dedupe key is still the real defence — the cursor just stops us
 //   spending model calls on drafts that would be superseded anyway.
 
-import { OPEN_STATUSES, effectiveStatus, dealIsOver, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, pushesToPaper, asksForWriteUp, offerHeat, investorStatus } from "./shared/offer-status.js";
+import { OPEN_STATUSES, effectiveStatus, dealIsOver, dealOutreachPaused, outreachPausedReason, spokenForSomeoneElse, pushesToPaper, asksForWriteUp, offerHeat, investorStatus, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { paperWent } from "./shared/paper-follows.js";
 import { addressKey } from "./shared/us-address.js";
 import { sameStreet } from "./shared/us-address.js";
@@ -35,7 +35,7 @@ import { focusOf, focusHolds, machineTexts, spacingHolds, lightTouchDue, pickAsi
 import { threadHealth } from "./shared/thread-health.js";
 import { soundsLikeSecondThoughts } from "./shared/conversation-ai.js";
 import { recordEvent } from "./contact-record.js";
-import { conversationConfig, startProactive } from "./reply-agent.js";
+import { conversationConfig, startProactive, startWaitsForYou } from "./reply-agent.js";
 import { waitingReason } from "./outbox-guard.js";
 import { callOwedReason } from "./agent-focus.js";
 import { botEventsByContact } from "./bot-hold.js";
@@ -1201,6 +1201,18 @@ async function runSweep(job, ctx) {
       }
       if (check.county) c.county = check.county;
       if (check.address) c.address = check.address;
+    }
+
+    // Our number, nobody has checked it and they were never given it (manual
+    // pricing): startProactive would refuse it after the claim, and the rung
+    // would be spent. Asked first, unclaimed: it goes once someone has.
+    if (OFFER_KINDS.has(c.kind) && c.offerId) {
+      const offer = await store.getOffer(c.offerId).catch(() => null);
+      if (offer && await startWaitsForYou({ client, store, locationId, saved, contactId: c.contactId, kind: c.kind, offer })) {
+        job.skipped++;
+        push({ contactId: c.contactId, address: c.address, kind: c.kind, step: d.step, status: "skipped", reason: WAITS_FOR_PERSON_LINE });
+        continue;
+      }
     }
 
     if (job.dryRun) {

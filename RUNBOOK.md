@@ -1031,6 +1031,73 @@ should load and contact search should return results.
 
 ## Auto-underwrite (inbound text → offer)
 
+### Automatic pricing: off, and you price every house (2026-12-16)
+
+`settings.autoPricing: { enabled }`, Settings → Auto-underwrite, top row. **No key saved means off.** It is the one
+switch over every price the machine makes; the mode, the engine, Bricked and the grade switches below matter only
+while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved, houseCameInAt)` / `underwriteMode(saved)`
+(`"manual"` while off) in `shared/offer-calc.js`, never `autoUnderwriteMode` by itself.
+
+**While it is off:**
+
+- Every way into `startUnderwrite` (a text, the GHL webhook, the queue, a run a deploy killed, Tier 1, Retry, "Underwrite
+  anyway") ends as one "Price it" row: the agent, the address, their words, their asking price, and what they said it's
+  worth and needs (`autoUnderwrite.theirArv`, `theirRepairs`, `theirAsk`, never in the form's own fields). No comps, photo scan,
+  Bricked or model call, no cap spent, no key needed. A house already on the list keeps its one row ("already on your
+  list to price"). With no address in the text or on the contact it is still asked for. Only the offer form's own lookup and
+  the backtest (`fill`, `quiet`) still buy anything.
+- **A number nobody checked doesn't leave.** `waitsForPerson(offer, saved)` (`shared/offer-status.js`): the machine made it, no
+  person published, approved, pinned or revised it, and the agent hasn't been given it. A revision counts only when it moved the
+  price, the ARV or the repairs (`revisionMovedNumber`): a save in the form that only fixed a letter term or removed the itemized
+  list neither counts nor stamps `approved` on such a row (with automatic pricing on, no row waits, so a save approves as
+  before). Asked by the letter and the float at
+  the end of a run, the send retry, the four-hour timer, kept promises, the letter after a float, every unattended
+  `sendOfferDocs`, `startProactive`, the outbox scheduler as a text leaves, and the bot's own book. The reason reads "waiting for
+  you to approve the number". Approve it, or press Float or Send, and it goes. A number the agent already has carries on, and so
+  does an agent's yes that is queued. Every one of those doors asks `numberWaits` (`ghl-broker/reply-agent.js`), which reads the
+  thread and the timeline too: given means a letter, a float, a text, an email or a call (`numberGiven`, `shared/current-offer.js`),
+  written any way you write it: "1.195M", "the 1.01 we were at", "an offer at $275", "the 360s".
+  A text of ours from before the 60 messages the bot reads counts too: what the bot sent, what you edited and sent, and what
+  you answered by hand over a draft you dismissed (`answeredWith`), never a draft that didn't leave (`oursOnFile`). While a number
+  still looks unsaid, the thread is read further back too (up to 400 messages), so a text you typed straight into GHL counts.
+- **The bot reads and says what it did before, less one thing:** a number the app made, that nobody approved and the agent was
+  never given, on a house still open (`unsaidNumber`, `ghl-broker/conversation-context.js`). That house reads "NO NUMBER YET (priced by
+  hand)", without our sums; the asking price, terms, counters, warmth, notes and "WE TEXTED" stay. A lower number you typed, a
+  quote, a call or a letter stays in the book and the claims check. A house we passed on, lost or closed reads word for word as before,
+  and such a number on it is just not one a reply may say. When the app re-priced a house after a letter went, the letter is the
+  number. A draft you filled in from scratch is yours and reads as before; one the app started counts as the app's until you publish it.
+- A re-quote on the agent's own numbers is offered on the row with what it comes to; you press it. The offer stays open
+  meanwhile, even on a no. One you press is your number (`requotes[].by: "you"`), whether or not its text could go at once.
+  The counter band, the walk-away and every ceiling are as they were on a number the agent has or you approved.
+- **An agent names their number before they ever had ours.** The walk-away doesn't take it or step up to it, and the counter hold
+  doesn't hold at ours: both would put the app's unchecked number to them. The counter waits for you as "their 335k vs our
+  unsent 300k: float ours or pass" (`numberWaits` in `evaluateBandFor` and the counter hold, `ghl-broker/reply-agent.js`).
+- **Their yes on a house whose number they never had.** "In the realm" and "the seller accepted" no longer mark the offer agreed or
+  send the letter there: the marks made the number read as theirs, and the letter left with it. The yes waits for you with both
+  actions on the row (`paperHold`, `ghl-broker/reply-agent.js`). A yes to a number they have goes on as before.
+- Under the reply agent, the marks themselves check too: run by the machine, a re-issue at their counter or a walk-away step
+  (`reviseOfferToCounter`), "in the realm" (`setOfferRealm`) and "the seller accepted" (`markOfferAgreed`) refuse such a number
+  and say "waiting for you to approve the number". Pressed by you, they go (`ghl-broker/routes/offers.js` `machineMayMark`).
+- A text that was already counting down when the deploy landed is checked as it leaves: a float or take check (as above), and a
+  reply that names such a number. Nothing on a row says whether you pressed it, so one you pressed waits too; its row reads
+  "waiting for you to approve the number, so it waits for your Send". Press Send and it goes.
+- Drafts the review-only recovery made (`autoUnderwrite.reviewOnly`) stay off the pass clock, as they always were; with pricing off
+  no new ones are made.
+- A row the old machine priced before engine mode keeps its own line, "not sent: being re-priced": its number was already kept
+  from the bot, so manual pricing changes nothing on it (`heldBackAlready`, `ghl-broker/conversation-context.js`).
+- The pass note is a plain pass: no number of the engine's, no "couldn't get it to a number".
+- The pricing scorecard, the thread reads and the Tier 1 re-underwrite stop, and the late-job alarm knows they are off. Price watch,
+  the key check and the second look still run.
+
+**On or off,** a draft somebody has started pricing (`startedByPerson`: a price, or an ARV, repairs or comps saved from the form) is
+never written over, deleted, or passed by the three-day clock.
+
+**Turning it on** prices houses that come in from then on. The broker stamps `autoPricing.since` itself (a date sent by a page is
+ignored); anything older, the queue and restarts included, still waits for you. A Settings page opened before the switch, the mode or
+Bricked changed can't put the old value back when it saves.
+
+Tests: `ghl-broker/automatic-pricing.test.mjs`, on the live account's settings; `ghl-broker/manual-pricing-book.test.mjs`, the bot's book before and after.
+
 ### The offer engine v2 — price once, grade it, walk away at a number (2026-11-04)
 
 Plan: `~/.claude/plans/pasted-content-id-7fe7-okay-i-lexical-wreath.md`. Matt's decisions (2026-11-04):
@@ -8027,7 +8094,9 @@ the contact's "App ping why" field and a note (`needs_matt_noted`). A card
 Matt drags out stays where he put it. Rules: `shared/needs-matt.js`; runner:
 `ghl-broker/needs-matt.js` (every tick, 7am–9pm PT, cursor `needsMatt`);
 the move: `shared/ghl-stages.js` planCard `needsMatt`.
-`GET /api/dashboard/needs-matt` lists who's in it (ids and kinds);
+`GET /api/dashboard/needs-matt` lists who's in it (ids and kinds, the house each one
+is about and the `reason`) and `heldReplies`, the replies to agents that wait for you,
+newest first: their words, the house and why ours didn't go;
 `POST /api/dashboard/needs-matt/run` is a dry run by default.
 
 **An agent's yes, or an ask for the paper (2026-11-09).** The audit found 45

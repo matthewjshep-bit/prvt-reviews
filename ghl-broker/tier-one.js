@@ -32,6 +32,7 @@ import {planReviews,startReview} from "./review-recovery.js";
 import { mapPool } from "./map-pool.js";
 import { isTurnkeyReply } from "./reply-agent.js";
 import { stageKeys, normalizeGhlStages } from "./shared/ghl-stages.js";
+import { autoPricingOn } from "./shared/offer-calc.js";
 import { pickHouse, screenTierOne, cardMove, autoKickPlan, autoUnderwritePlan, normalizeTierOne } from "./shared/tier-one.js";
 import { localHour } from "./promise-sweep.js";
 import { annotateCurrent } from "./shared/current-offer.js";
@@ -312,7 +313,7 @@ const UW_MAX_TRIES = 12;
 
 export async function maybeUnderwriteTierOne({ operator=false, client, locationId, saved = {}, store = defaultStore, deps = {}, now = Date.now() }) {
   const cfg = normalizeTierOne(saved?.tierOne);
-  if (!cfg.autoUnderwrite || typeof deps.startUnderwrite !== "function") return null;
+  if (!autoPricingOn(saved) || !cfg.autoUnderwrite || typeof deps.startUnderwrite !== "function") return null;
   const hour = localHour(now);
   if (!operator && (hour < UW_HOURS[0] || hour >= UW_HOURS[1])) return null;
   const day = new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });

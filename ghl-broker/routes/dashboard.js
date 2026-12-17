@@ -1134,6 +1134,14 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     const deals = await store.listDeals(locationId, { limit: 200 }).catch(() => []);
     return heldOnAgentDeals(deals, held);
   }
+  // Replies to agents that wait for a person, newest first: what they texted
+  // and why ours didn't go by itself. The drafts only, never the offer book.
+  const HELD_REPLIES_MAX = 200;
+  async function heldRepliesFor(locationId) {
+    const rows = await store.listReplyDrafts(locationId, { status: "draft", messageLane: "agents", answersOnly: true, limit: HELD_REPLIES_MAX }).catch(() => []);
+    return rows.map((d) => ({ draftId: d.id, contactId: d.contactId || null, party: d.party || "agent", name: d.contactName || "", address: d.propertyAddress || "", at: d.createdAt || null,
+      text: String(d.inbound || "").replace(/\s+/g, " ").trim().slice(0, 200), reason: String(d.humanReason || d.autoSend?.reason || "").slice(0, 180) }));
+  }
   // GET /needs-matt is the shell's light poll (every three minutes a tab),
   // and a buyer's reply can be held for days: without this every poll read
   // the deal book and each listed agent's rows (2026-12-10 review). Kept a
@@ -1156,7 +1164,9 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
         ? normalizeConversationAi((await store.getOfferSettings(locationId).catch(() => null))?.conversationAi).autoSend?.offDays || []
         : [];
       const needs = entries.map(([contactId, v]) => ({ contactId, kind: v.kind, rowKind: v.rowKind, offerId: v.offerId || null, why: v.why || "", at: v.at,
-        landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed }));
+        landedAt: v.landedAt || null, passAt: Number.isFinite(Date.parse(v.landedAt || "")) ? needsMattPassAt(v, { offDays }) : null, placed: v.placed,
+        // The house their text is about, and why it needs a person.
+        address: v.address || null, reason: v.reason || null }));
       // Where each one lands (2026-12-10 audit, UX10-F1), so the header counts
       // them whichever page is open: `where` { offers, deals } by the pages'
       // own rules (shared/needs-where.js), and a `name` for the drawer link.
@@ -1165,13 +1175,13 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
       // deals a buyer's reply is held on, so the Deals chip counts deals as
       // its filter does; `heldBuyers` counts the buyers. Kept a minute.
       const sig = settingsSig(needs.map((n) => [n.contactId, n.kind, n.offerId]));
-      const { places, held } = await needsPlaceMemo.get(locationId, async () => {
-        const [p, h] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId)]);
-        return { places: p, held: h };
+      const { places, held, replies } = await needsPlaceMemo.get(locationId, async () => {
+        const [p, h, r] = await Promise.all([needsWhereFor(locationId, needs), heldBuyersFor(locationId), heldRepliesFor(locationId)]);
+        return { places: p, held: h, replies: r };
       }, { sig, fresh: req.query?.fresh === "1" });
       const placed = needs.map((n) => (places[n.contactId] ? { ...n, ...places[n.contactId] } : n));
       res.json({ ok: true, at: cursor?.at || null, readAt: cursor?.doc?.readAt || null, last: cursor?.doc?.last || null, needs: placed,
-        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds });
+        heldBuyers: held.buyers, heldBuyerDeals: held.dealIds, heldReplies: replies });
     } catch (err) { fail(res, err); }
   });
   router.post("/needs-matt/run", async (req, res) => {

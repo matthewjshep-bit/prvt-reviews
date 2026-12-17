@@ -21,7 +21,7 @@ const configWith = (passNote = { enabled: true }) => normalizeConversationAi({
   autoSend: { channels: ["sms"], minConfidence: "medium", holdOnNeedsHuman: false, debounceSec: 0, weekends: "all" },
   parties: { agent: { autoSend: { enabled: true, intents: ["question"] }, followUp: { enabled: true }, passNote } },
 });
-const SAVED = { aiApiKey: "k", company: { signer: "Matt Shepherd" }, conversationAi: configWith() };
+const SAVED = { autoPricing: { enabled: true }, aiApiKey: "k", company: { signer: "Matt Shepherd" }, conversationAi: configWith() };
 const OFF = { ...SAVED, conversationAi: configWith({ enabled: false }) };
 
 // Invented agent and houses: two drafts he marked a few minutes apart.

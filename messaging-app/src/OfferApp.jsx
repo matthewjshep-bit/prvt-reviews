@@ -420,7 +420,7 @@ export default function OfferApp() {
         {view === "advanced" && (
           <div className="space-y-6">
             {settings && <div className="sf-stats rounded-xl border bg-white p-4">
-              <span>Underwriting <b>{settings.autoUnderwriteMode==="engine" ? "Offer engine" : settings.autoUnderwriteMode || "Full"}</b></span>
+              <span>Underwriting <b>{settings.autoPricing?.enabled!==true ? "By hand" : settings.autoUnderwriteMode==="engine" ? "Offer engine" : settings.autoUnderwriteMode || "Full"}</b></span>
               <span>Provider checks <b>{settings.keyHealth?.enabled ? "Daily" : "Off"}</b></span>
               <span>Secondary valuation <b>{settings.brickedOnDrafts ? "Bricked" : "Off"}</b></span>
               <button type="button" onClick={()=>go({lane:"agents",view:"settings"})}>Pricing settings →</button>

@@ -28,8 +28,10 @@ test("a stopped-early draft waits only while a retry can still come", () => {
   assert.equal(waitsOnRetry(draft(APIFY)), false, "nothing said switched on: no hold");
   const priced = { id: "p1", status: "draft", address: "5 Fern Court, Auburn, WA", cashAmount: 300000, createdAt: daysAgo(1) };
   assert.equal(waitsOnRetry(draft(APIFY), { ...ON, offers: [draft(APIFY), priced] }), false, "someone's number on the house: no retry will come");
-  assert.deepEqual(retryHoldFrom({ conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } }), { timersOn: true, keyCheckOn: true });
-  assert.deepEqual(retryHoldFrom({}), { timersOn: false, keyCheckOn: false });
+  assert.deepEqual(retryHoldFrom({ autoPricing: { enabled: true }, conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } }), { timersOn: true, keyCheckOn: true });
+  assert.deepEqual(retryHoldFrom({ autoPricing: { enabled: true } }), { timersOn: false, keyCheckOn: false });
+  assert.deepEqual(retryHoldFrom({ conversationAi: { enabled: true, driver: { timers: { enabled: true } } }, keyHealth: { enabled: true } }),
+    { timersOn: false, keyCheckOn: false, pricingOff: true }, "automatic pricing off: no retry will come, whatever else is on");
 });
 
 test("a street number in the words is never read as a provider's status code", () => {
