@@ -3371,17 +3371,16 @@ const HOLD_SAVED = (on = true) => ({
     counterHold: { enabled: on, checkIns: 2 } } } },
 });
 const HELD_OFFER = { ...NEGOTIATION_OFFER, status: "countered", sends: [{ ts: new Date(Date.now() - 5 * 86400000).toISOString(), results: { sms: { ok: true } } }] };
-const holdRun = async ({ message, draft, on = true }) => {
+const holdRun = async ({ message, draft, on = true, offer = { ...HELD_OFFER } }) => {
   _resetJobs();
   const { client } = ghlStubFor(["agent"]);
-  const offer = { ...HELD_OFFER };
   const store = negotiationStore(offer);
   const marks = [];
   const statuses = [];
   const { job } = await startReply({
     client, locationId: "LOC", saved: HOLD_SAVED(on), store, contactId: "c1", message, sendsEnabled: true,
     deps: {
-      draft: async () => ({ ...DRAFT, confidence: "high", propertyAddress: "12 Elm St", ...draft }),
+      draft: async (args) => ({ ...DRAFT, confidence: "high", propertyAddress: "12 Elm St", ...(typeof draft === "function" ? draft(args) : draft) }),
       setOfferStatus: async ({ status }) => { statuses.push(status); return { ok: true, address: offer.address, status }; },
       markCounterHold: async (a) => { marks.push(a); return { ok: true }; },
     },
@@ -9131,6 +9130,71 @@ test("with the walk-away switch off, too low steps nothing up", async () => {
   const d = await store.getReplyDraft(job.draftId);
   assert.ok(!order.some(([k]) => k === "revise"), JSON.stringify(order));
   assert.equal(d.intent, "rejection");
+});
+
+/* ---------- 2026-12-16: pricing by hand, and an agent names a number before they ever had ours ---------- */
+// The walk-away and the counter hold answer their number with ours. On a house
+// the engine priced and nobody sent, checked or said, "310k works for us" and
+// "we're going to hold at 300,000" were the first the agent heard of it.
+
+const UNSENT = { ...WALK_OFFER, status: "new", sends: [], statusHistory: [] };
+
+test("the bot took an agent's number on a house whose price nobody had checked or sent, because it was under the app's own walk-away", async () => {
+  const { d, order } = await walkRun({ offer: UNSENT, message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(order, [], "no new price and no letter");
+  assert.ok(!["scheduled", "sent"].includes(d.status), `${d.status}: ${d.autoSend?.reason}`);
+  assert.doesNotMatch(d.reply, /works for us/);
+  assert.match(d.autoSend?.reason || "", /waiting for you to approve the number/);
+});
+
+test("the bot came up on a price the agent had never been given", async () => {
+  for (const draft of [{ intent: "rejection", counterAmount: 0 }, { intent: "counter", counterAmount: 0 }]) {
+    const { d, order } = await walkRun({ offer: UNSENT, message: "That's way too low for the seller on 12 Elm, can you come up?", draft });
+    assert.deepEqual(order, [], draft.intent);
+    assert.doesNotMatch(d.reply, /come up to/, d.reply);
+  }
+});
+
+test("a number the agent has still steps up to the walk-away, however they got it", async () => {
+  const texted = await walkRun({ message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(texted.order, [["revise", 310000], ["send", true]]);
+  const approved = await walkRun({ offer: { ...UNSENT, approved: { amount: 300000, at: new Date().toISOString(), by: "needs_matt" } },
+    message: "seller would do 310k on 12 Elm", draft: { intent: "counter", counterAmount: 310000 } });
+  assert.deepEqual(approved.order, [["revise", 310000], ["send", true]], "you approved the number");
+});
+
+test("the bot said it was holding at a price the agent had never been given", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  const { d, marks } = await holdRun({ offer: unsent, message: "Seller says 335 and not a dollar less",
+    draft: { intent: "counter", counterAmount: 335000, reply: "Let me run that by my partner and get back to you." } });
+  assert.equal(marks.length, 0, "no hold, so no check-in says the number later");
+  assert.ok(!["scheduled", "sent"].includes(d.status), `${d.status}: ${d.autoSend?.reason}`);
+  assert.doesNotMatch(d.reply, /300,000/, d.reply);
+  assert.deepEqual(d.unsentCounter, { offerId: "o1", theirs: 335000, ours: 300000 }, "it is a price for you to settle");
+  // Closed on our side, and they never had the number either.
+  const closed = await holdRun({ offer: { ...unsent, status: "we_passed", statusAt: new Date().toISOString() }, message: "Seller says 335 on 12 Elm",
+    draft: { intent: "counter", counterAmount: 335000, reply: "Let me look." } });
+  assert.doesNotMatch(closed.d.reply, /300,000/, closed.d.reply);
+  assert.ok(!["scheduled", "sent"].includes(closed.d.status), `${closed.d.status}: ${closed.d.autoSend?.reason}`);
+});
+
+test("a hold on a price they never had was rewritten without the number and still left by itself, and the check-ins named it later", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  const again = await holdRun({ offer: unsent, message: "Seller says 335 and not a dollar less",
+    draft: (args) => ({ intent: "counter", counterAmount: 335000, reply: args?.fix ? "That's a fair bit above where we'd be. Any room on their side?" : "Let me look." }) });
+  assert.equal(again.marks.length, 0);
+  assert.ok(!["scheduled", "sent"].includes(again.d.status), `${again.d.status}: ${again.d.autoSend?.reason}`);
+});
+
+test("a number you approved, or one the agent has, is still held at by itself", async () => {
+  const unsent = { ...HELD_OFFER, status: "new", sends: [], autoUnderwrite: { basis: "engine" }, pricing: { live: true, grade: "B", open: 300000, walkAway: 315000, moves: 0 } };
+  for (const over of [{ approved: { amount: 300000, at: new Date().toISOString(), by: "needs_matt" } }, { floatSentAt: new Date(Date.now() - 86400000).toISOString() }]) {
+    const { d, marks } = await holdRun({ offer: { ...unsent, ...over }, message: "Seller says 335 and not a dollar less",
+      draft: { intent: "counter", counterAmount: 335000, reply: "Let me look." } });
+    assert.match(d.reply, /hold at 300,000/, JSON.stringify(Object.keys(over)));
+    assert.equal(d.status, "scheduled", d.autoSend?.reason);
+    assert.equal(marks.length, 1);
+  }
 });
 
 /* ---------- 2026-11-09: the bot's numbers never top the seller's or drift from ours ---------- */

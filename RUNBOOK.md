@@ -1111,7 +1111,11 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
   `sendOfferDocs`, `startProactive`, the outbox scheduler as a text leaves, and the bot's own book. The reason reads "waiting for
   you to approve the number". Approve it, or press Float or Send, and it goes. A number the agent already has carries on, and so
   does an agent's yes that is queued. Every one of those doors asks `numberWaits` (`ghl-broker/reply-agent.js`), which reads the
-  thread and the timeline too: given means a letter, a float, a text, an email or a call (`numberGiven`, `shared/current-offer.js`).
+  thread and the timeline too: given means a letter, a float, a text, an email or a call (`numberGiven`, `shared/current-offer.js`),
+  written any way you write it: "1.195M", "the 1.01 we were at", "an offer at $275", "the 360s".
+  A text of ours from before the 60 messages the bot reads counts too: what the bot sent, what you edited and sent, and what
+  you answered by hand over a draft you dismissed (`answeredWith`), never a draft that didn't leave (`oursOnFile`). While a number
+  still looks unsaid, the thread is read further back too (up to 400 messages), so a text you typed straight into GHL counts.
 - **The bot reads and says what it did before, less one thing:** a number the app made, that nobody approved and the agent was
   never given, on a house still open (`unsaidNumber`, `ghl-broker/conversation-context.js`). That house reads "NO NUMBER YET (priced by
   hand)", without our sums; the asking price, terms, counters, warmth, notes and "WE TEXTED" stay. A lower number you typed, a
@@ -1119,7 +1123,24 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
   and such a number on it is just not one a reply may say. When the app re-priced a house after a letter went, the letter is the
   number. A draft you filled in from scratch is yours and reads as before; one the app started counts as the app's until you publish it.
 - A re-quote on the agent's own numbers is offered on the row with what it comes to; you press it. The offer stays open
-  meanwhile, even on a no. The counter band, the walk-away and every ceiling are as they were.
+  meanwhile, even on a no. One you press is your number (`requotes[].by: "you"`), whether or not its text could go at once.
+  The counter band, the walk-away and every ceiling are as they were on a number the agent has or you approved.
+- **An agent names their number before they ever had ours.** The walk-away doesn't take it or step up to it, and the counter hold
+  doesn't hold at ours: both would put the app's unchecked number to them. The counter waits for you as "their 335k vs our
+  unsent 300k: float ours or pass" (`numberWaits` in `evaluateBandFor` and the counter hold, `ghl-broker/reply-agent.js`).
+- **Their yes on a house whose number they never had.** "In the realm" and "the seller accepted" no longer mark the offer agreed or
+  send the letter there: the marks made the number read as theirs, and the letter left with it. The yes waits for you with both
+  actions on the row (`paperHold`, `ghl-broker/reply-agent.js`). A yes to a number they have goes on as before.
+- Under the reply agent, the marks themselves check too: run by the machine, a re-issue at their counter or a walk-away step
+  (`reviseOfferToCounter`), "in the realm" (`setOfferRealm`) and "the seller accepted" (`markOfferAgreed`) refuse such a number
+  and say "waiting for you to approve the number". Pressed by you, they go (`ghl-broker/routes/offers.js` `machineMayMark`).
+- A text that was already counting down when the deploy landed is checked as it leaves: a float or take check (as above), and a
+  reply that names such a number. Nothing on a row says whether you pressed it, so one you pressed waits too; its row reads
+  "waiting for you to approve the number, so it waits for your Send". Press Send and it goes.
+- Drafts the review-only recovery made (`autoUnderwrite.reviewOnly`) stay off the pass clock, as they always were; with pricing off
+  no new ones are made.
+- A row the old machine priced before engine mode keeps its own line, "not sent: being re-priced": its number was already kept
+  from the bot, so manual pricing changes nothing on it (`heldBackAlready`, `ghl-broker/conversation-context.js`).
 - The pass note is a plain pass: no number of the engine's, no "couldn't get it to a number".
 - The pricing scorecard, the thread reads and the Tier 1 re-underwrite stop, and the late-job alarm knows they are off. Price watch,
   the key check and the second look still run.

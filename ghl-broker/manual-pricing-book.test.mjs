@@ -30,9 +30,12 @@ const storeOf = (rows, { events = [], drafts = [] } = {}) => ({
   listOffers: async () => rows, getContactProfile: async () => null, listContactEvents: async () => events,
   listReplyDrafts: async (_l, { status = null } = {}) => drafts.filter((d) => !status || d.status === status),
 });
-const read = (rows, { transcript = "", manual = true, saved = {}, engineMode = false, ...rest } = {}) =>
+// `older`: the thread from before the 60 messages the bot reads, for readOlder.
+const olderReads = [];
+const read = (rows, { transcript = "", manual = true, saved = {}, engineMode = false, older = null, ...rest } = {}) =>
   loadAgentContext({ store: storeOf(rows, rest), locationId: "l", contactId: "a1", now: NOW, showMath: true, mattPrices: true, transcript, engineMode,
-    highStakes: { enabled: true, overAmount: 300000 }, waits: manual ? (o) => appNumberUnchecked(o, saved) : null });
+    highStakes: { enabled: true, overAmount: 300000 }, waits: manual ? (o) => appNumberUnchecked(o, saved) : null,
+    ...(older == null ? {} : { readOlder: async () => { olderReads.push(older); return older; } }) });
 // Before and with manual pricing: the text, what it may say, and the claims check.
 async function same(rows, opts, why) {
   const [was, now] = [await read(rows, { ...opts, manual: false }), await read(rows, opts)];
@@ -90,6 +93,24 @@ test("an open house nobody has priced loses the app's number and keeps everythin
   }
 });
 
+// Found 2026-12-16 by replaying 2,195 texts: main already kept such a number
+// back, so there was nothing for manual pricing to take out. It changed the
+// line all the same, and the claims check held or rewrote 11 replies that used
+// to go by themselves.
+test("a house whose number the bot already wasn't told read differently once you priced by hand, and replies about it were held", async () => {
+  for (const rows of [[app()], [app(), other()]]) {
+    const ctx = await same(rows, { engineMode: true }, "priced before the engine, never sent");
+    assert.match(ctx.text, /not sent: being re-priced \(no number yet\)/);
+    for (const n of [367500, 602000, 100000]) assert.ok(!ctx.amounts.includes(n), String(n));
+    assert.equal(ctx.claims.houses.find((h) => h.address === QUARRY).unpriced, false);
+  }
+  // With an older row of ours behind it too.
+  const letter = app({ id: "o0", cashAmount: 340000, status: "sent", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-20T19:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }] });
+  await same([app(), letter], { engineMode: true }, "an older letter behind it");
+  // The engine's own number was one to say on main, so that one is taken out.
+  hides(await read([app({ autoUnderwrite: { basis: "engine", startedAt: "2026-12-01T17:50:00Z" } }), other()], { engineMode: true }), "the engine's own");
+});
+
 test("a number given on a call, in an email under the greeting, or by a float still reads as ours", async () => {
   const rows = [app(), other()];
   const call = (who, words) => `[2026-12-04 18:00] US call TRANSCRIPT:\n\nSpeaker 1: Hi there. \nSpeaker ${who}: ${words}`;
@@ -105,6 +126,46 @@ test("a number given on a call, in an email under the greeting, or by a float st
     "the seller's ask on a call": { events: [{ type: "call_summary", at: "2026-12-04T18:00:00Z", data: { summary: "Seller wants $367,500." } }] },
     "a float still waiting to go": { drafts: [{ id: "d1", status: "draft", outbound: { kind: "realm_check", offerId: "o1" } }] },
   })) hides(await read(rows, opts), why);
+});
+
+// Found 2026-12-16 in the live threads: nine houses over a million, each with
+// our number texted as "around 1.195M", and one typed "draft an offer at $275".
+test("a number we texted as 1.195M, $275 or the 360s was taken for one they never had", async () => {
+  const said = (words, cashAmount) => same([app({ cashAmount, arv: 2000000 }), other()], { transcript: `[2026-12-04 18:00] US sms: ${words}` }, words);
+  for (const words of ["On 2210 Quarry we can likely do around 1.195M as-is, cash, 10 to 14 day close", "We'd be at $1.2 million on 2210 Quarry", "On 2210 Quarry we can do 1.19 mil", "Would they take the 1.195 we were at on 2210 Quarry?", "1195000 cash on 2210 Quarry"]) await said(words, 1195000);
+  for (const words of ["Would it make sense to draft an offer at $367 on 2210 Quarry?", "On 2210 Quarry we'd be in the 360s", "367.5 cash on 2210 Quarry"]) await said(words, 367500);
+  for (const words of ["It sits on 1.19 acres at 2210 Quarry", "2210 Quarry has 1.2 baths and the seller is asking 1.4M", "2210 Quarry is 1.2 miles out"]) {
+    const ctx = await read([app({ cashAmount: 1195000, arv: 2000000 }), other()], { transcript: `[2026-12-04 18:00] US sms: ${words}` });
+    assert.match(ctx.text, /NO NUMBER YET/, words);
+  }
+});
+
+// The bot reads the last 60 messages. On a busy thread the text that carried
+// our number is further back than that (one open house on 2026-12-16).
+test("a number the bot or Matt texted was forgotten once 60 more messages had come and gone", async () => {
+  const sent = (over) => ({ id: "d1", status: "sent", sentAt: "2026-10-31T22:07:00Z", createdAt: "2026-10-31T22:06:00Z", inbound: "What can you do on 2210 Quarry?", ...over });
+  const why = { transcript: "[2026-12-04 18:00] US sms: Any update from the seller?" };
+  await same([app(), other()], { ...why, drafts: [sent({ reply: "On 2210 Quarry we'd likely land around 367ish as-is." })] }, "the bot's own reply");
+  await same([app(), other()], { ...why, drafts: [sent({ reply: "Let me look.", sentText: "On 2210 Quarry we can do 367,500." })] }, "one Matt edited");
+  await same([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "Let me look.", answeredWith: "On 2210 Quarry we can do 367,500." })] }, "one he answered himself");
+  hides(await read([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "On 2210 Quarry we can do 367,500." })] }), "one that never left");
+  hides(await read([app(), other()], { ...why, drafts: [sent({ reply: "On 418 Fern Hollow we can do 367,500." })] }), "another house");
+});
+
+// The drafts on file don't hold a text Matt typed straight into GHL. On a
+// busy thread it sat further back than the 60 messages the bot reads, so the
+// number read as never given (2 open houses and 2 passed in the 2026-12 replay).
+test("a number Matt typed straight into GHL was forgotten once 60 more messages had come and gone", async () => {
+  const why = { transcript: "[2026-12-04 18:00] US sms: Any update from the seller?" };
+  const older = "[2026-10-31 22:07] THEM sms: What can you do on 2210 Quarry?\n[2026-10-31 22:09] US sms: On 2210 Quarry we can do 367,500.";
+  for (const status of ["new", "countered", "passed", "we_passed"]) await same([app({ status }), other()], { ...why, older }, status);
+  // Read only when a number still looks unsaid, and never with pricing on.
+  olderReads.length = 0;
+  hides(await read([app(), other()], { ...why, older: "[2026-10-31 22:09] US sms: On 418 Fern Hollow we can do 367,500." }), "another house");
+  assert.equal(olderReads.length, 1);
+  await read([app(), other()], { transcript: "[2026-12-04 18:00] US sms: On 2210 Quarry we can do 367,500.", older });
+  await read([app(), other()], { ...why, older, manual: false });
+  assert.equal(olderReads.length, 1, "nothing to ask, nothing read");
 });
 
 test("the letter they have is still our number when the app has re-priced the house since", async () => {
@@ -135,6 +196,8 @@ test("the value and the work we already texted them can still be said back", asy
   assert.ok(ctx.amounts.includes(602000) && ctx.amounts.includes(100000));
   assert.ok(!ctx.amounts.includes(367500));
   assert.match(ctx.text, /NO NUMBER YET/);
+  const big = await read([app({ cashAmount: 1195000, arv: 1602000 }), other()], { transcript: "[2026-12-02 18:00] US sms: On 2210 Quarry I'm thinking 1.6M fixed up. What do you think?" });
+  assert.ok(big.amounts.includes(1602000) && !big.amounts.includes(1195000), "over a million too");
 });
 
 test("a number a person typed, or one the app made with automatic pricing on, reads as it always did", async () => {
