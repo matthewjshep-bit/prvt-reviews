@@ -1,6 +1,6 @@
 // AssignmentModal.jsx — fill in the blanks of the Assignment of Contract
 // agreement for one offer and render it as a text PDF on the server. It goes
-// to the buyer (the Assignee), never the seller. Clause wording is edited in Settings → Assignment contract.
+// to the buyer (the Assignee), never the seller. Clause wording is edited in Settings → Contracts → Assignment contract.
 // Regenerating rehydrates the last-used fields from offer.assignment.fields.
 
 import React, { useState } from "react";
@@ -114,7 +114,7 @@ export default function AssignmentModal({ offer, settings, onClose, onGenerated 
 
         <div className="mt-2 text-xs text-slate-600">
           What the buyer pays in all is our contract price plus our fee. Empty fields print as blank lines to
-          fill in by hand. Making it sends nothing. The wording is edited in Settings → Assignment contract.
+          fill in by hand. Making it sends nothing. The wording is edited in Settings → Contracts → Assignment contract.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">

@@ -1,6 +1,6 @@
 // ContractModal.jsx — fill in the blanks of the Purchase & Sale contract for
 // one offer and render it as a text PDF on the server. Only the fill-ins live
-// here; clause wording is edited in Settings → Purchase & sale contract.
+// here; clause wording is edited in Settings → Contracts → Purchase contract for other states.
 // Regenerating rehydrates the last-used fields from offer.contract.fields.
 
 import React, { useState } from "react";
@@ -97,7 +97,7 @@ export default function ContractModal({ offer, settings, onClose, onGenerated })
         </div>
 
         <div className="mt-2 text-xs text-slate-500">
-          Empty fields print as blank lines to fill in by hand. Clause wording is edited in Settings → Purchase &amp; sale contract.
+          Empty fields print as blank lines to fill in by hand. Clause wording is edited in Settings → Contracts → Purchase contract for other states.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">

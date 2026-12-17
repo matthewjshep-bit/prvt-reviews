@@ -25,3 +25,23 @@ test("no page points at a section, tab or block that has gone", () => {
   const bad = [...files("messaging-app/src"), ...files("shared")].filter((f) => gone.test(said(fs.readFileSync(path.join(root, f), "utf8"))));
   expect(bad).toEqual([]);
 });
+
+// 2026-12-16 review #13: the More menu's "Companion window" is now "Side window for GoHighLevel", and
+// four lines still sent people to a Companion window nothing on screen is called.
+test("nothing on screen sends anyone to a Companion window", () => {
+  const bad = [...files("messaging-app/src"), ...files("shared")].filter((f) => /Companion window/i.test(said(fs.readFileSync(path.join(root, f), "utf8"))));
+  expect(bad).toEqual([]);
+});
+
+// 2026-12-16 review #14: Settings has closed groups now; the contract windows named sections it doesn't have.
+test("the contract windows point at the Settings sections that are there", () => {
+  const read = (f) => said(fs.readFileSync(path.join(root, "messaging-app/src", f), "utf8"));
+  const bad = [...files("messaging-app/src"), ...files("shared")].filter((f) => /Settings (→|&rarr;) ?(Purchase (&amp;|&) sale|Assignment contract)/.test(said(fs.readFileSync(path.join(root, f), "utf8"))));
+  expect(bad).toEqual([]);
+  const settings = read("SettingsView.jsx");
+  for (const [file, section] of [["PsaModal.jsx", "Washington purchase agreement"], ["ContractModal.jsx", "Purchase contract for other states"], ["AssignmentModal.jsx", "Assignment contract"]]) {
+    expect(read(file), file).toContain(`Settings → Contracts → ${section}`);
+    expect(settings, section).toContain(`>${section}</h3>`);
+  }
+  expect(settings).toContain('title="Contracts"');
+});

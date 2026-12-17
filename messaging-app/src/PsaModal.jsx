@@ -8,7 +8,7 @@
 // cross-referenced inside the document); only these fill-ins vary per deal.
 //
 // Standing values — buyer entity, title company, lender, the exhibit files —
-// come from Settings → Purchase & sale agreement. Regenerating rehydrates the
+// come from Settings → Contracts → Washington purchase agreement. Regenerating rehydrates the
 // last-used fields from offer.psa.fields.
 
 import React, { useState } from "react";
@@ -202,7 +202,7 @@ export default function PsaModal({ offer, settings, onClose, onGenerated }) {
 
         <div className="mt-3 text-xs text-slate-500">
           Empty fields print as blank lines to fill in by hand. The earnest money check and proof-of-funds
-          letter attach as exhibits when they're set in Settings → Purchase &amp; sale agreement.
+          letter attach as exhibits when they're set in Settings → Contracts → Washington purchase agreement.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
