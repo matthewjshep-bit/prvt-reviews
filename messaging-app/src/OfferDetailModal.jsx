@@ -19,7 +19,7 @@ import {
   Briefcase, ChevronLeft, ChevronRight, ExternalLink, FileSignature, FileText, Link2, Pencil, Send, X,
 } from "lucide-react";
 import { fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
-import { OFFER_STATUS, aiHoldReasons } from "@shared/offer-status.js";
+import { OFFER_STATUS, aiHoldReasons, isDraftOnly } from "@shared/offer-status.js";
 import { PROPERTY_DETAIL_FIELDS, propertyDossier, addressKey } from "@shared/contact-record.js";
 import { getContactProfile, ghlContactUrl, zillowUrl } from "./api.js";
 import { CHANNEL_LABELS } from "./SendModal.jsx";
@@ -47,20 +47,40 @@ function Row({ label, value }) {
   );
 }
 
+// pricedBy(offer) → "app" | "person" | "nobody": who put the number on it
+// (2026-12-16, review W2). A row the app only found — the agent, the address,
+// "ready for your comps" — never carries the app's number (its drafts are
+// made with none), so a number on it is a person's. Only a run that priced
+// the house is "priced automatically".
+export function pricedBy(offer) {
+  if (!offer?.autoUnderwrite || !isDraftOnly(offer)) return offer?.autoUnderwrite ? "app" : "person";
+  return Number(offer.cashAmount) > 0 || Number(offer.draft?.cashPreview) > 0 ? "person" : "nobody";
+}
+
 // Where an auto-underwritten number came from.
 //
 // This is the whole reason a robot is allowed to build an offer at all: every
 // input it chose is shown, so the review is "do I agree with these four comps"
 // rather than "do I trust the machine". A held run leads with why it stopped —
-// that's the sentence the operator actually needs.
+// that's the sentence the operator actually needs. A house the app only found
+// says so, and who priced it.
 export function AiProvenance({ offer }) {
   const uw = offer.autoUnderwrite;
   if (!uw) return null;
-  const held = aiHoldReasons(offer);
+  const who = pricedBy(offer);
+  const found = who !== "app";
+  // Once a person priced a found house, the hold it came in on is done with.
+  const held = who === "person" ? [] : aiHoldReasons(offer);
+  const looked = !found || Number(uw.compsUsedCount) > 0;
+  const box = held.length ? "rounded-xl border border-amber-300 bg-amber-50 p-3.5"
+    : found ? "rounded-xl border border-slate-200 bg-slate-50 p-3.5" : "rounded-xl border border-violet-200 bg-violet-50 p-3.5";
+  const tone = held.length ? "text-amber-700" : found ? "text-slate-600" : "text-violet-700";
   return (
-    <div className={held.length ? "rounded-xl border border-amber-300 bg-amber-50 p-3.5" : "rounded-xl border border-violet-200 bg-violet-50 p-3.5"}>
-      <div className={`mb-1.5 ${CARD_LABEL} ${held.length ? "text-amber-700" : "text-violet-700"}`}>
-        {held.length ? "Priced automatically, held for you" : "Priced automatically"}
+    <div className={box}>
+      <div className={`mb-1.5 ${CARD_LABEL} ${tone}`}>
+        {who === "person" ? "Found automatically, priced by hand"
+          : who === "nobody" ? "Found automatically, not priced yet"
+          : held.length ? "Priced automatically, held for you" : "Priced automatically"}
       </div>
 
       {held.length > 0 && (
@@ -79,15 +99,17 @@ export function AiProvenance({ offer }) {
           : uw.addressSource === "anyway" ? "the house on the row you pressed Underwrite anyway on"
           : `the conversation (${uw.confidence || "?"} confidence)`}
       />
-      <Row label="Comps used" value={uw.compsUsedCount != null ? `${uw.compsUsedCount} renovated` : "—"} />
-      <Row
-        label="Comps from"
-        value={`${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${
-          uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}`}
-      />
-      <Row label="Photos scanned" value={uw.photosAnalyzed ?? 0} />
-      {uw.mode && <Row label="Priced by" value={modeWords(UNDERWRITE_MODES.find((m) => m.key === uw.mode) || { label: uw.mode }).label} />}
-      {uw.dryRun && <Row label="Mode" value="dry run" />}
+      {looked && <>
+        <Row label="Comps used" value={uw.compsUsedCount != null ? `${uw.compsUsedCount} renovated` : "—"} />
+        <Row
+          label="Comps from"
+          value={`${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${
+            uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}`}
+        />
+        <Row label="Photos scanned" value={uw.photosAnalyzed ?? 0} />
+      </>}
+      {!found && uw.mode && <Row label="Priced by" value={modeWords(UNDERWRITE_MODES.find((m) => m.key === uw.mode) || { label: uw.mode }).label} />}
+      {!found && uw.dryRun && <Row label="Test run" value="yes, it sent nothing by itself" />}
 
       {(uw.brickedArv || uw.brickedAsIs) && (
         <Row label="Bricked.ai" value={<>

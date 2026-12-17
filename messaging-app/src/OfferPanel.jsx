@@ -17,7 +17,7 @@ import { DEAD_STATUSES, WE_PASS_REASONS, agreedAboveOurNumber, effectiveStatus, 
 import { approveNumber, clearAgreedPrice, getHoldText, getOffer, listOffers, requoteOffer, setOfferStatus, zillowUrl } from "./api.js";
 import { annotateCurrent, foldHouses } from "@shared/current-offer.js";
 import { BTN, BTN_DANGER, BTN_PRIMARY, ChecksLine, CurrentPill, HotPill, Menu, PaperHeldBanner, StagePill, StatusPill } from "./ui.jsx";
-import { AiProvenance, RehabScope } from "./OfferDetailModal.jsx";
+import { AiProvenance, RehabScope, pricedBy } from "./OfferDetailModal.jsx";
 import { forget, useLoad } from "./work-data.js";
 import { announceOffer, concerns, onOfferChanged } from "./offer-sync.js";
 import { allInPct, allInTone, composeInReplyBox } from "./work-queue.js";
@@ -426,7 +426,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
       {offer.autoUnderwrite && (
         <details className="group">
-          <summary className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900">{ours > 0 ? "How it was priced automatically" : "Why it has no price yet"}</summary>
+          <summary className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900">{{ app: ours > 0 ? "How it was priced automatically" : "Why it has no price yet", person: "How it came in, priced by hand", nobody: "Why it has no price yet" }[pricedBy(offer)]}</summary>
           <div className="mt-2"><AiProvenance offer={offer} /></div>
         </details>
       )}
