@@ -137,6 +137,18 @@ test("a number we texted as 1.195M, $275 or the 360s was taken for one they neve
   }
 });
 
+// The bot reads the last 60 messages. On a busy thread the text that carried
+// our number is further back than that (one open house on 2026-12-16).
+test("a number the bot or Matt texted was forgotten once 60 more messages had come and gone", async () => {
+  const sent = (over) => ({ id: "d1", status: "sent", sentAt: "2026-10-31T22:07:00Z", createdAt: "2026-10-31T22:06:00Z", inbound: "What can you do on 2210 Quarry?", ...over });
+  const why = { transcript: "[2026-12-04 18:00] US sms: Any update from the seller?" };
+  await same([app(), other()], { ...why, drafts: [sent({ reply: "On 2210 Quarry we'd likely land around 367ish as-is." })] }, "the bot's own reply");
+  await same([app(), other()], { ...why, drafts: [sent({ reply: "Let me look.", sentText: "On 2210 Quarry we can do 367,500." })] }, "one Matt edited");
+  await same([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "Let me look.", answeredWith: "On 2210 Quarry we can do 367,500." })] }, "one he answered himself");
+  hides(await read([app(), other()], { ...why, drafts: [sent({ status: "dismissed", sentAt: null, dismissedAt: "2026-10-31T22:07:00Z", reply: "On 2210 Quarry we can do 367,500." })] }), "one that never left");
+  hides(await read([app(), other()], { ...why, drafts: [sent({ reply: "On 418 Fern Hollow we can do 367,500." })] }), "another house");
+});
+
 test("the letter they have is still our number when the app has re-priced the house since", async () => {
   const letter = app({ id: "o0", cashAmount: 340000, status: "sent", createdAt: "2026-11-20T18:00:00Z", sends: [{ ts: "2026-11-20T19:00:00Z", channels: ["sms"], results: { sms: { ok: true } } }] });
   const ctx = await read([app(), letter]);

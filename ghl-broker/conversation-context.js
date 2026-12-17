@@ -24,7 +24,7 @@ import { PASS_REASON_LABEL } from "./shared/conversation-ai.js";
 import { offerForms } from "./shared/us-address.js";
 import { passWordsFor } from "./shared/offer-status.js";
 import { broughtBy } from "./shared/pass-note.js";
-import { ourComeDown, ourMoveUp, resolveHouse, groupHouses, pricedAt, isDraftOffer, currentOfferFor, walkedAwayFrom, liveRange, rangeWords, awaitingReprice, lastQuoteOnHouse, numberGiven, weSaidFigure, personSettledAt } from "./shared/current-offer.js";
+import { ourComeDown, ourMoveUp, resolveHouse, groupHouses, pricedAt, isDraftOffer, currentOfferFor, walkedAwayFrom, liveRange, rangeWords, awaitingReprice, lastQuoteOnHouse, numberGiven, oursOnFile, weSaidFigure, personSettledAt } from "./shared/current-offer.js";
 import { ledgerEvents, eventToHistoryLine, factsAsCustom, factsEmpty, addressKey, propertyDossier, PROPERTY_DETAIL_FIELDS, CORE_DETAIL_FIELDS } from "./shared/contact-record.js";
 import { emailContextText } from "./shared/gmail.js";
 import { housesAwaitingAddress } from "./shared/mentioned-houses.js";
@@ -133,8 +133,8 @@ const theirs = (note) => note.replace(/^countered at\b/i, "they countered at");
 // nobody approved it and nothing that carries it went out (shared/
 // offer-status.js appNumberUnchecked). See unsaidNumber below.
 // `sellerOf(offer)`: the seller's own number on the house, for the gate.
-export function summarizeOffers(offers = [], { now = Date.now(), showMath = false, transcript = "", stanceOf = null, engineMode = false, waits = null, sellerOf = null, events = [] } = {}) {
-  const unsaid = (o) => unsaidNumber(o, { waits, transcript, offers, events });
+export function summarizeOffers(offers = [], { now = Date.now(), showMath = false, transcript = "", stanceOf = null, engineMode = false, waits = null, onFile = "", sellerOf = null, events = [] } = {}) {
+  const unsaid = (o) => unsaidNumber(o, { waits, transcript, onFile, offers, events });
   const stale = new Set();
   // One line per house: its current offer (shared/current-offer.js), or its
   // newest draft when nothing on it is priced yet. The rows it superseded are
@@ -184,7 +184,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
     const down = amount && !["passed", "expired", "withdrawn", "accepted", "agreed"].includes(status) ? ourComeDown(o, transcript) : null;
     // Read, but not to be said: such a number on a house that's closed, or on
     // one where the price they have from us is another.
-    const sayable = Boolean(down || priceAgreed(o)) || !(amount && waits?.(o) && !numberGiven(o, transcript, { offers, events, exact: true }));
+    const sayable = Boolean(down || priceAgreed(o)) || !(amount && waits?.(o) && !numberGiven(o, `${onFile}\n${transcript}`, { offers, events, exact: true }));
     if (down) {
       for (const n of roughAmounts(down.amount)) amounts.add(n);
       stale.add(Math.round(amount));
@@ -235,7 +235,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
     const ties = Boolean(math) && !down && !(math.premium > 0) && Math.abs(math.total - amount) < 1000;
     // The value and the work behind such a number go with it, unless we've
     // already told them.
-    if (showMath && !stalePrice && (nobodys || !sayable)) for (const n of [arv, repairs]) if (weSaidFigure(n, transcript)) amounts.add(n);
+    if (showMath && !stalePrice && (nobodys || !sayable)) for (const n of [arv, repairs]) if (weSaidFigure(n, `${onFile}\n${transcript}`)) amounts.add(n);
     if (showMath && !repricing) {
       if (sayable) for (const n of [arv, repairs]) if (n > 0) amounts.add(n);
       if (ties) {
@@ -349,7 +349,7 @@ export function summarizeOffers(offers = [], { now = Date.now(), showMath = fals
 const heldBackAlready = (o, { engineMode, transcript, offers }) => engineMode && awaitingReprice(o) && !lastQuoteOnHouse(o, transcript, { offers });
 
 /**
- * unsaidNumber(offer, { waits, transcript, offers, events }) → boolean
+ * unsaidNumber(offer, { waits, transcript, onFile, offers, events }) → boolean
  *
  * The one thing manual pricing takes out of the bot's book (2026-12-16): a
  * number the app made, that nobody approved and the agent was never given, on
@@ -357,11 +357,11 @@ const heldBackAlready = (o, { engineMode, transcript, offers }) => engineMode &&
  * on a call, or as a lower number typed by hand, stays as it was; so does a
  * house we passed on, lost or closed.
  */
-export function unsaidNumber(o, { waits = null, transcript = "", offers = null, events = [] } = {}) {
+export function unsaidNumber(o, { waits = null, transcript = "", onFile = "", offers = null, events = [] } = {}) {
   if (typeof waits !== "function" || !waits(o)) return false;
   const status = effectiveStatus(o);
   return (status === "draft" || OPEN_STATUSES.has(status)) && !priceAgreed(o)
-    && !ourComeDown(o, transcript) && !numberGiven(o, transcript, { offers, events });
+    && !ourComeDown(o, transcript) && !numberGiven(o, `${onFile}\n${transcript}`, { offers, events });
 }
 
 // The tail of a history ledger — the properties they've sent or discussed
@@ -411,11 +411,11 @@ function offMarketLines({ offers = [], events = [], now = Date.now() }) {
 export const MATT_PRICES_LINE = "PRICING A NEW HOUSE: a house with no number in OUR OFFERS yet is priced by hand. When they name one, never say you'll run the numbers or text them where we'd land, and never give a figure, a range or a time for it. Don't say what you'll do with it. Ask what the seller would take and how soon they need to move. A house already in OUR OFFERS is not new: follow the book for it.";
 
 export function buildAgentContext({ offers, custom: rawCustom = {}, now = Date.now(), showMath = false, events = [], facts = null, transcript = "", highStakes = null, mattPrices = false,
-  engineMode = false, waits = null }) {
+  engineMode = false, waits = null, onFile = "" }) {
   const custom = recordOverCustom(rawCustom, facts);
   const stanceOf = highStakes?.enabled ? (o) => numberStance({ offer: o, dossier: propertyDossier(events, o.address), highStakes }) : null;
   const sellerOf = (o) => sellerOwnNumber({ offer: o, dossier: propertyDossier(events, o.address), events })?.amount || 0;
-  const book = summarizeOffers(offers, { now, showMath, transcript, stanceOf, engineMode, waits, sellerOf, events });
+  const book = summarizeOffers(offers, { now, showMath, transcript, stanceOf, engineMode, waits, onFile, sellerOf, events });
   const amounts = new Set(book.amounts);
 
   // The listing that made us reach out in the first place. Its list price
@@ -567,12 +567,14 @@ export function lessonsContextText(digest = "") {
     d.split(/(?<=[.!?])\s+/).filter(Boolean).map((l) => `- ${l.trim()}`).join("\n");
 }
 
-// A float that left is a number they have, even one from before the offer was
-// stamped with it (floatSentAt) and older than the thread we read.
-async function exceptFloated({ store, locationId, contactId, rows, waits }) {
-  if (!rows.some((o) => waits(o))) return waits;
-  const sent = await Promise.resolve(store.listReplyDrafts?.(locationId, { contactId, status: "sent", limit: 200 })).catch(() => []);
-  return (o) => waits(o) && !floatSentAt(sent || [], o.id);
+// What went out before the part of the thread we read: a float is a number they
+// have, even one from before the offer was stamped with it (floatSentAt), and
+// so is one in an older text of ours (`onFile`).
+async function whatWentBefore({ store, locationId, contactId, rows, waits }) {
+  if (!rows.some((o) => waits(o))) return { waits, onFile: "" };
+  const [sent, dismissed] = await Promise.all(["sent", "dismissed"].map((status) =>
+    Promise.resolve(store.listReplyDrafts?.(locationId, { contactId, status, limit: 200 })).catch(() => []).then((d) => d || [])));
+  return { waits: (o) => waits(o) && !floatSentAt(sent, o.id), onFile: oursOnFile([...sent, ...dismissed]) };
 }
 
 // `numberByHand` (default: mattPrices) feeds only the reply gate's "no number
@@ -582,11 +584,12 @@ export async function loadAgentContext({ store, locationId, contactId, custom = 
   engineMode = false, waits = null, numberByHand = mattPrices }) {
   const rows = await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => []);
   const { facts, events } = await loadRecord(store, locationId, contactId);
-  if (waits) waits = await exceptFloated({ store, locationId, contactId, rows, waits });
-  return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode, waits }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
+  let onFile = "";
+  if (waits) ({ waits, onFile } = await whatWentBefore({ store, locationId, contactId, rows, waits }));
+  return { ...buildAgentContext({ offers: rows, custom, now, showMath, facts, events, transcript, highStakes, mattPrices, engineMode, waits, onFile }), pricedOutsideFocus: pricedOutsideFocus(rows, focusKinds),
     // What went out and which calls happened, for the reply gates (shared/reply-claims.js).
     // A house whose number is left out of the book has no number here either.
-    claims: claimFacts({ offers: rows.map((o) => (!heldBackAlready(o, { engineMode, transcript, offers: rows }) && unsaidNumber(o, { waits, transcript, offers: rows, events }) ? { ...o, cashAmount: null } : o)), events, mattPrices: numberByHand, now }) };
+    claims: claimFacts({ offers: rows.map((o) => (!heldBackAlready(o, { engineMode, transcript, offers: rows }) && unsaidNumber(o, { waits, transcript, onFile, offers: rows, events }) ? { ...o, cashAmount: null } : o)), events, mattPrices: numberByHand, now }) };
 }
 
 // Zillow's word for the house: the kind a person set on the offer first, then

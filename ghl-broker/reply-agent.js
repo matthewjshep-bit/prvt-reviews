@@ -86,7 +86,7 @@ import { passedOnHouse, isTierOneAction, isLowerTierAction, isTierOneCardAction,
 import { normalizeGhlStages, validAddress, sameRaisedHouse, namesOurHouse, OUR_TEXT_EVENT_TYPES } from "./shared/ghl-stages.js";
 import { qualifyStep, broughtStep, isPastWork, QUALIFY_ASK_RX, ourReplyPasses, pointsToThePhotos, photosPassReply, bankSaleIn, BANK_SALE_PASS, withCallAsk, withFixersAsk, CALL_ASK_RX, FIXERS_ASK_RX, asksTheirRehab } from "./shared/flip-read.js";
 import { housesInText, normalizeMentionedHouses, addressAsk, asksForAddress, addressHint, HOUSE_LEAD_INTENTS, callWords, saidIn, referralMention, referralKey, hasHouseNumber, streetMentions } from "./shared/mentioned-houses.js";
-import { currentOffers, currentOfferFor, walkedAwayFrom, paperCheck, ourComeDown, ourMoveUp, machineRaise, machineCut, shorthandPrices, pricesWeName, valuesWeName, lastQuoteOnHouse, numberGiven, holdNumber, floatRange, rangeWords, rangeLows, liveRange, namedInRange } from "./shared/current-offer.js";
+import { currentOffers, currentOfferFor, walkedAwayFrom, paperCheck, ourComeDown, ourMoveUp, machineRaise, machineCut, shorthandPrices, pricesWeName, valuesWeName, lastQuoteOnHouse, numberGiven, oursOnFile, holdNumber, floatRange, rangeWords, rangeLows, liveRange, namedInRange } from "./shared/current-offer.js";
 import { offerMath, compactMath, mathAllowedAmounts, mathFigures } from "./shared/offer-breakdown.js";
 import { usageOf } from "./shared/ai-cost.js";
 import { batcherFor } from "./draft-batch.js";
@@ -3671,14 +3671,17 @@ const SAYS_OUR_NUMBER = new Set(["realm_check", "take_check", "hot_push", "price
 export async function numberWaits({ client, store, locationId, saved, contactId, offer, transcript = "", kind = "", measured = false }) {
   if (!waitsForPerson(offer, saved)) return "";
   const list = (rows) => Promise.resolve(rows).catch(() => []).then((r) => r || []);
-  const [sent, offers, events] = await Promise.all([
+  const [sent, dismissed, offers, events] = await Promise.all([
     list(store.listReplyDrafts?.(locationId, { contactId, status: "sent", limit: 200 })),
+    list(store.listReplyDrafts?.(locationId, { contactId, status: "dismissed", limit: 200 })),
     list(store.listOffers?.(locationId, { contactId, limit: 50, lean: true })),
     list(store.listContactEvents?.(locationId, contactId, { types: ["call_summary"], limit: 50 })),
   ]);
   if (floatSentAt(sent, offer.id)) return "";
   const nudge = kind === "offer_nudge" || kind === "price_drop";
-  const has = (text) => numberGiven(offer, text, { offers, events, exact: !nudge && !measured }) || (nudge && Boolean(ourComeDown(offer, text)))
+  // With our texts from before the part of the thread we read.
+  const onFile = oursOnFile([...sent, ...dismissed]);
+  const has = (text) => numberGiven(offer, `${onFile}\n${text}`, { offers, events, exact: !nudge && !measured }) || (nudge && Boolean(ourComeDown(offer, text)))
     || (kind === "second_look" && (secondLookNumber({ offer, transcript: text }) || Infinity) < Number(offer.cashAmount) - 1000);
   if (has(transcript)) return "";
   try {
@@ -7058,7 +7061,7 @@ async function runReply(job, ctx) {
         paperHold = { offerId: cur.id, ...check };
         // A stop stays the reason it waits: stale_number is a person's call,
         // which would set a check-in clock the stop exists to prevent.
-        if (!a.hold?.held) auto = { send: false, code: "stale_number", reason: `needs a person: ${check.reason}` };
+        if (!a.hold?.held && (!unsaid || auto.send)) auto = { send: false, code: "stale_number", reason: `needs a person: ${check.reason}` };
         const moved = plan.auto.filter((x) => PAPER_ACTIONS.has(x.type)).map((x) => ({ ...x, mode: "ask", why: `${x.why ? `${x.why} — ` : ""}held: ${check.reason}` }));
         plan.auto = plan.auto.filter((x) => !PAPER_ACTIONS.has(x.type));
         plan.suggested.push(...moved);

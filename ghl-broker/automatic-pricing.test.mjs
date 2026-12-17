@@ -399,6 +399,11 @@ test("an agent's yes to something else sent them our offer at a number nobody ha
     assert.equal(waitsForPerson(o, live), true, intent);
     assert.equal(d.status, "draft", d.autoSend?.reason);
     assert.match(d.autoSend.reason, /waiting for you to approve the number/);
+    assert.equal(d.paperHold?.offerId, o.id, "the row says which offer waits");
+    // One already held for a reason of its own keeps that reason.
+    const passed = await reply(intent, message, async (x) => store.updateOffer(x.id, { ...x, status: "we_passed", statusAt: new Date(START - DAY).toISOString() }));
+    assert.match(passed.d.autoSend.reason, /yes after we passed/, passed.d.autoSend.reason);
+    assert.deepEqual(left, [], intent);
     // The same yes to a number they have goes on as it always did.
     const had = await reply(intent, message, async () => weTexted("On 2210 Quarry we can do 250k"));
     assert.equal(had.o.agreed?.amount, 250000, intent);

@@ -837,6 +837,21 @@ export function numberGiven(o, transcript = "", { offers = null, events = [], ex
     && writtenOut(e.data?.summary, amount).split(/(?<=[.!?;])\s+/).some((s) => WE_SAID_RX.test(s) && says(s)) && !elsewhere(String(e.data?.summary || ""), true));
 }
 
+/**
+ * oursOnFile(drafts) → our own texts off the reply drafts, as thread lines
+ *
+ * The thread is read 60 messages back; a text of ours from before that is
+ * still on file: what the bot sent, and what Matt typed over a draft of its.
+ * Only a question of what they were given reads it, never the prompt.
+ */
+export function oursOnFile(drafts = []) {
+  return (drafts || []).map((d) => {
+    const text = d?.status === "sent" ? d.sentText || d.reply : d?.status === "dismissed" ? d.answeredWith : "";
+    const at = ms(d?.sentAt || d?.dismissedAt || d?.createdAt);
+    return text && at && d.party !== "investor" ? `[${new Date(at).toISOString().slice(0, 16).replace("T", " ")}] US sms: ${String(text).replace(/\s+/g, " ").trim()}` : "";
+  }).filter(Boolean).join("\n");
+}
+
 /** weSaidFigure(figure, transcript) → we have put this figure (a value, the work) to them, in a text, an email or a call. */
 export function weSaidFigure(figure, transcript = "") {
   const n = Math.round(Number(figure) || 0);
