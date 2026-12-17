@@ -16,6 +16,7 @@
 // Pure: settings in, { name: boolean } out.
 
 import { normalizeGhlStages } from "./shared/ghl-stages.js";
+import { autoPricingOn } from "./shared/offer-calc.js";
 import { normalizePricingV2 } from "./shared/pricing-v2-settings.js";
 import { normalizeDesk } from "./shared/call-list.js";
 import { ghlCallsOn } from "./shared/ghl-calls.js";
@@ -53,9 +54,9 @@ export function jobSwitches(saved = {}) {
     cardSync: stagesOn,
     // ghl-calls.js maybeRunGhlCalls.
     ghlCalls: ghlCallsOn(normalizeDesk(saved?.desk).ghlCalls),
-    // price-scorecard.js and thread-reads.js.
-    priceScorecard: Boolean(pv2.shadow),
-    threadReads: Boolean(pv2.reads) && hasKey,
+    // price-scorecard.js and thread-reads.js: only while the machine prices.
+    priceScorecard: autoPricingOn(saved) && Boolean(pv2.shadow),
+    threadReads: autoPricingOn(saved) && Boolean(pv2.reads) && hasKey,
     // hand-reply-sweep.js reads unless the Conversation AI is switched off.
     handReplies: saved?.conversationAi?.enabled !== false,
     slack: slackOn(normalizeSlack(saved?.slack), saved?.slackBotToken),

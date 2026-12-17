@@ -613,3 +613,70 @@ test("your own text passing on a house reads as a pass, with its reason", async 
   // Lindsey O., 2026-10-22: the phone's spelling of turnkey.
   assert.equal(weWalkAway("Yeah, this one's too turkey for us to do a flip")?.reason, "turnkey");
 });
+
+/* ---------- a number nobody has checked (2026-12-16) ---------- */
+import { startedByPerson, waitsForPerson } from "./offer-status.js";
+
+const engineOffer = (over = {}) => ({
+  id: "o1", status: "new", cashAmount: 300000, createdAt: "2026-12-10T10:00:00.000Z",
+  autoUnderwrite: { jobId: "j1", passed: true, basis: "engine" }, sends: [], ...over,
+});
+
+test("a number the machine made, that nobody approved and the agent never got, waits for a person", () => {
+  assert.equal(waitsForPerson(engineOffer(), {}), true);
+  assert.equal(waitsForPerson(engineOffer({ pricing: { live: true, grade: "A", walkAway: 320000 } }), {}), true, "the engine's own approval is not a person");
+  assert.equal(waitsForPerson(engineOffer({ proactive: { realmCheckAt: "2026-12-10T11:00:00Z" } }), {}), true, "a queued float has not gone");
+  assert.equal(waitsForPerson(engineOffer({ autoSendPending: { by: "grade_a", at: "2026-12-10T11:00:00Z" } }), {}), true);
+  assert.equal(waitsForPerson(engineOffer({ sends: [{ ts: "2026-12-10T11:00:00Z", results: { sms: { ok: false } } }] }), {}), true, "a send that failed reached nobody");
+  assert.equal(waitsForPerson(engineOffer({ approved: { amount: 250000, at: "2026-12-10T12:00:00Z" } }), {}), true, "approved lower than it stands now");
+});
+
+test("a number a person stands behind does not wait", () => {
+  const at = "2026-12-11T10:00:00.000Z";
+  for (const over of [
+    { approved: { amount: 300000, at, by: "today" } },
+    { autoUnderwrite: { jobId: "j1", publishedAt: at } },
+    { pin: { at, by: "you" } },
+    { revisions: [{ ts: at, from: 280000, to: 300000, by: "you" }] },
+  ]) assert.equal(waitsForPerson(engineOffer(over), {}), false, JSON.stringify(over));
+  assert.equal(waitsForPerson(engineOffer({ autoUnderwrite: null }), {}), false, "built by hand");
+  assert.equal(waitsForPerson(engineOffer({ pin: { at }, requotes: [{ ts: "2026-12-12T10:00:00.000Z", to: 300000 }] }), {}), true, "the machine moved it after");
+});
+
+test("changing a letter term on a Check the price offer is not a person standing behind the app's number", () => {
+  const at = "2026-12-11T10:00:00.000Z";
+  const termOnly = { ts: at, from: 300000, to: 300000, by: "you", live: true, arv: [500000, 500000], repairs: [60000, 60000] };
+  assert.equal(waitsForPerson(engineOffer({ revisions: [termOnly] }), {}), true, "the number and what it comes from didn't move");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ts: at, from: 300000, to: 300000, by: "you" }] }), {}), true, "an itemized list removed, price untouched");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ...termOnly, repairs: [60000, 70000] }] }), {}), false, "the repairs moved: someone worked the number");
+  assert.equal(waitsForPerson(engineOffer({ revisions: [{ ...termOnly, from: 290000 }] }), {}), false, "the price moved");
+});
+
+test("a number the agent already has carries on", () => {
+  const at = "2026-12-11T10:00:00.000Z";
+  for (const over of [
+    { sends: [{ ts: at, results: { sms: { ok: true } } }] }, { sends: [{ ts: at }] },
+    { floatSentAt: at }, { counterHold: { at } }, { counterBand: { acceptedAt: at } }, { agreed: { amount: 300000, at } },
+    { realm: { answer: "yes", at } }, { statusHistory: [{ status: "sent", ts: at }] }, { autoSendPending: { by: "audit", at } },
+  ]) assert.equal(waitsForPerson(engineOffer(over), {}), false, JSON.stringify(over));
+});
+
+test("with automatic pricing on, only houses from before it was turned on still wait", () => {
+  const on = { autoPricing: { enabled: true, since: "2026-12-12T00:00:00.000Z" } };
+  assert.equal(waitsForPerson(engineOffer(), on), true);
+  assert.equal(waitsForPerson(engineOffer({ createdAt: "2026-12-12T01:00:00.000Z" }), on), false);
+  assert.equal(waitsForPerson(engineOffer(), { autoPricing: { enabled: true } }), false);
+  assert.equal(waitsForPerson({ ...engineOffer(), status: "draft" }, {}), false, "a draft has no number to check");
+  assert.equal(waitsForPerson(null, {}), false);
+});
+
+test("a draft is started once someone has typed on it, not because the machine filled it", () => {
+  const machine = { status: "draft", cashAmount: null, autoUnderwrite: { jobId: "j" }, draft: { inputs: { arv: 500000, repairs: 80000 }, comps: { selected: ["a", "b"] }, cashPreview: null } };
+  const form = { letterTerms: [], offerExpires: "", cashPreview: null };
+  assert.equal(startedByPerson(machine), false);
+  assert.equal(startedByPerson({ ...machine, cashAmount: 310000 }), true);
+  assert.equal(startedByPerson({ ...machine, draft: { ...form, inputs: { arv: "600,000", repairs: 0 } } }), true);
+  assert.equal(startedByPerson({ ...machine, draft: { ...form, inputs: {}, comps: { captured: [{ id: "z" }] } } }), true);
+  assert.equal(startedByPerson({ ...machine, draft: { ...form, inputs: { arv: 0, repairs: 0, askingPrice: 450000 }, comps: {} } }), false);
+  assert.equal(startedByPerson({ ...machine, status: "new", cashAmount: 5 }), false);
+});

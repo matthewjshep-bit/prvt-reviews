@@ -14,6 +14,8 @@
 import { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } from "./shared/last-activity.js";
 import { floatSentIndex } from "./shared/paper-follows.js";
 import { attachNextFollowUps, attachNextFollowUpsFor, NEXT_WINDOW_DAYS } from "./next-follow-up.js";
+import { mechanismStatuses } from "./follow-up-engine.js";
+import { conversationConfig } from "./reply-agent.js";
 
 const DAY_MS = 86400000;
 // The same ceiling the whole-draft read had.
@@ -43,7 +45,7 @@ export async function readOfferListDrafts({ store, locationId, now = Date.now(),
  */
 export async function attachOfferListColumns({
   store, locationId, offers = [], activity = false, next = false, contactId = null,
-  ghlLastMessages = async () => new Map(), now = Date.now(),
+  ghlLastMessages = async () => new Map(), now = Date.now(), sendsEnabled = process.env.CARD_SENDS_ENABLED === "true",
 }) {
   // One person's next follow-up (the work pane) reads that person only.
   const nextForOne = next && Boolean(contactId) && !activity;
@@ -73,6 +75,31 @@ export async function attachOfferListColumns({
       : attachNextFollowUps({ store, locationId, saved, offers, drafts, now })).catch((e) => {
       console.error(`offers: next follow-up failed loc=${locationId}:`, e?.message);
     });
+    markFloatWaits({ offers, saved, sendsEnabled });
+  }
+  return offers;
+}
+
+/**
+ * markFloatWaits({ offers, saved, sendsEnabled }) → offers
+ *
+ * A priced offer nobody sent is floated by the timer (shared/pipeline.js
+ * timerMoves), and that text goes by itself only when sending is on and our
+ * number is on the list of agent texts that send themselves — the same read
+ * as the Scheduled & sent tab (follow-up-engine.js mechanismStatuses).
+ * Otherwise it is written and waits for you, or nothing is written: the row
+ * gains `waits` ("drafts" | "off") and `waitsWhy`, so it no longer says "texts
+ * our number" (2026-12-16, review W5). Words only: `who` stays as
+ * shared/next-follow-up.js decided it, because the check-in pulse and the
+ * follow-up plan read it.
+ */
+export function markFloatWaits({ offers = [], saved = {}, sendsEnabled = false } = {}) {
+  if (!offers.some((o) => o?.nextFollowUp?.kind === "float" && o.nextFollowUp.who === "machine")) return offers;
+  const float = mechanismStatuses({ config: conversationConfig(saved || {}), saved: saved || {}, env: { sends: Boolean(sendsEnabled) } }).float;
+  if (!float || float.state === "on") return offers;
+  for (const o of offers) {
+    const n = o?.nextFollowUp;
+    if (n?.kind === "float" && n.who === "machine") o.nextFollowUp = { ...n, waits: float.state === "off" ? "off" : "drafts", waitsWhy: float.why || "" };
   }
   return offers;
 }

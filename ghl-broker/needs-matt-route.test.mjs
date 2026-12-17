@@ -77,30 +77,46 @@ test("each Needs Matt item says whether it has an offer row or a live deal, and 
   assert.equal(ghlCalls, 0, "still no GHL call");
 });
 
-test("no buyer reply held: the deals aren't read at all", async () => {
+// 2026-12-16: the header showed nothing on Deals with both live deals past
+// their inspection date. The deals are read once a pass now, kept a minute.
+test("a deal past its inspection date counts on the Deals chip with no buyer reply held and nothing on the agent's list", async () => {
   const real = store.listDeals;
   let dealReads = 0;
   store.listDeals = async (...a) => { dealReads++; return real.apply(store, a); };
   try {
     for (const d of await store.listReplyDrafts(LOC, { party: "investor", status: "draft", limit: 50 })) await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
+    const ymd = (d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+    const item = (id, rule, done = false) => ({ id, label: id, gate: "under_contract", owner: "us", rule, done });
+    const deal = (over) => ({ stage: "under_contract", createdAt: new Date().toISOString(), closingDate: ymd(30), investors: [{ contactId: "b9", name: "Oak Tran", status: "evaluating" }], ...over });
+    await store.createOffer({ id: "w-lapsed", locationId: LOC, contactId: "agent-l", contactName: "Ira Voss", address: "20 Birch Pl, Kent, WA 98030", status: "accepted", cashAmount: 300000,
+      deal: deal({ inspectionDate: ymd(-9), checklist: { items: [item("inspection", { from: "inspection", days: 0 })] } }) });
+    await store.createOffer({ id: "w-fine", locationId: LOC, contactId: "agent-f", contactName: "Gil Moss", address: "22 Birch Pl, Kent, WA 98030", status: "accepted", cashAmount: 300000,
+      deal: deal({ inspectionDate: ymd(-9), checklist: { items: [item("inspection", { from: "inspection", days: 0 }, true)] } }) });
     const r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json();
     assert.equal(r.ok, true, r.error);
     assert.equal(r.heldBuyers, 0);
-    assert.equal(dealReads, 0, "the deal book is read only when a buyer's reply is held");
+    assert.ok(r.dealsWaiting.includes("w-lapsed"));
+    assert.ok(!r.dealsWaiting.includes("w-fine"), "going ahead: nothing to decide");
+    assert.ok(r.dealsWaiting.includes("w-deal"), "the agent's item is on this one");
+    assert.equal(dealReads, 1);
+    await fetch(`${B}/api/dashboard/needs-matt`);
+    assert.equal(dealReads, 1, "kept a minute");
   } finally { store.listDeals = real; }
 });
 
-// 2026-12-10 review of PR #40: the Deals chip opens the agents' deals, which
-// leave luxury lots out, but a builder's held reply on a luxury lot deal was
-// counted on it: the chip said 1 and its filter showed nothing. Names invented.
-test("a builder's held reply on a luxury lot deal doesn't count on the Deals chip, whose page leaves luxury lots out", async () => {
+// The chip and its filter count the same deals (2026-12-10 review of PR #40).
+// Deals is one page for every lane since 2026-12-16, so a luxury lot's deal is
+// on both. Names invented.
+test("a builder's held reply on a luxury lot deal counts on the Deals chip, whose page shows it", async () => {
   await store.createOffer({ id: "w-lux", locationId: LOC, contactId: "agent-lux", contactName: "Rae Lund", address: "7 Cedar Ct, Bellevue, WA 98004", status: "accepted", cashAmount: 900000,
     asset: { type: "sfr", lane: "luxury" }, deal: { stage: "buyer_found", createdAt: "2026-12-02T18:00:00Z", investors: [{ contactId: "builder-held" }] } });
   await store.createReplyDraft({ locationId: LOC, contactId: "builder-held", party: "investor", status: "draft", intent: "question", propertyAddress: "7 Cedar Ct, Bellevue, WA 98004" });
   const r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json();
   assert.equal(r.ok, true, r.error);
-  assert.equal(r.heldBuyers, 0, "the luxury lot's held reply is the Luxury lane's");
-  assert.deepEqual(r.heldBuyerDeals, []);
+  assert.equal(r.heldBuyers, 1);
+  assert.deepEqual(r.heldBuyerDeals, ["w-lux"]);
+  assert.ok(r.dealsWaiting.includes("w-lux"));
+  for (const d of await store.listReplyDrafts(LOC, { party: "investor", status: "draft", limit: 50 })) if (d.contactId === "builder-held") await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
 });
 
 test("a deal with a Needs Matt item and a buyer's held reply is one deal on the chip, the way its filter counts it", async () => {
@@ -111,4 +127,39 @@ test("a deal with a Needs Matt item and a buyer's held reply is one deal on the 
   assert.deepEqual(by["agent-deal"].dealIds, ["w-deal"]);
   assert.deepEqual(by["agent-row"].dealIds, []);
   assert.deepEqual(r.heldBuyerDeals, ["w-deal"]);
+});
+
+test("an agent's reply held for you is on the list, a buyer's and a lot owner's are not, with their words and why, newest first, and each need names its house, without reading the book", async () => {
+  await store.setJobCursor(LOC, NEEDS_MATT_CURSOR, { doc: { readAt: "2026-12-16T18:00:00Z", needs: {
+    "agent-ask": { kind: "answer", rowKind: "draft_waiting", offerId: null, address: "77 Birch Ln, Kent, WA 98030", reason: "call", why: "Call them back about 77 Birch Ln", at: "2026-12-16T18:00:00Z", landedAt: "2026-12-16T18:00:00Z", placed: true },
+    "agent-old": { kind: "answer", rowKind: "draft_waiting", offerId: null, why: "Landed before the list kept the house", at: "2026-12-16T18:00:00Z", landedAt: "2026-12-16T18:00:00Z", placed: true },
+  } } });
+  const held = (contactId, over) => store.createReplyDraft({ locationId: LOC, contactId, contactName: "Dana Invented", party: "agent", status: "draft", inbound: "Can you do a call?", reply: "Sure.", propertyAddress: "77 Birch Ln, Kent, WA 98030", ...over });
+  await held("agent-first", { inbound: `What would   you pay? ${"x".repeat(300)}`, humanReason: "they asked for a number" });
+  await new Promise((r) => setTimeout(r, 5));
+  await held("agent-second", { autoSend: { decided: false, reason: "needs a person: a counter" } });
+  await held("agent-machine", { inbound: "", outbound: { kind: "realm_check" } });
+  await held("owner-1", { party: "owner", lane: "owner" });
+  await held("agent-buyer", { party: "investor" });   // a buyer's reply is the Deals page's
+  await held("agent-gone", { status: "sent" });
+  const real = store.listOffers;
+  const asked = [];
+  store.listOffers = async (loc, o = {}) => { asked.push(o); return real.call(store, loc, o); };
+  let r;
+  try { r = await (await fetch(`${B}/api/dashboard/needs-matt?fresh=1`)).json(); } finally { store.listOffers = real; }
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.heldReplies.map((x) => x.contactId).filter((id) => /agent|owner/.test(id)), ["agent-second", "agent-first"]);
+  const first = r.heldReplies.find((x) => x.contactId === "agent-first");
+  assert.equal(first.text.length, 200);
+  assert.match(first.text, /^What would you pay\?/);
+  assert.equal(first.reason, "they asked for a number");
+  assert.equal(first.address, "77 Birch Ln, Kent, WA 98030");
+  assert.ok(first.draftId && first.at && first.name);
+  const need = Object.fromEntries(r.needs.map((x) => [x.contactId, x]));
+  assert.equal(need["agent-ask"].address, "77 Birch Ln, Kent, WA 98030");
+  assert.equal(need["agent-ask"].reason, "call");
+  assert.equal(need["agent-ask"].readAt, "2026-12-16T18:00:00Z", "when the list was read, so a row answered since can leave it");
+  assert.equal(need["agent-ask"].offerId, null, "a house is never turned into an offer by its street");
+  assert.deepEqual([need["agent-old"].address, need["agent-old"].reason], [null, null]);
+  assert.ok(asked.every((o) => o.contactId), "one person's rows at a time, never the book");
 });

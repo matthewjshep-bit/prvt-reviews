@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readSellerReply, foldSellers, sellerMark, sellersByStage, lastMark, linkedOffer, sellerBook, SELLER_STAGES } from "./seller-leads.js";
+import { readSellerReply, foldSellers, sellerMark, sellersByStage, lastMark, linkedOffer, sellerBook, sellersWaiting, SELLER_STAGES } from "./seller-leads.js";
 
 const reads = (want, texts) => { for (const t of texts) assert.equal(readSellerReply(t), want, t); };
 
@@ -107,4 +107,18 @@ test("a seller who only has a written offer out is listed as offer out, with the
 test("an offer the page didn't load still links when the broker sent it with the seller", () => {
   const [r] = sellerBook({ leads: [{ contactId: "c1", stage: "new", offer: { id: "old", status: "we_passed" } }], offers: [] });
   assert.equal(r.offer.id, "old");
+});
+
+// The Luxury pill read 48 when 8 needed something: it counted everyone who
+// had answered, the ones who said no included.
+test("the Luxury count is the sellers who need something, each once, not everyone who answered", () => {
+  const lead = (stage, followUpOn = null) => ({ contactId: stage, stage, followUpOn });
+  const leads = [lead("talk"), lead("new"), lead("new", "2026-12-01"), lead("offered"), lead("offered", "2026-12-16"), lead("offered", "2026-12-17"), lead("later", "2026-12-10"), lead("contract")];
+  assert.equal(sellersWaiting(leads, "2026-12-16"), 5);
+  assert.equal(sellersWaiting([], "2026-12-16"), 0);
+  assert.equal(sellersWaiting(), 0);
+});
+
+test("someone marked not a lead is never counted as waiting, whatever day was set on them", () => {
+  assert.equal(sellersWaiting([{ contactId: "x", stage: "closed", followUpOn: "2026-12-01" }], "2026-12-16"), 0);
 });

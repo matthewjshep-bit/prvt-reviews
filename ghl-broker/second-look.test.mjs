@@ -130,6 +130,32 @@ test("a passed offer the seller came close on, from an agent who talked to us, g
   assert.equal(again.started.length, 0);
 });
 
+// While you price by hand (2026-12-16): the rung was claimed for good, then
+// startProactive refused it because nobody had checked the app's number, so
+// the second look never went, even once you had.
+test("a second look at a number nobody checked was spent on the refusal and never went once you approved the number", async () => {
+  resetSweeps();
+  const app = anOffer({ sends: [], proactive: { realmCheckAt: ago(44) }, autoUnderwrite: { jobId: "uw1", startedAt: ago(46) } });
+  const store = fakeStore({ offers: [app], drafts: theirTexts() });
+  const { job, started } = spySweep(store);
+  await settleSweep();
+  assert.equal(job.status, "done", job.error);
+  assert.equal(started.length, 0, JSON.stringify(job.results));
+  assert.match(job.results.find((r) => r.kind === "second_look")?.reason || "", /waiting for you to approve the number/);
+  assert.ok(!store.events.some((e) => e.type === "follow_up_sent"), "the rung is not claimed");
+
+  store.offers.get("o1").approved = { amount: 380000, at: ago(1) };
+  resetSweeps();
+  const again = spySweep(store);
+  await settleSweep();
+  assert.deepEqual(again.started.map((x) => x.kind), ["second_look"], JSON.stringify(again.job.results));
+  // With automatic pricing on it goes the first time, as it always did.
+  resetSweeps();
+  const on = spySweep(fakeStore({ offers: [{ ...app }], drafts: theirTexts() }), { ...SAVED, autoPricing: { enabled: true, since: "2026-01-01T00:00:00.000Z" } });
+  await settleSweep();
+  assert.deepEqual(on.started.map((x) => x.kind), ["second_look"], JSON.stringify(on.job.results));
+});
+
 test("with the switch off, no past offer is asked about — the preview still shows who would be", async () => {
   resetSweeps();
   const store = fakeStore({ offers: [anOffer()], drafts: theirTexts() });

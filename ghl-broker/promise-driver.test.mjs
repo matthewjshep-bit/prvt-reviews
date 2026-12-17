@@ -9,7 +9,7 @@ const NOW = Date.parse("2026-09-17T20:00:00Z");
 const at = (h) => new Date(NOW - h * 3600000).toISOString();
 const HOUSE = "3004 E Yesler Way, Seattle, WA 98122";
 const THIN = "only 1 priced comps — the price proxy needs 6 to have a top tier — not enough nearby sales to tell renovated from tired by price";
-const saved = (on = true) => ({ aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { promises: { enabled: on } }, parties: { agent: { followUp: { enabled: true } } } }) });
+const saved = (on = true) => ({ autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { promises: { enabled: on } }, parties: { agent: { followUp: { enabled: true } } } }) });
 
 const fakeStore = ({ events = [], drafts = [], offers = [] } = {}) => {
   const rows = [...events];

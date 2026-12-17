@@ -157,7 +157,9 @@ test("deleting the offer takes its attachments with it", async () => {
   const up = await req("POST", `/api/offers/${o.id}/deal/documents`, {
     name: "inspection.pdf", kind: "Inspection", data: dataUri(pdf("inspection")),
   });
-  await req("DELETE", `/api/offers/${o.id}`);
+  // A deal is deleted only from its own "Delete this offer…", which says it means the offer.
+  assert.equal((await req("DELETE", `/api/offers/${o.id}`)).status, 409, "a draft's delete can't take a deal");
+  assert.equal((await req("DELETE", `/api/offers/${o.id}?kind=offer`)).status, 200);
   assert.equal((await store.listDealDocs(o.id)).length, 0);
   assert.equal(await store.readDealDocBytes(up.json.document.id), null);
 });

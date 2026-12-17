@@ -429,7 +429,7 @@ test("a centroid has no address to adopt", () => {
 
 /* ---------- startUnderwrite's front door ---------- */
 
-const KEYS = { aiApiKey: "sk-ant-x", compsApiKey: "reapi-x", apifyToken: "apify-x" };
+const KEYS = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", compsApiKey: "reapi-x", apifyToken: "apify-x" };
 const start = (saved, store) => startUnderwrite({
   client: {}, locationId: "LOC", saved, store,
   contactId: "c1", message: "1234 NE 8th St", dryRun: true,
@@ -449,7 +449,7 @@ test("the default Zillow source needs no RealEstateAPI key at all", async () => 
   // so a location can run the whole pipeline without a RealEstateAPI account.
   _resetJobs();
   const { job } = await startWith(
-    { saved: { aiApiKey: "sk-ant-x", apifyToken: "apify-x" }, address: "1 Elm St" }
+    { saved: { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x" }, address: "1 Elm St" }
   );
   assert.ok(job, "started without compsApiKey");
 });

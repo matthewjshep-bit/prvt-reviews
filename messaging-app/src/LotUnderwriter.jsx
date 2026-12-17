@@ -7,9 +7,9 @@
 // The spread shows here, for Matt. The letter never prints it.
 
 import React from "react";
-import { Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
-import { blankLotDeal, sampleLotDeal } from "@shared/lot-underwrite.js";
+import { blankLotDeal } from "@shared/lot-underwrite.js";
 import { NumField, StepHead, TestBars, VerdictCard } from "./IncomeUnderwriter.jsx";
 
 const money = (v) => (Number.isFinite(v) ? fmtMoney(Math.round(v)) : "—");
@@ -107,10 +107,6 @@ export default function LotUnderwriter({ deal, setDeal, run, asking, priceOverri
                 className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">
                 <Plus className="h-3.5 w-3.5" /> Add a sold teardown
               </button>
-              <button type="button" onClick={() => setDeal(sampleLotDeal())}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <Sparkles className="h-3.5 w-3.5" /> Load sample deal (example figures)
-              </button>
             </div>
           </div>
         ) : (
@@ -148,8 +144,9 @@ export default function LotUnderwriter({ deal, setDeal, run, asking, priceOverri
           </div>
         )}
         <SuggestedTeardowns suggestions={suggestions} comps={comps} onAdd={(add) => patch({ comps: [...comps.filter((c) => c.label || c.price), ...add].slice(0, 30) })} />
+        {/* A draft saved off the old sample button still carries made-up sales. */}
         {deal.name && /example figures/i.test(deal.name) && (
-          <p className="mt-2 text-[11px] font-medium text-amber-700">{deal.name} — replace these with the real numbers before you send anything.</p>
+          <p className="mt-2 text-xs font-medium text-amber-800">{deal.name}: replace these with the real numbers before you send anything.</p>
         )}
       </div>
 

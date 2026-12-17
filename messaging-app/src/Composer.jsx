@@ -19,6 +19,9 @@ import { applyDraftAction, dismissReplyDraft, holdReplyDraft, sendReplyDraft } f
 import { actionLabel, ago, countdown, money } from "./ConversationOutbox.jsx";
 import { BTN, BTN_PRIMARY, Pill } from "./ui.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
+import { announceReply } from "./offer-sync.js";
+import { UnderContractConfirm } from "./UnderContract.jsx";
+import { draftOffer, replyGate } from "./pane-model.js";
 
 /**
  * draftReason(fb) → { code, note } | null — the draft's own why, from the
@@ -28,16 +31,27 @@ import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
 export const draftReason = (fb) => (fb?.category && isWordFeedback(fb.category) ? { code: fb.category, note: String(fb.note || "").trim() } : null);
 
 /**
- * <DraftComposer draft offerId sendsEnabled serverOffsetMs onDone textareaId lastInboundAt fb holdNote />
+ * sendOffLine(sendsEnabled) → what the box says when Send came back as a
+ * preview: in the send window's words (SendModal.jsx), not the server's
+ * switch. With sending on, the preview was a hiccup: try again.
+ */
+export const sendOffLine = (sendsEnabled) => (sendsEnabled ? "Nothing went out. Try again." : "Sending is turned off, so nothing went out.");
+
+/**
+ * <DraftComposer draft offerId sendsEnabled serverOffsetMs onDone textareaId lastInboundAt fb holdNote offers />
  *   lastInboundAt  when they last wrote (from the thread), so a draft older than that says so
  *   fb             useRowFeedback(…) of this row, or null
  *   holdNote       you stopped the bot on them: said above the box
+ *   offers         their offers as the pane has them: a draft naming a number
+ *                  of ours we've since changed says so, and Send asks twice
  */
-export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "", takesCompose = true }) {
+export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "", takesCompose = true, offers = [] }) {
   const [text, setText] = useState(d.reply || "");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
+  const [signing, setSigning] = useState(null);   // the "Mark under contract" suggestion he pressed
+  const [confirmed, setConfirmed] = useState(null);   // the words Send was pressed on with an old number in them
   const [, tick] = useState(0);
   const scheduled = d.status === "scheduled" && d.sendAt;
 
@@ -65,6 +79,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   const failedBand = d.exception && !d.exception.passed ? d.exception : null;
   const stale = lastInboundAt && d.createdAt && Date.parse(lastInboundAt) > Date.parse(d.createdAt);
   const reason = () => draftReason(fb);
+  const gate = replyGate(text, draftOffer(d, offers), confirmed);
 
   const run = async (label, fn) => {
     setBusy(label); setError("");
@@ -75,14 +90,18 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   const dismiss = () => run("dismiss", async () => {
     await fb?.commit();
     await dismissReplyDraft(d.id, reason());
+    announceReply(d.contactId, { sent: false });
   });
   const send = async () => {
     if (busy || !text.trim()) return;
+    // An old number of ours in it: the first press only says so.
+    if (!gate.ready) { setConfirmed(text); return; }
     setBusy("send"); setError("");
     try {
       await fb?.commit();
       const r = await sendReplyDraft(d.id, text, edited ? reason() : null);
       if (r.dryRun) { setPreview(true); setBusy(""); return; }
+      announceReply(d.contactId);
       onDone?.();
     } catch (e) { setError(e.message); setBusy(""); }
   };
@@ -117,6 +136,12 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         placeholder="Write the reply here"
       />
 
+      {gate.warn && (
+        <div role="alert" className="mt-1 flex items-start gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">
+          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {gate.warn}
+        </div>
+      )}
+
       {failedBand && (
         <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
           <span className="font-medium">Outside the band</span>{failedBand.reason ? ` — ${failedBand.reason}` : ""}
@@ -128,12 +153,18 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-slate-500">The bot suggests</span>
           {pending.map((a) => (
-            <button key={a.id} type="button" disabled={Boolean(busy)} onClick={() => run(a.id, () => applyDraftAction(d.id, a.id))}
-              className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition-colors hover:bg-violet-100 disabled:opacity-40"
-              title="Click to apply">
+            <button key={a.id} type="button" disabled={Boolean(busy)} onClick={() => (a.type === "promote_to_deal" ? setSigning(a) : run(a.id, () => applyDraftAction(d.id, a.id)))}
+              className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-100 disabled:opacity-40"
+              title={a.type === "promote_to_deal" ? "It says what starts first" : "Click to apply"}>
               <Play size={11} /> {busy === a.id ? "Applying…" : actionLabel(a)}
             </button>
           ))}
+        </div>
+      )}
+      {signing && pending.includes(signing) && (
+        <div className="mt-1.5">
+          <UnderContractConfirm offer={{ address: d.propertyAddress }} busy={Boolean(busy)} onClose={() => setSigning(null)}
+            onYes={async () => { await run(signing.id, () => applyDraftAction(d.id, signing.id)); setSigning(null); }} />
         </div>
       )}
       {(d.actions || []).some((a) => a.status === "failed") && (
@@ -148,7 +179,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         </span>
         {error && <span className="text-xs text-red-700">{error}</span>}
         {preview && !error && (
-          <span className="text-xs text-amber-700">Previewed only — {sendsEnabled ? "try again" : "set CARD_SENDS_ENABLED=true on the broker to send"}</span>
+          <span className="text-xs text-amber-700">{sendOffLine(sendsEnabled)}</span>
         )}
         {!preview && !error && (d.actions || []).some((a) => a.status !== "pending" && a.status !== "failed") && (
           <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check size={11} /> suggestions applied</span>
@@ -158,7 +189,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
             {busy === "dismiss" ? "Dismissing…" : "Dismiss"}
           </button>
           <button type="button" className={BTN_PRIMARY} disabled={Boolean(busy) || !text.trim()} onClick={send} title="⌘↵">
-            <Send size={13} /> {busy === "send" ? "Sending…" : scheduled ? "Send now" : "Send"}
+            <Send size={13} /> {busy === "send" ? "Sending…" : gate.warn && confirmed === text ? "Send as written" : scheduled ? "Send now" : "Send"}
           </button>
         </div>
       </div>

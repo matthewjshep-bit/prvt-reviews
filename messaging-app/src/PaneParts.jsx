@@ -22,7 +22,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, Ellipsis, ExternalLink, History, Loader2, MessageSquareWarning, Pencil } from "lucide-react";
 import { CARD_STAGES, CARD_STAGE_LABEL } from "@shared/ghl-stages.js";
 import { annotateCurrent } from "@shared/current-offer.js";
-import { Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
+import { BTN, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
+import { heldLine, needWhy, passesLine } from "./needs-view.js";
+import { draftButton } from "./pane-model.js";
+import { passAtOf } from "./offer-place.js";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { getContactTimeline, getGhlCard, ghlContactUrl, setGhlCardStage, setOfferStatus } from "./api.js";
@@ -38,7 +41,6 @@ import { defaultOfferFor, teachRowId } from "./work-queue.js";
 import { feedbackItemOf } from "./RowOps.jsx";
 import { dealHref } from "./links.js";
 
-const ACT = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40";
 // The pane's O key: open the offer over the page.
 export const OPEN_OFFER_EVENT = "work-open-offer";
 
@@ -200,7 +202,7 @@ export function GhlStageMenu({ contactId, party, card = undefined }) {
   return (
     <>
       <Menu label={`GHL stage: ${data?.stage || "no card"}. Move their card`} align="left" items={items} trigger={(
-        <span className={`ml-2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold ${data?.stage ? GHL_STAGE_CLS[data.key] || "bg-slate-100 text-slate-700" : "bg-slate-50 text-slate-500"}`}
+        <span className={`ml-2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-xs font-semibold ${data?.stage ? GHL_STAGE_CLS[data.key] || "bg-slate-100 text-slate-700" : "bg-slate-50 text-slate-500"}`}
           title={[data?.name ? `GHL Acquisitions stage: ${data.name}${data.cards > 1 ? ` · ${data.cards} cards` : ""}` : "No card on GHL's Acquisitions board", before].filter(Boolean).join(". ")}>
           {busy && <Loader2 size={10} className="animate-spin" aria-hidden="true" />}
           {label}
@@ -213,39 +215,46 @@ export function GhlStageMenu({ contactId, party, card = undefined }) {
   );
 }
 
-const passWhen = (iso) => {
-  try { return new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric" }); }
-  catch { return ""; }
-};
-
 /**
- * <NeedsMattLine contactId party card? />
- * Under their name while their card is in Needs Matt (Matt, 2026-10-29: "I
- * don't really have context as to why that was flagged"): the runner's one
- * line (shared/needs-matt.js needsMattWhy), when it landed, and for an
- * unpriced house when the bot passes it. The same read as the stage pill.
+ * <NeedsMattLine contactId party need? card? />
+ * Why this needs him, under their name (Matt, 2026-10-29: "I don't really
+ * have context as to why that was flagged"): the one line (shared/needs-matt.js
+ * needsMattWhy), when it landed, and for an unpriced house when it passes
+ * by itself. The list's row already carries it, so it shows at once and
+ * without GHL (2026-12-16); where there is no row (the companion), it comes
+ * from the same GHL read as the stage pill.
+ *   need  the row's own (offer.needsMatt), its pass time already checked
+ *         against the row (OfferPane.jsx)
+ *   offer the offer open in the pane: with one open, a card's item only
+ *         says it passes when this house can (offer-place.js passAtOf)
+ *   held  the bot's reply waiting on this person (offer.heldReply): why it
+ *         didn't go, when nothing else says why the row is here
  *   card  tests only: the card as GET /api/dashboard/ghl/card answers
  */
-export function NeedsMattLine({ contactId, party, card = undefined }) {
+export function NeedsMattLine({ contactId, party, need: rows = null, held = null, card = undefined, offer = null }) {
   const on = Boolean(contactId) && party !== "investor";
   const loaded = useLoad(on && card === undefined ? ghlCardKey(contactId) : null, () => getGhlCard(contactId), { maxAgeMs: 120000 });
   if (!on) return null;
   const data = card !== undefined ? card : loaded.data;
-  const need = data?.needsMatt;
+  const need = rows?.why ? rows : data?.needsMatt;
+  if (!need?.why && held) return <p className="mt-1 text-sm leading-snug text-rose-800"><span className="font-semibold">Needs you:</span> {heldLine(held)}</p>;
   if (!need?.why && !(data?.key === "needsMatt" && data?.status === "open")) return null;
   if (!need?.why) return <p className="mt-0.5 text-xs text-slate-500">Nothing open for you on file: what needed you is done, or the card was moved here by hand.</p>;
-  const landed = ago(need.landedAt);
+  const why = needWhy(need);
+  const landed = /waited/.test(why) ? "" : ago(need.at || need.landedAt);   // since when, as the row counts it
+  // A card's item names no house: with one open that can't pass, it doesn't say so.
+  const passAt = need === rows || !offer ? need.passAt : passAtOf(need, offer);
   return (
-    <p className="mt-0.5 text-xs leading-snug text-rose-800">
-      <span className="font-semibold">Needs you:</span> {need.why}
-      {landed ? <span className="text-slate-500"> · landed {landed}</span> : null}
-      {need.passAt ? <span className="text-slate-500"> · if it's still unpriced, the bot passes it {passWhen(need.passAt)}</span> : null}
+    <p className="mt-1 text-sm leading-snug text-rose-800">
+      <span className="font-semibold">Needs you:</span> {why}
+      {landed ? <span className="text-slate-600"> · {landed}</span> : null}
+      {passAt ? <span className="text-slate-600"> · {passesLine(passAt)} unless you price it</span> : null}
     </p>
   );
 }
 
 /** The person (their name opens their record) · the house, whole address · their GHL stage, and why it needs him. */
-export function PaneHeading({ item, targets, pane, fallback = "" }) {
+export function PaneHeading({ item, targets, pane, fallback = "", need = null, held = null }) {
   const street = String(item.address || pane.side.offer?.address || "").trim();
   const name = pane.name;
   return (
@@ -255,18 +264,21 @@ export function PaneHeading({ item, targets, pane, fallback = "" }) {
           ? <><ContactLink contactId={targets.contactId} name={name} party={targets.party} className="font-bold">{name}</ContactLink>{street ? <span> · {street}</span> : null}<GhlStageMenu contactId={targets.contactId} party={targets.party} /></>
           : (fallback || street || name || "Untitled")}
       </h2>
-      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} /> : null}
+      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} need={need} held={held} offer={pane.side.offer || null} /> : null}
     </>
   );
 }
 
-/** ⋯ — what the pane keeps out of the way: the page's own extras, then Feedback (T), their record, GHL. */
+/** ⋯ — what the pane keeps out of the way: the page's own extras, then Feedback (T), their record, GHL, and last anything that can't be undone. */
 function PaneMore({ pane, contactId, extra = [] }) {
+  const own = extra.filter((i) => !i.danger);
+  const last = extra.filter((i) => i.danger);
   const items = [
-    ...(extra.length ? [...extra, { key: "extra-divider", divider: true }] : []),
+    ...(own.length ? [...own, { key: "extra-divider", divider: true }] : []),
     { key: "feedback", label: "Feedback for the bot (T)", icon: <MessageSquareWarning size={13} />, onSelect: () => window.dispatchEvent(new Event(TEACH_EVENT)) },
     ...(contactId && pane.openContact ? [{ key: "history", label: "Their record and history", icon: <History size={13} />, onSelect: pane.openContact }] : []),
     ...(contactId ? [{ key: "ghl", label: "Open in GHL", icon: <ExternalLink size={13} />, onSelect: () => window.open(ghlContactUrl(contactId), "_blank", "noreferrer") }] : []),
+    ...(last.length ? [{ key: "danger-divider", divider: true }, ...last] : []),
   ];
   return (
     <Menu label="More" items={items} trigger={(
@@ -278,18 +290,14 @@ function PaneMore({ pane, contactId, extra = [] }) {
 }
 
 /**
- * <PaneActions pane item targets rowOfferId onStatusChanged onDealNav moreItems />
- * The app's own buttons on the person and the offer the left side shows.
- *   onStatusChanged(r)  after a status, Hot or Current change (r: the API's answer)
- *   onDealNav()         the Deals view, once a status made it a deal
- *   moreItems           the page's own ⋯ items (Menu items), on top
+ * useStatusChange({ pane, onStatusChanged }) → { busy, note, change(key) }
+ * The status menu's press, shared with "Mark under contract".
  */
-export function PaneActions({ pane, item, targets, rowOfferId = null, onStatusChanged, onDealNav = null, moreItems = [] }) {
+export function useStatusChange({ pane, onStatusChanged }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);   // { tone, text }
-  const offer = pane.side.offer;
-  const menuOffer = menuOfferOf(offer, pane.side.siblings);
-  async function onStatus(key) {
+  async function change(key) {
+    const offer = pane.side.offer;
     if (!offer || busy) return;
     setBusy(true); setNote(null);
     try {
@@ -304,18 +312,37 @@ export function PaneActions({ pane, item, targets, rowOfferId = null, onStatusCh
       setNote({ tone: "red", text: e.message || "That didn't change." });
     } finally { setBusy(false); }
   }
+  return { busy, note, change };
+}
+
+/**
+ * <PaneActions pane item targets rowOfferId status settings onUnderContract onDealNav moreItems />
+ * The app's own buttons on the person and the offer the left side shows.
+ *   status             useStatusChange's answer
+ *   onUnderContract()  "Mark under contract" was picked: ask first
+ *   onDealNav()        the Deals view, for a row that is a deal
+ *   moreItems          the page's own ⋯ items (Menu items), on top; `danger` ones last
+ * No Edit offer beside a main button that already opens the editor
+ * (ContactPane, pane-model.js draftButton).
+ */
+export function PaneActions({ pane, item, targets, rowOfferId = null, status, settings = null, onUnderContract, onDealNav = null, moreItems = [] }) {
+  const { busy, note } = status;
+  const offer = pane.side.offer;
+  const menuOffer = menuOfferOf(offer, pane.side.siblings);
+  const onStatus = (key) => (key === "accepted" ? onUnderContract() : status.change(key));
   const goDeals = onDealNav || ((x, extra) => { window.location.href = dealHref(x, extra); });
   return (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+    // On a phone the buttons run on from the main one, a row shorter.
+    <div className="contents md:ml-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-1.5">
       {note && <span className={`text-xs ${note.tone === "red" ? "text-red-700" : note.tone === "amber" ? "text-amber-700" : "text-emerald-700"}`}>{note.text}</span>}
       {menuOffer && (
         <span className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1" title="Status, Hot and Current for this offer">
           {/* Another of their offers is showing: say which one the menu changes. */}
           <span className="max-w-[12rem] truncate text-xs text-slate-500">{rowOfferId && offer.id !== rowOfferId && offer.address ? `${offer.address.split(",")[0]} ·` : "Status"}</span>
-          <StatusMenu offer={menuOffer} busy={busy} onSelect={onStatus} onDealNav={goDeals} />
+          <StatusMenu offer={menuOffer} busy={busy} onSelect={onStatus} onDealNav={goDeals} settings={settings} />
         </span>
       )}
-      {(offer || pane.offerId) && <button type="button" className={ACT} disabled={!offer} onClick={() => pane.edit(offer)} title="The full offer (O)"><Pencil size={12} /> Edit offer</button>}
+      {(offer || pane.offerId) && !draftButton(offer, settings) && <button type="button" className={BTN} disabled={!offer} onClick={() => pane.edit(offer)} title="The full offer (O)"><Pencil size={12} /> Edit offer</button>}
       <CallButton contactId={targets.contactId} name={pane.name} party={targets.party} offerId={offer?.id || pane.offerId || null} address={offer?.address || item.address || ""} />
       <CoachIdeas coach={pane.coach} onChanged={pane.coachReload} />
       <PaneMore pane={pane} contactId={targets.contactId} extra={moreItems} />
@@ -351,15 +378,18 @@ export function PaneBody({ pane, item, targets, convo, settings = null, bodies =
         {tabBtn("conversation", "Conversation")}
         {tabBtn("offer", "Offer")}
       </div>
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      {/* Both sides fill the pane and scroll inside it, so the reply box is
+          always on screen; minmax(0,…) lets long messages wrap on a phone. */}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className={`${tab === "offer" ? "block" : "hidden"} min-h-0 overflow-y-auto lg:block lg:border-r lg:border-slate-200`}>
           <OfferPanelBody offer={side.offer} siblings={side.siblings} item={{ ...item, offerId: pane.offerId }} loading={side.loading || pane.theirs.loading} error={side.error}
-            replaced={side.replaced} onRequote={pane.requote} requoting={pane.requoting} onSelectOffer={pane.setOfferId} onEdit={pane.edit} />
+            replaced={side.replaced} onRequote={pane.requote} requoting={pane.requoting} onSelectOffer={pane.setOfferId} onEdit={pane.edit} settings={settings} />
         </div>
-        <div className={`${tab === "conversation" ? "flex" : "hidden"} h-[65vh] min-h-0 flex-col lg:flex lg:h-auto`}>
+        <div className={`${tab === "conversation" ? "flex" : "hidden"} min-h-0 min-w-0 flex-col lg:flex`}>
+          {/* Their offers as this side has them: the reply box says when the bot's draft names a number of ours we've since changed. */}
           {bodies
-            ? <ConversationPanelBody {...convo} thread={bodies.thread} />
-            : <ConversationPanel {...convo} />}
+            ? <ConversationPanelBody {...convo} thread={bodies.thread} offers={[side.offer, ...(side.siblings || [])]} />
+            : <ConversationPanel {...convo} offers={[side.offer, ...(side.siblings || [])]} />}
         </div>
       </div>
 

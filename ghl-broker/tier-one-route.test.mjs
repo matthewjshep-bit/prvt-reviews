@@ -314,7 +314,7 @@ test("a Tier 1 card with a house and no number starts its own underwrite, once a
   const started = [];
   const deps = { startUnderwrite: async (a) => { started.push(a); return { job: { id: "j" } }; } };
   assert.equal(await maybeUnderwriteTierOne({ client: ghl.client, locationId: LOC, saved: {}, store, deps, now: TEN_AM }), null, "off by default");
-  const on = { tierOne: { autoUnderwrite: true } };
+  const on = { autoPricing: { enabled: true }, tierOne: { autoUnderwrite: true } };
   const r = await maybeUnderwriteTierOne({ client: ghl.client, locationId: LOC, saved: on, store, deps, now: TEN_AM });
   assert.equal(r.started, 1);
   assert.deepEqual(started.map((a) => [a.contactId, a.address]), [["named", "41 Fixer Ave, Kent, WA 98031"]]);
@@ -329,7 +329,7 @@ test("a run left running by a deploy is retried after half an hour", async () =>
   const { LOC, ghl } = await tierOneBoard();
   await store.setJobCursor(LOC, "tierOneUnderwrite", { at: new Date(TEN_AM - 40 * 60000).toISOString(), doc: { day: "2026-10-13", started: 0, tries: 1, running: true } });
   const started = [];
-  const r = await maybeUnderwriteTierOne({ client: ghl.client, locationId: LOC, saved: { tierOne: { autoUnderwrite: true } }, store,
+  const r = await maybeUnderwriteTierOne({ client: ghl.client, locationId: LOC, saved: { autoPricing: { enabled: true }, tierOne: { autoUnderwrite: true } }, store,
     deps: { startUnderwrite: async (a) => { started.push(a); return {}; } }, now: TEN_AM });
   assert.equal(r.started, 1);
   assert.equal((await store.getJobCursor(LOC, "tierOneUnderwrite")).doc.tries, 2);
@@ -455,7 +455,7 @@ test("only explicit unlimited review mode can pass the daily total and it keeps 
   const {LOC,ghl}=await tierOneBoard();
   await store.setJobCursor(LOC,"tierOneUnderwrite",{at:new Date(TEN_AM-7200000).toISOString(),doc:{day:"2026-10-13",started:10,tries:1}});
   const tierOne={autoUnderwrite:true,underwriteMax:10};
-  const args={client:ghl.client,locationId:LOC,store,now:TEN_AM,saved:{tierOne},deps:{startUnderwrite:async()=>({job:{id:"one"}})}};
+  const args={client:ghl.client,locationId:LOC,store,now:TEN_AM,saved:{autoPricing:{enabled:true},tierOne},deps:{startUnderwrite:async()=>({job:{id:"one"}})}};
   assert.equal(await maybeUnderwriteTierOne(args),null);
   tierOne.underwriteUnlimited="true";
   assert.equal(await maybeUnderwriteTierOne(args),null);

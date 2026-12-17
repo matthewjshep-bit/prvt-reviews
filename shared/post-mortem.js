@@ -17,7 +17,7 @@
 //
 // Pure. Threads, events and the AI's reading come in as plain data.
 
-import { calculateOffers, effectiveSettings, underwriteMode } from "./offer-calc.js";
+import { calculateOffers, effectiveSettings, savedUnderwriteMode } from "./offer-calc.js";
 import { PASS_REASONS, PASS_REASON_LABEL, normalizePassReason, summarizeFeedback } from "./conversation-ai.js";
 import { normalizeUnderwriteChecks, summarizeChecks } from "./underwrite-checks.js";
 import { parseThread, PASS_RE } from "./deal-feedback.js";
@@ -610,7 +610,7 @@ const CHECKS_DIAL = Object.freeze({ affects: "all", affectsNote: "Every new offe
  */
 export function lessons({ postMortems = [], controls = [], settings = {}, now = Date.now() } = {}) {
   const s = effectiveSettings(settings);
-  const engineMode = underwriteMode(settings) === "engine";
+  const engineMode = savedUnderwriteMode(settings) === "engine";
   const ev = engineMode ? { maoPct: s.pricingV2.maoPct, targetFee: s.pricingV2.targetFee, minFee: s.pricingV2.minFee } : null;
   // The calculator's own dials (maoPctOfArv, wholesaleFee, underwriteMode): every offer, or hand pricing only.
   const calcDial = ev
@@ -872,7 +872,7 @@ export function lessons({ postMortems = [], controls = [], settings = {}, now = 
     generatedAt: new Date(now).toISOString(),
     sample: { failed: failed.length, controls: ctrl.length, failedDeals: failed.map(name), controlDeals: ctrl.map(name) },
     current: { underwriteMode: s.underwriteMode, maoPctOfArv: s.maoPctOfArv, wholesaleFee: s.wholesaleFee, cashPctOfArv: s.cashPctOfArv, repairBuffer: s.repairBuffer, underwriteChecks: uwc,
-      autoUnderwriteMode: underwriteMode(settings), engine: ev },
+      autoUnderwriteMode: savedUnderwriteMode(settings), engine: ev },
     engineLine,
     metrics,
     recommendations: recs,

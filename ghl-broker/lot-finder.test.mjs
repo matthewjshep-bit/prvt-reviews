@@ -147,7 +147,7 @@ test("with OWNER_SMS_ENABLED on too, the first text schedules itself, and a repl
     assert.ok(d.sendAt);
   } finally { delete process.env.OUTREACH_IMPORTS_ENABLED; delete process.env.OWNER_SMS_ENABLED; }
   // The bot answers an owner with the owner playbook (reply-agent.js); it only
-  // hands the thread off when Autopilot → Lots has the bot off for owners.
+  // hands the thread off when Luxury → Lot finder has the bot off for owners.
   assert.equal(handsOffReason({ lotOwner: true, laneBotOff: false }), "");
   assert.match(handsOffReason({ lotOwner: true, laneBotOff: true }), /the bot is off for owners/);
   assert.equal(handsOffReason({ lotOwner: false, gatekeeper: false }), "");

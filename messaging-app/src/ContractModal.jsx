@@ -1,10 +1,11 @@
 // ContractModal.jsx — fill in the blanks of the Purchase & Sale contract for
 // one offer and render it as a text PDF on the server. Only the fill-ins live
-// here; clause wording is edited in Settings → Purchase & sale contract.
+// here; clause wording is edited in Settings → Contracts → Purchase contract for other states.
 // Regenerating rehydrates the last-used fields from offer.contract.fields.
 
 import React, { useState } from "react";
 import { FileText, Loader2, X } from "lucide-react";
+import Dialog from "./Dialog.jsx";
 import { generateContract } from "./api.js";
 
 const INPUT_CLS =
@@ -61,8 +62,7 @@ export default function ContractModal({ offer, settings, onClose, onGenerated })
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Purchase and sale contract" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="text-lg font-bold">Purchase &amp; sale contract</div>
@@ -70,7 +70,7 @@ export default function ContractModal({ offer, settings, onClose, onGenerated })
               {offer.address || "Offer"} · {offer.contactName || offer.contactId}
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -97,7 +97,7 @@ export default function ContractModal({ offer, settings, onClose, onGenerated })
         </div>
 
         <div className="mt-2 text-xs text-slate-500">
-          Empty fields print as blank lines to fill in by hand. Clause wording is edited in Settings → Purchase &amp; sale contract.
+          Empty fields print as blank lines to fill in by hand. Clause wording is edited in Settings → Contracts → Purchase contract for other states.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -113,7 +113,6 @@ export default function ContractModal({ offer, settings, onClose, onGenerated })
             </a>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

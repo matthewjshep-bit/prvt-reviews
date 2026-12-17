@@ -55,15 +55,17 @@ function stubFetch(homeType = "SINGLE_FAMILY", more = {}) {
 }
 const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
 const client = { call: async () => ({}) };
-const draftOnly = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", autoUnderwriteMode: "draft" };
+const draftOnly = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", autoUnderwriteMode: "draft" };
 const noOffer = { createOffer: async () => { throw new Error("draft only makes no offer"); },
   onOfferCreated: async () => { throw new Error("draft only floats nothing"); } };
 
-test("the mode reads draft only when it says so, and full otherwise", () => {
-  assert.equal(underwriteMode({ autoUnderwriteMode: "draft" }), "draft");
-  assert.equal(underwriteMode({ autoUnderwriteMode: " Draft " }), "draft");
-  for (const v of [undefined, "", "full", "anything"]) assert.equal(underwriteMode({ autoUnderwriteMode: v }), "full");
-  assert.equal(underwriteMode(), "full");
+test("the mode reads draft only when it says so, and full otherwise, and a person prices by hand until automatic pricing is on", () => {
+  const on = { autoPricing: { enabled: true } };
+  assert.equal(underwriteMode({ ...on, autoUnderwriteMode: "draft" }), "draft");
+  assert.equal(underwriteMode({ ...on, autoUnderwriteMode: " Draft " }), "draft");
+  for (const v of [undefined, "", "full", "anything"]) assert.equal(underwriteMode({ ...on, autoUnderwriteMode: v }), "full");
+  for (const v of [undefined, "full", "draft", "engine"]) assert.equal(underwriteMode({ autoUnderwriteMode: v }), "manual");
+  assert.equal(underwriteMode(), "manual");
 });
 
 test("with draft only on, a house an agent names becomes a draft for Matt to price — no comp search, no photo scan, no offer", async () => {
@@ -196,7 +198,7 @@ test("a text that names the same street, or none, prices the house as before", a
 const skeleton = { ...draftOnly, autoUnderwriteMode: "skeleton", autoUnderwriteDailyCap: 1 };
 
 test("with skeleton on, a house an agent names becomes a draft with just the agent and the address — nothing looked up, nothing bought", async () => {
-  assert.equal(underwriteMode({ autoUnderwriteMode: "skeleton" }), "skeleton");
+  assert.equal(underwriteMode(skeleton), "skeleton");
   _resetJobs();
   const { calls, restore } = stubFetch();
   try {

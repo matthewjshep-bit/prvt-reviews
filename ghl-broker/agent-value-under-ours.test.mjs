@@ -115,7 +115,7 @@ async function run({ subject = { sqft: 1500, photos: 12 }, near = NEAR, take = n
   const locationId = `LOC-their-value-${++n}`;
   const contactId = `agent-${n}`;
   const made = [];
-  const saved = { aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
+  const saved = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x" };
   // What the agent told us, the way the reply agent files it (4c).
   if (take) {
     await store.appendContactEvents(locationId, contactId, [{

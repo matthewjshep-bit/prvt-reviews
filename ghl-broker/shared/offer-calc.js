@@ -153,6 +153,9 @@ export const DEFAULT_OFFER_SETTINGS = {
   // the spend ceiling, because each run costs Apify credits and two Claude
   // vision calls. See ghl-broker/auto-underwrite.js.
   autoUnderwriteDailyCap: 25,
+  // Automatic pricing (2026-12-16), off: a person prices every house. An
+  // absent key is off. See autoPricingOn below.
+  autoPricing: { enabled: false },
   // "full": comps, photo scan and a priced offer. "draft" (Matt, 2026-10-16):
   // the run stops after the listing's facts and saves a draft for him to
   // price by hand — no comps bought, no photo scan, nothing floated. A run a
@@ -334,22 +337,65 @@ export function netComparison(cashAmount, s = {}) {
   };
 }
 
-// Merge partial settings over the defaults (one level deep + company).
 /**
- * underwriteMode(saved) → "skeleton" | "draft" | "full" (anything else is full)
+ * Automatic pricing (2026-12-16): one switch over everything that prices a
+ * house with nobody asking. Off unless saved on, so an account that never
+ * touched it prices by hand. The engine, Bricked and mode settings stay saved
+ * underneath and come back as they were when it is turned on.
+ *
+ * `since` is when it was last turned on, stamped by the broker
+ * (stampAutoPricing): only houses named after that are the machine's.
+ */
+export const autoPricingOn = (saved) => saved?.autoPricing?.enabled === true;
+
+export function normalizeAutoPricing(v) {
+  const since = Date.parse(v?.since || "");
+  return { enabled: v?.enabled === true, ...(Number.isFinite(since) ? { since: new Date(since).toISOString() } : {}) };
+}
+
+/** May the machine price a house that came in at `at`? Not one from before the switch went on. */
+export function machineMayPrice(saved, at = Date.now()) {
+  if (!autoPricingOn(saved)) return false;
+  const since = Date.parse(saved.autoPricing.since || "");
+  if (!Number.isFinite(since)) return true;
+  const t = typeof at === "number" ? at : Date.parse(at || "");
+  return Number.isFinite(t) && t >= since;
+}
+
+/**
+ * stampAutoPricing(next, prev, now) → what to save
+ *
+ * `since` is the broker's: off → on stamps it, a save that leaves the switch
+ * on keeps it, and a client's own value is never read.
+ */
+export function stampAutoPricing(next, prev, now = Date.now()) {
+  if (next?.enabled !== true) return { enabled: false };
+  const was = normalizeAutoPricing(prev);
+  return { enabled: true, ...(was.enabled ? (was.since ? { since: was.since } : {}) : { since: new Date(now).toISOString() }) };
+}
+
+/**
+ * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)
+ *
+ * How the machine prices when automatic pricing is on. Read directly only by
+ * Lessons, which describes runs from before it was off.
  *
  * skeleton (Matt, 2026-10-19: "just agent/address is fine, NO AUTOUNDERWRITE"):
  * a house an agent names is a draft with the agent and the address, nothing
  * bought — no Zillow facts, no comps, no photo scan. draft: the same with the
  * listing's facts. full: the machine prices it.
  */
-export function underwriteMode(saved = {}) {
+export function savedUnderwriteMode(saved = {}) {
   const m = String(saved?.autoUnderwriteMode || "").trim().toLowerCase();
   // "engine" (2026-11-04): our own comps and photo scope on every named house, priced by the offer
   // engine (shared/price-engine.js); Bricked only when our read is unsure.
   return m === "skeleton" || m === "draft" || m === "engine" ? m : "full";
 }
 
+/** underwriteMode(saved) → "manual" while automatic pricing is off, else savedUnderwriteMode. */
+export const underwriteMode = (saved = {}) => (autoPricingOn(saved) ? savedUnderwriteMode(saved) : "manual");
+
+// Merge partial settings over the defaults (one level deep + company).
 export function effectiveSettings(overrides = {}) {
   const s = { ...DEFAULT_OFFER_SETTINGS, ...(overrides || {}) };
   // The nested blobs need their own merge — a saved partial would otherwise
@@ -365,6 +411,7 @@ export function effectiveSettings(overrides = {}) {
   if ((overrides || {}).underwriteCalibration !== undefined) s.underwriteCalibration = normalizeUnderwriteCalibration(overrides.underwriteCalibration);
   // The offer engine v2: every key present and in range, every switch off unless saved true.
   s.pricingV2 = normalizePricingV2((overrides || {}).pricingV2);
+  s.autoPricing = normalizeAutoPricing((overrides || {}).autoPricing);
   return s;
 }
 

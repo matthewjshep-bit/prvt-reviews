@@ -18,5 +18,5 @@ test("the funnel's countered and accepted shares are of the offers sent in this 
   expect(k["Offers sent"].value).toBe(2);
   expect(k["Countered"].value).toBe("1 · 50%");
   expect(k["Accepted"].value).toBe("0 · 0%");
-  expect(k["Accepted"].hint).toBe("of the offers sent in this window");
+  expect(k["Accepted"].hint).toBe("of the offers sent in this period");
 });

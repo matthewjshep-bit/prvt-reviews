@@ -21,7 +21,7 @@ const LOC = "LOC-sc";
 const EVENING = Date.parse("2026-11-20T03:30:00Z"); // 7:30pm Pacific
 const ADDRESS = "4417 Somerset Ln, Everett, WA 98203";
 const SLACK = { enabled: true, channels: { underwrites: "C0123456789" }, streams: { underwrites: true } };
-const shadowOn = { pricingV2: { shadow: true }, slackBotToken: "xoxb-test", slack: SLACK };
+const shadowOn = { autoPricing: { enabled: true }, pricingV2: { shadow: true }, slackBotToken: "xoxb-test", slack: SLACK };
 
 const record = (address, over = {}) => ({ houseKey: houseKey(address), address, firstAt: "2026-11-10T18:00:00Z",
   reads: {}, v2: { arv: 600000, rehab: 90000, walkAway: 315000, open: 300000, grade: "A", triage: "workable", at: "2026-11-10T18:00:00Z" }, history: [], outcome: null, evidence: [], ...over });
@@ -88,7 +88,7 @@ test("the evening's card is kept for Lessons to read, and it knows the seller's 
   await store.appendContactEvents(LOC2, "c9", [{ type: "property_details", at: "2026-11-12T18:00:00Z", address: addr, data: { sellerAsk: 300000 }, dedupeKey: "pd:c9:1" }]);
   const { storedScorecard } = await import("./price-scorecard.js");
   assert.equal(await storedScorecard({ store, locationId: LOC2 }), null, "nothing until the evening run");
-  const r = await maybeRunPriceScorecard({ store, locationId: LOC2, saved: { pricingV2: { shadow: true } }, now: EVENING, deps: { fetchListings: async () => new Map() } });
+  const r = await maybeRunPriceScorecard({ store, locationId: LOC2, saved: { autoPricing: { enabled: true }, pricingV2: { shadow: true } }, now: EVENING, deps: { fetchListings: async () => new Map() } });
   assert.ok(r);
   const kept = await storedScorecard({ store, locationId: LOC2 });
   assert.equal(kept.card.total.n, 1);

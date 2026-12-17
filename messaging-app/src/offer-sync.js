@@ -71,6 +71,42 @@ export function onOfferChanged(fn) {
   };
 }
 
+/* ---------- you answered someone ---------- */
+
+// Who was answered from this browser, and when: contactId → { at, sent }.
+// `sent` false is a held reply dismissed, with nothing said to them. The
+// Offers page reads it so a row you just dealt with leaves Needs you at once,
+// not when the lists are next read (offer-place.js needsYou). Kept for the
+// session, so it outlives the page it was pressed on.
+const replied = new Map();
+const REPLIED = "shepflips:replied";
+export const repliesHere = () => new Map(replied);
+
+/** announceReply(contactId, { sent }) — a reply went to them, or the held one was dismissed (`sent` false). */
+export function announceReply(contactId, { sent = true } = {}) {
+  if (!contactId) return;
+  const msg = { replied: contactId, sent: Boolean(sent), at: Date.now() };
+  replied.set(contactId, { at: msg.at, sent: msg.sent });
+  try { window.dispatchEvent(new CustomEvent(REPLIED, { detail: msg })); } catch { /* no window (tests, SSR) */ }
+  try { openChannel()?.postMessage(msg); } catch { /* a closed channel is not worth a reply */ }
+}
+
+/** onReplied(fn) → unsubscribe; fn(contactId) for a reply from this window or another on this origin (the side window). */
+export function onReplied(fn) {
+  if (typeof window === "undefined") return () => {};
+  const onLocal = (e) => fn(e.detail.replied);
+  const onRemote = (e) => {
+    const msg = e?.data || {};
+    if (!msg.replied) return;
+    replied.set(msg.replied, { at: msg.at || Date.now(), sent: msg.sent !== false });
+    fn(msg.replied);
+  };
+  const ch = openChannel();
+  window.addEventListener(REPLIED, onLocal);
+  ch?.addEventListener?.("message", onRemote);
+  return () => { window.removeEventListener(REPLIED, onLocal); ch?.removeEventListener?.("message", onRemote); };
+}
+
 /** Is this announcement about the offer (or the agent) a view is showing? */
 export function concerns(msg, { offerIds = [], contactId = null } = {}) {
   if (!msg) return false;

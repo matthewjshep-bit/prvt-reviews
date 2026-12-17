@@ -44,6 +44,7 @@ import { normalizeConversationAi } from "./shared/conversation-ai.js";
 import { normalizeSlack, slackOn, streamOn } from "./shared/slack-notify.js";
 import { deliveryVerdict } from "./shared/delivery.js";
 import { answersInbound } from "./shared/follow-up.js";
+import { ownersPaused } from "./shared/lot-finder.js";
 import { spreadAcrossDay, machineHours } from "./conversation-scheduler.js";
 import {
   LANE_BREAKER_CURSOR, LANE_MAX_READS, LANE_MIN_AGE_MS, LANE_MAX_AGE_MS,
@@ -342,7 +343,7 @@ export async function laneBreakerStatus({ store = defaultStore, locationId, save
   const trips = Object.entries(doc.trips || {}).filter(([, t]) => t?.at)
     .map(([kind, t]) => ({ kind, label: laneLabel(kind), at: t.at, rule: t.rule || "", why: t.why || "", held: Number(t.held) || 0, counts: t.counts || null }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  return { enabled: cfg.enabled, trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
+  return { enabled: cfg.enabled, ownersPaused: ownersPaused(saved?.lotFinder), trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
 }
 
 /* ---------- the tick ---------- */

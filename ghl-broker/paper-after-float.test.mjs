@@ -243,7 +243,7 @@ test("a big house with no read from the agent gets no written offer by machine w
 
 test("a listed house far under the seller's number is stamped no-fit for Matt, with no number floated and no paper", async () => {
   const saved = await store.getOfferSettings(LOC);
-  await store.saveOfferSettings(LOC, { ...saved, aiApiKey: "k", conversationAi: { enabled: true, parties: { agent: {
+  await store.saveOfferSettings(LOC, { ...saved, autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: { enabled: true, parties: { agent: {
     realmCheck: { enabled: true }, takeCheck: { enabled: true }, listedFirst: { enabled: true, minPctOfTheirs: 75 } } } } });
   const offer = await store.createOffer({
     id: crypto.randomUUID(), locationId: LOC, contactId: "agent-far", contactName: "Pat Agent", address: "18 Fern Way, Kent, WA 98030",

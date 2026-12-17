@@ -1,0 +1,110 @@
+// offers-list.test.jsx — the Offers page as someone opens it: what needs a
+// person, each with a reason and one button (2026-12-16). Names invented.
+import { test, expect } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import OffersHistory from "../OffersHistory.jsx";
+import { PeopleFound } from "../OfferList.jsx";
+
+const ago = (d) => new Date(Date.now() - d * 86400000).toISOString();
+const ahead = (d) => ago(-d);
+const went = [{ ts: ago(5), channels: ["sms"], results: { sms: { ok: true } } }];
+const nudge = { who: "machine", kind: "offer_nudge", label: "Nudge", at: ahead(2) };
+const book = [
+  { id: "elm", contactId: "a", contactName: "Dana Rowe", address: "12 Elm St, Kent, WA 98030", cashAmount: 300000, status: "sent", sends: went, createdAt: ago(6), nextFollowUp: nudge },
+  { id: "oak", contactId: "b", contactName: "Kim Hale", address: "4 Oak Ave, Kent, WA 98030", cashAmount: 590000, status: "countered", counter: { amount: 655000 }, sends: went, createdAt: ago(7), nextFollowUp: nudge },
+  { id: "birch", contactId: "c", contactName: "Lee Marsh", address: "1 Birch Ln, Kent, WA 98030", cashAmount: 0, status: "draft", createdAt: ago(1), askingPrice: 370000, arv: 491000, repairs: 128000, autoUnderwrite: { message: "Seller wants a quick close https://example.test/x [listing link]" } },
+  { id: "old", contactId: "c", contactName: "Lee Marsh", address: "8 Ash Ct, Kent, WA 98030", cashAmount: 0, status: "draft", createdAt: ago(60) },
+  { id: "deal", contactId: "d", contactName: "Pat Quill", address: "7 Cedar Ct, Kent, WA 98030", cashAmount: 200000, status: "accepted", deal: { stage: "under_contract" }, createdAt: ago(20) },
+  { id: "done", contactId: "e", contactName: "Sam Lee", address: "3 Fir St, Kent, WA 98030", cashAmount: 200000, status: "passed", createdAt: ago(20) },
+];
+const needs = [{ contactId: "c", kind: "price", offerId: "birch", why: "Price it on 1 Birch Ln: the agent has waited 6 days for our number", passAt: ahead(2), landedAt: ago(4) }];
+const held = [{ draftId: "x", contactId: "z", name: "Ana Frost", address: null, at: ago(2), text: "Do you buy condos?" }];
+const render = (props = {}) => renderToStaticMarkup(<OffersHistory initialOffers={book} onDeal={() => {}} {...props} />);
+const shown = (html) => [...html.matchAll(/data-(?:offer|person)-row="([^"]+)"/g)].map((m) => m[1]);
+const at = (search, fn) => {
+  globalThis.window = { location: { search, pathname: "/" }, history: { replaceState() {} } };
+  try { return fn(); } finally { delete globalThis.window; }
+};
+
+test("the page opens on what needs you, each with a reason, one button and the day it passes by itself", () => {
+  const html = render({ needs, heldReplies: held });
+  expect(shown(html)).toEqual(["birch", "z"]);
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Needs you <b>2<\/b>/);
+  expect(html).toContain("The agent has waited 6 days for our number");
+  expect(html).toContain('aria-label="Price it: 1 Birch Ln"');
+  expect(html).toContain("Passes automatically ");
+  expect(html).toContain("They wrote: “Do you buy condos?”");
+  expect(html).toContain('aria-label="Reply: Ana Frost"');
+});
+
+test("a house waiting on a price shows what the agent gave us to price it from", () => {
+  const html = render({ needs });
+  expect(html).toContain("Asking $370K · ARV $491K · Repairs $128K · They said: “Seller wants a quick close”");
+});
+
+test("a countered row says what they want beside our number", () => {
+  const html = at("?filter=active", () => render());
+  expect(shown(html)).toEqual(["oak", "elm"]);
+  expect(html).toContain("$590,000");
+  expect(html).toContain("They want $655,000");
+  expect(html).toContain("Automatic · follow-up text");
+  expect(html).not.toContain("sf-act");   // nothing for a person to press
+});
+
+// 2026-12-16 walk (W4): a house agreed at $322,000 still read "They want $345,000" under it.
+test("an agreed house shows the agreed price, not their old counter", () => {
+  const agreed = { ...book[1], cashAmount: 322000, counter: { amount: 345000 }, agreed: { amount: 322000, at: ago(0), via: "acceptance" } };
+  const html = at("?filter=all", () => render({ initialOffers: [agreed] }));
+  expect(html).toContain("$322,000");
+  expect(html).toContain("Agreed $322,000");
+  expect(html).not.toContain("They want $345,000");
+});
+
+test("with nothing waiting it opens on Active, not on an empty list", () => {
+  const html = render();
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Active <b>2<\/b>/);
+  expect(shown(html)).toEqual(["oak", "elm"]);
+});
+
+test("old drafts fold under Not sent yet with their count, and an old link to them opens the fold", () => {
+  const html = at("?filter=draft", () => render());
+  expect(shown(html)).toEqual(["birch"]);
+  expect(html).toContain("Show 1 older");
+  expect(shown(at("?filter=olddraft", () => render()))).toEqual(["birch", "old"]);
+});
+
+test("search covers every offer, whichever tab you were on, and no tab looks picked", () => {
+  const html = at("?filter=needs&q=kent", () => render());
+  expect(shown(html).sort()).toEqual(["birch", "deal", "done", "elm", "oak", "old"]);
+  expect(html).not.toContain('aria-pressed="true"');
+  expect(html).toContain("6 results for “kent”");
+  // A deal isn't in a tab; search finds it and its button goes to it.
+  expect(html).toContain('aria-label="Open deal: 7 Cedar Ct"');
+});
+
+test("a search with no offer says so and offers to start one", () => {
+  const html = at("?q=nowhere", () => render({ onNew: () => {} }));
+  expect(html).toContain("No offer matches “nowhere”");
+  expect(html).toMatch(/<button[^>]*>New offer<\/button>/);
+});
+
+test("people are in the same search, offer or not", () => {
+  const html = renderToStaticMarkup(<PeopleFound q="fro" onOpen={() => {}} initial={[{ id: "z", name: "Ana Frost" }]} />);
+  expect(html).toContain("<h2>People</h2>");
+  expect(html).toContain("Ana Frost");
+  expect(renderToStaticMarkup(<PeopleFound q="zz" onOpen={() => {}} initial={[]} />)).toContain("No person in GoHighLevel matches “zz”");
+});
+
+test("Luxury keeps its sellers first, with no tabs of its own", () => {
+  const html = render({ sellerView: true });
+  expect(html).toContain("All luxury offers");
+  expect(html).not.toContain("Needs you");
+});
+
+// 2026-12-16: the pane had its own arrows under the page's "offer 3 of 21".
+test("an open offer has one way to step through the list: the row with Back to list", () => {
+  const html = at("?offer=oak&filter=active", () => render());
+  expect(html).toContain("Back to list");
+  for (const s of ['aria-label="Previous offer"', 'aria-label="Next offer"']) expect(html.split(s)).toHaveLength(2);
+});
