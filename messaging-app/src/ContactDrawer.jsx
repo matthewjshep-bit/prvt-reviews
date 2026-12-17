@@ -48,9 +48,12 @@ export const DRAWER_REPLY_ID = "drawer-reply";
  * POST /api/contacts/:id/reply). Same sends switch, same dry-run preview.
  * It doesn't take a Hold's words (COMPOSE_EVENT): those are for the work
  * pane's person, and the drawer may show someone else (2026-12-10 review).
- *   data  GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
+ *   data    GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
+ *   offers  their offers from the record: a draft naming a number of ours
+ *           we've since changed says so above Send, and Send asks twice, as
+ *           in the work pane (2026-12-16 walk, N5)
  */
-export function DrawerReplyBody({ contactId, name = "", data = null, error = "", lastInboundAt: wroteAt = null, onDone }) {
+export function DrawerReplyBody({ contactId, name = "", data = null, error = "", lastInboundAt: wroteAt = null, onDone, offers = [] }) {
   if (!data) {
     return <div className="px-3 py-2.5 text-xs text-slate-500">{error ? `Couldn't read their open draft — ${error}` : "Loading the reply box…"}</div>;
   }
@@ -58,13 +61,13 @@ export function DrawerReplyBody({ contactId, name = "", data = null, error = "",
   const sendsEnabled = Boolean(data.sendsEnabled);
   const serverOffsetMs = data.now ? Date.now() - Date.parse(data.now) : 0;
   return targets.draft
-    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} lastInboundAt={wroteAt} takesCompose={false} />
+    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} lastInboundAt={wroteAt} takesCompose={false} offers={offers} />
     : <HandReply key={contactId} contactId={contactId} offerId={null} name={name} sendsEnabled={sendsEnabled} onSent={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />;
 }
 
 // What they said, and the box to answer it in. The thread is the work pane's
 // read (same cache key), so opening both reads GHL once.
-function DrawerConversation({ contactId, name, onSent }) {
+function DrawerConversation({ contactId, name, onSent, offers = [] }) {
   const t = useLoad(threadKey(contactId), loadThread(contactId), { maxAgeMs: 30000 });
   const dl = useLoad(draftsKey(contactId), loadDrafts(contactId), { maxAgeMs: 30000 });
   const done = () => { forget(draftsKey(contactId)); dl.reload(); t.reload(); onSent?.(); };
@@ -76,7 +79,7 @@ function DrawerConversation({ contactId, name, onSent }) {
       </div>
       <ThreadBox thread={t.data} error={t.error} who={contactId} className="max-h-[45vh] min-h-[5rem]" />
       <div className="border-t border-slate-200">
-        <DrawerReplyBody contactId={contactId} name={name} data={dl.data} error={dl.error} lastInboundAt={lastInboundAt(t.data)} onDone={done} />
+        <DrawerReplyBody contactId={contactId} name={name} data={dl.data} error={dl.error} lastInboundAt={lastInboundAt(t.data)} onDone={done} offers={offers} />
       </div>
     </section>
   );
@@ -214,6 +217,8 @@ export function ContactRecordBody({ contactId, party: hint = null, conversation 
   const aboutKeys = (party === "investor" ? factKeysFor("investor") : factKeysFor("agent")).filter((k) => !buyKeys.includes(k) && k !== "deals_by");
   const dealsBy = dealsByOf({ record: { deals_by: rec?.facts?.deals_by }, tags: p?.tags || [] });
   const toggleDealsBy = () => run(() => setContactDealsBy(contactId, dealsBy === "email" ? "text" : "email"));
+  // What the reply box checks the bot's numbers against: their current offers, not ones a newer one replaced.
+  const currentOffers = (rec?.offers || []).filter((o) => !o.supersededBy);
 
   return (
     <>
@@ -247,7 +252,7 @@ export function ContactRecordBody({ contactId, party: hint = null, conversation 
 
         <div className="space-y-3 p-4">
           {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
-          {conversation && <DrawerConversation contactId={contactId} name={String(p?.name || "").split(" ")[0]} onSent={() => load(false)} />}
+          {conversation && <DrawerConversation contactId={contactId} name={String(p?.name || "").split(" ")[0]} onSent={() => load(false)} offers={currentOffers} />}
           {!rec && !error && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading their record…</div>}
           {rec && (<>
             {(rec.offers.length > 0 || rec.deals.length > 0 || party !== "investor") && (
