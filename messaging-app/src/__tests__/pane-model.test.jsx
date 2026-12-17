@@ -158,3 +158,23 @@ test("Cmd-click still opens a tab; a plain click opens it here", () => {
   expect(isPlainClick({ button: 0 })).toBe(true);
   for (const e of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }, { defaultPrevented: true }]) expect(isPlainClick(e)).toBe(false);
 });
+
+// 2026-12-16 review (C): the gone-house check came before the row's own yes,
+// so an agent who came back with a yes on a quiet offer, or one they had
+// passed on, lost Mark under contract and the main Send terms.
+test("an agent's yes on a house that went quiet or they passed on still gets Send terms and Mark under contract", () => {
+  const yes = { kind: "yes", reason: "writing_up", why: "They're writing it up on 12 Elm St" };
+  for (const status of ["no_response", "passed"]) {
+    expect(saidYes(sent({ status }), yes), status).toBe(true);
+    const b = buttons(pane(sent({ status }), { need: yes }));
+    expect(b, status).toContain("Send terms");
+    expect(b, status).toContain("Mark under contract");
+  }
+  // One we passed on, or that's gone, never does.
+  expect(saidYes(sent({ status: "we_passed" }), yes)).toBe(false);
+  expect(saidYes(sent({ status: "unavailable" }), yes)).toBe(false);
+  // Another house of theirs (no item of its own) goes by its own agreed price,
+  // and an old agreement on one that went quiet after it doesn't count.
+  expect(saidYes(sent({ status: "no_response", statusAt: "2026-12-12T00:00:00Z", agreed: { amount: 410000, at: "2026-12-10T00:00:00Z" } }))).toBe(false);
+  expect(saidYes(sent({ status: "no_response", statusAt: "2026-12-10T00:00:00Z", agreed: { amount: 410000, at: "2026-12-12T00:00:00Z" } }))).toBe(true);
+});

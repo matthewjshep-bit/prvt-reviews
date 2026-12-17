@@ -6442,7 +6442,9 @@ the sentences before something starts, are pure rules in
   quotes_terms, paper_ask).
 - **Mark under contract** is a button once they've said yes (the price is
   agreed, or the row needs you as a yes), and always in the status menu (it
-  was "Accepted"). Everywhere it is (the pane, Details, the offer form, the
+  was "Accepted"). A yes on a house that went quiet or they passed on counts
+  (No reply, They passed); one we passed on or that's gone never does
+  (`saidYes` in `pane-model.js`). Everywhere it is (the pane, Details, the offer form, the
   bot's suggestion above the reply box) it asks first and says what starts
   (`UnderContract.jsx`): the deal,
   the buyers' texts (`dispoAutopilot.autoBlastOnPromote`), the agent's

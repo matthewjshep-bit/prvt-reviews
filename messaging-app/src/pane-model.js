@@ -3,7 +3,7 @@
 // without the page (OfferPane.jsx, ContactPane.jsx, OfferPanel.jsx, ui.jsx).
 
 import { fmtMoney } from "@shared/offer-calc.js";
-import { DEAD_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
+import { DEAD_STATUSES, REVIVABLE_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
 import { restoredInputs } from "./offer-autosave.js";
 import { needLabel } from "./needs-view.js";
 import { statusWord } from "./offer-place.js";
@@ -41,11 +41,18 @@ export function draftButton(offer, settings = null) {
  * saidYes(offer, need) → whether they've said yes on this house: the price is
  * agreed, or the row is on Needs you as a yes. `need` is about this house
  * only: the pane passes none for another house picked beside it. Never a
- * draft (nothing went out), a deal (it's done), or a house that's gone.
+ * draft (nothing went out), a deal (it's done), or a house we passed on or
+ * that's gone. A yes on one that went quiet or they passed on brings it back
+ * (REVIVABLE_STATUSES): the row's own yes, or a price agreed after that.
  */
 export function saidYes(offer, need = null) {
-  if (!offer || offer.deal || offer.status === "draft" || DEAD_STATUSES.has(effectiveStatus(offer))) return false;
-  return need?.kind === "yes" || Boolean(priceAgreed(offer));
+  if (!offer || offer.deal || offer.status === "draft") return false;
+  const status = effectiveStatus(offer);
+  if (DEAD_STATUSES.has(status) && !REVIVABLE_STATUSES.has(status)) return false;
+  if (need?.kind === "yes") return true;
+  const agreed = priceAgreed(offer);
+  if (!agreed) return false;
+  return !DEAD_STATUSES.has(status) || (Date.parse(agreed.at || "") || 0) > (Date.parse(offer.statusAt || "") || Infinity);
 }
 
 /** "Send terms" when what they're waiting for is the paper, as the row says it, else "Send offer" (the reply box has its own Send). */
