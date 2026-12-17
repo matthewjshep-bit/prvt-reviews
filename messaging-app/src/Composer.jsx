@@ -21,6 +21,7 @@ import { BTN, BTN_PRIMARY, Pill } from "./ui.jsx";
 import { COMPOSE_EVENT, takeCompose } from "./work-queue.js";
 import { announceReply } from "./offer-sync.js";
 import { UnderContractConfirm } from "./UnderContract.jsx";
+import { draftOffer, replyGate } from "./pane-model.js";
 
 /**
  * draftReason(fb) → { code, note } | null — the draft's own why, from the
@@ -37,17 +38,20 @@ export const draftReason = (fb) => (fb?.category && isWordFeedback(fb.category) 
 export const sendOffLine = (sendsEnabled) => (sendsEnabled ? "Nothing went out. Try again." : "Sending is turned off, so nothing went out.");
 
 /**
- * <DraftComposer draft offerId sendsEnabled serverOffsetMs onDone textareaId lastInboundAt fb holdNote />
+ * <DraftComposer draft offerId sendsEnabled serverOffsetMs onDone textareaId lastInboundAt fb holdNote offers />
  *   lastInboundAt  when they last wrote (from the thread), so a draft older than that says so
  *   fb             useRowFeedback(…) of this row, or null
  *   holdNote       you stopped the bot on them: said above the box
+ *   offers         their offers as the pane has them: a draft naming a number
+ *                  of ours we've since changed says so, and Send asks twice
  */
-export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "", takesCompose = true }) {
+export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDone, textareaId, lastInboundAt = null, fb = null, holdNote = "", takesCompose = true, offers = [] }) {
   const [text, setText] = useState(d.reply || "");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
   const [signing, setSigning] = useState(null);   // the "Mark under contract" suggestion he pressed
+  const [confirmed, setConfirmed] = useState(null);   // the words Send was pressed on with an old number in them
   const [, tick] = useState(0);
   const scheduled = d.status === "scheduled" && d.sendAt;
 
@@ -75,6 +79,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   const failedBand = d.exception && !d.exception.passed ? d.exception : null;
   const stale = lastInboundAt && d.createdAt && Date.parse(lastInboundAt) > Date.parse(d.createdAt);
   const reason = () => draftReason(fb);
+  const gate = replyGate(text, draftOffer(d, offers), confirmed);
 
   const run = async (label, fn) => {
     setBusy(label); setError("");
@@ -89,6 +94,8 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
   });
   const send = async () => {
     if (busy || !text.trim()) return;
+    // An old number of ours in it: the first press only says so.
+    if (!gate.ready) { setConfirmed(text); return; }
     setBusy("send"); setError("");
     try {
       await fb?.commit();
@@ -128,6 +135,12 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         onChange={(e) => { setText(e.target.value); setPreview(false); }}
         placeholder="Write the reply here"
       />
+
+      {gate.warn && (
+        <div role="alert" className="mt-1 flex items-start gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">
+          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {gate.warn}
+        </div>
+      )}
 
       {failedBand && (
         <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
@@ -176,7 +189,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
             {busy === "dismiss" ? "Dismissing…" : "Dismiss"}
           </button>
           <button type="button" className={BTN_PRIMARY} disabled={Boolean(busy) || !text.trim()} onClick={send} title="⌘↵">
-            <Send size={13} /> {busy === "send" ? "Sending…" : scheduled ? "Send now" : "Send"}
+            <Send size={13} /> {busy === "send" ? "Sending…" : gate.warn && confirmed === text ? "Send as written" : scheduled ? "Send now" : "Send"}
           </button>
         </div>
       </div>

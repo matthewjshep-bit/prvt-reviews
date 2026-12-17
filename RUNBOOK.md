@@ -6462,6 +6462,15 @@ the sentences before something starts, are pure rules in
 - The conversation scrolls in its own box and the **reply box stays at the
   bottom of the pane**, on a phone too. The page never jumps to the newest
   message.
+- **A bot draft naming a number we've since changed** (a Re-quote, a hand
+  re-price: the house's `revisions[].from` / `requotes[].from`) says so above
+  Send: "This says $300,000, an old number of ours. Our offer is now
+  $322,000." The first press of Send only shows that; the second sends the
+  words as they are ("Send as written"). Text that also names our number
+  now is left alone. Display only: the bot's draft, its gates and its own
+  sends are unchanged (`replyGate` in `pane-model.js`).
+- Send with sending switched off says "Sending is turned off, so nothing went
+  out.", the send window's words.
 - Their other houses: the first three and the open one, then "+N more".
 
 **The hand reply** (`POST /api/contacts/:id/reply`, `ghl-broker/hand-reply.js`).

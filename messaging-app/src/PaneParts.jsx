@@ -386,9 +386,10 @@ export function PaneBody({ pane, item, targets, convo, settings = null, bodies =
             replaced={side.replaced} onRequote={pane.requote} requoting={pane.requoting} onSelectOffer={pane.setOfferId} onEdit={pane.edit} settings={settings} />
         </div>
         <div className={`${tab === "conversation" ? "flex" : "hidden"} min-h-0 min-w-0 flex-col lg:flex`}>
+          {/* Their offers as this side has them: the reply box says when the bot's draft names a number of ours we've since changed. */}
           {bodies
-            ? <ConversationPanelBody {...convo} thread={bodies.thread} />
-            : <ConversationPanel {...convo} />}
+            ? <ConversationPanelBody {...convo} thread={bodies.thread} offers={[side.offer, ...(side.siblings || [])]} />
+            : <ConversationPanel {...convo} offers={[side.offer, ...(side.siblings || [])]} />}
         </div>
       </div>
 

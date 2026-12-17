@@ -101,7 +101,7 @@ export function HandReply({ contactId, offerId, name, sendsEnabled, onSent, text
  */
 export function ConversationPanelBody({
   item, targets, thread = null, threadError = "", loading = false, onReload,
-  sendsEnabled, serverOffsetMs = 0, onDone, onSent, fb = null, taught = [], bot = null,
+  sendsEnabled, serverOffsetMs = 0, onDone, onSent, fb = null, taught = [], bot = null, offers = [],
 }) {
   const [typeInstead, setTypeInstead] = useState(false);
   const asked = Boolean(item.question && (item.ops || []).some((op) => op.key === "answer"));
@@ -142,7 +142,7 @@ export function ConversationPanelBody({
       <div className="max-h-[60%] shrink-0 overflow-y-auto border-t border-slate-200 bg-white">
         {targets.draft
           ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs}
-              onDone={onSent || onDone} textareaId={REPLY_BOX_ID} lastInboundAt={lastInboundAt(thread)} fb={fb} holdNote={holdNote} />
+              onDone={onSent || onDone} textareaId={REPLY_BOX_ID} lastInboundAt={lastInboundAt(thread)} fb={fb} holdNote={holdNote} offers={offers} />
           : asked && !typeInstead
           ? (
             <div className="px-3 py-2.5">
@@ -157,7 +157,7 @@ export function ConversationPanelBody({
   );
 }
 
-export default function ConversationPanel({ item, targets, sendsEnabled, serverOffsetMs, onDone, fb, taught, bot = null }) {
+export default function ConversationPanel({ item, targets, sendsEnabled, serverOffsetMs, onDone, fb, taught, bot = null, offers = [] }) {
   const key = threadKey(targets.contactId);
   const t = useLoad(key, loadThread(targets.contactId), { maxAgeMs: THREAD_POLL_MS, pollMs: THREAD_POLL_MS });
   // After anything is sent: the thread is stale, and so is the queue. The old
@@ -165,6 +165,6 @@ export default function ConversationPanel({ item, targets, sendsEnabled, serverO
   const onSent = () => { t.reload(); onDone?.(); };
   return (
     <ConversationPanelBody item={item} targets={targets} thread={t.data} threadError={t.error} loading={t.loading}
-      onReload={t.reload} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} onSent={onSent} fb={fb} taught={taught} bot={bot} />
+      onReload={t.reload} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} onSent={onSent} fb={fb} taught={taught} bot={bot} offers={offers} />
   );
 }

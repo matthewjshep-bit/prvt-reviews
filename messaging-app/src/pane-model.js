@@ -4,6 +4,7 @@
 
 import { fmtMoney } from "@shared/offer-calc.js";
 import { DEAD_STATUSES, REVIVABLE_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
+import { houseKey } from "@shared/current-offer.js";
 import { restoredInputs } from "./offer-autosave.js";
 import { needLabel } from "./needs-view.js";
 import { statusWord } from "./offer-place.js";
@@ -101,6 +102,56 @@ export function letterHeldLine(offer, held) {
   const ours = Number(offer?.cashAmount) || 0;
   if (!texted || !ours) return held?.reason || "the number needs settling first.";
   return `we texted ${texted}, but this offer says ${fmtMoney(ours)}.${held.amount > 0 ? "" : " It waits until you change our offer or send it yourself."}`;
+}
+
+/* ---------- a reply that names an old number of ours (2026-12-16 walk) ---------- */
+
+// Dollar amounts as people write them: $300,000, 300000, 300k, $312.5K.
+// A street number or a zip is too short to be one.
+const AMOUNT_RX = /\$?\b(\d{1,3}(?:,\d{3})+|\d{6,7}|\d{2,4}(?:\.\d{1,3})?\s?[kK])(?![\d,A-Za-z])/g;
+const amountsIn = (text) => [...String(text || "").matchAll(AMOUNT_RX)]
+  .map((m) => { const t = m[1].replace(/[,\s]/g, ""); return /k$/i.test(t) ? Math.round(parseFloat(t) * 1000) : Number(t); })
+  .filter((n) => n >= 10000);
+const thousands = (n) => Math.round(n / 1000);
+
+/**
+ * oldNumberIn(text, offer) → { said, ours } | null — the text names a number
+ * that was ours on this house before a re-quote or a hand re-price
+ * (`revisions[].from`, `requotes[].from`), and not the one we have now.
+ * Read only: the bot's draft is never changed, the box just says so.
+ */
+export function oldNumberIn(text, offer) {
+  const ours = Math.round(Number(offer?.cashAmount) || 0);
+  if (!ours) return null;
+  const old = new Set([...(offer.revisions || []), ...(offer.requotes || [])]
+    .map((r) => Math.round(Number(r?.from) || 0)).filter((n) => n > 0 && thousands(n) !== thousands(ours)).map(thousands));
+  if (!old.size) return null;
+  const said = amountsIn(text);
+  // It names ours too ("we moved from 300 to 322"): it knows.
+  if (said.some((n) => thousands(n) === thousands(ours))) return null;
+  const stale = said.find((n) => old.has(thousands(n)));
+  return stale ? { said: stale, ours } : null;
+}
+
+/**
+ * replyGate(text, offer, confirmed) → { warn, ready } — whether Send may go.
+ * A text with an old number of ours says so, and goes on the second press of
+ * Send with the same words (`confirmed` is the text the first press saw).
+ */
+export function replyGate(text, offer, confirmed = null) {
+  const old = oldNumberIn(text, offer);
+  if (!old) return { warn: "", ready: true };
+  return { warn: `This says ${fmtMoney(old.said)}, an old number of ours. Our offer is now ${fmtMoney(old.ours)}. Change it, or press Send again to send it as written.`, ready: confirmed === text };
+}
+
+/** draftOffer(draft, offers) → the offer the bot's draft is about: by id, else by its house, else the one open. */
+export function draftOffer(draft, offers = []) {
+  const list = (offers || []).filter(Boolean);
+  const byId = draft?.offerId ? list.find((o) => o.id === draft.offerId) : null;
+  if (byId) return byId;
+  const key = draft?.propertyAddress ? houseKey(draft.propertyAddress) : "";
+  if (key) return list.find((o) => !o.supersededBy && houseKey(o.address || "") === key) || null;
+  return list[0] || null;
 }
 
 /** A plain left click: the app takes it in place. Cmd, Ctrl, Shift or the middle button keeps the link. */
