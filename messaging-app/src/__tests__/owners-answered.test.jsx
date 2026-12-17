@@ -4,7 +4,8 @@
 import { test, expect, vi, afterEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OwnersChip, saidLabel } from "../OwnersAnswered.jsx";
+import { saidLabel, sellersChipTitle } from "../OwnersAnswered.jsx";
+import { NeedsChip } from "../ui.jsx";
 import { SellerList } from "../LuxuryDirectory.jsx";
 import { ContactDrawerContext } from "../ContactLink.jsx";
 
@@ -18,7 +19,7 @@ test("owners who answered and are not leads sit folded under the sellers, with a
   ];
   const html = renderToStaticMarkup(
     <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} /></ContactDrawerContext.Provider>);
-  expect(html).toMatch(/Answered, not a lead <b>2<\/b>/);
+  expect(html).toMatch(/Answered, not a lead <b>2<\/b> · 2 worth a read/);
   expect(html).toContain("Pat Example");
   expect(html).toContain("9 Lakeview Ln");
   expect(html).toContain("2h ago");
@@ -69,17 +70,31 @@ test("past the cap the count says 50+, not a sum it can't vouch for", () => {
     <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} more={12} /></ContactDrawerContext.Provider>);
   expect(html).toMatch(/Answered, not a lead <b>1\+<\/b>/);
   expect(html).not.toContain("<b>13");
-  const pill = renderToStaticMarkup(<OwnersChip count={50} plus onClick={() => {}} />);
-  expect(pill).toContain("50+");
-  expect(pill).toContain('aria-label="Owners who answered: 50+"');
 });
 
-test("the Luxury pill carries how many owners answered, and nothing when no one did", () => {
-  const html = renderToStaticMarkup(<OwnersChip count={48} onClick={() => {}} />);
-  expect(html).toContain("48");
-  expect(html).not.toContain("48+");
-  expect(html).toContain('aria-label="Owners who answered: 48"');
-  expect(renderToStaticMarkup(<OwnersChip count={0} onClick={() => {}} />)).toBe("");
+// 2026-12-16: the pill read 48 owners who answered, most of them a no, beside
+// Offers and Deals chips that count work. It counts the sellers who need
+// something today, and the fold says how many answers nobody could place.
+test("the Luxury pill carries the sellers who need something today, and nothing when no one does", () => {
+  const html = renderToStaticMarkup(<NeedsChip count={8} page="Luxury" title={sellersChipTitle(8)} onClick={() => {}} />);
+  expect(html).toContain("8");
+  expect(html).toContain("8 sellers to talk to, make an offer to or follow up with today");
+  expect(renderToStaticMarkup(<NeedsChip count={0} page="Luxury" onClick={() => {}} />)).toBe("");
+});
+
+test("the answers nobody could place come first in the fold", () => {
+  const at = new Date().toISOString();
+  const owners = [
+    { contactId: "c-no", name: "Nora Example", street: "9 Lakeview Ln", at, replies: 1, said: { kind: "no" } },
+    { contactId: "c-q", name: "Quinn Sample", street: "4 Ridge Rd", at, replies: 1, said: null },
+  ];
+  const html = renderToStaticMarkup(
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners} /></ContactDrawerContext.Provider>);
+  expect(html).toContain("· 1 worth a read");
+  expect(html.indexOf("Quinn Sample")).toBeLessThan(html.indexOf("Nora Example"));
+  const none = renderToStaticMarkup(
+    <ContactDrawerContext.Provider value={{ open: () => {} }}><SellerList owners={owners.slice(0, 1)} /></ContactDrawerContext.Provider>);
+  expect(none).not.toContain("worth a read");
 });
 
 test("no one waiting shows no folded list", () => {

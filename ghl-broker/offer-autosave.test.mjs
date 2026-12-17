@@ -457,4 +457,49 @@ test("with automatic pricing on, fixing a term approves the number on the letter
   } finally { await store.saveOfferSettings(LOC, was || {}); }
 });
 
+// 2026-12-16: the editor sheet kept saying "Delete this draft…" after Send
+// had made the draft an offer, and its delete took the offer, letter and
+// sends with it. Delete only removes what isn't a draft when the caller says
+// it means the offer (the offer's own "Delete this offer…").
+test("a Delete this draft left on screen after Send can't delete the offer it became", async () => {
+  const address = "2290 Thistle Bank Rd, Tacoma, WA 98406";
+  const d = await req("POST", "/api/offers/draft", draftBody(address));
+  const id = d.json.offer.id;
+  const sent = await req("POST", `/api/offers/${id}/publish`, { form: { contactId: "contact-1", inputs: inputsAt(address), settings: SETTINGS } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.json).slice(0, 300));
+
+  const stale = await req("DELETE", `/api/offers/${id}`);
+  assert.equal(stale.status, 409, "a draft's delete doesn't reach an offer");
+  assert.ok(await store.getOffer(id), "the offer and its letter are still there");
+
+  const meant = await req("DELETE", `/api/offers/${id}?kind=offer`);
+  assert.equal(meant.status, 200, "the offer's own Delete this offer still works");
+  assert.equal(await store.getOffer(id), null);
+
+  const draft = await req("POST", "/api/offers/draft", draftBody("18 Bracken Row, Tacoma, WA 98406"));
+  assert.equal((await req("DELETE", `/api/offers/${draft.json.offer.id}`)).status, 200, "a draft deletes as before");
+  assert.equal(await store.getOffer(draft.json.offer.id), null);
+});
+
+// 2026-12-16 review #9: a row the bot moved past draft opened blank, and one
+// edit saved the blank form over its address, comps and facts.
+test("a draft save with no address never blanks the house a row already had", async () => {
+  const address = "903 Larkspur Ct, Tacoma, WA 98404";
+  const d = await req("POST", "/api/offers/draft", draftBody(address, { comps: { selected: ["c1"] }, subjectSqft: 1950 }));
+  const id = d.json.offer.id;
+  const row = await store.getOffer(id);
+  Object.assign(row, { status: "countered", statusHistory: [{ status: "countered", ts: new Date().toISOString() }] });
+  await store.updateOffer(id, row);
+
+  const blank = await req("POST", "/api/offers/draft", { id, keep: true,
+    draft: { inputs: { address: "", arv: "", repairs: "" }, contact: { id: "contact-1", name: "Dana Reyes" }, letterTerms: [{ label: "Inspection Period", value: "10 days" }] } });
+  assert.equal(blank.status, 200, JSON.stringify(blank.json).slice(0, 300));
+  const after = await store.getOffer(id);
+  assert.equal(after.address, address, "the address stays");
+  assert.equal(after.draft.inputs.address, address);
+  assert.deepEqual(after.draft.comps, { selected: ["c1"] }, "the comps stay");
+  assert.equal(after.draft.subjectSqft, 1950);
+  assert.equal(after.status, "countered");
+});
+
 test.after(() => { server.close(); cardServer.close(); });

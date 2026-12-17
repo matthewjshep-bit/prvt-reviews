@@ -287,22 +287,22 @@ test("a buyer's row in the book knows how they pay", () => {
   assert.equal(buyboxIsEmpty(normalizeBuybox({ buyer_funding: "cash" })), true, "how they pay isn't a buy box");
 });
 
-test("the deal row says how a buyer pays, or that we don't know", () => {
-  assert.equal(paysLine({ value: "hard_money", at: "2026-10-30T19:00:00Z" }), "pays: hard money (said 10/30)");
+test("the deal row says how a buyer pays, and nothing when nobody knows", () => {
+  assert.equal(paysLine({ value: "hard_money", at: "2026-10-30T19:00:00Z" }), "Pays hard money (said 10/30)");
   // The day is Pacific, wherever the page or the broker runs.
-  assert.equal(paysLine({ value: "cash", at: "2026-10-31T03:00:00Z" }), "pays: cash (said 10/30)");
-  assert.equal(paysLine({ value: "cash" }), "pays: cash");
-  assert.equal(paysLine(null), "pays: unknown");
-  assert.equal(paysLine({ value: "bitcoin" }), "pays: unknown");
+  assert.equal(paysLine({ value: "cash", at: "2026-10-31T03:00:00Z" }), "Pays cash (said 10/30)");
+  assert.equal(paysLine({ value: "cash" }), "Pays cash");
+  assert.equal(paysLine(null), "");
+  assert.equal(paysLine({ value: "bitcoin" }), "");
 });
 
 // What went wrong: a buyer took a contract and was still lining up money
 // three days later, and nothing on the deal said so.
 test("a committed buyer with no proof of funds on the checklist says so on the deal row", () => {
-  assert.equal(buyerMoneyLine({ value: "hard_money", at: "2026-10-30T19:00:00Z" }), "pays: hard money (said 10/30)");
-  assert.equal(buyerMoneyLine(null, { committed: true }), "pays: unknown · no proof of funds on file");
-  assert.equal(buyerMoneyLine({ value: "cash" }, { committed: true, proofOnFile: true }), "pays: cash");
-  assert.equal(buyerMoneyLine({ value: "cash" }, { committed: false, proofOnFile: false }), "pays: cash", "only a commit asks for proof");
+  assert.equal(buyerMoneyLine({ value: "hard_money", at: "2026-10-30T19:00:00Z" }), "Pays hard money (said 10/30)");
+  assert.equal(buyerMoneyLine(null, { committed: true }), "No proof of funds on file");
+  assert.equal(buyerMoneyLine({ value: "cash" }, { committed: true, proofOnFile: true }), "Pays cash");
+  assert.equal(buyerMoneyLine({ value: "cash" }, { committed: false, proofOnFile: false }), "Pays cash", "only a commit asks for proof");
 });
 
 /* ---------------- Find buyers reads areas the way the deal sends do (2026-11-09) ---------------- */

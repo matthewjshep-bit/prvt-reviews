@@ -225,7 +225,7 @@ test("deleting an unfinished upload clears its parts", async () => {
 test("deleting the offer removes its video bytes", async () => {
   const v = await uploadWhole();
   assert.ok(fs.existsSync(localPart(v.id, 1)) && fs.existsSync(localPart(v.id, 2)));
-  const d = await json("DELETE", `/api/offers/${offer.id}?location_id=${LOC}`);
+  const d = await json("DELETE", `/api/offers/${offer.id}?location_id=${LOC}&kind=offer`);
   assert.equal(d.status, 200);
   assert.equal(fs.existsSync(localDir(v.id)), false);
   assert.equal((await store.listOfferVideos(offer.id)).length, 0);

@@ -1466,7 +1466,7 @@ export function humanActiveLine(h) {
  */
 export function decideAutoSend({ gate, party = "agent", intent = "other", channel = "sms", config, sendsEnabled = false, humanActive = null, hold = null, lane = "", laneBot = "draft" }) {
   // A homeowner on a luxury lot (shared/lot-finder.js): the bot writes the
-  // reply, and it waits for Matt unless Autopilot → Lots says the bot may send.
+  // reply, and it waits for Matt unless Luxury → Lot finder says the bot may send.
   if (lane === "owner" && laneBot !== "send") return { send: false, code: "owner_lane", reason: `${OWNER_LANE_WAITS} (Autopilot → Lots: the bot drafts, you send)` };
   // You stopped the bot on them (shared/bot-hold.js): their text gets a
   // draft, and the draft waits for you. First, so nothing below — the gates
@@ -5577,7 +5577,7 @@ async function runReply(job, ctx) {
     await noteHeld(job.heldReason);
     await note(client, job.contactId,
       `Conversation AI did not answer: this contact carries none of the tags that mark a listing agent or an investor ` +
-      `(see the Conversation AI page → routing). Their message is in the thread above; answer it by hand, or tag them and it will next time.`,
+      `(see Automation → Bot replies → Advanced). Their message is in the thread above; answer it by hand, or tag them and it will next time.`,
       warnings);
     return;
   }

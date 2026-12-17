@@ -1,19 +1,15 @@
-// DataroomModal.jsx — the secure investor dataroom for one deal. The operator
-// builds a package from the offer, then issues one personal link per investor
-// and texts it through GHL.
+// DataroomModal.jsx — the buyer page for one deal: photos, video and numbers
+// at a link. The shared link first (it's the one that goes out), then what's
+// on the page, then one buyer's own link to text. Everything else is under More.
 //
-// The thing to understand about this screen: a link's token exists only in the
-// response that mints it. The server keeps a hash, so nothing here can show a
-// link again later — if it scrolls away, reissue it (which also kills the old
-// one). That's why freshly-minted links get pinned to the top with a copy
-// button until dismissed.
-//
-// The deal strip along the top lets the operator move between active deals (and
-// see where investors are actually looking) without closing back to the board.
+// The thing to understand about a buyer's own link: its token exists only in
+// the response that mints it. The server keeps a hash, so nothing here can show
+// it again later — a new one has to be made, which kills the old one. That's
+// why a link just made stays on the screen until it's dismissed.
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft, Eye, ImagePlus, Loader2, Lock, Play, Plus, RefreshCw, Send, ShieldOff,
+  Eye, ImagePlus, Loader2, Play, Plus, RefreshCw, Send, ShieldOff,
   Star, Trash2, Video, X,
 } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
@@ -22,12 +18,13 @@ import {
   deleteOfferVideo, expandDriveFolder, fetchOfferPhotoFromUrl, getDataroom, getDataroomPortfolio,
   listDatarooms, listOfferPhotos, listOfferVideos, offerPhotoUrl, offerVideoPosterUrl,
   offerVideoStreamUrl, reissueDataroomInvite, reorderOfferPhotos,
-  revokeDataroom, revokeDataroomInvite, rotateDataroomShareLink, searchContacts,
+  revokeDataroom, revokeDataroomInvite, rotateDataroomShareLink,
   sendDataroomInvite, updateDataroom, uploadOfferPhoto, uploadOfferVideoPart,
 } from "./api.js";
 import { propertyPhotoVariants } from "./image.js";
 import { probeVideo } from "./video.js";
-import { CopyButton } from "./ui.jsx";
+import ContactSearch from "./ContactSearch.jsx";
+import { BTN_PRIMARY, CopyButton } from "./ui.jsx";
 
 // One ceiling for every way photos arrive — picked, dropped, pasted, or named
 // by a Drive folder. Uploads are sequential, so this is a patience limit.
@@ -39,30 +36,31 @@ const MAX_PHOTOS_PER_IMPORT = 100;
 const isDriveFolderUrl = (u) =>
   /^https?:\/\/(www\.)?drive\.google\.com\/(.*\/)?folders\/[A-Za-z0-9_-]{10,}/.test(String(u).trim());
 
-const LABEL_CLS = "mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500";
+const LABEL_CLS = "mb-1 block text-xs font-semibold text-slate-600";
+const HEAD_CLS = "text-sm font-semibold text-slate-900";
 const INPUT_CLS =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60";
 const BTN_CLS =
   "flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50";
 
 // Order here is the order the toggles appear. feeBreakdown is last and framed
-// as a warning — it shows the investor our contract price and our fee.
+// as a warning — it shows the buyer our contract price and our fee.
 const SECTIONS = [
-  ["summary", "Headline numbers", "Purchase price, ARV, rehab"],
+  ["summary", "Headline numbers", "Price, value fixed up, rehab"],
   ["property", "Property details", "Beds, baths, sqft, year"],
-  ["equity", "Spread at ARV", "ARV minus price and rehab"],
-  ["comps", "Comparable sales", "The comps behind the ARV"],
+  ["equity", "Room in the deal", "Value fixed up, less price and rehab"],
+  ["comps", "Comparable sales", "The sales behind the value"],
   ["scope", "Rehab scope of work", "Line-item budget"],
   ["terms", "Terms", "Closing and inspection dates"],
-  ["documents", "Documents", "Comps + scope PDFs"],
-  ["feeBreakdown", "Price breakdown", "Reveals your contract price and fee"],
+  ["documents", "Documents", "Comps and rehab PDFs"],
+  ["feeBreakdown", "Price breakdown", "Shows buyers your contract price and fee"],
 ];
 
 // What can go on the tokenless public teaser page. Documents and the price
 // breakdown aren't offered — the server locks them off no matter what.
 const PUBLIC_SECTIONS = [
   ["summary", "Headline numbers"],
-  ["equity", "Spread at ARV"],
+  ["equity", "Room in the deal"],
   ["photos", "Photos & video"],
   ["comps", "Comparable sales"],
   ["scope", "Rehab scope"],
@@ -73,103 +71,59 @@ const shortDateTime = (iso) =>
   iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 const shortDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
-// Street line only — the deal strip has no room for city/state/zip.
-const shortAddress = (a) => String(a || "Deal").split(",")[0].trim() || "Deal";
-
-// Typeahead over GHL contacts — same debounced shape as DealsView's picker.
-function ContactPicker({ existingIds, onPick, busy }) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
-  const [open, setOpen] = useState(false);
-  const timer = useRef(null);
-
-  useEffect(() => {
-    clearTimeout(timer.current);
-    if (query.trim().length < 2) { setResults([]); return; }
-    timer.current = setTimeout(() => {
-      setSearching(true);
-      searchContacts(query.trim()).then(setResults).catch(() => setResults([])).finally(() => setSearching(false));
-    }, 300);
-    return () => clearTimeout(timer.current);
-  }, [query]);
-
-  return (
-    <div className="relative">
-      <input value={query} disabled={busy} className={INPUT_CLS}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="Invite an investor — search your GHL contacts…" />
-      {searching && <Loader2 size={14} className="absolute right-3 top-3 animate-spin text-slate-400" />}
-      {open && results.length > 0 && (
-        <div className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
-          {results.map((c) => (
-            <button key={c.id} type="button" disabled={existingIds.has(c.id)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { onPick(c); setQuery(""); setResults([]); setOpen(false); }}
-              className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50">
-              <span className="font-medium">{c.name || "(no name)"}</span>
-              <span className="text-xs text-slate-500">{[c.phone, c.email].filter(Boolean).join(" · ")}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+/**
+ * freshLinkLine(item) → { text, tone } | null — what happened to a link just
+ * made for one buyer. Making it only previews the text; `asked` is that Send
+ * text was pressed, and only then can one have gone.
+ */
+export function freshLinkLine(item = {}) {
+  const r = item.sendResult;
+  if (!r) return null;
+  const failed = r.error || r.results?.link?.error;
+  if (r.sent) return { text: `Texted to ${item.phone}.`, tone: "ok" };
+  if (failed) return { text: /no phone/i.test(failed) ? "No phone number saved for them: copy the link instead." : `The text didn't go: ${failed}`, tone: "error" };
+  if (item.asked && r.dryRun) return { text: "Texts are off on the server, so nothing was sent. Copy the link instead.", tone: "error" };
+  return null;
 }
 
-// A link that was just minted. Shown once — dismissing it is the only way to
-// clear it, and after that only a reissue can produce a working link.
-function FreshLink({ item, onSend, onDismiss, busy }) {
+// One buyer's new link, with the text that would go and the button that sends
+// it. Nothing is texted until Send text is pressed, once per buyer.
+export function FreshLink({ item, onSend, onDismiss, busy }) {
+  const line = freshLinkLine(item);
+  const first = item.name?.split(" ")[0] || "them";
+  const message = item.sendResult?.preview?.message;
   return (
     <div className="mb-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
       <div className="flex items-start justify-between gap-3">
-        <div className="text-sm font-semibold text-emerald-900">
-          Link for {item.name || "this investor"} — shown once
-        </div>
-        <button type="button" onClick={onDismiss} className="rounded p-1 text-emerald-700 hover:bg-emerald-100">
+        <div className="text-sm font-semibold text-emerald-900">{item.name || "This buyer"}'s own link is ready</div>
+        <button type="button" onClick={onDismiss} aria-label="Dismiss" className="rounded p-1 text-emerald-800 hover:bg-emerald-100">
           <X size={14} />
         </button>
       </div>
-      <p className="mt-0.5 text-xs text-emerald-800">
-        We store only a hash of this link, so it can't be shown again. Text it now, or copy it somewhere safe.
-      </p>
-      <div className="mt-2 flex items-center gap-2">
-        <input readOnly value={item.link} className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-xs" />
-        <CopyButton value={item.link} className={`${BTN_CLS} shrink-0 border-emerald-300 bg-white`} />
+      {!item.sendResult?.sent && message && <p className="mt-1 whitespace-pre-wrap rounded-lg bg-white px-3 py-2 text-sm text-slate-800">{message}</p>}
+      {line && <p role="status" className={`mt-2 text-xs font-semibold ${line.tone === "ok" ? "text-emerald-800" : "text-red-700"}`}>{line.text}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {item.phone && !item.sendResult?.sent && (
+          <button type="button" disabled={busy} onClick={onSend} className={BTN_PRIMARY}><Send size={13} /> Send text to {first}</button>
+        )}
+        <CopyButton value={item.link} className={`${BTN_CLS} bg-white`} />
+        <span className="text-xs text-emerald-900">{item.sendResult?.sent ? "" : "Not sent yet. "}This link is shown once: copy it now if you want it.</span>
       </div>
-      {item.sendResult?.dryRun && (
-        <div className="mt-2 rounded-lg bg-white/70 p-2 text-xs text-emerald-900">
-          <div className="font-semibold">Test mode — nothing was texted.</div>
-          <div className="mt-1 whitespace-pre-wrap text-slate-600">{item.sendResult.preview?.message}</div>
-        </div>
-      )}
-      {item.sendResult?.sent && <div className="mt-2 text-xs font-semibold text-emerald-800">Texted to {item.phone}.</div>}
-      {item.sendResult?.results?.link?.error && (
-        <div className="mt-2 text-xs font-semibold text-red-700">Text failed: {item.sendResult.results.link.error}</div>
-      )}
-      {!item.sendResult && item.phone && (
-        <button type="button" disabled={busy} onClick={onSend}
-          className="mt-2 flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
-          <Send size={13} /> Text it to {item.name?.split(" ")[0] || "them"}
-        </button>
-      )}
     </div>
   );
 }
 
-// The three figures on the investor's headline strip, editable right here. Each
+// The three figures on the buyer's headline strip, editable right here. Each
 // follows the offer until the operator types a number, which pins it on the
 // room: the offer can move and the room keeps saying what was typed. "Follow
 // the offer" unpins it. Spread is never typed — it's the other three, and
 // showing it live is how the operator sees what a change does before an
-// investor does. Contract price isn't offered: that's the signed agreement,
+// buyer does. Contract price isn't offered: that's the signed agreement,
 // and a pinned purchase price moves the fee, not the contract.
 const HEADLINE_FIGURES = [
-  ["investorPrice", "Purchase price", "What the investor pays — contract price plus your fee"],
-  ["arv", "After-repair value", ""],
-  ["repairs", "Est. rehab", ""],
+  ["investorPrice", "Buyer pays", "Contract price plus our fee"],
+  ["arv", "Worth fixed up", ""],
+  ["repairs", "Rehab", ""],
 ];
 
 function MoneyField({ value, pinned, disabled, onSave, onUnpin, label, hint }) {
@@ -185,13 +139,13 @@ function MoneyField({ value, pinned, disabled, onSave, onUnpin, label, hint }) {
   return (
     <div>
       <span className={LABEL_CLS}>{label}</span>
-      <input className={`${INPUT_CLS} tabular-nums`} inputMode="numeric" value={shown} disabled={disabled}
+      <input aria-label={label} className={`${INPUT_CLS} tabular-nums`} inputMode="numeric" value={shown} disabled={disabled}
         placeholder="—"
         onFocus={() => { setText(value > 0 ? String(Math.round(value)) : ""); setEditing(true); }}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { setEditing(false); e.target.blur(); } }} />
-      <span className="mt-0.5 block text-[11px] text-slate-500">
+      <span className="mt-0.5 block text-xs text-slate-500">
         {pinned ? (
           <>
             <span className="font-semibold text-amber-700">Set here</span>
@@ -212,24 +166,23 @@ function HeadlineNumbers({ room, busy, onSave }) {
   const spread = Math.round((Number(n.arv) || 0) - (Number(n.investorPrice) || 0) - (Number(n.repairs) || 0));
   return (
     <div className="mt-3">
-      <span className={LABEL_CLS}>Headline numbers</span>
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {HEADLINE_FIGURES.map(([key, label, hint]) => (
           <MoneyField key={key} label={label} hint={hint} value={n[key]} pinned={pins[key] > 0} disabled={busy}
             onSave={(v) => onSave({ numbers: { [key]: v } })}
             onUnpin={() => onSave({ numbers: { [key]: null } })} />
         ))}
         <div>
-          <span className={LABEL_CLS}>Spread at ARV</span>
-          <div className={`rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold tabular-nums ${spread > 0 ? "text-emerald-700" : "text-slate-400"}`}>
+          <span className={LABEL_CLS}>Room in the deal</span>
+          <div className={`rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold tabular-nums ${spread > 0 ? "text-emerald-700" : "text-slate-500"}`}>
             {n.arv > 0 && n.investorPrice > 0 ? fmtMoney(spread) : "—"}
           </div>
-          <span className="mt-0.5 block text-[11px] text-slate-500">ARV minus price and rehab</span>
+          <span className="mt-0.5 block text-xs text-slate-500">Value less price and rehab</span>
         </div>
       </div>
       {n.contractPrice > 0 && (
         <p className="mt-1.5 text-xs text-slate-500">
-          Contract price {fmtMoney(n.contractPrice)} · your fee {fmtMoney(n.assignmentFee)}. Typing a purchase price moves the fee, not the contract.
+          Contract price {fmtMoney(n.contractPrice)} · our fee {fmtMoney(n.assignmentFee)}. Typing what the buyer pays moves the fee, not the contract.
         </p>
       )}
     </div>
@@ -237,7 +190,7 @@ function HeadlineNumbers({ room, busy, onSave }) {
 }
 
 // Videos for one deal — the walkthrough the operator shot on their phone. They
-// belong to the offer like photos do, and the investor page reads them live,
+// belong to the offer like photos do, and the buyer page reads them live,
 // where they sit in the gallery as poster tiles and play inside the viewer.
 //
 // A clip is a few hundred MB, so it goes up in parts: one request per part,
@@ -312,7 +265,7 @@ function VideosPane({ offerId, busy, setBusy, onError }) {
   return (
     <div className="mb-4 rounded-xl border border-slate-200 p-3">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className={`${LABEL_CLS} mb-0`}>Property videos</span>
+        <h3 className={HEAD_CLS}>Video</h3>
         <span className="text-xs text-slate-500">
           {progress ? (progress.label || `Uploading ${progress.name} · ${progress.pct}%`)
             : videos?.length ? `${videos.length} video${videos.length === 1 ? "" : "s"} · shown with the photos`
@@ -336,17 +289,17 @@ function VideosPane({ offerId, busy, setBusy, onError }) {
                     <a href={offerVideoStreamUrl(offerId, v.id)} target="_blank" rel="noopener noreferrer" title="Play in a new tab">
                       <img src={offerVideoPosterUrl(offerId, v.id, "thumb")} alt="" loading="lazy"
                         className="block aspect-[3/2] w-full object-cover" />
-                      <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                      <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-xs font-bold tabular-nums text-white">
                         <Play size={9} className="fill-current" />{v.durationS ? fmtClock(v.durationS) : "Video"}
                       </span>
                     </a>
                   ) : (
-                    <div className="flex aspect-[3/2] items-center justify-center px-2 text-center text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <div className="flex aspect-[3/2] items-center justify-center px-2 text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
                       Upload didn't finish
                     </div>
                   )}
-                  <div className="absolute inset-x-0 top-0 flex justify-end bg-slate-900/70 p-1 opacity-0 transition group-hover:opacity-100">
-                    <button type="button" disabled={busy} title="Delete this video" onClick={() => remove(v.id)}
+                  <div className="absolute inset-x-0 top-0 flex justify-end bg-slate-900/70 p-1 transition focus-within:opacity-100 group-hover:opacity-100 lg:opacity-0">
+                    <button type="button" disabled={busy} title="Delete this video" aria-label="Delete this video" onClick={() => remove(v.id)}
                       className="rounded px-1 text-white hover:bg-red-500/70 disabled:opacity-30"><Trash2 size={12} /></button>
                   </div>
                 </div>
@@ -365,9 +318,7 @@ function VideosPane({ offerId, busy, setBusy, onError }) {
           </div>
 
           <p className="mt-2 text-xs text-slate-500">
-            A walkthrough shows up with the photos and plays inside the viewer on the investor page. For the widest
-            playback, shoot in "Most Compatible" (H.264) or export as MP4 — an iPhone's default HEVC clip won't play
-            on every Android phone or PC.
+            iPhone: film in "Most Compatible", or export as MP4, so it plays on every buyer's phone.
           </p>
         </>
       )}
@@ -376,7 +327,7 @@ function VideosPane({ offerId, busy, setBusy, onError }) {
 }
 
 // Photos for one deal. They belong to the OFFER, so they survive rebuilding or
-// re-sending the package — and the investor page reads them live, which is why
+// re-sending the page — and the buyer page reads them live, which is why
 // a delete here disappears from every link immediately.
 //
 // Order is the whole interface: photo #1 is the hero on the deal page and the
@@ -538,7 +489,7 @@ function PhotosPane({ offerId, busy, setBusy, onError }) {
   return (
     <div className="mb-4 rounded-xl border border-slate-200 p-3">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className={`${LABEL_CLS} mb-0`}>Property photos</span>
+        <h3 className={HEAD_CLS}>Photos</h3>
         <span className="text-xs text-slate-500">
           {uploading ? (uploading.label || `Uploading ${uploading.done}/${uploading.total}…`)
             : photos?.length ? `${photos.length} photo${photos.length === 1 ? "" : "s"} · first one is the cover`
@@ -557,21 +508,21 @@ function PhotosPane({ offerId, busy, setBusy, onError }) {
                   <img src={offerPhotoUrl(offerId, p.id, "thumb")} alt="" loading="lazy"
                     className="block aspect-[3/2] w-full object-cover" />
                   {i === 0 && (
-                    <span className="absolute left-1 top-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    <span className="absolute left-1 top-1 rounded bg-slate-900/85 px-1.5 py-0.5 text-xs font-bold text-white">
                       COVER
                     </span>
                   )}
-                  <div className="absolute inset-x-0 bottom-0 flex justify-center gap-0.5 bg-slate-900/70 p-1 opacity-0 transition group-hover:opacity-100">
-                    <button type="button" disabled={busy || i === 0} title="Move earlier"
+                  <div className="absolute inset-x-0 bottom-0 flex justify-center gap-0.5 bg-slate-900/70 p-1 transition focus-within:opacity-100 group-hover:opacity-100 lg:opacity-0">
+                    <button type="button" disabled={busy || i === 0} title="Move earlier" aria-label="Move earlier"
                       onClick={() => move(p.id, -1)}
                       className="rounded px-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-30">←</button>
-                    <button type="button" disabled={busy || i === 0} title="Make this the cover"
+                    <button type="button" disabled={busy || i === 0} title="Make this the cover" aria-label="Make this the cover"
                       onClick={() => makeHero(p.id)}
                       className="rounded px-1 text-white hover:bg-white/20 disabled:opacity-30"><Star size={12} /></button>
-                    <button type="button" disabled={busy || i === photos.length - 1} title="Move later"
+                    <button type="button" disabled={busy || i === photos.length - 1} title="Move later" aria-label="Move later"
                       onClick={() => move(p.id, 1)}
                       className="rounded px-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-30">→</button>
-                    <button type="button" disabled={busy} title="Delete this photo"
+                    <button type="button" disabled={busy} title="Delete this photo" aria-label="Delete this photo"
                       onClick={() => guard(() => deleteOfferPhoto(offerId, p.id))}
                       className="rounded px-1 text-white hover:bg-red-500/70 disabled:opacity-30"><Trash2 size={12} /></button>
                   </div>
@@ -609,6 +560,7 @@ function PhotosPane({ offerId, busy, setBusy, onError }) {
           >
             <div className="flex flex-wrap items-center gap-2">
               <input
+                aria-label="Photo link"
                 className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
                 placeholder={dragging ? "Drop it anywhere in this box" : "…or paste an image link, or a Drive folder"}
                 value={photoUrl} disabled={busy}
@@ -622,20 +574,15 @@ function PhotosPane({ offerId, busy, setBusy, onError }) {
               />
               <button type="button" disabled={busy || !photoUrl.trim()} className={BTN_CLS}
                 onClick={() => { addUrls([photoUrl]); setPhotoUrl(""); }}>
-                Fetch
+                Add
               </button>
             </div>
           </div>
 
           <p className="mt-2 text-xs text-slate-500">
-            Your own photos only — listing photos from Zillow or the MLS are the photographer's copyright,
-            not yours to republish. Resized in your browser before upload. A link has to point at the image
-            itself, not at an album page — in Google Photos, open the photo, right-click it and copy the
-            image address.
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            A Google Drive folder link brings in everything inside it, named order first. The folder has to
-            be shared "Anyone with the link", and Settings needs a Google API key.
+            Your own photos only: listing photos from Zillow or the MLS are the photographer's copyright.
+            A link has to point at the image itself, not an album. A Google Drive folder link brings in every
+            photo in it, if the folder is shared with "Anyone with the link".
           </p>
         </>
       )}
@@ -643,34 +590,25 @@ function PhotosPane({ offerId, busy, setBusy, onError }) {
   );
 }
 
-export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDeals, onClose }) {
+export default function DataroomModal({ offer, onClose }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [room, setRoom] = useState(null);       // full room incl. snapshot + invites
   const [events, setEvents] = useState([]);
   const [fresh, setFresh] = useState([]);       // just-minted links, newest first
-  const [draft, setDraft] = useState({ headline: "", notes: "", expiryDays: 14, sections: null });
-  const [liveSend, setLiveSend] = useState(false);
-  const [roomsByOffer, setRoomsByOffer] = useState({}); // offerId -> summary, for the deal strip
+  const [draft, setDraft] = useState({ headline: "", notes: "" });
   const [portfolio, setPortfolio] = useState(null);     // { shareLink, listedCount, views }
 
   const dealInvestors = offer.deal?.investors || [];
 
-  // Load the newest room for this offer, if one exists. Re-runs when the
-  // operator switches deals from the strip, so every switch starts clean.
+  // The newest page for this offer, if one exists.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setRoom(null);
-    setEvents([]);
-    setFresh([]);
-    setError("");
     (async () => {
       try {
         const rooms = await listDatarooms(offer.id);
-        if (cancelled) return;
-        if (rooms.length) {
+        if (!cancelled && rooms.length) {
           const full = await getDataroom(rooms[0].id);
           if (cancelled) return;
           setRoom(full.dataroom);
@@ -681,19 +619,9 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
     })();
     return () => { cancelled = true; };
   }, [offer.id]);
-
-  // Every dataroom in the location, so the strip can show which other deals
-  // have packages out and where investors are actually looking.
-  const refreshStrip = async () => {
-    try {
-      const all = await listDatarooms();
-      setRoomsByOffer(Object.fromEntries(all.map((r) => [r.offerId, r])));
-    } catch { /* the strip is a convenience — never block the screen on it */ }
-    try {
-      setPortfolio(await getDataroomPortfolio());
-    } catch { /* likewise the portfolio summary */ }
-  };
-  useEffect(() => { refreshStrip(); }, [offer.id]);
+  // The page that lists every deal, for More. Never blocks the screen.
+  const loadPortfolio = () => getDataroomPortfolio().then(setPortfolio).catch(() => {});
+  useEffect(() => { loadPortfolio(); }, []);
 
   const run = async (fn) => {
     setError(""); setBusy(true);
@@ -706,21 +634,16 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
     const full = await getDataroom(room.id);
     setRoom(full.dataroom);
     setEvents(full.events || []);
-    refreshStrip();
+    loadPortfolio();
   };
 
   async function build() {
     await run(async () => {
-      const created = await createDataroom({
-        offerId: offer.id,
-        headline: draft.headline,
-        notes: draft.notes,
-        expiryDays: draft.expiryDays,
-      });
+      const created = await createDataroom({ offerId: offer.id, headline: draft.headline, notes: draft.notes });
       const full = await getDataroom(created.id);
       setRoom(full.dataroom);
       setEvents(full.events || []);
-      refreshStrip();
+      loadPortfolio();
     });
   }
 
@@ -753,7 +676,7 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
     });
   }
 
-  /* ---- external links shown to investors ---- */
+  /* ---- external links shown to buyers ---- */
   // A tour, a Drive folder of inspection reports, a county parcel page. Stored
   // on the room (not the offer), so "Refresh from the offer" leaves them alone.
   const links = Array.isArray(room?.snapshot?.links) ? room.snapshot.links : [];
@@ -777,37 +700,28 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
   }
   const removeLink = (id) => saveText({ links: links.filter((l) => l.id !== id) });
 
+  // Making a buyer's link never texts it: the server hands back the message it
+  // would send (dryRun), and Send text on that row is what sends it.
+  const showFresh = (r) => setFresh((f) => [{
+    inviteId: r.invite.id, link: r.link, name: r.invite.name, phone: r.invite.phone, sendResult: r.send,
+  }, ...f.filter((x) => x.inviteId !== r.invite.id)]);
   async function invite(contact) {
     await run(async () => {
-      const r = await createDataroomInvite(room.id, {
-        contactId: contact.id, name: contact.name, phone: contact.phone,
-        send: Boolean(contact.phone), dryRun: !liveSend,
-      });
-      setFresh((f) => [{
-        inviteId: r.invite.id, link: r.link,
-        name: r.invite.name, phone: r.invite.phone, sendResult: r.send,
-      }, ...f]);
+      showFresh(await createDataroomInvite(room.id, { contactId: contact.id, name: contact.name, phone: contact.phone, send: true, dryRun: true }));
       await reload();
     });
   }
-
   async function sendFresh(item) {
     await run(async () => {
-      const r = await sendDataroomInvite(room.id, item.inviteId, {
-        token: item.link.split("/d/")[1], dryRun: !liveSend,
-      });
-      setFresh((f) => f.map((x) => (x.inviteId === item.inviteId ? { ...x, sendResult: r.send } : x)));
+      const r = await sendDataroomInvite(room.id, item.inviteId, { token: item.link.split("/d/")[1], dryRun: false });
+      setFresh((f) => f.map((x) => (x.inviteId === item.inviteId ? { ...x, asked: true, sendResult: r.send } : x)));
       await reload();
     });
   }
-
   async function reissue(inv) {
+    if (!window.confirm(`Make ${inv.name || "this buyer"} a new link? The one they have stops working.`)) return;
     await run(async () => {
-      const r = await reissueDataroomInvite(room.id, inv.id, { send: Boolean(inv.phone), dryRun: !liveSend });
-      setFresh((f) => [{
-        inviteId: inv.id, link: r.link,
-        name: r.invite.name, phone: r.invite.phone, sendResult: r.send,
-      }, ...f.filter((x) => x.inviteId !== inv.id)]);
+      showFresh(await reissueDataroomInvite(room.id, inv.id, { send: true, dryRun: true }));
       await reload();
     });
   }
@@ -816,107 +730,71 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
   const existingIds = new Set(invites.filter((i) => i.status === "active").map((i) => i.contactId));
   const n = room?.snapshot?.numbers || {};
 
+  const on = room?.status !== "revoked";
+  const linkRow = (value, title) => (
+    <div className="flex flex-wrap items-center gap-2">
+      <input readOnly value={value || ""} aria-label={title} onFocus={(e) => e.target.select()}
+        className="min-w-[12rem] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 font-mono text-xs" />
+      <CopyButton value={value || ""} className={`${BTN_CLS} shrink-0 bg-white`} />
+      <a href={value || "#"} target="_blank" rel="noreferrer" className={`${BTN_CLS} shrink-0 bg-white`}>
+        <Eye size={13} /> View
+      </a>
+    </div>
+  );
+  const textField = (key, label, Tag, more) => (
+    <label className="block">
+      <span className={LABEL_CLS}>{label}</span>
+      <Tag className={INPUT_CLS} {...more}
+        {...(room ? { defaultValue: room.snapshot?.[key] || "", onBlur: (e) => e.target.value !== (room.snapshot?.[key] || "") && saveText({ [key]: e.target.value }) }
+          : { value: draft[key], onChange: (e) => setDraft((d) => ({ ...d, [key]: e.target.value })) })} />
+    </label>
+  );
+  const words = (
+    <div className="space-y-3">
+      {textField("headline", "Headline (optional)", "input", { maxLength: 120, placeholder: "4/2.5 in Sumner, inspection done" })}
+      {textField("notes", "What buyers should know (optional)", "textarea", { rows: 3, maxLength: 2000, placeholder: "Seller is relocating and wants a fast close. Vacant at closing." })}
+    </div>
+  );
+  const CARD = "mb-4 rounded-xl border border-slate-200 p-3";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-2 sm:p-8" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Buyer page" className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-xl sm:p-5" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-lg font-bold">
-              <Lock size={17} className="text-slate-400" /> Investor dataroom
-            </div>
-            <div className="text-sm text-slate-500">
+            <h2 className="text-lg font-bold">Buyer page</h2>
+            <div className="text-sm text-slate-600">
               {offer.address || "Deal"}
-              {room && n.investorPrice > 0 ? ` · ${fmtMoney(n.investorPrice)} to the investor` : ""}
+              {room && n.investorPrice > 0 ? ` · buyer pays ${fmtMoney(n.investorPrice)}` : ""}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {onBackToDeals && (
-              <button type="button" onClick={onBackToDeals} className={BTN_CLS} title="Close and go back to the deals board">
-                <ArrowLeft size={13} /> All deals
-              </button>
-            )}
-            <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
-              <X size={18} />
-            </button>
-          </div>
+          <button type="button" onClick={onClose} aria-label="Back to the deal" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
+            <X size={18} />
+          </button>
         </div>
 
-        {/* Every active deal, with where its investors are looking — switching
-            here keeps the operator inside the dataroom instead of bouncing out. */}
-        {deals.length > 1 && (
-          <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1">
-            {deals.map((d) => {
-              const s = roomsByOffer[d.id];
-              const current = d.id === offer.id;
-              return (
-                <button key={d.id} type="button" disabled={busy || current}
-                  onClick={() => onSwitch?.(d)}
-                  title={d.address || "Deal"}
-                  className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-left text-xs disabled:cursor-default ${
-                    current ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:bg-slate-50"
-                  }`}>
-                  <span className={`block max-w-[170px] truncate font-semibold ${current ? "text-blue-800" : ""}`}>
-                    {shortAddress(d.address)}
-                  </span>
-                  <span className={`block text-[11px] ${!s && !current ? "font-semibold text-blue-700" : "text-slate-500"}`}>
-                    {!s ? (current ? "no package yet" : "tap to build a link")
-                      : s.status === "revoked" ? "switched off"
-                      : s.viewCount > 0 ? `${s.viewCount} view${s.viewCount === 1 ? "" : "s"}`
-                      : "not opened yet"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {error && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+        {error && <div role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
         {loading ? (
-          <div className="flex items-center gap-2 py-10 text-sm text-slate-500">
+          <div className="flex items-center gap-2 py-10 text-sm text-slate-600">
             <Loader2 size={16} className="animate-spin" /> Loading…
           </div>
         ) : !room ? (
-          /* ---------- build the package ---------- */
-          <div>
-            <p className="mb-4 text-sm text-slate-600">
-              Build a web page from this deal — the numbers, the comps, the scope, and the PDFs — and get one
-              link to send your whole buyer list. It's unlisted and unguessable, you can see how many times
-              it's been opened, and you can kill it any time.
+          <div className="space-y-4">
+            <p className="text-sm text-slate-700">
+              One web page with this house's photos, numbers, comps and rehab, at a link you can send any buyer.
+              Nobody can find it without the link, you see how often it's opened, and you can turn it off.
             </p>
-            <div className="mb-3">
-              <span className={LABEL_CLS}>Headline (optional)</span>
-              <input className={INPUT_CLS} value={draft.headline} maxLength={120}
-                onChange={(e) => setDraft((d) => ({ ...d, headline: e.target.value }))}
-                placeholder="4/2.5 in Sumner — assignable, inspection done" />
-            </div>
-            <div className="mb-3">
-              <span className={LABEL_CLS}>Deal notes for investors (optional)</span>
-              <textarea rows={3} className={INPUT_CLS} value={draft.notes} maxLength={2000}
-                onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
-                placeholder="Seller is relocating and wants a fast close. Vacant at closing." />
-            </div>
-            <div className="mb-4 max-w-xs">
-              <span className={LABEL_CLS}>Tracked investor links expire after</span>
-              <select className={INPUT_CLS} value={draft.expiryDays}
-                onChange={(e) => setDraft((d) => ({ ...d, expiryDays: Number(e.target.value) }))}>
-                {[3, 7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>{d} days</option>)}
-              </select>
-              <p className="mt-1 text-xs text-slate-500">
-                The shared deal link doesn't expire — rotate it when you want it dead.
-              </p>
-            </div>
-            <button type="button" onClick={build} disabled={busy}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />} Build the dataroom
+            {words}
+            <button type="button" onClick={build} disabled={busy} className={BTN_PRIMARY}>
+              {busy && <Loader2 size={14} className="animate-spin" />} Make the buyer page
             </button>
           </div>
         ) : (
-          /* ---------- manage ---------- */
           <div>
-            {room.status === "revoked" && (
-              <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                <span>Every link to this dataroom is switched off.</span>
+            {!on && (
+              <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <span>Every link to this page is turned off.</span>
                 <button type="button" disabled={busy} className={BTN_CLS}
                   onClick={() => run(async () => { await revokeDataroom(room.id, false); await reload(); })}>
                   Turn back on
@@ -924,304 +802,239 @@ export default function DataroomModal({ offer, deals = [], onSwitch, onBackToDea
               </div>
             )}
 
-            {/* --- one link for every deal at once --- */}
-            {portfolio?.shareLink && (
-              <div className="mb-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
-                <div className="mb-1.5 flex items-center justify-between gap-3">
-                  <span className={`${LABEL_CLS} mb-0 text-blue-800`}>All deals — one link for your buyer list</span>
-                  <span className="text-xs text-blue-800">
-                    {portfolio.listedCount} listed{portfolio.views > 0 ? ` · ${portfolio.views} views` : ""}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input readOnly value={portfolio.shareLink} onFocus={(e) => e.target.select()}
-                    className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-2 font-mono text-xs" />
-                  <CopyButton value={portfolio.shareLink} className={`${BTN_CLS} shrink-0 border-blue-300 bg-white`} />
-                  <a href={portfolio.shareLink} target="_blank" rel="noreferrer"
-                    className={`${BTN_CLS} shrink-0 border-blue-300 bg-white`}>
-                    <Eye size={13} /> View
-                  </a>
-                </div>
-                <p className="mt-2 text-xs text-blue-800">
-                  Every listed deal on one page, each linking to its full package. It updates itself as you
-                  add or remove deals — send this once and it stays current.
-                </p>
-              </div>
-            )}
-
-            {/* --- this deal's own link --- */}
-            <div className="mb-4 rounded-xl border border-slate-200 p-3">
-              <div className="mb-1.5 flex items-center justify-between gap-3">
-                <span className={`${LABEL_CLS} mb-0`}>Deal link — send this to your buyers</span>
-                <span className="text-xs text-slate-500">
+            <section className="mb-4 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+              <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3">
+                <h3 className={HEAD_CLS}>Link to send buyers</h3>
+                <span className="text-xs text-slate-600">
                   {room.shareViews > 0
-                    ? `${room.shareViews} view${room.shareViews === 1 ? "" : "s"}${
-                        room.shareLastViewedAt ? ` · last ${shortDateTime(room.shareLastViewedAt)}` : ""}`
-                    : "not opened yet"}
+                    ? `Opened ${room.shareViews}×${room.shareLastViewedAt ? `, last ${shortDateTime(room.shareLastViewedAt)}` : ""}`
+                    : "Not opened yet"}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <input readOnly value={room.shareLink || ""}
-                  onFocus={(e) => e.target.select()}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 font-mono text-xs" />
-                <CopyButton value={room.shareLink || ""} className={`${BTN_CLS} shrink-0 bg-white`} />
-                <a href={room.shareLink || "#"} target="_blank" rel="noreferrer"
-                  className={`${BTN_CLS} shrink-0 bg-white`} title="Open it the way a buyer will see it">
-                  <Eye size={13} /> View
-                </a>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <button type="button" disabled={busy} className="text-xs font-semibold text-slate-500 hover:text-slate-800 disabled:opacity-50"
-                  onClick={() => run(async () => { await rotateDataroomShareLink(room.id); await reload(); })}
-                  title="Kill this URL and generate a new one">
-                  Rotate link
-                </button>
-                <span className="text-xs text-slate-500">
-                  Anyone with this link can open the package — share it freely, rotate it to kill it.
-                </span>
-              </div>
-              <label className="mt-2 flex items-start gap-2 border-t border-slate-100 pt-2 text-xs">
-                <input type="checkbox" checked={!room.unlisted} disabled={busy} className="mt-0.5 h-3.5 w-3.5"
-                  onChange={(e) => run(async () => {
-                    await updateDataroom(room.id, { unlisted: !e.target.checked });
-                    await reload();
-                  })} />
-                <span>
-                  Show this deal on the all-deals page
-                  <span className="block text-slate-500">
-                    Untick to keep it off the public list — its own link above keeps working either way.
-                  </span>
-                </span>
-              </label>
-            </div>
-
-            {/* --- the public teaser: what the website shows --- */}
-            <div className="mb-4 rounded-xl border border-slate-200 p-3">
-              <div className="mb-1.5 flex items-center justify-between gap-3">
-                <span className={`${LABEL_CLS} mb-0`}>Public teaser — what the website shows</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input readOnly value={room.teaserLink || ""}
-                  onFocus={(e) => e.target.select()}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 font-mono text-xs" />
-                <CopyButton value={room.teaserLink || ""} className={`${BTN_CLS} shrink-0 bg-white`} />
-                <a href={room.teaserLink || "#"} target="_blank" rel="noreferrer"
-                  className={`${BTN_CLS} shrink-0 bg-white`} title="Open it the way a website visitor will see it">
-                  <Eye size={13} /> View
-                </a>
-              </div>
-              <p className="mt-2 text-xs text-slate-500">
-                The tokenless page your site's deal cards open. It can only ever show a subset of the
-                package above; documents and the price breakdown never go public. Live while the deal
-                is on the all-deals page.
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-slate-100 pt-2 sm:grid-cols-3">
-                {PUBLIC_SECTIONS.map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2 text-xs">
-                    <input type="checkbox" checked={Boolean(publicSections[key])} disabled={busy}
-                      className="h-3.5 w-3.5" onChange={() => togglePublicSection(key)} />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
+              {linkRow(room.shareLink, "Link to send buyers")}
+              <p className="mt-1.5 text-xs text-slate-600">Anyone with this link can open the page.</p>
+            </section>
 
             <PhotosPane offerId={offer.id} busy={busy} setBusy={setBusy} onError={setError} />
             <VideosPane offerId={offer.id} busy={busy} setBusy={setBusy} onError={setError} />
 
-            {fresh.map((item) => (
-              <FreshLink key={item.inviteId + item.link} item={item} busy={busy}
-                onSend={() => sendFresh(item)}
-                onDismiss={() => setFresh((f) => f.filter((x) => x.inviteId !== item.inviteId))} />
-            ))}
-
-            {/* --- optional per-investor links, for attribution --- */}
-            <div className="mb-2 flex items-center justify-between">
-              <span className={`${LABEL_CLS} mb-0`}>Tracked links (optional)</span>
-              <label className="flex items-center gap-1.5 text-xs text-slate-500">
-                <input type="checkbox" checked={liveSend} className="h-3.5 w-3.5"
-                  onChange={(e) => setLiveSend(e.target.checked)} />
-                Actually send texts
-              </label>
-            </div>
-
-            {invites.length === 0 ? (
-              <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
-                Want to know exactly who's looking? Give a specific buyer their own link below — it's
-                watermarked with their name and tracked separately from the deal link.
-              </p>
-            ) : (
-              <div className="mb-3 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {invites.map((i) => {
-                  const dead = i.status === "revoked" || i.expired;
-                  return (
-                    <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-medium">
-                          <span className={dead ? "text-slate-400 line-through" : ""}>{i.name || i.contactId}</span>
-                          {i.status === "revoked" && <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">revoked</span>}
-                          {i.expired && i.status !== "revoked" && <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">expired</span>}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {i.viewCount > 0
-                            ? <span className="font-medium text-emerald-700">
-                                <Eye size={11} className="mr-1 inline" />
-                                opened {i.viewCount}× · last {shortDateTime(i.lastViewedAt)}
-                              </span>
-                            : i.sentAt ? `texted ${shortDateTime(i.sentAt)} · not opened yet` : "not sent yet"}
-                          {i.expiresAt && !i.expired ? ` · expires ${shortDate(i.expiresAt)}` : ""}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 gap-1.5">
-                        <button type="button" disabled={busy} className={BTN_CLS} onClick={() => reissue(i)}
-                          title="Issue a fresh link — the old one stops working immediately">
-                          <RefreshCw size={12} /> Reissue
-                        </button>
-                        <button type="button" disabled={busy} className={`${BTN_CLS} ${i.status === "revoked" ? "" : "text-red-700"}`}
-                          onClick={() => run(async () => { await revokeDataroomInvite(room.id, i.id, i.status !== "revoked"); await reload(); })}
-                          title={i.status === "revoked" ? "Restore this link" : "Kill this link now"}>
-                          <ShieldOff size={12} /> {i.status === "revoked" ? "Restore" : "Revoke"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {room.status !== "revoked" && (
-              <div className="mb-1">
-                <ContactPicker existingIds={existingIds} busy={busy} onPick={invite} />
-              </div>
-            )}
-            {dealInvestors.length > 0 && room.status !== "revoked" && (
-              <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                <span>On this deal:</span>
-                {dealInvestors.filter((d) => !existingIds.has(d.contactId)).map((d) => (
-                  <button key={d.contactId} type="button" disabled={busy}
-                    className="rounded-full border border-slate-300 px-2 py-0.5 font-medium hover:bg-slate-50 disabled:opacity-50"
-                    onClick={() => invite({ id: d.contactId, name: d.name })}>
-                    + {d.name}
-                  </button>
-                ))}
-              </div>
-            )}
-            {!liveSend && (
-              <p className="mb-4 text-xs text-slate-500">
-                Texts are in test mode — you'll see the message without sending it. Tick “Actually send texts” to go live.
-              </p>
-            )}
-
-            {/* --- what's in the package --- */}
-            <div className="mb-4 rounded-xl border border-slate-200 p-3">
-              <span className={LABEL_CLS}>What investors see</span>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {SECTIONS.map(([key, label, hint]) => (
-                  <label key={key} className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" checked={Boolean(sections[key])} disabled={busy} className="mt-0.5 h-4 w-4"
-                      onChange={() => toggleSection(key)} />
-                    <span>
-                      <span className={key === "feeBreakdown" && sections[key] ? "font-semibold text-amber-700" : ""}>{label}</span>
-                      <span className="block text-xs text-slate-500">{hint}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {sections.feeBreakdown && (
-                <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
-                  Investors will see your contract price and assignment fee.
-                </p>
-              )}
+            <section className={CARD}>
+              <h3 className={`${HEAD_CLS} mb-2`}>What it says</h3>
+              {words}
               <HeadlineNumbers room={room} busy={busy} onSave={saveText} />
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div>
-                  <span className={LABEL_CLS}>Headline</span>
-                  <input className={INPUT_CLS} defaultValue={room.snapshot?.headline || ""} maxLength={120}
-                    onBlur={(e) => e.target.value !== (room.snapshot?.headline || "") && saveText({ headline: e.target.value })} />
-                </div>
-                <div>
-                  <span className={LABEL_CLS}>Deal notes</span>
-                  <textarea rows={2} className={INPUT_CLS} defaultValue={room.snapshot?.notes || ""} maxLength={2000}
-                    onBlur={(e) => e.target.value !== (room.snapshot?.notes || "") && saveText({ notes: e.target.value })} />
-                </div>
-              </div>
-              <div className="mt-3">
-                <span className={LABEL_CLS}>Links for investors</span>
-                <p className="mb-2 text-xs text-slate-500">
-                  Anything that lives elsewhere — a 3D tour, a Drive folder of inspection reports, the county
-                  parcel page. They show up next to the PDFs in the investor's Documents card.
-                </p>
-                {links.length > 0 && (
-                  <div className="mb-2 space-y-1">
-                    {links.map((l) => (
-                      <div key={l.id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm">
-                        <span className="min-w-0 flex-1 truncate font-medium">{l.label}</span>
-                        <a href={l.url} target="_blank" rel="noreferrer"
-                          className="min-w-0 max-w-[45%] truncate text-xs text-blue-700 hover:underline" title={l.url}>
-                          {l.host || l.url}
-                        </a>
-                        <button type="button" disabled={busy} onClick={() => removeLink(l.id)}
-                          className="shrink-0 rounded p-0.5 text-slate-400 hover:text-red-600" title="Remove this link">
-                          <X size={13} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input className={`${INPUT_CLS} w-40 flex-none`} placeholder="Label" maxLength={80}
-                    value={linkDraft.label} onChange={(e) => setLinkDraft((d) => ({ ...d, label: e.target.value }))} />
-                  <input className={`${INPUT_CLS} min-w-0 flex-1`} placeholder="https://…" maxLength={600}
-                    value={linkDraft.url} onChange={(e) => setLinkDraft((d) => ({ ...d, url: e.target.value }))}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLink(); } }} />
-                  <button type="button" onClick={addLink} disabled={busy || !linkDraft.url.trim() || links.length >= 12}
-                    className={BTN_CLS} title={links.length >= 12 ? "12 links is the limit" : "Add this link"}>
-                    <Plus size={12} /> Add
-                  </button>
-                </div>
-              </div>
-
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button type="button" disabled={busy} className={BTN_CLS}
-                  onClick={() => run(async () => { await updateDataroom(room.id, { refresh: true }); await reload(); })}
-                  title="Re-read the offer so everyone holding a live link sees the current numbers">
-                  <RefreshCw size={12} /> Refresh from the offer
+                  onClick={() => run(async () => { await updateDataroom(room.id, { refresh: true }); await reload(); })}>
+                  <RefreshCw size={12} /> Update from the offer
                 </button>
-                <span className="text-xs text-slate-500">
-                  Built {shortDateTime(room.snapshot?.builtAt)} — price, ARV and rehab follow the offer on their own
-                  unless you've set them above; comps, scope and photos don't reach investors until you refresh.
+                <span className="text-xs text-slate-600">
+                  The numbers follow the offer by themselves. Press this after you change comps or rehab (last updated {shortDateTime(room.snapshot?.builtAt)}).
                 </span>
               </div>
-            </div>
+            </section>
 
-            {/* --- access log --- */}
-            {events.length > 0 && (
-              <details className="mb-4">
-                <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Access log ({events.length})
-                </summary>
-                <div className="mt-2 max-h-52 overflow-y-auto rounded-lg border border-slate-200 text-xs">
-                  {events.map((e) => (
-                    <div key={e.id} className="flex justify-between gap-3 border-b border-slate-100 px-2.5 py-1.5 last:border-0">
-                      <span>
-                        <span className="font-semibold">{e.kind}</span>
-                        {e.detail?.name ? ` · ${e.detail.name}` : ""}
-                        {e.detail?.kind ? ` · ${e.detail.kind}` : ""}
-                      </span>
-                      <span className="shrink-0 text-slate-500">{shortDateTime(e.createdAt)}</span>
-                    </div>
+            <section className={CARD}>
+              <h3 className={HEAD_CLS}>Text one buyer their own link</h3>
+              <p className="mb-2 text-xs text-slate-600">
+                It has their name on it, so you can see when they open it. Pick a buyer to read the text first: nothing goes until you press Send.
+              </p>
+              {on && (
+                <ContactSearch busy={busy} placeholder="Find a buyer in your contacts" isTaken={(c) => existingIds.has(c.id)} takenLabel="has a link" onPick={invite} />
+              )}
+              {on && dealInvestors.some((d) => !existingIds.has(d.contactId)) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                  <span>On this deal:</span>
+                  {dealInvestors.filter((d) => !existingIds.has(d.contactId)).map((d) => (
+                    <button key={d.contactId} type="button" disabled={busy}
+                      className="rounded-full border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      onClick={() => invite({ id: d.contactId, name: d.name })}>
+                      {d.name}
+                    </button>
                   ))}
                 </div>
-              </details>
-            )}
+              )}
+              <div className="mt-3">
+                {fresh.map((item) => (
+                  <FreshLink key={item.inviteId + item.link} item={item} busy={busy}
+                    onSend={() => sendFresh(item)}
+                    onDismiss={() => setFresh((f) => f.filter((x) => x.inviteId !== item.inviteId))} />
+                ))}
+              </div>
+              {invites.length > 0 && (
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {invites.map((i) => {
+                    const off = i.status === "revoked";
+                    return (
+                      <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium">
+                            <span className={off || i.expired ? "text-slate-500 line-through" : ""}>{i.name || i.contactId}</span>
+                            {(off || i.expired) && <span className="ml-2 rounded-full bg-slate-200 px-1.5 py-0.5 text-xs font-semibold text-slate-700">{off ? "turned off" : "expired"}</span>}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            {i.viewCount > 0
+                              ? <span className="font-medium text-emerald-700">Opened {i.viewCount}×, last {shortDateTime(i.lastViewedAt)}</span>
+                              : i.sentAt ? `Texted ${shortDateTime(i.sentAt)}, not opened yet` : "Not texted"}
+                            {i.expiresAt && !i.expired ? ` · works until ${shortDate(i.expiresAt)}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 gap-1.5">
+                          <button type="button" disabled={busy} className={BTN_CLS} onClick={() => reissue(i)}
+                            title="Makes them a new link. The old one stops working">
+                            <RefreshCw size={12} /> New link
+                          </button>
+                          <button type="button" disabled={busy} className={BTN_CLS}
+                            onClick={() => run(async () => { await revokeDataroomInvite(room.id, i.id, !off); await reload(); })}>
+                            <ShieldOff size={12} /> {off ? "Turn back on" : "Turn off"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
-            {room.status !== "revoked" && (
-              <button type="button" disabled={busy}
-                className="flex items-center gap-1.5 text-xs font-semibold text-red-700 hover:underline disabled:opacity-50"
-                onClick={() => run(async () => { await revokeDataroom(room.id, true); await reload(); })}>
-                <Trash2 size={12} /> Switch off every link to this dataroom
-              </button>
-            )}
+            <details className="rounded-xl border border-slate-200">
+              <summary className="px-3 py-2.5 text-sm font-semibold text-slate-900">More</summary>
+              <div className="space-y-5 border-t border-slate-100 p-3">
+                <section>
+                  <h3 className={`${HEAD_CLS} mb-1.5`}>What buyers see</h3>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {SECTIONS.map(([key, label, hint]) => (
+                      <label key={key} className="flex items-start gap-2 text-sm">
+                        <input type="checkbox" checked={Boolean(sections[key])} disabled={busy} className="mt-0.5 h-4 w-4"
+                          onChange={() => toggleSection(key)} />
+                        <span>
+                          <span className={key === "feeBreakdown" && sections[key] ? "font-semibold text-amber-800" : ""}>{label}</span>
+                          <span className="block text-xs text-slate-500">{hint}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  {sections.feeBreakdown && (
+                    <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+                      Buyers will see your contract price and our fee.
+                    </p>
+                  )}
+                </section>
+
+                <section>
+                  <h3 className={HEAD_CLS}>Extra links</h3>
+                  <p className="mb-2 text-xs text-slate-600">A 3D tour, a folder of inspection reports, the county's parcel page.</p>
+                  {links.length > 0 && (
+                    <div className="mb-2 space-y-1">
+                      {links.map((l) => (
+                        <div key={l.id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm">
+                          <span className="min-w-0 flex-1 truncate font-medium">{l.label}</span>
+                          <a href={l.url} target="_blank" rel="noreferrer"
+                            className="min-w-0 max-w-[45%] truncate text-xs text-blue-700 hover:underline" title={l.url}>
+                            {l.host || l.url}
+                          </a>
+                          <button type="button" disabled={busy} onClick={() => removeLink(l.id)} aria-label={`Remove ${l.label}`}
+                            className="shrink-0 rounded p-0.5 text-slate-500 hover:text-red-600">
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input className="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" aria-label="What to call the link" placeholder="Name" maxLength={80}
+                      value={linkDraft.label} onChange={(e) => setLinkDraft((d) => ({ ...d, label: e.target.value }))} />
+                    <input className="min-w-[10rem] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" aria-label="The link" placeholder="https://…" maxLength={600}
+                      value={linkDraft.url} onChange={(e) => setLinkDraft((d) => ({ ...d, url: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addLink(); } }} />
+                    <button type="button" onClick={addLink} disabled={busy || !linkDraft.url.trim() || links.length >= 12}
+                      className={BTN_CLS} title={links.length >= 12 ? "12 links is the limit" : "Add this link"}>
+                      <Plus size={12} /> Add
+                    </button>
+                  </div>
+                </section>
+
+                <section>
+                  <h3 className={HEAD_CLS}>On your website</h3>
+                  <p className="mb-2 text-xs text-slate-600">The short version anyone can open from your site. It never shows documents or the price breakdown.</p>
+                  <label className="mb-2 flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={!room.unlisted} disabled={busy} className="h-4 w-4"
+                      onChange={(e) => run(async () => {
+                        await updateDataroom(room.id, { unlisted: !e.target.checked });
+                        await reload();
+                      })} />
+                    List this house on the all-deals page and your site
+                  </label>
+                  {!room.unlisted && (
+                    <>
+                      {linkRow(room.teaserLink, "Website version")}
+                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3">
+                        {PUBLIC_SECTIONS.map(([key, label]) => (
+                          <label key={key} className="flex items-center gap-2 text-xs">
+                            <input type="checkbox" checked={Boolean(publicSections[key])} disabled={busy}
+                              className="h-3.5 w-3.5" onChange={() => togglePublicSection(key)} />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                {portfolio?.shareLink && (
+                  <section>
+                    <h3 className={HEAD_CLS}>Every deal on one page</h3>
+                    <p className="mb-2 text-xs text-slate-600">
+                      {portfolio.listedCount} listed{portfolio.views > 0 ? `, opened ${portfolio.views}×` : ""}. It keeps itself up to date: send it once.
+                    </p>
+                    {linkRow(portfolio.shareLink, "Every deal on one page")}
+                  </section>
+                )}
+
+                {events.length > 0 && (
+                  <details>
+                    <summary className="text-sm font-semibold text-slate-900">Who opened it ({events.length})</summary>
+                    <div className="mt-2 max-h-52 overflow-y-auto rounded-lg border border-slate-200 text-xs">
+                      {events.map((e) => (
+                        <div key={e.id} className="flex justify-between gap-3 border-b border-slate-100 px-2.5 py-1.5 last:border-0">
+                          <span>
+                            <span className="font-semibold">{String(e.kind || "").replace(/_/g, " ")}</span>
+                            {e.detail?.name ? ` · ${e.detail.name}` : ""}
+                            {e.detail?.kind ? ` · ${e.detail.kind}` : ""}
+                          </span>
+                          <span className="shrink-0 text-slate-500">{shortDateTime(e.createdAt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+
+                <section>
+                  <h3 className={`${HEAD_CLS} mb-1.5`}>Links</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-2 text-xs text-slate-700">
+                      A buyer's own link works for
+                      <select className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs" value={room.defaultExpiryDays || 14} disabled={busy}
+                        onChange={(e) => saveText({ expiryDays: Number(e.target.value) })}>
+                        {[...new Set([3, 7, 14, 30, 60, 90, room.defaultExpiryDays || 14])].sort((x, y) => x - y).map((d) => <option key={d} value={d}>{d} days</option>)}
+                      </select>
+                    </label>
+                    {on && (
+                      <button type="button" disabled={busy} className={BTN_CLS}
+                        onClick={() => window.confirm("Make a new link to send buyers? The one you've already sent stops working.")
+                          && run(async () => { await rotateDataroomShareLink(room.id); await reload(); })}>
+                        <RefreshCw size={12} /> Make a new link
+                      </button>
+                    )}
+                    {on && (
+                      <button type="button" disabled={busy} className={`${BTN_CLS} text-red-700`}
+                        onClick={() => window.confirm("Turn off every link to this page? Buyers who have one can't open it until you turn them back on.")
+                          && run(async () => { await revokeDataroom(room.id, true); await reload(); })}>
+                        <Trash2 size={12} /> Turn off every link
+                      </button>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </details>
           </div>
         )}
       </div>

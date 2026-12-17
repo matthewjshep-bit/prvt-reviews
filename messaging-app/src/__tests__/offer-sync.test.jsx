@@ -56,3 +56,18 @@ test("a view cares about its own offer and its agent's other rows", async () => 
   expect(concerns({ id: "o5", contactId: "c2" }, { offerIds: ["o1"], contactId: "c1" })).toBe(false);
   expect(concerns({ focus: true }, { offerIds: [] })).toBe(true);
 });
+
+test("a reply you send, or a held one you bin, is told to this window and the one beside GHL", async () => {
+  const mine = await import("../offer-sync.js");
+  const here = [];
+  mine.onReplied((id) => here.push(id));
+  mine.announceReply("c1");
+  expect(here).toEqual(["c1"]);
+  expect(mine.repliesHere().get("c1").sent).toBe(true);
+  vi.resetModules();
+  const other = await import("../offer-sync.js");
+  other.announceReply("c2", { sent: false });
+  other.announceReply(null);
+  expect([...new Set(here)]).toEqual(["c1", "c2"]);   // both modules share this test's one window
+  expect(mine.repliesHere().get("c2").sent).toBe(false);
+});

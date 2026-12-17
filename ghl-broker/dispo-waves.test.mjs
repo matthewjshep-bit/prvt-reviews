@@ -59,6 +59,10 @@ test("the preview shows the catch-up, and never offers a buyer whose first deal 
   assert.deepEqual(r.sends.map((w) => [w.send, w.count]), [[1, 2]]);
   assert.deepEqual(r.wouldGet.map((i) => [i.contactId, i.areaFit]), [["b-new", "said_city"]], JSON.stringify(r.wouldGet));
   assert.equal(r.alreadySent, 2);
+  // Find buyers marks who they are, and says whether a text goes by itself: here sends are off.
+  assert.deepEqual([...r.alreadyIds].sort(), ["b-sent", "b-waiting"]);
+  assert.equal(r.texts.sendThemselves, false);
+  assert.match(r.texts.reason, /sends are off/);
   // The deal text in its three phrasings, for Autopilot → Investors: the street, a buyer's name, nothing sent.
   assert.equal(r.samples.length, 3);
   for (const t of r.samples) assert.match(t, new RegExp(`^Hey Alex.*${offer.address.split(",")[0]}`), t);

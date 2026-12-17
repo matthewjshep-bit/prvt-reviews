@@ -114,7 +114,7 @@ test("Slack's control characters in an address are escaped, not read as a link",
 test("the needs-Matt post @-mentions him and says where to act", () => {
   const t = textOf(renderPing({ kind: "paper_to_sign", contactId: "ann", title: "1010 Bellevue Way: paperwork to sign", address: "1010 Bellevue Way NE, Bellevue" }, { mattUserId: "U012MATT34", locationId: "loc1" }));
   assert.match(t, /<@U012MATT34>/);
-  assert.match(t, /paperwork to sign — in Offers → Hot/);
+  assert.match(t, /paperwork to sign — in Offers → Needs you/);
 });
 
 test("the morning numbers count houses and offers, Tier 1 once per contact", () => {

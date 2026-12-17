@@ -176,7 +176,7 @@ test("the lessons endpoint shows a house we lost and what it sold for against th
   const r = await req("GET", `/api/dashboard/lessons`);
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const row = r.json.lostBy.rows.find((x) => x.id === o.id);
-  assert.deepEqual(row, { id: o.id, ours: 300000, oursIs: "walk_away", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: "A",
+  assert.deepEqual(row, { id: o.id, address: "Lost house one", ours: 300000, oursIs: "walk_away", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: "A",
     engine: { grade: "A", walkAway: 300000, gapPct: 6 } });
   assert.equal(r.json.lostBy.n, r.json.lostBy.rows.length);
   assert.ok(r.json.lostBy.byGrade.some((g) => g.grade === "A"));
@@ -200,6 +200,23 @@ test("the lessons endpoint sets the engine's shadow walk-away beside a house we 
   assert.equal(row.ours, 250000, "ours is what went out");
   assert.deepEqual(row.engine, { grade: "B", walkAway: 262000, gapPct: 5 });
   assert.equal(row.grade, "B");
+});
+
+test("with automatic pricing off, the lessons speak about your own numbers and never about an engine", async () => {
+  const saved = (await store.getOfferSettings(LOC)) || {};
+  await store.saveOfferSettings(LOC, { ...saved, autoUnderwriteMode: "engine" });
+  const off = (await req("GET", `/api/dashboard/lessons`)).json;
+  assert.equal(off.autoPricing, false);
+  assert.ok(!off.engineLine?.text);
+  assert.doesNotMatch(JSON.stringify(off.recommendations.map((r) => [r.title, r.negotiationRule])), /engine/);
+  await store.saveOfferSettings(LOC, { ...saved, autoUnderwriteMode: "engine", autoPricing: { enabled: true } });
+  const on = (await req("GET", `/api/dashboard/lessons`)).json;
+  assert.equal(on.autoPricing, true);
+  assert.match(on.engineLine.text, /engine prices at/);
+  // The digest is what the bot is taught. A page setting never rewrites it.
+  assert.ok(on.digest);
+  assert.equal(off.digest, on.digest);
+  await store.saveOfferSettings(LOC, saved);
 });
 
 test.after(() => { server.close(); });

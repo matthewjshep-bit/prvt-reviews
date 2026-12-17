@@ -17,7 +17,7 @@ const sold = (price, at = "2026-10-20") => ({ soldAfter: { price, at } });
 test("a house that sold 6% over our number counts as lost within 10%", () => {
   const r = lostBy([lost("o1", sold(318000))]);
   assert.equal(r.n, 1);
-  assert.deepEqual(r.rows[0], { id: "o1", ours: 300000, oursIs: "offer", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: null });
+  assert.deepEqual(r.rows[0], { id: "o1", address: lost("o1").address || "", ours: 300000, oursIs: "offer", theirs: 318000, source: "sold", gapPct: 6, month: "2026-09", grade: null });
   assert.equal(r.within10, 1);
   assert.equal(r.within5, 0, "6% is not within 5%");
   assert.equal(r.within10Pct, 100);

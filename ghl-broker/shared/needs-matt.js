@@ -424,7 +424,7 @@ export function needsMattWhy(x = {}) {
     // Their number far under the list (2026-12-12: a $435K yes on a $700K
     // listing was for another house, and the letter went): say so first.
     const clash = x.rowKind === "approve_number" ? askConflict({ theirs: x.amount, list: x.list }) : "";
-    if (x.rowKind === "approve_number") return clip(`They agreed${at}${x.amount ? ` at ${k$(x.amount)}` : ""}: ${clash ? `${clash.replace(/^price conflict: /, "")}, then ` : ""}approve the number in Offers → Hot, then the machine asks for the write-up`, 300);
+    if (x.rowKind === "approve_number") return clip(`They agreed${at}${x.amount ? ` at ${k$(x.amount)}` : ""}: ${clash ? `${clash.replace(/^price conflict: /, "")}, then ` : ""}approve the number in Offers → Needs you, then the machine asks for the write-up`, 300);
     if (YES_WHY[x.reason]) return clip(YES_WHY[x.reason](at), 300);
     return clip(`They said yes${at}: the bot's reply is held for you`, 300);
   }

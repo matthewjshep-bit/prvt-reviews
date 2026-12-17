@@ -2,6 +2,10 @@
 // slide-over. Opened from any contact name (ContactLink.jsx); mounted once at
 // the app root so both hosts have it.
 //
+// The conversation and the reply box come first, then their offers and deals;
+// everything else (facts, tags, timeline) is under one closed "Details and
+// history" (2026-12-16: it asked for a reply without showing what they said).
+//
 // The record is the app's own (contact_profiles + contact_events); the GHL
 // contact is a digest of it. So: facts carry where they came from — violet
 // when the AI inferred them from a text, a call or the sweep, slate when a
@@ -9,24 +13,24 @@
 // the one place a fact is genuinely forgotten (the sweep can't put it back)
 // and the GHL field is re-rendered without it.
 
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  X, ExternalLink, RefreshCw, Loader2, Plus, Send, RefreshCw as Revise, ArrowLeftRight, XCircle, Clock, CheckCircle2,
-  ThumbsUp, ThumbsDown, FileSignature, Milestone, Eye, Handshake, MessageSquareQuote, Megaphone, FolderOpen, Phone,
-  MessageSquare, StickyNote, Sparkles, Tag, Crosshair, Lightbulb, Eraser, Download, Circle, Trash2, Calculator, ClipboardList, Mail,
-} from "lucide-react";
-import { EVENT_LABEL, FACT_KEYS, factKeysFor, AI_SOURCES, SOURCE_LABEL, groupByDay } from "@shared/contact-record.js";
-import { EventDayGroups, when, dayLabel } from "./EventFeed.jsx";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, Loader2, Mail, Plus, RefreshCw, StickyNote, X } from "lucide-react";
+import { FACT_KEYS, factKeysFor, AI_SOURCES, SOURCE_LABEL, groupByDay } from "@shared/contact-record.js";
+import { EventDayGroups, when } from "./EventFeed.jsx";
 import { PASS_REASON_LABEL } from "@shared/conversation-ai.js";
 import { summarizeFeedback } from "@shared/conversation-ai.js";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { getContactProfile, saveContactFacts, addContactEvent, checkContactGmail, ghlContactUrl, setContactEmail, setContactDealsBy, offerEditorUrl } from "./api.js";
 import { dealsByOf } from "@shared/contact-email.js";
-import { BTN, BTN_PRIMARY, CurrentPill, Pill, StatusPill, StagePill } from "./ui.jsx";
+import { BTN, CurrentPill, Pill, StatusPill, StagePill } from "./ui.jsx";
 import { PartyPill } from "./ConversationOutbox.jsx";
 import { StandingPill } from "./CompanionDeals.jsx";
+import { useOpenContact } from "./ContactLink.jsx";
+import { appHref } from "./links.js";
+import { isPlainClick } from "./pane-model.js";
 import { ROLE_LABEL } from "@shared/contact-deals.js";
-import { HandReply } from "./ConversationPanel.jsx";
+import { HandReply, loadThread, threadKey } from "./ConversationPanel.jsx";
+import { ThreadBox, lastInboundAt } from "./ThreadView.jsx";
 import { DraftComposer } from "./Composer.jsx";
 import { draftsKey, loadDrafts } from "./OfferPane.jsx";
 import { forget, useLoad } from "./work-data.js";
@@ -35,8 +39,8 @@ import { rowTargets } from "./work-queue.js";
 export const DRAWER_REPLY_ID = "drawer-reply";
 
 /**
- * <DrawerReplyBody contactId name data error onDone /> — the reply box at the
- * top of the record (2026-12-10 audit, UX10-F5): the drawer is the only
+ * <DrawerReplyBody contactId name data error lastInboundAt onDone /> — the
+ * reply box under the thread (2026-12-10 audit, UX10-F5): the drawer is the only
  * place in the app for a lot owner, a Needs Matt item with no offer, or a
  * buyer outside a deal, and it could read but not answer. The same box as the
  * work pane: the bot's one open draft when it has one (DraftComposer, through
@@ -44,9 +48,12 @@ export const DRAWER_REPLY_ID = "drawer-reply";
  * POST /api/contacts/:id/reply). Same sends switch, same dry-run preview.
  * It doesn't take a Hold's words (COMPOSE_EVENT): those are for the work
  * pane's person, and the drawer may show someone else (2026-12-10 review).
- *   data  GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
+ *   data    GET /automations/conversation?contact_id= (their open drafts, sendsEnabled, now)
+ *   offers  their offers from the record: a draft naming a number of ours
+ *           we've since changed says so above Send, and Send asks twice, as
+ *           in the work pane (2026-12-16 walk, N5)
  */
-export function DrawerReplyBody({ contactId, name = "", data = null, error = "", onDone }) {
+export function DrawerReplyBody({ contactId, name = "", data = null, error = "", lastInboundAt: wroteAt = null, onDone, offers = [] }) {
   if (!data) {
     return <div className="px-3 py-2.5 text-xs text-slate-500">{error ? `Couldn't read their open draft — ${error}` : "Loading the reply box…"}</div>;
   }
@@ -54,20 +61,43 @@ export function DrawerReplyBody({ contactId, name = "", data = null, error = "",
   const sendsEnabled = Boolean(data.sendsEnabled);
   const serverOffsetMs = data.now ? Date.now() - Date.parse(data.now) : 0;
   return targets.draft
-    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />
+    ? <DraftComposer key={targets.draft.id} draft={targets.draft} sendsEnabled={sendsEnabled} serverOffsetMs={serverOffsetMs} onDone={onDone} textareaId={DRAWER_REPLY_ID} lastInboundAt={wroteAt} takesCompose={false} offers={offers} />
     : <HandReply key={contactId} contactId={contactId} offerId={null} name={name} sendsEnabled={sendsEnabled} onSent={onDone} textareaId={DRAWER_REPLY_ID} takesCompose={false} />;
 }
 
-function DrawerReply({ contactId, name, onSent }) {
+// What they said, and the box to answer it in. The thread is the work pane's
+// read (same cache key), so opening both reads GHL once.
+function DrawerConversation({ contactId, name, onSent, offers = [] }) {
+  const t = useLoad(threadKey(contactId), loadThread(contactId), { maxAgeMs: 30000 });
   const dl = useLoad(draftsKey(contactId), loadDrafts(contactId), { maxAgeMs: 30000 });
-  const done = () => { forget(draftsKey(contactId)); dl.reload(); onSent?.(); };
+  const done = () => { forget(draftsKey(contactId)); dl.reload(); t.reload(); onSent?.(); };
   return (
-    <section className="rounded-xl border border-slate-200 bg-white" aria-label="Text them">
-      <DrawerReplyBody contactId={contactId} name={name} data={dl.data} error={dl.error} onDone={done} />
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-label="Conversation">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Conversation</h3>
+        <button type="button" className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800" onClick={t.reload} title="Load the latest messages" aria-label="Load the latest messages"><RefreshCw size={13} /></button>
+      </div>
+      <ThreadBox thread={t.data} error={t.error} who={contactId} className="max-h-[45vh] min-h-[5rem]" />
+      <div className="border-t border-slate-200">
+        <DrawerReplyBody contactId={contactId} name={name} data={dl.data} error={dl.error} lastInboundAt={lastInboundAt(t.data)} onDone={done} offers={offers} />
+      </div>
     </section>
   );
 }
 
+const dealLink = (id) => `${appHref("/deals", "deals")}&deal_id=${encodeURIComponent(id)}`;
+// One of our own pages: a plain click opens it here (`onOpen`), Cmd-click a
+// tab. With no shell to open it in (the companion window) it is a new tab.
+export function PlaceLink({ href, onOpen = null, stay = false, className = "", title, children }) {
+  return (
+    <a href={href} title={title} className={className} {...(onOpen || stay ? {} : { target: "_blank", rel: "noreferrer" })}
+      onClick={(e) => { if (onOpen && isPlainClick(e)) { e.preventDefault(); onOpen(); } }}>
+      {children}
+    </a>
+  );
+}
+
+const ROW = "flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-sm text-slate-800 hover:bg-slate-100";
 const INPUT = "rounded-lg border border-slate-300 px-2 py-1 text-sm focus:border-blue-500 focus:outline-none";
 const money = (v) => (Number(v) > 0 ? fmtMoney(Number(v)) : String(v));
 const fmtFact = (key, v) => (FACT_KEYS[key]?.number ? money(v) : FACT_KEYS[key]?.values ? String(v).replace(/_/g, " ") : v);
@@ -76,8 +106,8 @@ function SourceChip({ entry }) {
   const ai = AI_SOURCES.has(entry.source);
   return (
     <span title={`${SOURCE_LABEL[entry.source] || entry.source}${entry.at ? ` · ${when(entry.at)}` : ""}${entry.ref ? ` · ${entry.ref}` : ""}`}
-      className={`rounded px-1 text-[10px] font-semibold uppercase tracking-wide ${ai ? "bg-violet-100 text-violet-700" : "bg-slate-200 text-slate-600"}`}>
-      {ai ? "AI" : entry.source === "operator" ? "you" : entry.source}
+      className={`rounded px-1 text-xs font-semibold ${ai ? "bg-violet-100 text-violet-700" : "bg-slate-200 text-slate-600"}`}>
+      {ai ? "automatic" : entry.source === "operator" ? "you" : entry.source}
     </span>
   );
 }
@@ -101,7 +131,7 @@ function FactsSection({ title, keys, record, busy, onRemove, onAdd }) {
   useEffect(() => { if (!keys.includes(key)) setKey(keys[0]); }, [keys, key]);
   return (
     <Section title={title}>
-      {!any && <div className="text-xs text-slate-400">Nothing on record yet.</div>}
+      {!any && <div className="text-xs text-slate-500">Nothing on record yet.</div>}
       <div className="space-y-1.5">
         {keys.map((k) => {
           const entries = record.entries[k] || [];
@@ -114,11 +144,11 @@ function FactsSection({ title, keys, record, busy, onRemove, onAdd }) {
                 {show.map((e) => (
                   <span key={`${k}:${e.value}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-800">
                     {fmtFact(k, e.value)} <SourceChip entry={e} />
-                    <button type="button" disabled={busy} title="Forget this" onClick={() => onRemove(k, e.value)} className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"><X size={11} /></button>
+                    <button type="button" disabled={busy} title="Forget this" onClick={() => onRemove(k, e.value)} className="rounded p-0.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={11} /></button>
                   </span>
                 ))}
                 {FACT_KEYS[k].kind === "scalar" && entries.length > 1 && (
-                  <span className="text-[11px] text-slate-400" title={entries.slice(0, -1).map((e) => `${fmtFact(k, e.value)} · ${when(e.at)}`).join("\n")}>was {fmtFact(k, entries[entries.length - 2].value)}</span>
+                  <span className="text-xs text-slate-500" title={entries.slice(0, -1).map((e) => `${fmtFact(k, e.value)} · ${when(e.at)}`).join("\n")}>was {fmtFact(k, entries[entries.length - 2].value)}</span>
                 )}
               </span>
             </div>
@@ -140,12 +170,16 @@ function FactsSection({ title, keys, record, busy, onRemove, onAdd }) {
 
 
 /**
- * <ContactRecordBody contactId party onClose />
+ * <ContactRecordBody contactId party conversation onClose />
  * The record itself, inside the slide-over (every page's, the companion
  * window's too).
- *   onClose  the header's ✕; none, no ✕
+ *   conversation  false where the page behind already shows it (the
+ *                 companion's own person): no thread and no second reply box,
+ *                 and the details start open
+ *   onClose       the header's ✕; none, no ✕
  */
-export function ContactRecordBody({ contactId, party: hint = null, onClose = null }) {
+export function ContactRecordBody({ contactId, party: hint = null, conversation = true, onClose = null }) {
+  const ctx = useOpenContact();
   const [rec, setRec] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -183,6 +217,8 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
   const aboutKeys = (party === "investor" ? factKeysFor("investor") : factKeysFor("agent")).filter((k) => !buyKeys.includes(k) && k !== "deals_by");
   const dealsBy = dealsByOf({ record: { deals_by: rec?.facts?.deals_by }, tags: p?.tags || [] });
   const toggleDealsBy = () => run(() => setContactDealsBy(contactId, dealsBy === "email" ? "text" : "email"));
+  // What the reply box checks the bot's numbers against: their current offers, not ones a newer one replaced.
+  const currentOffers = (rec?.offers || []).filter((o) => !o.supersededBy);
 
   return (
     <>
@@ -191,7 +227,6 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
             <div className="flex flex-wrap items-center gap-2">
               <span className="truncate text-base font-bold text-slate-900">{p?.name || rec?.drafts?.[0]?.contactName || rec?.investor?.name || "Contact"}</span>
               {party && <PartyPill party={party} />}
-              {(p?.tags || []).slice(0, 6).map((t) => <Pill key={t} label={t} small />)}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
               {p?.phone && <span>{p.phone}</span>}
@@ -210,40 +245,39 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
                 </label>
               )}
               <a href={ghlContactUrl(contactId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700">Open in GoHighLevel <ExternalLink size={11} /></a>
-              <button type="button" disabled={busy} onClick={() => load(true)} className="inline-flex items-center gap-1 hover:text-slate-800" title="Read the GHL contact again and fill any gaps"><RefreshCw size={11} /> Pull from GHL</button>
-              <button type="button" disabled={busy || !p?.email} onClick={checkGmail} className="inline-flex items-center gap-1 hover:text-slate-800 disabled:opacity-50" title={p?.email ? "Read the email with them from Gmail onto their timeline" : "No email address on this contact"}><Mail size={11} /> Check Gmail</button>
-              {gmailNote && <span className="text-slate-600">{gmailNote}</span>}
             </div>
           </div>
-          {onClose && <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><X size={18} /></button>}
+          {onClose && <button type="button" onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label="Close"><X size={18} /></button>}
         </header>
 
         <div className="space-y-3 p-4">
           {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+          {conversation && <DrawerConversation contactId={contactId} name={String(p?.name || "").split(" ")[0]} onSent={() => load(false)} offers={currentOffers} />}
           {!rec && !error && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading their record…</div>}
           {rec && (<>
-            <DrawerReply contactId={contactId} name={String(p?.name || "").split(" ")[0]} onSent={() => load(false)} />
-            {party === "investor" && <FactsSection title="What they buy" keys={buyKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />}
-            <FactsSection title={party === "investor" ? "About them" : "About them and where they work"} keys={aboutKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />
-
             {(rec.offers.length > 0 || rec.deals.length > 0 || party !== "investor") && (
               <Section title={party === "investor" ? "Deals they've been on" : "Offers and deals"}
                 aside={party !== "investor" && (
-                  <a href={`${offerEditorUrl(null, { view: "new" })}&contact_id=${encodeURIComponent(contactId)}`} target="_blank" rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline" title="Start another offer for them">
+                  <PlaceLink href={`${offerEditorUrl(null, { view: "new" })}&contact_id=${encodeURIComponent(contactId)}`} title="Start another offer for them"
+                    onOpen={ctx?.newOffer ? () => { onClose?.(); ctx.newOffer({ contactId, address: "", party }); } : null}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
                     <Plus size={12} /> New offer
-                  </a>
+                  </PlaceLink>
                 )}>
                 {rec.offers.length === 0 && rec.deals.length === 0 && <div className="text-sm text-slate-500">No offers yet.</div>}
                 <ul className="space-y-1">
                   {rec.offers.map((o) => (
-                    <li key={o.id} className={`flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-sm ${o.supersededBy ? "opacity-60" : ""}`}>
-                      <span className="min-w-0 truncate">{o.address}</span>
-                      <span className="flex shrink-0 items-center gap-2 text-xs text-slate-500">{o.cashAmount ? fmtMoney(o.cashAmount) : ""}<StatusPill offer={o} small /><CurrentPill offer={o} /></span>
+                    <li key={o.id}>
+                      <PlaceLink className={ROW} {...(o.deal
+                        ? { href: dealLink(o.id), stay: Boolean(ctx?.openOffer), title: "Open the deal" }
+                        : { href: offerEditorUrl(o.id), onOpen: ctx?.openOffer ? () => { onClose?.(); ctx.openOffer(o); } : null, title: "Open this offer" })}>
+                        <span className={`min-w-0 truncate ${o.supersededBy ? "text-slate-500" : ""}`}>{o.address || "No address yet"}</span>
+                        <span className="flex shrink-0 items-center gap-2 text-xs text-slate-600">{o.cashAmount ? fmtMoney(o.cashAmount) : ""}<StatusPill offer={o} small /><CurrentPill offer={o} /></span>
+                      </PlaceLink>
                     </li>
                   ))}
                   {rec.deals.map((d) => (
-                    <li key={d.offer.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-sm">
+                    <li key={d.offer.id}><PlaceLink href={dealLink(d.offer.id)} stay={Boolean(ctx?.openOffer)} title="Open the deal" className={ROW}>
                       <span className="min-w-0 truncate">{d.offer.address}</span>
                       <span className="flex shrink-0 items-center gap-2 text-xs">
                         {(d.roles || []).filter((k) => k !== "buyer").map((k) => <span key={k} className="text-slate-500">{ROLE_LABEL[k] || k}</span>)}
@@ -251,56 +285,77 @@ export function ContactRecordBody({ contactId, party: hint = null, onClose = nul
                         {d.standing?.reason?.code && <span className="text-slate-500" title={d.standing.reason.note || ""}>{PASS_REASON_LABEL[d.standing.reason.code]}</span>}
                         <StagePill stage={d.offer.deal?.stage} small />
                       </span>
-                    </li>
+                    </PlaceLink></li>
                   ))}
                 </ul>
               </Section>
             )}
 
-            {rec.feedback.length > 0 && (
-              <Section title="What they said about our deals">
-                <div className="mb-1.5 flex flex-wrap gap-1">
-                  {summarizeFeedback(rec.feedback).byCode.map((c) => <Pill key={c.code} small label={`${c.label}${c.count > 1 ? ` ×${c.count}` : ""}`} cls="bg-amber-50 text-amber-900" />)}
+            <details open={!conversation} className="rounded-xl border border-slate-200 bg-white">
+              <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-700 hover:text-slate-900">Details and history</summary>
+              <div className="space-y-3 border-t border-slate-200 bg-slate-50 p-3">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                  <button type="button" disabled={busy} onClick={() => load(true)} className="inline-flex items-center gap-1 hover:text-slate-800" title="Read the GHL contact again and fill any gaps"><RefreshCw size={11} /> Pull from GHL</button>
+                  <button type="button" disabled={busy || !p?.email} onClick={checkGmail} className="inline-flex items-center gap-1 hover:text-slate-800 disabled:opacity-50" title={p?.email ? "Read the email with them from Gmail onto their timeline" : "No email address on this contact"}><Mail size={11} /> Check Gmail</button>
+                  {gmailNote && <span className="text-slate-700">{gmailNote}</span>}
                 </div>
-                <ul className="space-y-0.5 text-xs text-slate-600">
-                  {rec.feedback.slice(0, 8).map((f, i) => <li key={i}><span className="text-slate-400">{f.address}:</span> {f.note ? `“${f.note}”` : PASS_REASON_LABEL[f.code]}</li>)}
-                </ul>
-              </Section>
-            )}
+                {(p?.tags || []).length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="mr-1 text-xs text-slate-500">GoHighLevel tags</span>{p.tags.map((t) => <Pill key={t} label={t} small />)}</div>}
+                {party === "investor" && <FactsSection title="What they buy" keys={buyKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />}
+                <FactsSection title={party === "investor" ? "About them" : "About them and where they work"} keys={aboutKeys} record={rec} busy={busy} onRemove={removeFact} onAdd={addFact} />
 
-            <Section title="Timeline" aside={<span className="text-[11px] text-slate-400">{rec.events.length} events</span>}>
-              <form className="mb-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); addNote(); }}>
-                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note to their record…" className={`${INPUT} flex-1`} />
-                <button type="submit" disabled={busy || !note.trim()} className={BTN}><StickyNote size={12} /> Note</button>
-              </form>
-              {!rec.events.length && <div className="text-xs text-slate-400">Nothing yet. Fill the record from Settings, or pull from GHL above.</div>}
-              <EventDayGroups groups={shown} />
-              {groups.length > 8 && !showAll && <button type="button" className={`${BTN} mt-2`} onClick={() => setShowAll(true)}>Show all {groups.length} days</button>}
-            </Section>
+                {rec.feedback.length > 0 && (
+                  <Section title="What they said about our deals">
+                    <div className="mb-1.5 flex flex-wrap gap-1">
+                      {summarizeFeedback(rec.feedback).byCode.map((c) => <Pill key={c.code} small label={`${c.label}${c.count > 1 ? ` ×${c.count}` : ""}`} cls="bg-amber-50 text-amber-900" />)}
+                    </div>
+                    <ul className="space-y-0.5 text-xs text-slate-600">
+                      {rec.feedback.slice(0, 8).map((f, i) => <li key={i}><span className="text-slate-500">{f.address}:</span> {f.note ? `“${f.note}”` : PASS_REASON_LABEL[f.code]}</li>)}
+                    </ul>
+                  </Section>
+                )}
 
-            {/* No list of drafts here (Matt, 2026-10-18: "I never use them"):
-                it showed every draft ever made — sent, replaced, dismissed.
-                The one still open is the reply box at the top. */}
+                <Section title="Timeline" aside={<span className="text-xs text-slate-500">{rec.events.length} events</span>}>
+                  <form className="mb-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); addNote(); }}>
+                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note to their record…" className={`${INPUT} flex-1`} />
+                    <button type="submit" disabled={busy || !note.trim()} className={BTN}><StickyNote size={12} /> Note</button>
+                  </form>
+                  {!rec.events.length && <div className="text-xs text-slate-500">Nothing yet. Fill the record from Settings, or Pull from GHL, above.</div>}
+                  <EventDayGroups groups={shown} />
+                  {groups.length > 8 && !showAll && <button type="button" className={`${BTN} mt-2`} onClick={() => setShowAll(true)}>Show all {groups.length} days</button>}
+                </Section>
 
-            {rec.invites.length > 0 && (
-              <Section title="Dataroom links">
-                <ul className="space-y-0.5 text-xs text-slate-600">
-                  {rec.invites.map((i) => (
-                    <li key={i.id} className="flex items-center justify-between gap-2">
-                      <span>{i.sentAt ? `sent ${when(i.sentAt)}` : "issued, not sent"}{i.status && i.status !== "active" ? ` · ${i.status}` : ""}</span>
-                      <span className="text-slate-400">{i.viewCount ? `opened ${i.viewCount}× · last ${when(i.lastViewedAt)}` : "not opened"}</span>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-            )}
+                {/* No list of drafts here (Matt, 2026-10-18: "I never use them"):
+                    it showed every draft ever made — sent, replaced, dismissed.
+                    The one still open is the reply box at the top. */}
+
+                {rec.invites.length > 0 && (
+                  <Section title="Dataroom links">
+                    <ul className="space-y-0.5 text-xs text-slate-600">
+                      {rec.invites.map((i) => (
+                        <li key={i.id} className="flex items-center justify-between gap-2">
+                          <span>{i.sentAt ? `sent ${when(i.sentAt)}` : "issued, not sent"}{i.status && i.status !== "active" ? ` · ${i.status}` : ""}</span>
+                          <span className="text-slate-500">{i.viewCount ? `opened ${i.viewCount}× · last ${when(i.lastViewedAt)}` : "not opened"}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                )}
+              </div>
+            </details>
           </>)}
         </div>
     </>
   );
 }
 
-export default function ContactDrawer({ contactId, party = null, onClose }) {
+/** <ContactDrawer contactId party conversation onClose /> — the slide-over. Focus moves into it, and back to the name when it closes. */
+export default function ContactDrawer({ contactId, party = null, conversation = true, onClose }) {
+  const panel = useRef(null);
+  useEffect(() => {
+    const back = document.activeElement;
+    panel.current?.focus();
+    return () => back?.focus?.();
+  }, []);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -309,8 +364,8 @@ export default function ContactDrawer({ contactId, party = null, onClose }) {
   if (!contactId) return null;
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Contact record" className="flex h-full w-[600px] max-w-full flex-col overflow-y-auto bg-slate-50 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <ContactRecordBody contactId={contactId} party={party} onClose={onClose} />
+      <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Contact record" className="flex h-full w-[600px] max-w-full flex-col overflow-y-auto bg-slate-50 shadow-2xl" style={{ outline: "none" }} onClick={(e) => e.stopPropagation()}>
+        <ContactRecordBody contactId={contactId} party={party} conversation={conversation} onClose={onClose} />
       </div>
     </div>
   );

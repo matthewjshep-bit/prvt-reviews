@@ -234,7 +234,7 @@ test("a lane whose first twenty owner texts are carrier-blocked holds the rest o
   assert.equal(posts.length, 1, "one Slack line");
   const text = posts[0][2].text;
   assert.equal(posts[0][2].channel, "C0NEEDSMAT");
-  assert.match(text, /^<@U0MATT123> Lane breaker: lot owner first texts are stopped\. 4 of the first 8/);
+  assert.match(text, /^<@U0MATT123> Automatic texts stopped themselves: lot owner first texts\. 4 of the first 8/);
   assert.match(text, /30 queued texts went back to drafts/);
   assert.doesNotMatch(text, /Pat|Lindqvist|Larch/, "no one's name or street");
 
@@ -313,6 +313,9 @@ test("a lane stays stopped until Matt clears it, and clearing sends nothing and 
   assert.equal((await store.getReplyDraft(q.id)).status, "draft");
   const st = await laneBreakerStatus({ store, locationId: L, saved: {} });
   assert.deepEqual(st.trips.map((t) => [t.kind, t.label, t.held]), [["agent_pulse", "agent check-ins", 1]]);
+  // The pages say "paused" for a homeowner's texts instead of offering to start them again.
+  assert.equal(st.ownersPaused, true);
+  assert.equal((await laneBreakerStatus({ store, locationId: L, saved: { lotFinder: { focus: "both" } } })).ownersPaused, false);
 
   const c = await clearLane({ store, locationId: L, kind: "agent_pulse", now: NOW + 60000 });
   assert.deepEqual(c, { cleared: true, kind: "agent_pulse", released: 1, rescheduled: 0 });

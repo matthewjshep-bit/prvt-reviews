@@ -13,18 +13,20 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, ChevronUp, ChevronsUpDown, Copy, Flame, Loader2, Pin, Search, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, Flame, Loader2, Pin, Search, X } from "lucide-react";
 import { HOT_ON, HOT_OFF, MAKE_CURRENT, UNPIN_CURRENT, OFF_MARKET_ON, OFF_MARKET_OFF, counteredKey } from "./api.js";
 import { parseMoney } from "@shared/money.js";
 import { offMarketOf } from "@shared/off-market.js";
 import { paperHeldNow } from "@shared/current-offer.js";
 import { PASS_NOTE_WAIT_MIN } from "@shared/pass-note.js";
 import {
-  OFFER_STATUS, OFFER_STATUS_KEYS, SETTABLE_STATUSES, DEAD_STATUSES, effectiveStatus, offerHeat,
+  OFFER_STATUS, SETTABLE_STATUSES, DEAD_STATUSES, effectiveStatus, offerHeat,
   WE_PASS_REASONS, wePassedKey, wePassReasonOf,
 } from "@shared/offer-status.js";
-import { EVENT_LABEL } from "@shared/contact-record.js";
 import { needLabel, needTitle, passWhen } from "./needs-view.js";
+import { letterHeldLine } from "./pane-model.js";
+import { statusWord } from "./offer-place.js";
+import { pageWords } from "./page-words.js";
 
 /* ---------- button class strings ---------- */
 // Hoisted rather than repeated inline, the same way SendModal.jsx does it.
@@ -41,55 +43,10 @@ export const BTN_ICON = "inline-flex h-7 w-7 items-center justify-center rounded
 export function Pill({ label, cls = "bg-slate-100 text-slate-600", small, title, children }) {
   return (
     <span title={title}
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full font-semibold ${cls} ${small ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"}`}>
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full font-semibold ${cls} text-xs ${small ? "px-2 py-0.5" : "px-2.5 py-1"}`}>
       {children}
       {label}
     </span>
-  );
-}
-
-// Provenance badge for an offer the auto-underwrite pipeline built.
-//
-// It is a separate mark from the status pill on purpose — those two answer
-// different questions, and merging them would mean an AI offer stopped being
-// one the moment it was sent. Amber when the run held for review, violet when
-// it cleared its gates: at a glance, amber is "this one wants you".
-//
-// The title carries the whole audit trail, because "why should I trust this
-// number?" is the only question that matters about a robot's offer, and the
-// answer should be one hover away rather than three clicks.
-export function AiPill({ offer, small = true }) {
-  const uw = offer?.autoUnderwrite;
-  if (!uw) return null;
-  const held = uw.held || [];
-  // A rough first pass (2026-10-08): priced past a hold, floated as rough.
-  const rough = uw.basis === "rough" && !uw.publishedAt;
-  const lines = [
-    `Auto-underwritten${uw.startedAt ? ` ${String(uw.startedAt).slice(0, 10)}` : ""}${uw.dryRun ? " (dry run)" : ""}`,
-    uw.address
-      ? `${uw.address} — ${
-          uw.addressSource === "workflow" ? "address from the GHL workflow"
-          : uw.addressSource === "operator" ? "address typed into the offer form"
-          : uw.addressSource === "subject_property" ? "address from the Subject Property field"
-          : uw.addressSource === "listing_link" ? "address from a listing link the agent texted"
-          : uw.addressSource === "anyway" ? "the house on the row you pressed Underwrite anyway on"
-          : `read from the conversation (${uw.confidence || "?"} confidence)`}`
-      : "",
-    uw.extractionNote || "",
-    uw.arvBasis ? `ARV from ${uw.arvBasis}` : "",
-    uw.compsUsedCount != null
-      ? `${uw.compsUsedCount} renovated comps (${uw.compsSource === "realestateapi" ? "RealEstateAPI" : "Zillow"}, condition by ${uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}) · ${uw.photosAnalyzed ?? 0} photos scanned`
-      : "",
-    held.length ? `\nHeld for review:\n${held.map((h) => `• ${h}`).join("\n")}` : "",
-    rough ? `\nRough first pass — priced past:\n${(uw.rough || []).map((h) => `• ${h}`).join("\n")}` : "",
-  ].filter(Boolean);
-  return (
-    <Pill
-      label={held.length ? "AI · review" : rough ? "AI · rough" : "AI"}
-      small={small}
-      title={lines.join("\n")}
-      cls={held.length ? "bg-amber-100 text-amber-800" : "bg-violet-100 text-violet-800"}
-    />
   );
 }
 
@@ -109,11 +66,20 @@ export function StagePill({ stage, small }) {
   return <Pill label={s.label} cls={s.cls} small={small} />;
 }
 
+const UNSENT_CLS = { needs_price: OFFER_STATUS.draft.cls, check: "bg-amber-100 text-amber-800", priced: OFFER_STATUS.new.cls };
+
 // Offer outcome. When the offer is a deal the deal stage is the truer label —
 // "Accepted" and "Under contract" are the same fact, and the stage says more.
-export function StatusPill({ offer, small }) {
+export function StatusPill({ offer, small, settings = null }) {
   if (offer.deal) return <StagePill stage={offer.deal.stage} small={small} />;
   const key = effectiveStatus(offer);
+  // A number that hasn't gone out says what the Offers list says of it (Needs
+  // a price, Check the price, Priced), and one we texted says Sent.
+  if (key === "draft" || key === "new") {
+    const word = statusWord({ ...offer, supersededBy: null }, { settings });
+    // Hot is a flag beside the status here (HotPill), not the status.
+    return UNSENT_CLS[word.key] ? <Pill label={word.label} cls={UNSENT_CLS[word.key]} small={small} /> : <Pill label={OFFER_STATUS.sent.label} cls={OFFER_STATUS.sent.cls} small={small} />;
+  }
   const s = OFFER_STATUS[key] || { label: key, cls: "bg-slate-100 text-slate-600" };
   // Why we passed, when he said: "We passed · Rural".
   const why = key === "we_passed" ? wePassReasonOf(offer) : null;
@@ -129,10 +95,10 @@ export function AttachWarning({ offer }) {
   if (offer.status === "draft" || !offer.ghl) return null;
   if (offer.ghl.fields && offer.ghl.note && offer.ghl.tag) return null;
   return (
-    <span className="ml-1 cursor-help text-amber-600" role="img"
+    <span className="ml-1 inline-flex cursor-help align-middle text-amber-600" role="img"
       aria-label="Some CRM fields did not save"
       title={`Partially attached to the contact:\n${(offer.warnings || []).join("\n")}`}>
-      ⚠
+      <AlertTriangle size={12} aria-hidden="true" />
     </span>
   );
 }
@@ -147,8 +113,8 @@ export function HotPill({ heat }) {
   const age = heatAge(heat.at);
   return (
     <span title={`Hot — ${heat.reason}${heat.by === "auto" ? " (set by the conversation)" : ""}${heat.at ? ` · since ${String(heat.at).slice(0, 10)}` : ""}`}
-      className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700">
-      <Flame size={10} aria-hidden="true" /> {age ? `hot ${age}` : "hot"}
+      className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">
+      <Flame size={11} aria-hidden="true" /> {age ? `hot ${age}` : "hot"}
     </span>
   );
 }
@@ -170,7 +136,7 @@ export function OffMarketPill({ offer }) {
   if (!m?.value) return null;
   return (
     <span title={`Off-market — ${m.why || "an agent brought it to us"}${m.by === "machine" ? " (marked by the machine)" : ""}`}
-      className="inline-flex items-center rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-700">
+      className="inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">
       off-market
     </span>
   );
@@ -192,14 +158,14 @@ export function ChecksLine({ checks, full = false }) {
   if (full) {
     return (
       <div className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs text-sky-900" data-testid="checks-line">
-        <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider">Buyer view</div>
+        <div className="mb-0.5 text-xs font-semibold">Buyer view</div>
         {(checks.lines || []).length ? <ul className="list-inside list-disc">{checks.lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : <div>Nothing to adjust.</div>}
       </div>
     );
   }
   return (
     <span title={(checks.lines || []).join("\n")} data-testid="checks-line"
-      className="inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+      className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
       buyer view: {bits.join(" · ")}
     </span>
   );
@@ -215,36 +181,35 @@ export function CurrentPill({ offer }) {
   if (offer.isCurrent && (offer.houseOffers || 1) > 1) {
     return (
       <span title={offer.currentPinned ? "The current offer on this house — you chose it" : "The current offer on this house — the one whose number moved last"}
-        className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
-        {offer.currentPinned && <Pin size={9} aria-hidden="true" />} current
+        className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+        {offer.currentPinned && <Pin size={10} aria-hidden="true" />} current
       </span>
     );
   }
   if (offer.supersededBy) {
     return (
-      <span title={`Superseded — the current offer on this house is ${money0(offer.supersededBy.cashAmount)}. Nothing automatic acts on this one.`}
-        className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-        superseded
+      <span title={`Replaced: the current offer on this house is ${money0(offer.supersededBy.cashAmount)}. Nothing automatic acts on this one.`}
+        className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+        replaced
       </span>
     );
   }
   return null;
 }
 
-// The machine held this offer's paper: we texted a lower number after it last
-// moved. One tap re-prices it at that number (nothing is sent); the person
-// sends it from there.
+// This offer's letter is on hold: what we texted and what the offer says
+// disagree (paperHeldNow decides when). When we have the number, one press
+// puts it on the offer; nothing is sent, and the person sends it from there.
 export function PaperHeldBanner({ offer, onRequote, busy = false }) {
   const h = paperHeldNow(offer);
   if (!h) return null;
-  const k = h.amount ? `${Math.round(h.amount / 1000)}K` : "";
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      <span className="min-w-0 flex-1"><strong>Paper held.</strong> {h.reason}</span>
+      <span className="min-w-0 flex-1" title={h.reason}><strong>Letter on hold:</strong> {letterHeldLine(offer, h)}</span>
       {h.amount > 0 && onRequote && (
-        <button type="button" disabled={busy} onClick={() => onRequote(h.amount)}
-          className="rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
-          {busy ? "Re-quoting…" : `Re-quote at ${k}`}
+        <button type="button" disabled={busy} onClick={() => onRequote(h.amount)} title="Changes our offer to this number. Nothing is sent."
+          className="rounded-md bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800 disabled:opacity-60">
+          {busy ? "Changing it…" : `Use ${money0(h.amount)}`}
         </button>
       )}
     </div>
@@ -288,7 +253,7 @@ export function statusItems(offer, onSelect) {
     }))
     : [{
       key,
-      label: key === "accepted" ? "Accepted → track as deal" : OFFER_STATUS[key].label,
+      label: key === "accepted" ? "Mark under contract" : OFFER_STATUS[key].label,
       selected: key === current,
       onSelect: () => {
         if (key !== "countered") { onSelect?.(key); return; }
@@ -302,11 +267,11 @@ export function statusItems(offer, onSelect) {
 // bot's note to them (shared/pass-note.js), or why there isn't one.
 export function passNoteLine(r) {
   if (r?.passNote?.started) return `The bot tells them in ${PASS_NOTE_WAIT_MIN} minutes unless you text them first.`;
-  if (r?.passNote?.skipped) return `No note to them: ${r.passNote.skipped}.`;
+  if (r?.passNote?.skipped) return `No note to them: ${pageWords(r.passNote.skipped)}.`;
   return "";
 }
 
-export function StatusMenu({ offer, onSelect, busy, onDealNav }) {
+export function StatusMenu({ offer, onSelect, busy, onDealNav, settings = null }) {
   // A promoted offer's outcome is settled; the pill becomes a link to the deal.
   if (offer.deal) {
     return (
@@ -324,53 +289,31 @@ export function StatusMenu({ offer, onSelect, busy, onDealNav }) {
   if (!DEAD_STATUSES.has(current) && current !== "accepted") {
     items.push(heat
       ? { key: HOT_OFF, label: "Not hot anymore", onSelect: () => onSelect?.(HOT_OFF) }
-      : { key: HOT_ON, label: "🔥 Hot — close to a contract", onSelect: () => onSelect?.(HOT_ON) });
+      : { key: HOT_ON, label: "Hot: close to a contract", icon: <Flame size={13} />, onSelect: () => onSelect?.(HOT_ON) });
   }
   // Off-market: how the house came to us, on any offer (a deal's is set from
   // the offer before it was promoted).
   items.push(offMarketOf(offer)?.value
-    ? { key: OFF_MARKET_OFF, label: "Not off-market — it's listed", onSelect: () => onSelect?.(OFF_MARKET_OFF) }
-    : { key: OFF_MARKET_ON, label: "Off-market — an agent brought it to us", onSelect: () => onSelect?.(OFF_MARKET_ON) });
+    ? { key: OFF_MARKET_OFF, label: "Not off-market: it's listed", onSelect: () => onSelect?.(OFF_MARKET_OFF) }
+    : { key: OFF_MARKET_ON, label: "Off-market: an agent brought it to us", onSelect: () => onSelect?.(OFF_MARKET_ON) });
   // Current: the row automation works from on this house. Only offered when
   // there's a choice to make (another row on the house), and never on a draft.
   if (offer.status !== "draft" && (offer.houseOffers || 1) > 1) {
     if (offer.supersededBy) items.push({ key: MAKE_CURRENT, label: "Make this the current offer", onSelect: () => onSelect?.(MAKE_CURRENT) });
-    else if (offer.currentPinned) items.push({ key: UNPIN_CURRENT, label: "Unpin — current goes back to the latest sent", onSelect: () => onSelect?.(UNPIN_CURRENT) });
+    else if (offer.currentPinned) items.push({ key: UNPIN_CURRENT, label: "Unpin: current goes back to the latest sent", onSelect: () => onSelect?.(UNPIN_CURRENT) });
   }
   return (
     <Menu align="left" label={`Change status (currently ${OFFER_STATUS[current]?.label || current})`}
       items={items}
       trigger={
         <span className="inline-flex items-center gap-0.5">
-          {busy ? <Pill label="…" small /> : <StatusPill offer={offer} small />}
+          {busy ? <Pill label="…" small /> : <StatusPill offer={offer} settings={settings} small />}
           {heat && !busy && <HotPill heat={heat} />}
           {!busy && <OffMarketPill offer={offer} />}
           {!busy && <CurrentPill offer={offer} />}
-          <ChevronDown size={12} className="text-slate-400" aria-hidden="true" />
+          <ChevronDown size={12} className="text-slate-500" aria-hidden="true" />
         </span>
       } />
-  );
-}
-
-// A collapsed agent row still has to show whether anything under it is alive —
-// one dot per offer, in funnel order, so eight offers read at a glance.
-export function StatusDots({ offers }) {
-  const counts = new Map();
-  for (const o of offers) {
-    const key = o.deal ? "accepted" : effectiveStatus(o);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  const parts = OFFER_STATUS_KEYS.filter((k) => counts.has(k));
-  if (!parts.length) return null;
-  return (
-    <span className="inline-flex items-center gap-1" aria-label={parts.map((k) => `${counts.get(k)} ${OFFER_STATUS[k].label}`).join(", ")}>
-      {parts.map((k) => (
-        <span key={k} className="inline-flex items-center gap-0.5" title={`${counts.get(k)} ${OFFER_STATUS[k].label}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${OFFER_STATUS[k].dot}`} aria-hidden="true" />
-          {counts.get(k) > 1 && <span className="text-[10px] font-semibold text-slate-400">{counts.get(k)}</span>}
-        </span>
-      ))}
-    </span>
   );
 }
 
@@ -381,7 +324,7 @@ export function NeedsPill({ need, now = Date.now() }) {
   if (!need) return null;
   const pass = need.passAt ? passWhen(need.passAt, now) : "";
   return (
-    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800" title={needTitle(need, now)}>
+    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800" title={needTitle(need, now)}>
       Needs you: {needLabel(need).toLowerCase()}{pass ? ` · passes ${pass}` : ""}
     </span>
   );
@@ -395,7 +338,7 @@ export function NeedsPill({ need, now = Date.now() }) {
 export function HeldBuyerPill({ drafts = [] }) {
   if (!drafts?.length) return null;
   return (
-    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+    <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800"
       title="The bot is holding a buyer's reply for you: open the deal's Buyers tab to answer it">
       Buyer replied: held{drafts.length > 1 ? ` ×${drafts.length}` : ""}
     </span>
@@ -413,29 +356,10 @@ export function NeedsChip({ count, page, onClick, title = "" }) {
     <button type="button" onClick={onClick}
       title={title || `${count} on GHL's Needs Matt stage with a row on ${page}: show just them`}
       aria-label={`Needs you: ${count} waiting on you on ${page}`}
-      className="-ml-1 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-200">
+      className="-ml-1 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-200">
       <span className="hidden sm:inline">Needs you · </span>{count}
     </button>
   );
-}
-
-/**
- * useMediaQuery(query) → whether the window matches it now, kept current.
- * False where there is no window (the server-rendered tests).
- */
-export function useMediaQuery(query) {
-  const read = () => { try { return typeof window !== "undefined" && Boolean(window.matchMedia?.(query).matches); } catch { return false; } };
-  const [on, setOn] = useState(read);
-  useEffect(() => {
-    let mq;
-    try { mq = window.matchMedia?.(query); } catch { return undefined; }
-    if (!mq) return undefined;
-    const fn = () => setOn(mq.matches);
-    fn();
-    mq.addEventListener?.("change", fn);
-    return () => mq.removeEventListener?.("change", fn);
-  }, [query]);
-  return on;
 }
 
 /* ---------- time ---------- */
@@ -454,31 +378,6 @@ const absTime = (iso) => {
   try { return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
   catch { return String(iso || ""); }
 };
-
-// How warm someone is, in a few characters.
-//
-// Three labels, not two. Most of our outbound is the bot, so calling an
-// auto-sent follow-up "you" would hide the one thing worth knowing about a
-// cold agent: whether a person has ever actually spoken to them. Their own
-// message reads strongest, because that is the one owed an answer.
-//
-// `enriched` separates "we didn't ask for activity" (—) from "we asked and
-// there has never been any" (never). Blank would say both at once.
-export function ActivityStamp({ activity, enriched = true, muted = false }) {
-  if (!enriched) return <span className="text-slate-300">—</span>;
-  if (!activity?.at) return <span className="text-slate-400" title="No text, call or send on record for this agent">never</span>;
-  const theirs = activity.dir === "in";
-  // machine === null: a message only GHL saw (its inbox, a workflow), which
-  // can't say whether a person or the bot sent it.
-  const who = theirs ? "them" : activity.machine ? "auto" : activity.machine === null ? "us" : "you";
-  const label = activity.type === "ghl_message" ? "message in GHL" : EVENT_LABEL[activity.type] || activity.type;
-  return (
-    <span className={`whitespace-nowrap ${muted ? "text-slate-400" : theirs ? "text-slate-700" : "text-slate-500"}`}
-      title={`${label} · ${absTime(activity.at)}`}>
-      {ago(activity.at)} <span className={theirs ? "font-semibold" : ""}>· {who}</span>
-    </span>
-  );
-}
 
 /* ---------- dropdown menu ---------- */
 
@@ -557,7 +456,7 @@ export function Menu({ trigger, items, align = "right", label = "Options" }) {
   };
 
   return (
-    <span ref={wrapRef} className="inline-block" onKeyDown={onKeyDown}>
+    <span ref={wrapRef} className="inline-flex" onKeyDown={onKeyDown}>
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} aria-label={label}
         onClick={(e) => { e.stopPropagation(); setActive(items[0]?.divider || items[0]?.heading ? step(0, 1) : 0); setOpen((v) => !v); }}>
         {trigger}
@@ -569,7 +468,7 @@ export function Menu({ trigger, items, align = "right", label = "Options" }) {
           {items.map((it, i) => (it.divider
             ? <div key={it.key ?? `divider-${i}`} role="separator" className="my-1 border-t border-slate-100" />
             : it.heading
-            ? <div key={it.key ?? `heading-${i}`} role="presentation" className={`px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 ${i ? "mt-1 border-t border-slate-100 pt-2" : "pt-1"}`}>{it.heading}</div>
+            ? <div key={it.key ?? `heading-${i}`} role="presentation" className={`px-3 pb-0.5 text-xs font-semibold text-slate-500 ${i ? "mt-1 border-t border-slate-100 pt-2" : "pt-1"}`}>{it.heading}</div>
             : <button key={it.key ?? i} type="button" role="menuitem" disabled={it.disabled} title={it.title}
               ref={(el) => { itemRefs.current[i] = el; }}
               onClick={(e) => { e.stopPropagation(); setOpen(false); it.onSelect?.(); }}
@@ -650,7 +549,7 @@ export function FilterChips({ value, onChange, options, label = "Filter" }) {
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${on ? t.on : t.off}`}>
             {text}
             {count != null && (
-              <span className={`ml-1.5 tabular-nums ${on ? t.count : "text-slate-400"}`}>{count}</span>
+              <span className={`ml-1.5 tabular-nums ${on ? t.count : "text-slate-500"}`}>{count}</span>
             )}
           </button>
         );
@@ -667,7 +566,7 @@ export function KpiRow({ items, cols = "sm:grid-cols-4" }) {
     <div className={`grid grid-cols-2 gap-2 ${cols}`}>
       {items.map((k) => (
         <div key={k.label} className="rounded-xl border border-slate-200 bg-white px-3 py-2" title={k.hint}>
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{k.label}</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{k.label}</div>
           <div className="text-lg font-bold tabular-nums">{k.value}</div>
         </div>
       ))}
@@ -676,39 +575,6 @@ export function KpiRow({ items, cols = "sm:grid-cols-4" }) {
 }
 
 /* ---------- sortable column headers ---------- */
-
-// useSort — the state behind a sortable table. Clicking the column you are
-// already sorting by flips the direction; clicking a new one starts at that
-// column's own natural direction, because "sort by date" means newest first
-// and "sort by agent" means A first, and making the operator click twice to
-// get the obvious one is the kind of small tax that adds up at 10 offers a day.
-export function useSort(initial) {
-  const [sort, setSort] = useState(initial);
-  const toggle = (key, naturalDir = "asc") =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: naturalDir }));
-  return [sort, toggle];
-}
-
-// A <th> you can click. The whole cell is the button — a 13px chevron is not a
-// tap target — and every sortable column carries a faint double chevron so it
-// reads as sortable before you hover it.
-export function SortHeader({ label, sortKey, sort, onSort, naturalDir = "asc", align = "left", className = "" }) {
-  const active = sort?.key === sortKey;
-  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ChevronUp : ChevronDown;
-  return (
-    <th scope="col"
-      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-      className={`px-4 py-2.5 ${align === "right" ? "text-right" : ""} ${className}`}>
-      <button type="button" onClick={() => onSort(sortKey, naturalDir)}
-        title={`Sort by ${label.toLowerCase()}`}
-        className={`inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide transition-colors hover:text-slate-800 ${
-          align === "right" ? "flex-row-reverse" : ""} ${active ? "text-slate-800" : ""}`}>
-        {label}
-        <Icon size={13} aria-hidden="true" className={active ? "text-slate-500" : "text-slate-300"} />
-      </button>
-    </th>
-  );
-}
 
 // Comparators for the values these tables actually hold. Every one puts
 // missing values LAST in both directions: a row with no amount is not the
@@ -738,7 +604,7 @@ export function TableCard({ children }) {
 // action whenever there is a sensible next move.
 export function EmptyState({ children, action }) {
   return (
-    <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-400">
+    <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
       <div>{children}</div>
       {action && <div className="mt-3">{action}</div>}
     </div>

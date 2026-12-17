@@ -63,10 +63,10 @@ export default function DispoImport() {
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-bold">Import buyers from a borrower list</h2>
+        <h2 className="text-sm font-bold">Import buyers</h2>
         <p className="mt-1 text-xs text-slate-500">
-          Upload the CSV export (hard-money recordings). Each person is tagged by every city and region they financed in and by what they do
-          (flip, new construction, rental), and every property goes on their record. Nothing is written until you import.
+          Upload a CSV of borrowers (hard-money recordings). Each person is tagged with where they buy and what they do
+          (flip, new construction, rental), and every property goes on their record. You see the list first; nothing is saved until you press Import.
         </p>
         <label className={`${BTN} mt-3 inline-flex cursor-pointer`}>
           {busy === "preview" ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} Choose CSV
@@ -74,7 +74,7 @@ export default function DispoImport() {
         </label>
         {importsEnabled === false && (
           <span className="ml-3 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-            DISPO_IMPORTS_ENABLED is off on the broker — imports run as dry runs
+            Importing is switched off on the server, so this only does a practice run
           </span>
         )}
       </div>
@@ -84,7 +84,7 @@ export default function DispoImport() {
       {job && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="font-semibold">{job.dryRun ? "Dry run" : "Import"} {job.status === "running" ? "running" : job.status}</span>
+            <span className="font-semibold">{job.dryRun ? "Practice run" : "Import"} {job.status === "running" ? "running" : job.status}</span>
             <span className="text-slate-500">{job.done}/{job.total}</span>
             <span className="text-slate-700">
               {job.counts.created} {job.dryRun ? "would be created" : "created"} · {job.counts.updated} {job.dryRun ? "would be tagged" : "tagged"} · {job.counts.skipped} skipped
@@ -96,7 +96,7 @@ export default function DispoImport() {
           <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-100">
             <div className="h-full bg-blue-600 transition-all" style={{ width: `${job.total ? Math.round((job.done / job.total) * 100) : 0}%` }} />
           </div>
-          {job.requestedLive && job.dryRun && <p className="mt-2 text-xs text-amber-800">You asked for a live import, but imports are disabled on the broker, so this ran dry.</p>}
+          {job.requestedLive && job.dryRun && <p className="mt-2 text-xs text-amber-800">You asked for a real import, but importing is switched off on the server, so this was a practice run.</p>}
         </div>
       )}
 
@@ -127,7 +127,7 @@ export default function DispoImport() {
               <span className="text-xs text-slate-500">{selected.size} selected</span>
               <div className="ml-auto flex gap-2">
                 <button type="button" className={BTN} disabled={running || !selected.size || Boolean(busy)} onClick={() => run(true)}>
-                  {busy === "dry" && <Loader2 size={13} className="animate-spin" />} Dry run
+                  {busy === "dry" && <Loader2 size={13} className="animate-spin" />} Practice run
                 </button>
                 <button type="button" className={BTN_PRIMARY} disabled={running || !selected.size || Boolean(busy)} onClick={() => run(false)}>
                   {busy === "live" && <Loader2 size={13} className="animate-spin" />} Import {selected.size}

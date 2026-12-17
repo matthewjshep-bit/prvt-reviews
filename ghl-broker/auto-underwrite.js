@@ -4024,7 +4024,7 @@ async function sendEngine(job, ctx, { extraction, partial, engine, b = null, zil
     ...(v.reasons || []).map((r) => `• ${r}`),
     b?.links?.share ? `Bricked report: ${b.links.share}` : null,
     ``,
-    `It goes to the agent the way any clean underwrite does (Conversation AI → send offer).`,
+    `It goes to the agent the way any clean underwrite does (Automation → Bot replies → Playbooks).`,
   ].filter((l) => l !== null).join("\n"), job.warnings);
   await recordRun(job, ctx, "underwrite_done", { cashAmount: job.cashAmount, arv: v.arv, repairs: v.rehab, basis: "engine", grade: v.grade,
     ...(plan ? { engineOpen: plan.engineOpen, note: gradeBLine(plan) } : {}) });
@@ -4106,7 +4106,7 @@ async function sendBricked(job, ctx, { extraction, partial, b, listPrice, repair
     b.asIs > 0 ? `Bricked's as-is value: ${fmtMoney(b.asIs)}.` : null,
     b.links?.share ? `Bricked report: ${b.links.share}` : null,
     ``,
-    `It goes to the agent the way any clean underwrite does (Conversation AI → send offer).`,
+    `It goes to the agent the way any clean underwrite does (Automation → Bot replies → Playbooks).`,
   ].filter((l) => l !== null).join("\n"), job.warnings);
   await recordRun(job, ctx, "underwrite_done", { cashAmount: job.cashAmount, arv: b.arv, repairs: b.repairs, basis: "bricked" });
   if (typeof deps?.onOfferCreated === "function") {

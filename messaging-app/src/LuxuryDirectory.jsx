@@ -18,7 +18,7 @@ import { fmtMoney } from "@shared/offer-calc.js";
 import { effectiveStatus, OFFER_STATUS } from "@shared/offer-status.js";
 import { markSeller } from "./api.js";
 import ContactLink from "./ContactLink.jsx";
-import { saidLabel } from "./OwnersAnswered.jsx";
+import { saidLabel, worthARead } from "./OwnersAnswered.jsx";
 import { ago } from "./ui.jsx";
 import "./lux-directory.css";
 
@@ -93,6 +93,9 @@ export function SellerList({ leads = [], offers = [], owners = [], more = 0, tod
   onSave = () => {}, onTrack = null, onOpen, onNew, onAdvanced }) {
   const rows = sellerBook({ leads, offers });
   const groups = sellersByStage(rows, today).filter((g) => g.rows.length);
+  // The pill doesn't count these, so the ones nobody could place come first and say so.
+  const unread = owners.filter(worthARead);
+  const rest = [...unread, ...owners.filter((o) => !worthARead(o))];
   return (
     <section className="lx" aria-label="Sellers">
       {error && <p role="alert" className="lx-error">{error}</p>}
@@ -117,10 +120,10 @@ export function SellerList({ leads = [], offers = [], owners = [], more = 0, tod
       {!!owners.length && (
         <details className="lx-rest">
           <summary>
-            Answered, not a lead <b>{owners.length}{more > 0 ? "+" : ""}</b>
+            Answered, not a lead <b>{owners.length}{more > 0 ? "+" : ""}</b>{unread.length > 0 && ` · ${unread.length} worth a read`}
           </summary>
           <ul>
-            {owners.map((o) => (
+            {rest.map((o) => (
               <li key={o.contactId}>
                 <ContactLink contactId={o.contactId} name={o.name || o.street || "Lot owner"} party="owner" className="lx-name" />
                 <span>{[o.name && o.street, saidLabel(o.said) || "worth a read", ago(o.at)].filter(Boolean).join(" · ")}</span>

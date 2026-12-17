@@ -59,6 +59,19 @@ test("the Funnel tab counts a float that went as sent, leaves a house we passed 
   assert.match(r.countingChanged, /^\d{4}-\d{2}-\d{2}$/);
 });
 
+// 2026-12-16: an offer written again on the same house left its old row behind,
+// and Results counted both as sent while Offers shows one.
+test("a house offered on twice is one offer sent on Results, the same as on Offers", async () => {
+  const before = (await (await fetch(`${B}/api/dashboard/funnel?days=30`)).json()).funnel;
+  const sent = (d, over) => mk({ contactId: "a-twice", address: "21 Teal St, Kent, WA", status: "sent", createdAt: ago(d), sends: [{ ts: ago(d), channels: ["sms"], results: { sms: { ok: true } } }],
+    statusHistory: [{ status: "sent", ts: ago(d) }], ...over });
+  await sent(9, { cashAmount: 290000 });
+  await sent(5, { cashAmount: 305000 });
+  const after = (await (await fetch(`${B}/api/dashboard/funnel?days=30`)).json()).funnel;
+  assert.equal(after.sent - before.sent, 1);
+  assert.equal(after.open - before.open, 1);
+});
+
 test("the text scoreboard is read from the night's card, never worked out on open", async () => {
   const empty = await (await fetch(`${B}/api/dashboard/outreach-scorecard`)).json();
   assert.equal(empty.ok, true);

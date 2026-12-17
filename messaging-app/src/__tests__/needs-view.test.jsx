@@ -6,10 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ, shellNeedCounts, offersChipTitle, dealsChipTitle } from "../needs-view.js";
+import { attachNeeds, needsCounts, needTitle, passWhen, heldBuyerDrafts, HELD_BUYER_READ, shellNeedCounts, offersChipTitle, dealsChipTitle, needLabel, needWhy, holdWords, passesLine } from "../needs-view.js";
 import { NeedsPill, HeldBuyerPill } from "../ui.jsx";
-import { NeedsElsewhere } from "../OffersHistory.jsx";
-import { ContactDrawerContext } from "../ContactLink.jsx";
 
 const NOW = Date.parse("2026-11-23T18:00:00Z"); // a Monday, 10am Pacific
 const rows = [
@@ -46,13 +44,13 @@ test("the pills count agents with a row on each page: offers that aren't deals, 
   expect(needsCounts(attachNeeds(closed, needs)).deals).toBe(0);
 });
 
-test("a house waiting on his price says when the bot passes it", () => {
+test("a house waiting on his price says when it passes by itself", () => {
   expect(passWhen("2026-11-24T17:00:00Z", NOW)).toBe("Tue 9am");
   expect(passWhen("2026-11-23T23:30:00Z", NOW)).toBe("today 3:30pm");
-  expect(needTitle(needs[2], NOW)).toBe("Price it on 1 Birch Ln · the bot passes it Tue 9am unless you price it");
+  expect(needTitle(needs[2], NOW)).toBe("Price it on 1 Birch Ln · passes automatically Tue 9am unless you price it");
   const html = renderToStaticMarkup(<NeedsPill need={needs[2]} now={NOW} />);
   expect(html).toContain("Needs you: price it · passes Tue 9am");
-  expect(renderToStaticMarkup(<NeedsPill need={needs[0]} now={NOW} />)).toContain("Needs you: approve");
+  expect(renderToStaticMarkup(<NeedsPill need={needs[0]} now={NOW} />)).toContain("Needs you: reply");
   expect(renderToStaticMarkup(<NeedsPill need={null} />)).toBe("");
 });
 
@@ -114,21 +112,29 @@ const placed = [
   { contactId: "a-none2", kind: "price", why: "A draft waits on your number", where: { offers: false, deals: false }, name: "" },
 ];
 
-test("the header counts every Needs Matt item from the list itself, whichever page is open", () => {
-  // Nothing reported by a page (Offers never mounted): the chips still count.
-  const c = shellNeedCounts(placed, { reported: { offers: 0, deals: 0 }, heldBuyers: 2 });
-  expect(c.offers).toBe(4);          // 2 with a row + 2 with no row anywhere
-  expect(c.rows).toBe(2);
+const held = [{ contactId: "r-1", name: "Ana Frost" }, { contactId: "a-row", name: "Dana Rowe" }];
+
+test("the header counts everyone who needs a person from the lists themselves, each once, until Offers has opened", () => {
+  const c = shellNeedCounts(placed, { reported: { offers: null, deals: null }, heldBuyers: 2, heldReplies: held });
+  expect(c.offers).toBe(5);          // 4 not on a live deal + 1 held reply; Dana is on both and counts once
   expect(c.deals).toBe(3);           // 1 on a live deal + 2 buyers' held replies
-  expect(c.nowhere.map((n) => n.contactId)).toEqual(["a-none", "a-none2"]);
-  expect(offersChipTitle(c)).toBe("4 on GHL's Needs Matt stage: 2 with a row on Offers, 2 with no offer or deal in the app. Show them");
-  expect(dealsChipTitle(c, 2)).toBe("1 on GHL's Needs Matt stage with a live deal, 2 buyers' replies held on one: show just them");
+  expect(offersChipTitle(c)).toBe("5 on Offers need a person: show them");
   expect(shellNeedCounts([], { heldBuyers: 1 }).deals).toBe(1);
+  expect(shellNeedCounts()).toEqual({ offers: 0, deals: 0, byDeal: false });
 });
 
-test("a broker that doesn't say where yet: the chips keep the counts the pages reported", () => {
-  const old = placed.map(({ where, ...n }) => n);
-  expect(shellNeedCounts(old, { reported: { offers: 3, deals: 1 } })).toEqual({ offers: 3, deals: 1, rows: 3, nowhere: [], byDeal: false });
+// 2026-12-16 review: on Deals, "Going ahead" took the row off the page's
+// Needs you filter (1) while the chip still said 2 until the next poll.
+test("while Deals is open, its chip is the page's own Needs you number", () => {
+  const listed = shellNeedCounts([], { heldBuyerDeals: ["deal-1"], dealsWaiting: ["deal-1", "deal-2"] });
+  expect(listed.deals).toBe(2);
+  expect(shellNeedCounts([], { reported: { offers: null, deals: 1 }, heldBuyerDeals: ["deal-1"], dealsWaiting: ["deal-1", "deal-2"] }).deals).toBe(1);
+  expect(shellNeedCounts([], { reported: { offers: null, deals: 0 }, dealsWaiting: ["deal-2"] }).deals).toBe(0);
+});
+
+test("once Offers has opened, its chip is the Needs you tab's own number", () => {
+  expect(shellNeedCounts(placed, { reported: { offers: 7, deals: null }, heldReplies: held }).offers).toBe(7);
+  expect(shellNeedCounts(placed, { reported: { offers: 0, deals: null }, heldReplies: held }).offers).toBe(0);
 });
 
 // 2026-12-10 review of PR #40: the Deals chip added agents to buyers while
@@ -139,25 +145,39 @@ test("a deal with a Needs Matt item and a buyer's held reply counts once on the 
   const c = shellNeedCounts(withDeals, { heldBuyers: 2, heldBuyerDeals: ["deal-1", "deal-2"] });
   expect(c.deals).toBe(2);           // deal-1 (both) + deal-2 (a held reply)
   expect(c.byDeal).toBe(true);
-  expect(dealsChipTitle(c, 2)).toBe("2 live deals waiting on you (on GHL's Needs Matt stage, or a buyer's reply held): show just them");
+  expect(dealsChipTitle(c)).toBe("2 live deals waiting on you: show just them");
   // One buyer held on no house in particular sits on each of their deals: each deal counts.
   expect(shellNeedCounts([], { heldBuyers: 1, heldBuyerDeals: ["deal-3", "deal-4"] }).deals).toBe(2);
+  // A deal whose next step is yours joins them, once.
+  expect(shellNeedCounts(withDeals, { heldBuyers: 1, heldBuyerDeals: ["deal-2"], dealsWaiting: ["deal-2", "deal-9"] }).deals).toBe(3);
 });
 
-test("under Needs you, the items with no offer and no deal are named, and each name opens their record", () => {
-  const opened = [];
-  const ctx = { open: (id, o) => opened.push([id, o]), close: () => {} };
-  const html = renderToStaticMarkup(
-    <ContactDrawerContext.Provider value={ctx}>
-      <NeedsElsewhere items={shellNeedCounts(placed).nowhere} />
-    </ContactDrawerContext.Provider>,
-  );
-  expect(html).toContain("2 more on Needs Matt with no offer here:");
-  expect(html).toContain("Pat Quill");
-  expect(html).toContain("no name on file");
-  // The name is the drawer's button, its why on hover.
-  expect(html).toContain(`<button type="button" title="Your answer didn&#x27;t reach them"`);
-  expect(renderToStaticMarkup(<NeedsElsewhere items={[]} />)).toBe("");
+test("the button says what they're waiting for, by the broker's reason or an older item's words", () => {
+  expect(needLabel({ kind: "price" })).toBe("Price it");
+  expect(needLabel({ kind: "yes", reason: "approve" })).toBe("Approve price");
+  expect(needLabel({ kind: "yes", reason: "writing_up" })).toBe("Send terms");
+  expect(needLabel({ kind: "yes", why: "They're writing it up on 12 Elm St: send the terms" })).toBe("Send terms");
+  expect(needLabel({ kind: "paper", rowKind: "undelivered" })).toBe("Call or reply");
+  expect(needLabel({ kind: "paper" })).toBe("Reply");
+});
+
+test("the reason drops what the button and the row already say", () => {
+  expect(needWhy({ why: "Price it on 12 Elm St: the agent has waited 6 days for our number" })).toBe("The agent has waited 6 days for our number");
+  expect(needWhy({ why: "They named 600K on 12 Elm St: price it or pass" })).toBe("They named 600K on 12 Elm St");
+  expect(needWhy({ why: "" })).toBe("On GoHighLevel's Needs Matt list");
+});
+
+test("why the bot held its reply reads in plain words, whichever gate held it", () => {
+  for (const [reason, words] of [
+    ["asked if this is a bot", "they asked if they're talking to a bot"],
+    ["reads like a machine wrote it", "it doesn't sound like a person wrote it"],
+    ["counter is for you", "it's about the price, and that's for you to decide"],
+    ["", "it wants a person to read it first"],
+    ["something the code never said", "it wants a person to read it first"],
+  ]) expect(holdWords(reason), reason).toBe(words);
+  expect(needWhy({ why: "Their text on 12 Elm St is held for you: asked if this is a bot" })).toBe("The bot wrote a reply but didn't send it: they asked if they're talking to a bot.");
+  expect(passesLine("2026-11-24T17:00:00Z", NOW)).toBe("Passes automatically Tue 9am");
+  expect(passesLine(null, NOW)).toBe("");
 });
 
 // 2026-12-05 review of UX-2: the outbox's list stops at the newest 50 drafts

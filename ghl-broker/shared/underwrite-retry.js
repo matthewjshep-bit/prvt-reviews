@@ -219,5 +219,5 @@ export function stoppedEarlyTrouble(offers = [], { keyHealth = {}, timersOn = fa
     : auth && !keyCheckOn ? "the daily key check is off, so a refused key never reads good again and nothing retries them"
       : "they retry once the key check reads that key good again";
   return { id: "stopped-early", level: "warn", since: oldest != null ? new Date(oldest).toISOString() : null,
-    text: `${n} underwrite${n === 1 ? "" : "s"} stopped early on a provider's error and ${n === 1 ? "has" : "have"} no number: ${why}. Price or pass ${n === 1 ? "it" : "them"} in History.` };
+    text: `${n} underwrite${n === 1 ? "" : "s"} stopped early on a provider's error and ${n === 1 ? "has" : "have"} no number: ${why}. Price or pass ${n === 1 ? "it" : "them"} on Offers.` };
 }

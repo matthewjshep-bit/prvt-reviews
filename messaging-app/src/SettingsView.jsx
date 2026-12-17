@@ -1,14 +1,19 @@
-// SettingsView.jsx — location-wide calculation defaults and the company info
-// printed on every offer document. Saved server-side per location.
+// SettingsView.jsx — everything set once for the whole location: one form in
+// closed groups and one Save (2026-12-16; it was 30 sections in a column).
+//
+// What it hides it keeps. Every value stays in the form, and a save writes
+// only what was changed here over what is stored now (settingsToSave), so a
+// folded switch, or one changed on another page since this one opened, can't
+// be put back by it.
 
-import React, { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { DEFAULT_OFFER_SETTINGS, effectiveSettings } from "@shared/offer-calc.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { DEFAULT_OFFER_SETTINGS, autoPricingOn, effectiveSettings } from "@shared/offer-calc.js";
 import {
   CONTRACT_TOKENS, DEFAULT_CONTRACT_CLAUSES,
   ASSIGNMENT_TOKENS, DEFAULT_ASSIGNMENT_CLAUSES,
 } from "@shared/contract-template.js";
-import { getBuyerPulse, runBuyerPulse, sampleBuyerPulse, getAgentPulse, sampleAgentPulse, sampleFirstTexts, leaveTierDrips, getLeaveTierDrips, getCompBookmarklet, getUnderwrites, listPipelines, listWorkflows, migratePipeline, regenerateCompToken, runGhlMirror, saveSettings, testSlack, uploadPsaExhibit } from "./api.js";
+import { getBuyerPulse, runBuyerPulse, sampleBuyerPulse, getAgentPulse, sampleAgentPulse, sampleFirstTexts, leaveTierDrips, getLeaveTierDrips, getCompBookmarklet, getSettings, getUnderwrites, listPipelines, listWorkflows, migratePipeline, regenerateCompToken, runGhlMirror, saveSettings, testSlack, uploadPsaExhibit } from "./api.js";
 import { ACQ_LANES, ACQ_TERMINAL, DISPO_STAGES, TIER_KEYS } from "@shared/ghl-mirror.js";
 import { LINE_TARGET_DEFAULTS, normalizeLineTargets } from "@shared/line.js";
 import { normalizeDesk } from "@shared/call-list.js";
@@ -22,6 +27,32 @@ import { tierDrips } from "@shared/agent-pulse.js";
 import FieldsManager from "./FieldsManager.jsx";
 import EnrichSweep from "./EnrichSweep.jsx";
 import ContactBackfill from "./ContactBackfill.jsx";
+import AskFirst from "./AskFirst.jsx";
+import Fold from "./GroupFold.jsx";
+import SaveBar from "./SaveBar.jsx";
+import { appHref } from "./links.js";
+import { applyEdits, same } from "./settings-changes.js";
+import { BTN } from "./ui.jsx";
+import { pageWords } from "./page-words.js";
+
+// A single-product deploy (VITE_APP_MODE) has no Settings page of its own, so
+// its one page carries the keys it needs.
+const STANDALONE = (() => { try { return ["outreach", "dispo"].includes(import.meta.env.VITE_APP_MODE); } catch { return false; } })();
+const BLOCK = "border-t border-slate-200 pt-5 first:border-t-0 first:pt-0";
+const HEAD = "mb-1 text-sm font-bold text-slate-900";
+const HINT = "mb-3 text-xs text-slate-600";
+const LABEL = "mb-1 block text-xs font-semibold text-slate-600";
+const GOOGLE_DOES = "Imports a deal's photos from a shared Drive folder. From console.cloud.google.com → Credentials, with the Drive API enabled and no referrer restriction.";
+
+/**
+ * SETTINGS_SECTIONS: what ?section= may name, and the groups each opens.
+ * settingsHref(section) links to one from another page.
+ */
+export const SETTINGS_SECTIONS = {
+  company: ["company"], pricing: ["pricing"], contracts: ["contracts"], alerts: ["alerts"], connections: ["connections"],
+  advanced: ["advanced"], "auto-pricing": ["advanced", "auto-pricing"],
+};
+export const settingsHref = (section) => `${appHref("/", "settings")}&section=${section}`;
 
 const INPUT_CLS =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
@@ -44,7 +75,7 @@ function WorkflowPick({ label, value, onChange, workflows, hint, className = "" 
   const known = !value || list.some((w) => w.id === value);
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
       {list.length ? (
         <select className={INPUT_CLS} value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">— pick a workflow —</option>
@@ -171,9 +202,9 @@ function BuyerPulseSamples() {
           {state.previews.map((p) => (
             <li key={p.contactId} className="rounded-lg border border-slate-200 p-2 text-sm">
               <div className="text-xs text-slate-500">{p.name || p.contactId} · {groupWord[p.group] || p.group}{p.clues?.lastHouse?.street ? ` · last house ${p.clues.lastHouse.street}` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}</div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>
@@ -203,9 +234,9 @@ function AgentPulseSamples() {
           {state.previews.map((p) => (
             <li key={p.contactId} className="rounded-lg border border-slate-200 p-2 text-sm">
               <div className="text-xs text-slate-500">{p.name || p.contactId} · {p.segment} · {PULSE_REASON_WORDS[p.reason] || p.reason}{p.street ? ` (${p.street})` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}</div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>
@@ -236,10 +267,10 @@ function FirstTextSamples() {
         <ul className="mt-2 space-y-2">
           {state.previews.map((p) => (
             <li key={p.agentKey} className="rounded-lg border border-slate-200 p-2 text-sm">
-              <div className="text-xs text-slate-500">{p.name || p.agentKey}{p.street ? ` · ${p.street}` : ""}{p.county ? ` · ${p.county} County` : ""}{p.chars ? ` · ${p.chars} chars + GHL's two lines` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              <div className="text-xs text-slate-500">{p.name || p.agentKey}{p.street ? ` · ${p.street}` : ""}{p.county ? ` · ${p.county} County` : ""}{p.chars ? ` · ${p.chars} chars + GoHighLevel's two lines` : ""}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}<span className="text-slate-400">{"\n"}Thanks, Matt{"\n"}No worries if not can stop</span></div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>
@@ -257,7 +288,7 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
   const [wf, setWf] = useState({ list: null, error: "" });
   useEffect(() => {
     listWorkflows().then((r) => setWf({ list: r.workflows || [], error: r.error || "" }))
-      .catch((e) => setWf({ list: [], error: e.message || "couldn't read GHL's workflows" }));
+      .catch((e) => setWf({ list: [], error: e.message || "couldn't read GoHighLevel's workflows" }));
   }, []);
   const [state, setState] = useState({ busy: false, error: "", job: null });
   const chosen = new Set(wf.list ? tierDrips({ pulse, workflows: wf.list }).map((d) => d.id) : []);
@@ -281,13 +312,13 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
   const j = state.job;
   return (
     <div className="rounded-lg bg-slate-50 p-2">
-      <div className="text-xs font-semibold text-slate-700">Replaces these GHL check-in drips</div>
+      <div className="text-xs font-semibold text-slate-700">Replaces these GoHighLevel check-in drips</div>
       <p className="mt-0.5 text-xs text-slate-500">
-        GHL starts them by itself when an agent's card moves to Tier 2 or 3, so switch them to Draft in GHL the same day you turn this on.
+        GoHighLevel starts them by itself when an agent's card moves to Tier 2 or 3, so switch them to Draft in GoHighLevel the same day you turn this on.
         While this is on, anyone it checks in with is taken out of them first. TIER 1/2/3 keep running — they move the card.
       </p>
-      {wf.list === null ? <p className="mt-1 text-xs text-slate-400">Reading GHL's workflows…</p>
-        : wf.error ? <p className="mt-1 text-xs text-amber-700">Couldn't read GHL's workflows: {wf.error}</p>
+      {wf.list === null ? <p className="mt-1 text-xs text-slate-500">Reading GoHighLevel's workflows…</p>
+        : wf.error ? <p className="mt-1 text-xs text-amber-700">Couldn't read GoHighLevel's workflows: {wf.error}</p>
         : candidates.length ? (
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
             {candidates.map((w) => (
@@ -296,7 +327,7 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
               </label>
             ))}
           </div>
-        ) : <p className="mt-1 text-xs text-slate-500">No nurture workflow found in GHL.</p>}
+        ) : <p className="mt-1 text-xs text-slate-500">No nurture workflow found in GoHighLevel.</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => start(true)} disabled={state.busy || !chosen.size}
           className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-white disabled:opacity-50">Count who's in them</button>
@@ -305,11 +336,11 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
           className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-white disabled:opacity-50">Take everyone out now</button>
         {state.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" /> : null}
       </div>
-      <p className="mt-1 text-xs text-slate-400">Save your picks first; the buttons use the saved settings.</p>
+      <p className="mt-1 text-xs text-slate-500">Save your picks first; the buttons use the saved settings.</p>
       {state.error ? <p className="mt-1 text-xs text-red-600">{state.error}</p> : null}
       {j ? (
         <p className="mt-1 text-xs text-slate-600">
-          {(j.drips || []).map((d) => d.name || d.id).join(" and ")}{j.drips?.length ? ": " : ""}{j.tagged.toLocaleString()} agents tagged tier-2/tier-3{j.truncated ? " (the GHL search was cut off; run it again after)" : ""}.
+          {(j.drips || []).map((d) => d.name || d.id).join(" and ")}{j.drips?.length ? ": " : ""}{j.tagged.toLocaleString()} agents tagged tier-2/tier-3{j.truncated ? " (the GoHighLevel search was cut off; run it again after)" : ""}.
           {!j.dryRun ? ` ${j.status === "running" ? `Taking them out… ${j.done} of ${j.tagged}` : `Done: ${j.removed} taken out, ${j.notIn} weren't in one${j.failed ? `, ${j.failed} failed` : ""}.`}` : ""}
           {j.error ? <span className="text-red-600"> {j.error}</span> : null}
         </p>
@@ -318,10 +349,15 @@ function TierDripsCleanup({ pulseOn, pulse = {}, onPick }) {
   );
 }
 
+// A key with what it powers, on the Connections list.
+function KeyField({ does, ...props }) {
+  return <div><Secret {...props} /><p className="mt-1 text-xs text-slate-600">{does}</p></div>;
+}
+
 function Num({ label, value, onChange, suffix, money }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <span className="mb-1 block text-xs font-semibold text-slate-600">
         {label}{suffix ? ` (${suffix})` : ""}
       </span>
       <input className={INPUT_CLS} inputMode={money ? "numeric" : "decimal"}
@@ -334,13 +370,13 @@ function Num({ label, value, onChange, suffix, money }) {
 // A key field: blank on load, "set · ends abcd" as the placeholder when one
 // is stored, and a blank on save means "keep what's there".
 function Secret({ label, value, onChange, placeholder, secret }) {
-  return <Txt label={label} value={value} onChange={onChange} placeholder={secret?.set ? `set · ends ${secret.last4} — leave blank to keep, paste to replace` : placeholder} />;
+  return <Txt label={label} value={value} onChange={onChange} placeholder={secret?.set ? `Saved, ends ${secret.last4}. Paste a new one to replace it` : placeholder} />;
 }
 
 function Txt({ label, value, onChange, placeholder }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
       <input className={INPUT_CLS} value={value} placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)} />
     </label>
@@ -377,7 +413,7 @@ function ExhibitField({ label, kind, value, onChange, hint }) {
 
   return (
     <div>
-      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
       <div className="flex gap-2">
         <input className={INPUT_CLS} value={value || ""} placeholder="https://… or upload a file"
           onChange={(e) => onChange(e.target.value)} />
@@ -404,11 +440,11 @@ function Hex({ label, value, onChange, placeholder }) {
   const ok = HEX_RE.test(v);
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
       <div className="flex items-center gap-2">
         <span className="h-[38px] w-[38px] shrink-0 rounded-lg border border-slate-300"
           style={ok ? { background: v } : undefined}
-          title={ok ? v : `Not a hex color — investor pages fall back to ${placeholder}`} />
+          title={ok ? v : `Not a hex color — buyer pages use ${placeholder}`} />
         <input className={INPUT_CLS} value={v} placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)} />
       </div>
@@ -433,7 +469,7 @@ function BrandLinksEditor({ value, onChange }) {
     <>
       {list.map((l, i) => (
         <div key={i} className="mb-2 flex items-center gap-2">
-          <span className="w-14 shrink-0 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <span className="w-14 shrink-0 text-right text-xs font-semibold text-slate-600">
             {i === 0 ? "Home" : `Link ${i}`}
           </span>
           <input className={INPUT_CLS} value={l.label || ""} onChange={patch(i, "label")} placeholder="Label" />
@@ -481,7 +517,7 @@ function ClauseEditor({ value, defaults, tokens, onChange }) {
     <>
       <div className="mb-3 flex flex-wrap gap-1.5">
         {tokens.map((t) => (
-          <span key={t.key} className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600"
+          <span key={t.key} className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600"
             title={`${t.label} — filled from the contract form; empty prints a blank line`}>
             {`{{${t.key}}}`}
           </span>
@@ -490,7 +526,7 @@ function ClauseEditor({ value, defaults, tokens, onChange }) {
       {list.map((c, i) => (
         <div key={c.id || i} className="mb-2 rounded-lg border border-slate-200 p-2.5">
           <div className="mb-2 flex items-center gap-2">
-            <span className="w-6 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}.</span>
+            <span className="w-6 shrink-0 text-right text-xs font-bold text-slate-500">{i + 1}.</span>
             <input className={INPUT_CLS} value={c.title} onChange={patchClause(i, "title")} placeholder="Clause title" />
             <button type="button" onClick={() => moveClause(i, -1)} disabled={i === 0}
               className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30" title="Move up">
@@ -528,14 +564,15 @@ function ClauseEditor({ value, defaults, tokens, onChange }) {
 // nested sections through their own normalizers. Pure, so the copy the form
 // loaded can be cleaned the same way and the broker sees only real edits.
 export function cleanSettingsForm(form) {
-  // Coerce numerics (stripping comma formatting); anything unparseable
-  // falls back to the default.
+  // Coerce numerics (stripping comma formatting); anything blank or
+  // unparseable falls back to the default.
   const coerce = (obj, defaults) => {
     const out = { ...obj };
     for (const k of Object.keys(defaults)) {
       if (typeof defaults[k] === "number") {
-        const n = Number(String(out[k]).replace(/[$,\s]/g, ""));
-        out[k] = Number.isFinite(n) ? n : defaults[k];
+        const typed = String(out[k]).replace(/[$,\s]/g, "");
+        const n = Number(typed);
+        out[k] = typed && Number.isFinite(n) ? n : defaults[k];
       }
     }
     return out;
@@ -564,33 +601,19 @@ export function cleanSettingsForm(form) {
   return clean;
 }
 
-// mode: "offers" shows everything; "outreach" (the standalone Agent Outreach
-// site) shows only the RentCast section — same per-location settings blob
-// underneath, so saves from either site merge safely via the full form state.
-// Whether the app prices houses by itself (shared/offer-calc.js autoPricingOn).
-// The broker stamps when it was turned on; older houses keep waiting for a person.
-export function AutoPricingRow({ value, saved, onChange }) {
-  const on = value?.enabled === true;
-  const unsaved = on !== (saved?.enabled === true);
-  const flip = () => {
-    if (!on && !window.confirm("Turn automatic pricing on?\n\nHouses agents name from now on are priced by the app, and a number it is sure of can be texted to the agent before you see it. Each house costs about $0.43 to $3 in lookups. Houses already on your list still wait for you.")) return;
-    onChange({ ...(value || {}), enabled: !on });
-  };
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-slate-200 p-3 text-sm">
-      <p className="min-w-0 flex-1 basis-64">
-        <b>Automatic pricing: {on ? "On." : "Off."}</b> {on ? "The app prices houses that came in after you turned it on." : "You price every house."}
-        {unsaved && <span className="block text-xs text-slate-600">Not saved yet. Press Save settings to {on ? "turn it on" : "turn it off"}.</span>}
-        {!on && !unsaved && <span className="block text-xs text-slate-600">A house an agent names goes on your list to price. The choices below apply only when this is on.</span>}
-      </p>
-      <button type="button" onClick={flip} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">
-        {on ? "Turn off" : "Turn on"}
-      </button>
-    </div>
-  );
-}
+/**
+ * settingsToSave({ loaded, form, stored }) → the settings to write: what is
+ * stored now, with only what this form changed since it loaded. `loaded` and
+ * `form` are cleaned the same way, so "30,000" and 30000 are not a change.
+ */
+export const settingsToSave = ({ loaded, form, stored }) =>
+  applyEdits(cleanSettingsForm(effectiveSettings(loaded || {})), cleanSettingsForm(form), stored);
 
+// mode: "offers" is the Settings page; "outreach" and "dispo" are the setup
+// parts of Automation's Agent texts and Buyer texts (and of the old
+// single-product deploys). The same settings underneath, saved the same way.
 export default function SettingsView({ settings, onSaved, mode = "offers" }) {
+  const [loaded, setLoaded] = useState(settings || {}); // the copy the form was built from
   const [form, setForm] = useState(effectiveSettings(settings || {}));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -598,14 +621,38 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (settings) setForm(effectiveSettings(settings));
+    if (settings) { setLoaded(settings); setForm(effectiveSettings(settings)); }
   }, [settings]);
 
+  // ?section= opens that group once; then it leaves the URL, so the next page
+  // and a reload don't carry it.
+  const [opened, setOpened] = useState(() => {
+    try { return new Set(SETTINGS_SECTIONS[new URLSearchParams(window.location.search).get("section")] || []); } catch { return new Set(); }
+  });
+  const first = useRef([...opened].pop());
+  useEffect(() => {
+    if (mode !== "offers" || !first.current) return;
+    document.getElementById(`settings-${first.current}`)?.scrollIntoView?.({ block: "start" });
+    try {
+      const p = new URLSearchParams(window.location.search);
+      p.delete("section");
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}?${p}`);
+    } catch { /* the GHL iframe can refuse history calls */ }
+  }, [mode]);
+
+  // Automatic pricing (settings.autoPricing, off unless saved on): the broker
+  // stamps when it was turned on and prices only houses named after that.
+  const [asking, setAsking] = useState(false);
+  const pricingOn = autoPricingOn(form);
+  const setAutoPricing = (enabled) => set("autoPricing")({ ...(form.autoPricing || {}), enabled });
+  const focusKinds = form.focusKinds?.length ? form.focusKinds : ["sfr"];
+  const secretProps = (k) => ({ value: form[k] || "", onChange: set(k), secret: form.__secrets?.[k] });
+
   // Whether the broker will actually publish an auto-underwrite. This is env
-  // (AUTO_UNDERWRITE_ENABLED), not a setting, so it can only be reported — and
-  // it matters enough to report, because without it every run silently ends as
-  // a draft and the operator has no way to tell that from a quality hold.
-  const [underwriteEnabled, setUnderwriteEnabled] = useState(false);
+  // (AUTO_UNDERWRITE_ENABLED), not a setting, so it can only be reported; with
+  // it off every run ends as a draft, which otherwise looks like a quality
+  // hold. null until we know.
+  const [underwriteEnabled, setUnderwriteEnabled] = useState(null);
   useEffect(() => {
     if (mode !== "offers") return;
     getUnderwrites().then((r) => setUnderwriteEnabled(Boolean(r.enabled))).catch(() => {});
@@ -629,6 +676,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
       // Fold the new token into the form so a Save built from a pre-token load
       // can't write the old (empty) value straight back over it.
       setForm((f) => ({ ...f, captureToken: r.captureToken }));
+      setLoaded((l) => ({ ...l, captureToken: r.captureToken }));
       setBmHint(false);
     } catch (e) { setBmError(e.message); }
     setBmBusy(false);
@@ -700,1294 +748,34 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   // (same pattern as the letter-terms template on the New Offer page).
   const setTemplate = (key) => (v) => { setSaved(false); setForm((f) => ({ ...f, [key]: v })); };
 
+  const dirty = useMemo(() => !same(cleanSettingsForm(form), cleanSettingsForm(effectiveSettings(loaded))), [form, loaded]);
+
   async function save() {
     setSaving(true); setError("");
     try {
-      const clean = cleanSettingsForm(form);
-      // The copy this form was built from, cleaned the same way, so the broker
-      // writes only what changed here in the sections other pages save on
-      // their own (Lots, Gatekeepers, the Autopilot charts). The effect above
-      // rebuilds the form whenever `settings` changes, so that is the copy.
-      const r = await saveSettings(clean, { loaded: cleanSettingsForm(effectiveSettings(settings || {})) });
+      // What is stored now, not when this page opened: another page or tab may
+      // have saved since. A read that fails saves nothing.
+      const stored = await getSettings();
+      const r = await saveSettings(settingsToSave({ loaded, form, stored }), { loaded: stored });
       onSaved?.(r.settings);
-      setForm(effectiveSettings(r.settings));
+      setLoaded(r.settings); setForm(effectiveSettings(r.settings));
       setSaved(true);
     } catch (e) { setError(e.message); }
     setSaving(false);
   }
 
+  // One group. Closed ones stay mounted, and every value lives in `form`, so
+  // folding a setting away never drops it from a save.
+  const isOpen = (id) => opened.has(id);
+  const setOpen = (id) => (on) => setOpened((cur) => { const next = new Set(cur); if (on) next.add(id); else next.delete(id); return next; });
+
   return (
-    <div className="max-w-2xl space-y-5">
+    <div className="max-w-3xl space-y-3">
       {mode === "offers" && (<>
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Underwriting — back-stack from ARV</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The default model, and the one that survives scrutiny: every cost between the ARV and your
-          offer, stacked backwards. <b>MAO = ARV − selling costs − flip profit − repairs − holding − assignment
-          fee.</b> Each figure is overridable per offer from the New Offer page.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="Selling costs" suffix="% of ARV" value={form.sellingCostPct} onChange={set("sellingCostPct")} />
-          <Num label="Flipper profit" suffix="% of ARV" value={form.flipProfitPct} onChange={set("flipProfitPct")} />
-          <Num label="Holding period" suffix="months" value={form.holdMonths} onChange={set("holdMonths")} />
-          <Num label="Assignment fee / spread" suffix="$" money value={form.wholesaleFee} onChange={set("wholesaleFee")} />
-          <Num label="Maximum allowable offer" suffix="% of ARV" value={form.maoPctOfArv} onChange={set("maoPctOfArv")} />
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Selling costs default to 7% — 3% listing + 3% buyer agent + ~1% closing. Holding is sized off the
-          deal below. "Maximum allowable offer" only applies to the MAO mode. The <b>Blended</b> mode averages
-          the back-stack, the 90%-ARV anchor and the MAO rule, so these figures reach it too.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="tier-one-settings">
-        <h2 className="mb-1 text-sm font-bold">Tier 1 (GHL)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The 7am tier check reads GHL's Tier 1 stage and flags cards that probably aren't a live flip. A written offer
-          you send moves the GHL card already. These let the machine do it too. All off by default.
-        </p>
-        <label className="mb-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={tierOne.autoKick} onChange={(e) => setTierOne("autoKick")(e.target.checked)} />
-          <span><span className="font-semibold">Clear sure misses every morning</span> — sold, not a flip in their words, not single-family, already
-            passed, or no house after a week. The card goes to Not a Good Deal. Never a card you added this week.</span>
-        </label>
-        <div className="mb-3 ml-6 w-48">
-          <Num label="At most a morning" value={tierOne.autoKickMax} onChange={setTierOne("autoKickMax")} />
-        </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={tierOne.followMachineSends} onChange={(e) => setTierOne("followMachineSends")(e.target.checked)} />
-          <span><span className="font-semibold">The machine's written offers move the card to Offer Out</span> — as yours already do.</span>
-        </label>
-        <label className="mt-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={tierOne.autoUnderwrite} onChange={(e) => setTierOne("autoUnderwrite")(e.target.checked)} />
-          <span><span className="font-semibold">Price Tier 1 houses by themselves</span> — a clean Tier 1 card with an address and nothing priced starts its
-            own review draft. Also retry eligible failed lookups once. Runs hourly from 8 a.m. to 5 p.m. Pacific. This catch-up never sends an offer.</span>
-        </label>
-        <label className="mt-2 ml-6 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={tierOne.underwriteUnlimited===true} onChange={e=>setTierOne("underwriteUnlimited")(e.target.checked)} />
-          No daily limit on paid Tier 1 reviews (up to 10 per hourly run)
-        </label>
-        {!tierOne.underwriteUnlimited && <div className="mt-2 ml-6 w-48">
-          <Num label="At most a day" value={tierOne.underwriteMax} onChange={setTierOne("underwriteMax")} />
-        </div>}
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="ghl-stages-settings">
-        <h2 className="mb-1 text-sm font-bold">GHL pipeline follows the offers</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Four stages: Tier 2 (replied, nothing live) → Tier 1 (a house they gave us; drafts don't count) → Offer Out (our number is out, they
-          countered, or it's hot) → Contract (under contract; a closed deal marks the card won). Each agent's card moves when
-          their offers do. A card you drag in GHL after that stays where you put it. Read the Offers page's pipeline report
-          and finish the move off the old stages before switching this on.
-        </p>
-        <label className="mb-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={ghlStages.mode === "on"} onChange={(e) => setGhlStages("mode")(e.target.checked ? "on" : "off")} />
-          <span><span className="font-semibold">Move each agent's GHL card with their offers</span> — and make a card for an agent with a live offer and none.</span>
-        </label>
-        <label className="mb-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={ghlStages.tier2Repliers} onChange={(e) => setGhlStages("tier2Repliers")(e.target.checked)} />
-          <span><span className="font-semibold">Give every agent we've talked with a Tier 2 card</span>, offer or not, so you can see who to follow up with. A lost card or one you deleted stays that way.</span>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={ghlStages.allowNurtureTrigger} onChange={(e) => setGhlStages("allowNurtureTrigger")(e.target.checked)} />
-          <span>Move into Tier 2 even while a "nurture" workflow is published in GHL — <span className="font-semibold">it will text them</span>.</span>
-        </label>
-        <OldStagesMove />
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="ghl-calls-settings">
-        <h2 className="mb-1 text-sm font-bold">Today's calls in GHL</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          At 8:30am Pacific on workdays the day's calls go to GHL's Manual Actions, and the urgent ones (a call we promised, an
-          agent asking to talk, a counter, partner terms, a missed call on a live house) follow as they come in until 5pm. You dial
-          them there; a counter also keeps Hold ours / Meet / Walk in the offer pane. Nothing is texted.
-        </p>
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={ghlCalls.enabled} onChange={(e) => setGhlCalls("enabled")(e.target.checked)} />
-          <span className="font-semibold">Calls go to GHL Manual Actions</span>
-        </label>
-        <Txt label="GHL workflow link" value={ghlCalls.workflowId} onChange={setGhlCalls("workflowId")}
-          placeholder="https://app.gohighlevel.com/location/…/workflow/…" />
-        <p className="mt-1 text-xs text-slate-500">
-          Build a GHL workflow with one Manual call step (re-entry on), publish it, and paste its link here. Each call also gets a contact note saying why and what to say.
-        </p>
-        {ghlCalls.workflowId && !workflowIdFrom(ghlCalls.workflowId)
-          ? <p className="mt-1 text-xs text-red-600">That doesn't look like a GHL workflow link.</p>
-          : ghlCalls.enabled && !ghlCalls.workflowId
-          ? <p className="mt-1 text-xs text-amber-700">Nothing goes to GHL until the workflow link is here.</p>
-          : null}
-        <label className="mt-3 flex items-center gap-2 text-sm" data-testid="buyer-calls-setting">
-          <input type="checkbox" checked={buyerCalls} onChange={(e) => setBuyerCalls(e.target.checked)} />
-          <span><span className="font-semibold">Buyers on a live deal are calls too</span>: a buyer on a deal under contract who named a number, walked it, or is checking with a lender, and heard nothing from us for a workday. The call is to them, never the listing agent.</span>
-        </label>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="ghl-pings-settings">
-        <h2 className="mb-1 text-sm font-bold">Ping me in GHL</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The few things only you can do — paperwork to sign, an agreed number to approve, a closing task, a buyer's agreed
-          price, a question only you can answer — ping you once each through a GHL workflow, between {ghlPings.from}:00 and {ghlPings.until}:00 Pacific.
-          Each lives on its own page (Offers → Hot, Deals). Nothing is texted to anyone else.
-        </p>
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={ghlPings.enabled} onChange={(e) => setGhlPings("enabled")(e.target.checked)} />
-          <span className="font-semibold">Ping me in GHL</span>
-        </label>
-        <Txt label="GHL workflow link" value={ghlPings.workflowId} onChange={setGhlPings("workflowId")}
-          placeholder="https://app.gohighlevel.com/location/…/workflow/…" />
-        <p className="mt-1 text-xs text-slate-500">
-          Build a GHL workflow with one Internal notification step to you (re-entry on), publish it, and paste its link here. The why is on the contact as App ping why, and on a note.
-        </p>
-        {ghlPings.workflowId && !workflowIdFrom(ghlPings.workflowId)
-          ? <p className="mt-1 text-xs text-red-600">That doesn't look like a GHL workflow link.</p>
-          : ghlPings.enabled && !ghlPings.workflowId
-          ? <p className="mt-1 text-xs text-amber-700">Nothing pings until the workflow link is here.</p>
-          : null}
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="slack-settings">
-        <h2 className="mb-1 text-sm font-bold">Slack</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          What the app is doing, in your Slack: a house that reaches Tier 1 (one thread per house — its underwrite, offer,
-          counter and contract), every underwrite as it runs, what only you can do, buyers on a deal, the machine's errors,
-          and a morning and evening read. A message has the house, the numbers, a first name and a one-line summary — never
-          a phone, an email or what anyone wrote. Nothing is texted to anyone.
-        </p>
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={slack.enabled} onChange={(e) => setSlack("enabled")(e.target.checked)} />
-          <span className="font-semibold">Send to Slack</span>
-        </label>
-        <Secret label="Bot token" value={form.slackBotToken || ""} onChange={set("slackBotToken")} placeholder="xoxb-..." secret={form.__secrets?.slackBotToken} />
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          {SLACK_STREAMS.map((s) => {
-            const typed = form.slack?.channels?.[s] ?? "";
-            return (
-              <div key={s} className="rounded-lg border border-slate-200 p-2">
-                <label className="mb-2 flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={slack.streams[s]} onChange={(e) => setSlackIn("streams", s)(e.target.checked)} />
-                  <span className="font-semibold">{SLACK_STREAM_LABEL[s]}</span>
-                  <span className="text-xs text-slate-400">{SLACK_CHANNEL_HINT[s]}</span>
-                </label>
-                <Txt label="Channel ID" value={typed} onChange={setSlackIn("channels", s)} placeholder="C0…" />
-                {typed && !slackChannelId(typed)
-                  ? <p className="mt-1 text-xs text-red-600">That doesn't look like a channel ID — it starts with C.</p>
-                  : slack.streams[s] && !typed
-                  ? <p className="mt-1 text-xs text-amber-700">Nothing goes here until the channel ID is set.</p>
-                  : null}
-              </div>
-            );
-          })}
-        </div>
-        <div className="mt-3">
-          <Txt label="The app inside GHL (for the daily reads)" value={form.slack?.appLink ?? ""} onChange={setSlack("appLink")}
-            placeholder="https://app.gohighlevel.com/v2/location/…/custom-menu-link/…" />
-          <p className="mt-1 text-xs text-slate-500">
-            A post about a person opens Offers on that person ("Open in app") and their GHL contact ("Contact in GHL").
-            GHL can't open its menu page on one person, so this link is only for the morning and evening reads.
-          </p>
-          {form.slack?.appLink && !/^https:\/\/\S+$/.test(form.slack.appLink.trim()) && <p className="mt-1 text-xs text-red-600">That doesn't look like a link — it starts with https://.</p>}
-        </div>
-        <div className="mt-3">
-          <Txt label="Your Slack member ID (for @-mentions in Needs Matt)" value={form.slack?.mattUserId ?? ""} onChange={setSlack("mattUserId")} placeholder="U0…" />
-          {form.slack?.mattUserId && !slackUserId(form.slack.mattUserId) && <p className="mt-1 text-xs text-red-600">That doesn't look like a member ID — it starts with U.</p>}
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-          <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            disabled={slackTest === "running"} title="Save first: this uses the saved token and channels"
-            onClick={async () => { setSlackTest("running"); try { setSlackTest(await testSlack()); } catch (e) { setSlackTest({ error: e.message }); } }}>
-            Send test
-          </button>
-          {slackTest && slackTest !== "running" && (
-            <span className={slackTest.error || slackTest.results?.some((r) => !r.ok) ? "text-red-700" : "text-emerald-700"}>
-              {slackTest.error || (slackTest.results?.length
-                ? slackTest.results.map((r) => `${SLACK_STREAM_LABEL[r.stream]} ${r.ok ? "✓" : `✗ ${r.error}`}`).join(" · ")
-                : "no channels set yet")}
-            </span>
-          )}
-        </div>
-        <p className="mt-1 text-xs text-slate-500">
-          Save, then Send test: each channel that's set gets a hello. Invite the bot to each channel first (/invite @Shep Flips).
-          The morning read goes at {slack.morningHour}:00 and the evening one at {slack.eveningHour}:00 Pacific.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="buyer-view-settings">
-        <h2 className="mb-1 text-sm font-bold">Buyer view checks</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Price a house the way buyers do: the street it sits on, its size on the record, what the comps have that
-          it doesn't, what similar houses are listed for today, and the work a buyer will budget that the scope left
-          out. Every line shows on the offer and can be removed by hand. Nothing sends, and nothing holds a run.
-          Off until you've seen the backtest.
-        </p>
-        <label className="mb-3 flex items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" checked={uwcVal(null, "enabled") === true} onChange={(e) => setUwc(null, "enabled")(e.target.checked)} />
-          Run the buyer view checks on every underwrite
-        </label>
-        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
-          {[["site", "The street (OpenStreetMap)"], ["layout", "Size, garage, lot, baths"], ["actives", "Today's listings (~$0.15 a run)"], ["rehab", "Buyer allowance lines"], ["flags", "Flags (exposure, septic, thin pool)"]].map(([sec, label]) => (
-            <label key={sec} className="flex items-center gap-1.5">
-              <input type="checkbox" checked={uwcVal(sec, "enabled") !== false} onChange={(e) => setUwc(sec, "enabled")(e.target.checked)} /> {label}
-            </label>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="Busy road" suffix="% of ARV" value={uwcVal("site", "busyRoadPct")} onChange={setUwc("site", "busyRoadPct")} />
-          <Num label="Backs commercial" suffix="% of ARV" value={uwcVal("site", "commercialPct")} onChange={setUwc("site", "commercialPct")} />
-          <Num label="Rail line" suffix="% of ARV" value={uwcVal("site", "railroadPct")} onChange={setUwc("site", "railroadPct")} />
-          <Num label="Arterial counts within" suffix="metres" value={uwcVal("site", "nearPrimaryMeters")} onChange={setUwc("site", "nearPrimaryMeters")} />
-          <Num label="No garage" suffix="% of ARV" value={uwcVal("layout", "garagePct")} onChange={setUwc("layout", "garagePct")} />
-          <Num label="Add a bath" suffix="$" value={uwcVal("layout", "addBathCost")} onChange={setUwc("layout", "addBathCost")} />
-          <Num label="Listings cap, cut at most" suffix="%" value={uwcVal("actives", "maxCutPct")} onChange={setUwc("actives", "maxCutPct")} />
-          <Num label="Distressed rehab at least" suffix="% of ARV" value={uwcVal("rehab", "distressedMinPctOfArv")} onChange={setUwc("rehab", "distressedMinPctOfArv")} />
-          <Num label="Systems allowance before" suffix="year built" value={uwcVal("rehab", "systemsBeforeYear")} onChange={setUwc("rehab", "systemsBeforeYear")} />
-          <Num label="Auto ARV cuts, at most" suffix="%" value={uwcVal("limits", "maxArvCutPct")} onChange={setUwc("limits", "maxArvCutPct")} />
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Cuts are scaled by how many of the ARV comps share the trait — a busy-road house comped against busy-road
-          sales isn't cut twice, and a quieter one gets up to 3% back.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">Line targets</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          What More → Line measures each station against. Targets only: nothing here sends, spends or changes an offer.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="New agents texted" suffix="a day" value={lineTargets.newAgentsPerDay} onChange={setLine("newAgentsPerDay")} />
-          <Num label="Warn below (new agents)" suffix="a day" value={lineTargets.minNewAgentsPerDay} onChange={setLine("minNewAgentsPerDay")} />
-          <Num label="Offers out" suffix="a day" value={lineTargets.offersPerDay} onChange={setLine("offersPerDay")} />
-          <Num label="Offers to one contract" value={lineTargets.offersPerContract} onChange={setLine("offersPerContract")} />
-          <Num label="Deals" suffix="a month" value={lineTargets.dealsPerMonth} onChange={setLine("dealsPerMonth")} />
-          <Num label="Fee per deal" suffix="$" money value={lineTargets.feePerDeal} onChange={setLine("feePerDeal")} />
-          <Num label="Touch every agent who's replied" suffix="days" value={lineTargets.agentTouchDays} onChange={setLine("agentTouchDays")} />
-          <Num label="Touch every buyer" suffix="days" value={lineTargets.buyerTouchDays} onChange={setLine("buyerTouchDays")} />
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Holding costs</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          One flat $/month can't be right across a $180k cosmetic and a $900k gut — the loan carry alone moves
-          by an order of magnitude, and it's the biggest line. So the carry is estimated from the deal itself:
-          <b> points + months × (loan interest + taxes + insurance + utilities)</b>, with the loan sized off the
-          purchase price plus the rehab. Nothing extra to enter per deal — set the hold length on the New Offer
-          page and everything else follows.
-        </p>
-        <label className="mb-3 flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={form.holdingModel !== "flat"}
-            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, holdingModel: e.target.checked ? "scaled" : "flat" })); }} />
-          Size the carry off the deal (uncheck for a flat monthly figure)
-        </label>
-        {form.holdingModel === "flat" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Num label="Holding cost" suffix="$ / month" money value={form.holdMonthlyCost} onChange={set("holdMonthlyCost")} />
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3">
-              <Num label="Loan to cost" suffix="% of purchase + rehab" value={form.loanToCostPct} onChange={set("loanToCostPct")} />
-              <Num label="Loan rate" suffix="% / year, interest-only" value={form.loanRatePct} onChange={set("loanRatePct")} />
-              <Num label="Origination points" suffix="% of loan, once" value={form.loanPointsPct} onChange={set("loanPointsPct")} />
-              <Num label="Property tax" suffix="% of ARV / year" value={form.taxRatePct} onChange={set("taxRatePct")} />
-              <Num label="Insurance" suffix="% of ARV / year" value={form.insuranceRatePct} onChange={set("insuranceRatePct")} />
-              <Num label="Utilities & upkeep" suffix="$ / month" money value={form.utilitiesMonthly} onChange={set("utilitiesMonthly")} />
-            </div>
-            <p className="mt-3 text-xs text-slate-500">
-              Defaults are typical hard-money terms — 85% LTC at 11% with 2 points. Set loan to cost to <b>0</b>
-              {" "}for an all-cash buyer and only taxes, insurance and utilities carry. Insurance assumes a vacant
-              or builder's-risk policy, which runs well above an owner-occupied one.
-            </p>
-          </>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4" data-testid="pricing-math-settings">
-        <h2 className="mb-1 text-sm font-bold">How we got our number</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          What the agent sees behind our price: what it's worth fixed up, less closing to buy and resell, holding it
-          while the work gets done (the costs above), the work, and a <b>profit &amp; risk</b> line that makes it add
-          up exactly to the number we sent. The price itself doesn't change, and our fee is never its own line.
-          Texts name the costs and never put a figure on profit &amp; risk; the agent page, the letter and the
-          offer email show every line.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="Purchase closing" suffix="% of the price (explanation only)" value={form.buyClosingPct} onChange={set("buyClosingPct")} />
-        </div>
-        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={form.showPricingMath !== false}
-            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, showPricingMath: e.target.checked })); }} />
-          Show how we priced it on the letter, the offer text and email, and the agent page
-        </label>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Lowball anchoring model</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The aggressive alternative mode: offer = %ARV − repair adjustment − fee. Repairs under the buffer
-          cost repairs+buffer; normal repairs are multiplied; the portion above the heavy threshold uses the
-          heavy multiplier. Not used by the back-stack model.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="Percent of ARV" suffix="%" value={form.cashPctOfArv} onChange={set("cashPctOfArv")} />
-          <Num label="Small-repair buffer" suffix="$" money value={form.repairBuffer} onChange={set("repairBuffer")} />
-          <Num label="Repair multiplier" suffix="×" value={form.repairBaseMult} onChange={set("repairBaseMult")} />
-          <Num label="Heavy-repair threshold" suffix="% of ARV" value={form.repairHeavyPctOfArv} onChange={set("repairHeavyPctOfArv")} />
-          <Num label="Heavy-repair multiplier" suffix="×" value={form.repairHeavyMult} onChange={set("repairHeavyMult")} />
-        </div>
-        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={Boolean(form.precisionJitter)}
-            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, precisionJitter: e.target.checked })); }} />
-          Precision jitter — non-round offer amounts (e.g. $161,847.23) for lowball anchoring
-        </label>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Letter &amp; seller net</h2>
-        <div className="grid grid-cols-2 gap-3">
-          <Num label="Offer valid for" suffix="days" value={form.validityDays} onChange={set("validityDays")} />
-          <Num label="Earnest money" suffix="$" money value={form.earnestMoney} onChange={set("earnestMoney")} />
-          <Num label="Seller's agent commission" suffix="%" value={form.sellerAgentPct} onChange={set("sellerAgentPct")} />
-          <Num label="Buyer's agent commission" suffix="%" value={form.buyerAgentPct} onChange={set("buyerAgentPct")} />
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Comps map (RealEstateAPI.com)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Powers the sold-comps map on the New Offer page (closed sales, same beds/baths/county, similar
-          sqft). Sign up at realestateapi.com for a trial key. Leave blank to use manual comps only.
-        </p>
-        <Secret label="RealEstateAPI key" value={form.compsApiKey || ""} onChange={set("compsApiKey")} placeholder="APIKEY-..." secret={form.__secrets?.compsApiKey} />
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Zillow comp capture</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          For the comps you find by eye. Drag the button below to your bookmarks bar, then on any Zillow page
-          click it: on a property page it grabs that one comp, on a search-results page it offers to grab every
-          result. They land in the <b>Zillow inbox</b> on the Comps &amp; ARV step, with photos, year built,
-          stories, construction and subdivision attached — the facts the match score needs and the comps API
-          often doesn't have. Because the photos come along, AI condition grading costs no Apify credits.
-        </p>
-        {bmError && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{bmError}</div>}
-        {bookmarklet ? (
-          <div className="flex flex-wrap items-center gap-3">
-            {/* eslint-disable-next-line jsx-a11y/anchor-is-valid */}
-            <a href={bookmarklet}
-              onClick={(e) => { e.preventDefault(); setBmHint(true); }}
-              title="Drag me to your bookmarks bar"
-              className="cursor-grab rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
-              📍 Grab comp
-            </a>
-            <button type="button" onClick={makeBookmarklet} disabled={bmBusy}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-              {bmBusy ? <Loader2 size={13} className="inline animate-spin" /> : null} Regenerate
-            </button>
-            {bmHint && (
-              <span className="text-xs text-amber-700">
-                Don't click it here — <b>drag</b> it onto your bookmarks bar, then click it while you're on Zillow.
-              </span>
-            )}
-          </div>
-        ) : (
-          <button type="button" onClick={makeBookmarklet} disabled={bmBusy}
-            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-            {bmBusy ? <Loader2 size={14} className="animate-spin" /> : null} Create the bookmarklet
-          </button>
-        )}
-        <p className="mt-3 text-xs text-slate-500">
-          The bookmarklet carries a capture key that can only add comps to your inbox — nothing else, and it
-          can't read anything back out. <b>Regenerate</b> revokes it: the old bookmark stops working and you
-          drag the new one over.
-        </p>
-      </section>
-
-      </>)}
-
-      {(mode === "offers" || mode === "dispo") && (
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">AI features (Anthropic)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Powers "AI scan listing photos" in the rehab estimator, the ✨ contact enrichment
-          (conversation summary → CRM fields), and plain-English buy-box search on the Investors
-          page. Get a key at console.anthropic.com → API Keys. Photo scans cost roughly $0.15–0.50
-          each; enrichments and buy-box searches roughly $0.02–0.05.
-        </p>
-        <Secret label="Anthropic API key" value={form.aiApiKey || ""} onChange={set("aiApiKey")} placeholder="sk-ant-..." secret={form.__secrets?.aiApiKey} />
-        {mode === "offers" && (<>
-        <div className="mt-3">
-          <p className="mb-2 text-xs text-slate-500">
-            Automatic listing photos for the scan via Apify's Zillow scraper (~$0.002 per lookup,
-            $5/month free credits): apify.com → sign up → Settings → API tokens → copy. Unofficial
-            scraper — can break if Zillow changes defenses; uploading photos always works as the fallback.
-          </p>
-          <Secret label="Apify API token" value={form.apifyToken || ""} onChange={set("apifyToken")} placeholder="apify_api_..." secret={form.__secrets?.apifyToken} />
-        </div>
-        <div className="mt-3">
-          <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Extra enrichment instructions (optional)
-          </label>
-          <textarea rows={3} value={form.enrichExtraInstructions || ""}
-            onChange={(e) => set("enrichExtraInstructions")(e.target.value)}
-            placeholder="e.g. local market vocabulary, what 'hot' means for our team, agents to treat differently…"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
-          <p className="mt-1 text-xs text-slate-400">
-            Appended to the AI's instructions when it analyzes a contact's conversation history,
-            and when it reads a buy-box search.
-          </p>
-        </div>
-        </>)}
-      </section>
-      )}
-
-      {mode === "offers" && (<>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Auto-underwrite</h2>
-        <AutoPricingRow value={form.autoPricing} saved={settings?.autoPricing} onChange={set("autoPricing")} />
-        <p className="mb-3 text-xs text-slate-500">
-          A GoHighLevel workflow can webhook an inbound agent text straight into a finished offer:
-          it reads the address, pulls comps within half a mile, has the AI grade each comp's
-          renovation condition from its sold photos, derives the ARV from the renovated ones only,
-          scans the subject's listing photos into a scope of work, and creates an offer at the <strong>maximum-offer rule</strong> (the % of ARV below, minus repairs, minus the fee).
-          The offer lands on Offers. It goes to the agent by itself only when More → Autopilot settings → Playbooks says to
-          send the offer after a clean underwrite (and, with "Price it ourselves", when grade A is live below); otherwise it waits for you.
-          A run that can't find three renovated comps nearby, or enough photos to scan, stops and
-          saves a draft instead. Each run costs roughly $1–3 in Apify and Anthropic usage.
-        </p>
-        <div className="mb-3 flex items-center gap-2 text-xs">
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-semibold ${
-            underwriteEnabled ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
-            {underwriteEnabled ? "Live on the broker" : "Dry run only"}
-          </span>
-          <span className="text-slate-500">
-            {underwriteEnabled
-              ? "AUTO_UNDERWRITE_ENABLED is set — runs publish real offers."
-              : "Set AUTO_UNDERWRITE_ENABLED=true on the broker to let runs publish. Until then every run saves a draft."}
-          </span>
-        </div>
-        <label className="mb-1 block">
-          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">When an agent names a house</span>
-          <select value={["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full"} onChange={(e) => set("autoUnderwriteMode")(e.target.value)}
-            className={INPUT_CLS}>
-            <option value="engine">Price it ourselves — our comps and photo scope, the offer engine's number</option>
-            <option value="skeleton">Make a skeleton — just the agent and the address, nothing looked up</option>
-            <option value="draft">Make a draft — I price it (no comps, no photo scan)</option>
-            <option value="full">Underwrite it — comps, photo scan and a priced offer</option>
-          </select>
-        </label>
-        {form.autoUnderwriteMode === "engine" && (
-          <p className="mb-3 mt-1 text-xs text-slate-500">
-            Every named house gets our own Zillow comps (the ones whose own listings say remodeled carry the ARV) and a photo scope
-            of the rehab (about $0.43 a house). The offer engine prices it and it waits as "Price it" with our ARV and rehab on it,
-            unless a live grade and all delivery checks allow sending.
-          </p>
-        )}
-        <details className="mb-3 rounded-lg border border-slate-200 p-3">
-          <summary className="mb-2 text-sm font-semibold">Optional valuation provider · {form.brickedOnDrafts ? "Bricked enabled" : "Off"}</summary>
-          <label className="flex items-center gap-2 text-sm font-semibold">
-            <input type="checkbox" checked={Boolean(form.brickedOnDrafts)} onChange={(e) => set("brickedOnDrafts")(e.target.checked)} />
-            Price drafts with Bricked.ai
-          </label>
-          <p className="mb-2 mt-1 text-xs text-slate-500">
-            A draft or skeleton the conversation makes gets one Bricked lookup: its ARV and repairs go into the draft, so it
-            opens priced by the rule below, with the as-is value and Bricked's report beside them. It stays a draft. Nothing is
-            texted until you save a number. Each house uses one lookup on your Bricked plan.
-          </p>
-          <Secret label="Bricked API key" value={form.brickedApiKey || ""} onChange={set("brickedApiKey")} placeholder="bricked.ai → Settings → API" secret={form.__secrets?.brickedApiKey} />
-          <label className="mt-3 flex items-center gap-2 text-sm font-semibold">
-            <input type="checkbox" checked={Boolean(form.brickedSendsConfident)} disabled={!form.brickedOnDrafts}
-              onChange={(e) => set("brickedSendsConfident")(e.target.checked)} />
-            Send the confident ones by themselves
-          </label>
-          <p className="mb-2 mt-1 text-xs text-slate-500">
-            When Bricked is sure of its ARV, priced the repairs from what the agent said, and the number is under the list cap, the
-            draft becomes an offer and goes out the way a clean underwrite does (More → Autopilot settings → Playbooks: send the offer after a clean underwrite). It's priced at the
-            share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
-          </p>
-          {(() => {
-            const mode = ["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full";
-            const why = mode === "engine" ? "with \"Price it ourselves\" the offer engine prices every house and Bricked never sends"
-              : mode === "full" ? "with \"Underwrite it\" our own comps and photo scan price the offer and Bricked never sends"
-                : form.pricingV2?.liveA ? "with grade A live, the offer engine's number replaces Bricked's send" : "";
-            return why ? (
-              <p className="mb-2 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">
-                Not used now: {why}, so
-                this switch, the rehab-by-size box and the two send numbers under it do nothing.{mode === "full" ? "" : " The lookups a day still count."}
-              </p>
-            ) : null;
-          })()}
-          <label className="mb-2 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.brickedRepairsBySize)} disabled={!form.brickedSendsConfident}
-              onChange={(e) => set("brickedRepairsBySize")(e.target.checked)} />
-            When Bricked has no repair estimate, use the medium rehab for the house's size
-          </label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">% of ARV when it sends itself</span>
-              <input type="number" min={50} max={90} value={form.brickedSendPct ?? 70} onChange={(e) => set("brickedSendPct")(e.target.value === "" ? "" : Number(e.target.value))} className={INPUT_CLS} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Sends at Bricked confidence of at least (%)</span>
-              <input type="number" min={50} max={100} value={form.brickedSendMinConfidence ?? 80} onChange={(e) => set("brickedSendMinConfidence")(e.target.value === "" ? "" : Number(e.target.value))} className={INPUT_CLS} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Bricked lookups a day when we price it ourselves</span>
-              <input type="number" min={0} max={50} value={form.pricingV2?.brickedPerDay ?? 3}
-                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), brickedPerDay: e.target.value === "" ? 3 : Number(e.target.value) })} className={INPUT_CLS} />
-            </label>
-          </div>
-        </details>
-        <div className="mb-3 rounded-lg border border-slate-200 p-3">
-          <div className="mb-1 text-sm font-semibold">The offer engine (v2)</div>
-          <p className="mb-2 text-xs text-slate-500">
-            {form.pricingV2?.maoPct ?? 70}% of ARV less repairs and a ${Number(form.pricingV2?.targetFee ?? 30000).toLocaleString("en-US")} target fee.
-            Minimum fee ${Number(form.pricingV2?.minFee ?? 15000).toLocaleString("en-US")}.
-            {form.pricingV2?.targetFee === form.pricingV2?.minFee && " Grade A opens at the ceiling."}
-          </p>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.pricingV2?.shadow)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), shadow: e.target.checked })} />
-            Price every named house in the shadow (never sent — the scorecard on Lessons measures it against you)
-          </label>
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.pricingV2?.reads)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), reads: e.target.checked })} />
-            Read every agent and investor conversation that moved, each night (texts, emails and call transcripts; uses model calls)
-          </label>
-          <p className="mb-1 mt-3 text-xs text-slate-500">
-            When the scorecard on Lessons says grade A is ready (two weeks in the shadow, measured against your own numbers):
-          </p>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.pricingV2?.liveA)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), liveA: e.target.checked })} />
-            Send grade-A numbers by themselves — floated with the math, the letter of intent on their yes, the NWMLS write-up ask at or under the walk-away
-          </label>
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.pricingV2?.walkaway)} disabled={!form.pricingV2?.liveA}
-              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), walkaway: e.target.checked })} />
-            Negotiate grade-A counters up to the walk-away — at most two moves, never past it; anything higher comes to you as a call
-          </label>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Grade B: Off / Shadow / Live</span>
-              <select value={form.pricingV2?.liveB || "off"} className={INPUT_CLS}
-                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), liveB: e.target.value })}>
-                <option value="off">Off</option>
-                <option value="shadow">Shadow — write the number it would send beside each house, send nothing</option>
-                <option value="live" disabled={!form.pricingV2?.liveA}>Live — send grade-B numbers at the lower open</option>
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Grade B opens this % lower</span>
-              <input type="number" min={0} max={25} value={form.pricingV2?.gradeBOpenPct ?? 10}
-                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), gradeBOpenPct: e.target.value === "" ? 10 : Number(e.target.value) })} className={INPUT_CLS} />
-            </label>
-          </div>
-          <label className="mt-3 flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={form.pricingV2?.requireVerifiedValue === true}
-              onChange={e => set("pricingV2")({ ...(form.pricingV2 || {}), requireVerifiedValue: e.target.checked })} />
-            <span>Require verified value and property type for Grade B
-              <small className="block text-slate-500">Only a repair uncertainty can qualify for the discounted opening. Other cases stay in review.</small>
-            </span>
-          </label>
-          <p className="mt-1 text-xs text-slate-500">
-            A grade-B house is one the engine is less sure of. In the shadow it writes the number it would have sent on the house's
-            draft, its timeline and the scorecard, and sends nothing. Live, it goes out the way grade A does and under every same
-            guard, opening this much under the engine's number. It never comes up on a counter by itself, and a yes on it waits
-            for your approval. Live needs grade A live too.
-          </p>
-          <label className="mt-3 block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Hold for me when the walk-away is this % over the seller's number</span>
-            <input type="number" min={0} max={50} value={form.pricingV2?.overSellerPct ?? 10}
-              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), overSellerPct: e.target.value === "" ? 10 : Number(e.target.value) })} className={INPUT_CLS} />
-          </label>
-          <p className="mt-1 text-xs text-slate-500">
-            The engine never opens or walks away above the number the seller said they'd take. A walk-away further over it than
-            this is likely a wrong ARV, so the house waits for you to price. 0 holds any amount over.
-          </p>
-          <label className="mt-3 block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Still send a low number down to this % of their number or the list</span>
-            <input type="number" min={30} max={70} value={form.pricingV2?.sendFloorPct ?? 70}
-              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), sendFloorPct: e.target.value === "" ? 70 : Number(e.target.value) })} className={INPUT_CLS} />
-          </label>
-          <p className="mt-1 text-xs text-slate-500">
-            A grade A or B number under 70% of the seller's number (or the list price) is a "no fit". At 70 it is held for you,
-            as before. Lower this and the number goes out anyway when what it opens at is at least this share, as what we can
-            do as-is. Every other hold stands.
-          </p>
-          <label className="mt-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(form.pricingV2?.passSaysNumber)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), passSaysNumber: e.target.checked })} />
-            When we pass on a house for want of a number, the pass note says the number we had (grade A or B, nothing of ours sent yet)
-          </label>
-        </div>
-        <p className="mb-3 text-xs text-slate-400">
-          A draft carries the agent, the address and the listing's facts, and waits in Offers → Draft (a day on, on GHL's
-          Needs Matt stage as "Price it"); a skeleton carries only the agent and the address. Mark either one "We passed"
-          from its row and the bot tells them why (More → Autopilot settings → Playbooks, agents). Nothing else is texted until you save a number. Re-run, Retry and the editor's Auto-underwrite still run the full machine.
-        </p>
-        <div className="mb-3 grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Comps from</span>
-            <select value={form.compsSource || "zillow"} onChange={(e) => set("compsSource")(e.target.value)}
-              className={INPUT_CLS}>
-              <option value="zillow">Zillow sold map (Apify)</option>
-              <option value="realestateapi">RealEstateAPI (county + MLS records)</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Renovated comps decided by</span>
-            <select value={form.compsCondition || "price"} onChange={(e) => set("compsCondition")(e.target.value)}
-              className={INPUT_CLS}>
-              <option value="price">Top of the $/sqft spread (free)</option>
-              <option value="ai">Reading each comp's sold photos (slow, ~$1)</option>
-            </select>
-          </label>
-        </div>
-        <p className="mb-3 text-xs text-slate-400">
-          Zillow needs only the Apify token above — no RealEstateAPI account. Because Zillow's sold map has
-          no subject record, the Comps pane won't auto-fill beds/baths/sqft for you; type them and the search
-          uses them. The price proxy takes the top of the $/sqft spread inside an already-tight comp set
-          (same beds/baths, ±20% size, half a mile) as a stand-in for renovated — it refuses when there
-          aren't at least 6 nearby sales to rank, rather than calling the best 3 of 3 "renovated".
-        </p>
-        <Txt label="Daily cap (runs per day)"
-          value={String(form.autoUnderwriteDailyCap ?? "")}
-          onChange={(v) => set("autoUnderwriteDailyCap")(v.replace(/[^\d]/g, ""))}
-          placeholder="25" />
-        <p className="mt-1 text-xs text-slate-400">
-          The spend ceiling. A misconfigured workflow that fires on every inbound text stops here
-          rather than at your Apify balance. Blank uses the default of 25; 0 means no cap.
-        </p>
-        {/* What we're buying right now (shared/asset-type.js). Single family
-            since 2026-10-01; multi-family is a kind an offer can carry and
-            will be switched on here when it's time. */}
-        <div className="mt-4">
-          <span className="block text-xs font-medium text-slate-600">Houses the auto-underwrite prices on its own</span>
-          <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
-            {[["sfr", "Single family"], ["multi_family", "Multi-family (2-4 units)"]].map(([k, label]) => {
-              const on = (form.focusKinds?.length ? form.focusKinds : ["sfr"]).includes(k);
-              return (
-                <label key={k} className="flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" checked={on} onChange={(e) => {
-                    const cur = form.focusKinds?.length ? form.focusKinds : ["sfr"];
-                    const next = e.target.checked ? [...new Set([...cur, k])] : cur.filter((x) => x !== k);
-                    set("focusKinds")(next.length ? next : ["sfr"]);
-                  }} />
-                  {label}
-                </label>
-              );
-            })}
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Anything else an agent texts (a townhouse, a condo, land, or a kind not ticked here) is held before
-            comps are bought and waits in Offers → Draft; the editor's Auto-underwrite prices it anyway, else it is
-            passed after a day. The bot tells agents what we buy. A house Zillow can't type goes ahead. Mobile and manufactured homes
-            are never bought: they're passed at the next check and the bot says no when an agent asks.
-          </p>
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Conversation AI</h2>
-        <p className="text-xs text-slate-500">
-          The bot that answers inbound agent and investor texts lives on <strong>More → Autopilot settings</strong>: its voice,
-          its rules, what it may send on its own and the off switch. What it texts agents and buyers unprompted is on
-          More → Agent texts and Investor texts. It still uses the Anthropic key above, saved here.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Contact record</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The app keeps its own complete record of every agent and investor — what they buy, what they've told
-          us, every offer, deal, pass and dataroom view, with where each fact came from. The GoHighLevel contact
-          fields stay as they are; they are now a summary of this. Fill it once from what already exists; running
-          it again is harmless.
-        </p>
-        <ContactBackfill />
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">AI conversation sweep</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Scans every agent/investor contact with conversation activity in the window and auto-fills
-          their CRM fields from what was said — buy box for investors, areas served for agents,
-          personal details for both — leaving an audit note on each updated contact. Skips contacts
-          already enriched since their last message, DND
-          contacts and (by default) anyone who didn't reply in the window. Uses the Anthropic key
-          above (~$0.02–0.05 per contact scanned).
-        </p>
-        <EnrichSweep />
-        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={Boolean(form.enrichSweepNightly)}
-            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, enrichSweepNightly: e.target.checked })); }} />
-          Nightly sweep — automatically scan the last 24h of conversations every night (~2–3am Pacific)
-        </label>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">CRM fields</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Every contact custom field in one place — the fields this app manages (offers, outreach, AI
-          enrichment), anything else in your GHL location, and a live contact preview where you can
-          see and edit all of a contact's values.
-        </p>
-        <button type="button" onClick={() => setShowFields(true)}
-          className="rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold hover:bg-slate-50">
-          Open fields manager
-        </button>
-      </section>
-      </>)}
-
-      {(mode === "offers" || mode === "outreach") && (<>
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Nightly coach → GitHub</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          When the coach finds something only a code change can fix, "File for a fix" on More → Autopilot settings opens a GitHub issue
-          labelled <code>coach</code>, which the scheduled coding agent picks up. Use a fine-grained token limited to
-          this one repository with Issues read/write and nothing else. Names are cut to first names, and phone numbers,
-          emails and street addresses are removed before anything is sent.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Txt label="Repository" value={form.githubRepo || ""} onChange={set("githubRepo")} placeholder="owner/repo" />
-          <Secret label="Issues-only token" value={form.githubToken || ""} onChange={set("githubToken")} placeholder="github_pat_..." secret={form.__secrets?.githubToken} />
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Agent Outreach (RentCast)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Powers the Agent Outreach page — active MLS listings with listing-agent contact info.
-          Sign up at rentcast.io/api (free Developer tier: 50 requests/month, each returns up to
-          500 listings). The zips/city here prefill the pull form.
-        </p>
-        <Secret label="RentCast API key" value={form.rentcastApiKey || ""} onChange={set("rentcastApiKey")} placeholder="..." secret={form.__secrets?.rentcastApiKey} />
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <Txt label="Default zip codes" value={form.outreachZips || ""} onChange={set("outreachZips")} placeholder="98092, 98002" />
-          <div className="grid grid-cols-2 gap-3">
-            <Txt label="City" value={form.outreachCity || ""} onChange={set("outreachCity")} placeholder="Auburn" />
-            <Txt label="State" value={form.outreachState || ""} onChange={set("outreachState")} placeholder="WA" />
-          </div>
-          <Num label="Max listing age" suffix="days" value={form.outreachDaysOld} onChange={set("outreachDaysOld")} />
-        </div>
-
-        {/* The daily sweep. Pull on the defaults above, import the most
-            distressed new agents under the cap, and have the Conversation AI
-            say hello. The import needs OUTREACH_IMPORTS_ENABLED on the broker;
-            the hello needs "First text to new agents" on the agent playbook. */}
-        <div className="mt-4 rounded-lg border border-slate-200 p-3">
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.enabled)}
-              onChange={(e) => setOutreachAuto("enabled")(e.target.checked)} />
-            <span>
-              <span className="font-semibold">Run outreach every day on its own</span>
-              <span className="block text-xs text-slate-500">
-                Each morning: pull the defaults above, pick the most distressed agents nobody has talked to, import them, and draft the first text.
-                Nothing sends unless "first text about their listing" is ticked on the agent auto-send list.
-              </span>
-            </span>
-          </label>
-          {form.outreachAutopilot?.enabled && (
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              <Num label="New agents a day" suffix="0 = no cap" value={form.outreachAutopilot?.dailyCap ?? 12} onChange={setOutreachAuto("dailyCap")} />
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Who says hello</span>
-                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  value={form.outreachAutopilot?.firstTouch || "app"} onChange={(e) => setOutreachAuto("firstTouch")(e.target.value)}>
-                  <option value="app">The app writes it, in your voice (no GHL workflow)</option>
-                  <option value="ghl">The GHL workflow template (trigger tag, as before)</option>
-                  <option value="workflow">Enroll them in a GHL workflow I pick</option>
-                </select>
-              </label>
-              {(form.outreachAutopilot?.firstTouch || "app") === "app" && (
-                <p className="col-span-2 text-xs text-slate-500">
-                  The first texts and the follow-ups are written on the chart at the top of More → Agent texts.
-                </p>
-              )}
-              {(form.outreachAutopilot?.firstTouch || "app") === "app" && <div className="col-span-2"><FirstTextSamples /></div>}
-              {form.outreachAutopilot?.firstTouch === "workflow" && (
-                <WorkflowPick className="col-span-2" label="First-text workflow" workflows={outreachWorkflows}
-                  value={form.outreachAutopilot?.workflowId || ""} onChange={setOutreachAuto("workflowId")}
-                  hint="Only contacts the import creates are enrolled — anyone already in GHL is left alone." />
-              )}
-              <label className="col-span-2 block">
-                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Counties, read in turn</span>
-                <textarea className={INPUT_CLS} rows={3} placeholder={"King, WA\nPierce, WA\nSnohomish, WA"}
-                  value={Array.isArray(form.outreachAutopilot?.counties) ? form.outreachAutopilot.counties.map((c) => `${c.county}, ${c.state}`).join("\n") : form.outreachAutopilot?.counties || ""}
-                  onChange={(e) => setOutreachAuto("counties")(e.target.value)} />
-                <span className="mt-1 block text-xs text-slate-500">
-                  One "County, ST" per line (no state = WA). Each run reads the counties in turn from where the last run stopped, and keeps going to the next county until it has the day's number or its requests for the day are spent.
-                  Requests are spread over the billing month and stop at your plan's number (RentCast bills every request past it). Blank = the zips/city defaults above.
-                </span>
-              </label>
-              <label className="col-span-2 block">
-                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">How to read them</span>
-                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  value={form.outreachAutopilot?.coverage || "counties"} onChange={(e) => setOutreachAuto("coverage")(e.target.value)}>
-                  <option value="counties">One county at a time (a circle around each)</option>
-                  <option value="statewide">The whole state in one read, kept to these counties (best on a paid plan); a county in another state is read on its own</option>
-                </select>
-                <span className="mt-1 block text-xs text-slate-500">
-                  The whole-state read asks RentCast for every listing in the state and files each one under its county, so neighbouring counties don't overlap and rural edges aren't missed. Each county's agents still land in their own batch.
-                </span>
-              </label>
-              <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
-                <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.zillowLookup?.enabled)}
-                  onChange={(e) => setOutreachAuto("zillowLookup")({ ...(form.outreachAutopilot?.zillowLookup || {}), enabled: e.target.checked })} />
-                <span>
-                  Find a phone on Zillow for agents RentCast has none for
-                  <span className="block text-xs text-slate-500">
-                    Reads the agent's own listing on Zillow (about a fifth of a cent each, up to {form.outreachAutopilot?.zillowLookup?.perRun || 25} a pull) and keeps the phone only when Zillow's agent has the same last name. Never the office line.
-                  </span>
-                </span>
-              </label>
-              <Num label="Listed at least" suffix="days ago" value={form.outreachAutopilot?.minDaysOnMarket ?? 45} onChange={setOutreachAuto("minDaysOnMarket")} />
-              <Num label="Max list price, $ (0 = any)" value={form.outreachAutopilot?.maxListPrice ?? 1500000} onChange={setOutreachAuto("maxListPrice")} />
-              <Num label="Built in or before (0 = any)" value={form.outreachAutopilot?.maxYearBuilt ?? 0} onChange={setOutreachAuto("maxYearBuilt")} />
-              <Num label="Requests kept for the Pull button" value={form.outreachAutopilot?.reserveRequests ?? 2} onChange={setOutreachAuto("reserveRequests")} />
-              <Num label="RentCast requests a month (your plan; blank = 48)" value={form.outreachAutopilot?.monthlyRequests || ""} onChange={setOutreachAuto("monthlyRequests")} />
-              <Num label="Plan renews on day (1–28)" value={form.outreachAutopilot?.cycleDay ?? 1} onChange={setOutreachAuto("cycleDay")} />
-              <div className="col-span-2">
-                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Property types</span>
-                <div className="flex flex-wrap gap-x-4 gap-y-1">
-                  {OUTREACH_PROPERTY_TYPES.map((t) => {
-                    const on = (form.outreachAutopilot?.propertyTypes ?? OUTREACH_DEFAULT_TYPES).includes(t);
-                    return (
-                      <label key={t} className="flex items-center gap-1.5 text-sm text-slate-700">
-                        <input type="checkbox" checked={on} onChange={(e) => {
-                          const cur = form.outreachAutopilot?.propertyTypes ?? OUTREACH_DEFAULT_TYPES;
-                          setOutreachAuto("propertyTypes")(e.target.checked ? [...cur, t] : cur.filter((x) => x !== t));
-                        }} />
-                        {t}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Daily pull starts at (Pacific)</span>
-                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  value={form.outreachAutopilot?.hour ?? 10} onChange={(e) => setOutreachAuto("hour")(Number(e.target.value))}>
-                  {[7, 8, 9, 10, 11, 12, 13, 14, 15].map((h) => <option key={h} value={h}>{h === 12 ? "12pm" : h > 12 ? `${h - 12}pm` : `${h}am`}</option>)}
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Days it runs (Pacific) — the pull, the import, and the follow-ups</span>
-                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  value={form.outreachAutopilot?.days || (form.outreachAutopilot?.weekdaysOnly === false ? "all" : "mon_fri")}
-                  onChange={(e) => { setOutreachAuto("days")(e.target.value); setOutreachAuto("weekdaysOnly")(e.target.value !== "all"); }}>
-                  <option value="mon_fri">Monday to Friday</option>
-                  <option value="sun_fri">Sunday to Friday</option>
-                  <option value="all">Every day</option>
-                </select>
-              </label>
-              <label className="col-span-2 flex items-center gap-2 text-sm text-slate-700">
-                <input type="checkbox" checked={form.outreachAutopilot?.requireDistress !== false}
-                  onChange={(e) => setOutreachAuto("requireDistress")(e.target.checked)} />
-                <span>
-                  Only agents with a distressed listing
-                  <span className="block text-xs text-slate-500">
-                    A price cut, or a house built before 1980. A cheap $/sqft alone doesn't count (that finds finished houses in slow towns), and neither does days on market — every listing the sweep pulls is already that old.
-                  </span>
-                </span>
-              </label>
-              {form.outreachAutopilot?.requireDistress !== false && (
-                <label className="col-span-2 block">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Share of first texts to agents with turnkey listings</span>
-                  <span className="flex items-center gap-2">
-                    <input type="number" min={0} max={100} className={`${INPUT_CLS} w-24`} value={form.outreachAutopilot?.turnkeyShare ?? 0}
-                      onChange={(e) => setOutreachAuto("turnkeyShare")(e.target.value === "" ? 0 : Math.min(100, Math.max(0, Number(e.target.value) || 0)))} />
-                    <span className="text-sm text-slate-500">%</span>
-                  </span>
-                  <span className="mt-1 block text-xs text-slate-500">
-                    The off-market deals with committed buyers started on turnkey listings: the agent said "it's turnkey", we asked about their other fixers, and they brought us their next house. This share of the day goes to those agents, and their first text leans on that ask. 0 = distressed listings only.
-                  </span>
-                </label>
-              )}
-              <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
-                <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.followUpEnabled)}
-                  onChange={(e) => setOutreachAuto("followUpEnabled")(e.target.checked)} />
-                <span>
-                  Follow up with agents who never answered
-                  <span className="block text-xs text-slate-500">
-                    Agents enrolled by this sweep with no reply (no text or call back, nothing inbound in GHL) go into a second workflow.
-                  </span>
-                </span>
-              </label>
-              {form.outreachAutopilot?.followUpEnabled && (
-                <>
-                  <Num label="Follow up after" suffix="days" value={form.outreachAutopilot?.followUpDays ?? 14} onChange={setOutreachAuto("followUpDays")} />
-                  <WorkflowPick label="Follow-up workflow" workflows={outreachWorkflows}
-                    value={form.outreachAutopilot?.followUpWorkflowId || ""} onChange={setOutreachAuto("followUpWorkflowId")} />
-                </>
-              )}
-            </div>
-          )}
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            <label className="flex items-start gap-2 text-sm text-slate-700">
-              <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.enabled)}
-                onChange={(e) => setAgentPulse("enabled")(e.target.checked)} />
-              <span>
-                <span className="font-semibold">Check in with every agent</span>
-                <span className="block text-xs text-slate-500">
-                  Agents who have written back hear from us every few weeks — about a new distressed listing of theirs when there is one, the house
-                  they had with us once its follow-ups end, or what's coming up. Agents who never answered hear only about a new listing of theirs,
-                  and stop after a few with nothing back. Anyone another follow-up, a live offer, a deal or a waiting reply already has is left to it.
-                  Drafts wait in their reply box (the offer pane or the Companion window) until you let them send themselves.
-                </span>
-              </span>
-            </label>
-            <div className="mt-3 space-y-3">
-              <label className="block">
-                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">How the check-ins should sound (optional)</span>
-                <textarea className={`${INPUT_CLS} h-20`} maxLength={600} value={form.outreachAutopilot?.pulse?.voice || ""}
-                  placeholder="e.g. Two sentences at most. If we talked about a house, mention it by street. Friendly, never salesy."
-                  onChange={(e) => setAgentPulse("voice")(e.target.value)} />
-                <span className="mt-1 block text-xs text-slate-500">
-                  Each check-in opens on one real thing from your history with that agent (something they told you, the last house, their market) and
-                  asks what's coming up. Your notes here steer the rest. Save, then write samples to hear it.
-                </span>
-              </label>
-              <AgentPulseSamples />
-              <TierDripsCleanup pulseOn={Boolean(form.outreachAutopilot?.pulse?.enabled)} pulse={form.outreachAutopilot?.pulse || {}}
-                onPick={setAgentPulse("replacesWorkflowIds")} />
-            </div>
-            {form.outreachAutopilot?.pulse?.enabled && (
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <Num label="Check-ins a day" suffix="0 = no cap" value={form.outreachAutopilot?.pulse?.dailyCap ?? 20} onChange={setAgentPulse("dailyCap")} />
-                <Num label="Every" suffix="days" value={form.outreachAutopilot?.pulse?.everyDays ?? 21} onChange={setAgentPulse("everyDays")} />
-                <Num label="Never-answered agents, at most every" suffix="days" value={form.outreachAutopilot?.pulse?.coldEveryDays ?? 60} onChange={setAgentPulse("coldEveryDays")} />
-                <Num label="Stop never-answered agents after" suffix="texts" value={form.outreachAutopilot?.pulse?.coldMaxUnanswered ?? 3} onChange={setAgentPulse("coldMaxUnanswered")} />
-                <Num label="Agents gone quiet: listings only after" suffix="unanswered, 0 = never" value={form.outreachAutopilot?.pulse?.engagedMaxUnanswered ?? 6} onChange={setAgentPulse("engagedMaxUnanswered")} />
-                <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
-                  <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.autoSend)}
-                    onChange={(e) => setAgentPulse("autoSend")(e.target.checked)} />
-                  <span>
-                    Let them send themselves
-                    <span className="block text-xs text-slate-500">
-                      A check-in that names no number and passes every check goes on its own, spread across the afternoon. Off: each waits for your Send in the offer pane or the Companion window.
-                    </span>
-                  </span>
-                </label>
-                <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
-                  <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.thanksAutoSend)}
-                    onChange={(e) => setAgentPulse("thanksAutoSend")(e.target.checked)} />
-                  <span>
-                    Let the thank-you after a close send itself
-                    <span className="block text-xs text-slate-500">
-                      A few days after a deal of theirs closes, the agent is thanked and asked whether anything else like it has crossed their desk. Skipped when you already texted them since the close. Off: it waits for your Send in the offer pane or the Companion window.
-                    </span>
-                  </span>
-                </label>
-                <div className="col-span-2"><AgentPulsePreview /></div>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-      </>)}
-
-      {mode === "offers" && (
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">GHL pipeline mirror</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          The app is the truth. This writes it onto GHL's Opportunities board — one opportunity per property per side, in the
-          pipeline and stage you map each lane to — every fifteen minutes, one way. A stage dragged in GHL is overwritten next pass.
-          Needs opportunities.readonly and opportunities.write on the Private Integration.
-        </p>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={Boolean(form.ghlMirror?.enabled)} onChange={(e) => setMirror({ enabled: e.target.checked })} />
-          <span className="font-semibold">Mirror the board onto GHL Opportunities</span>
-        </label>
-        {form.ghlMirror?.enabled && (
-          <div className="mt-3 space-y-4">
-            {pipelines?.scopeMissing && <p className="text-xs text-amber-700">{pipelines.error}</p>}
-            {[["acquisitions", "Acquisitions", null, null],
-              ["dispositions", "Dispositions (deals to buyers)", DISPO_STAGES, { under_contract: "Under contract", buyer_found: "Buyer found", assigned: "Assigned", closed: "Closed (won)", fell_through: "Fell through (lost)" }]].map(([side, title, keysIn, labelsIn]) => {
-              const cfg = (form.ghlMirror || {})[side] || {};
-              const pl = (pipelines?.list || []).find((p) => p.id === cfg.pipelineId);
-              const tiers = side === "acquisitions" && (cfg.mode || "tiers") === "tiers";
-              const keys = keysIn || (tiers ? TIER_KEYS : [...ACQ_LANES, ...ACQ_TERMINAL]);
-              const labels = labelsIn || (tiers
-                ? { "tier-1": "Tier 1 — has a deal / new property", "tier-2": "Tier 2 — open to investors", "tier-3": "Tier 3 — passed / no fit", none: "No tier yet (optional)" }
-                : { ready: "Not sent", floated: "Floated", sent: "Sent", countered: "Countered", needs_review: "Needs review", dead: "Passed / no response (marked lost)", won: "Under contract (marked won)" });
-              return (
-                <div key={side} className="rounded-lg border border-slate-200 p-3">
-                  <div className="mb-2 flex flex-wrap items-center gap-3">
-                    <span className="text-sm font-semibold">{title}</span>
-                    {side === "acquisitions" && (
-                      <select className="rounded-lg border border-slate-300 px-2 py-1 text-xs" value={cfg.mode || "tiers"}
-                        onChange={(e) => setMirrorSide(side, { mode: e.target.value, stages: {} })}
-                        title="Tiers: one opportunity per agent, in the stage their tier tag maps to — the way your Acquisitions pipeline reads. Lanes: one per property, by where the offer sits on the board.">
-                        <option value="tiers">one per agent, by tier (tier-1 / tier-2 / tier-3)</option>
-                        <option value="lanes">one per property, by offer lane</option>
-                      </select>
-                    )}
-                  </div>
-                  {tiers && cfg.pipelineId && (
-                    <p className="mb-2 text-xs text-slate-500">
-                      An agent's tier is their tier tag — the one the Conversation AI's rules set and your workflows read — with a live deal counting as Tier 1.
-                      Tag snapshots older than a day are re-read from GHL, and a tier the bot moves is written to the pipeline at once.
-                    </p>
-                  )}
-                  <label className="block">
-                    <span className="text-xs font-medium text-slate-600">GHL pipeline</span>
-                    {pipelines?.list?.length ? (
-                      <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={cfg.pipelineId || ""}
-                        onChange={(e) => { const p = pipelines.list.find((x) => x.id === e.target.value); setMirrorSide(side, { pipelineId: e.target.value, pipelineName: p?.name || "", stages: {} }); }}>
-                        <option value="">Not mirrored</option>
-                        {pipelines.list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      </select>
-                    ) : (
-                      <input className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder={pipelines ? "pipeline id" : "loading pipelines…"}
-                        value={cfg.pipelineId || ""} onChange={(e) => setMirrorSide(side, { pipelineId: e.target.value })} />
-                    )}
-                  </label>
-                  {cfg.pipelineId && (
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      {keys.map((k) => (
-                        <label key={k} className="block">
-                          <span className="text-xs text-slate-600">{labels[k]}</span>
-                          {pl ? (
-                            <select className="mt-0.5 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" value={cfg.stages?.[k] || ""} onChange={(e) => setMirrorStage(side, k, e.target.value)}>
-                              <option value="">— leave the stage alone —</option>
-                              {pl.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                            </select>
-                          ) : (
-                            <input className="mt-0.5 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" placeholder="stage id" value={cfg.stages?.[k] || ""} onChange={(e) => setMirrorStage(side, k, e.target.value)} />
-                          )}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-              <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                disabled={mirrorRun === "running"} title="Save your mapping first if you changed it, then write every offer whose GHL opportunity is behind"
-                onClick={async () => { setMirrorRun("running"); try { setMirrorRun(await runGhlMirror()); } catch (e) { setMirrorRun({ error: e.message }); } }}>
-                Sync now
-              </button>
-              {mirrorRun && mirrorRun !== "running" && (
-                <span className={mirrorRun.error ? "text-red-700" : ""}>{mirrorRun.error || `wrote ${mirrorRun.wrote} of ${mirrorRun.considered}${mirrorRun.errors?.length ? ` · ${mirrorRun.errors[0]}` : ""}`}</span>
-              )}
-              {pipelines?.lastRun?.at && !mirrorRun && <span>last pass {new Date(pipelines.lastRun.at).toLocaleString()} · wrote {pipelines.lastRun.doc?.wrote ?? 0}</span>}
-            </div>
-          </div>
-        )}
-      </section>
-      )}
-
-      {(mode === "offers" || mode === "dispo") && (
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Dispositions (investor book)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Which GHL contacts count as cash buyers, and how a blast is tagged. Syncing pulls every
-          contact carrying one of these tags into the Investors page. Buy-box search uses the
-          Anthropic key above; without one the structured filters still work, just without AI
-          ranking and reasons.
-        </p>
-        <Txt label="Investor tags" value={form.dispoTags || ""} onChange={set("dispoTags")}
-          placeholder="investor, investor-active, investor-stale, on-deal, disposition-*" />
-        <p className="mt-1 text-xs text-slate-500">
-          Comma separated. A trailing <span className="font-mono">*</span> matches a family of tags —
-          <span className="font-mono"> disposition-*</span> picks up every market you blast to, including
-          ones you add later, without editing this again. Leave blank for the defaults
-          (<span className="font-mono">investor, investor-active, investor-stale, on-deal</span>).
-        </p>
-        <div className="mt-3">
-          <Txt label="Blast tag prefix" value={form.dispoBlastTagPrefix || ""} onChange={set("dispoBlastTagPrefix")}
-            placeholder="dispo" />
-          <p className="mt-1 text-xs text-slate-500">
-            Each blast gets its own "&lt;prefix&gt;-&lt;deal&gt;" tag so you can target one blast in GHL later.
-            Live sends also need DISPO_BLASTS_ENABLED=true on the broker.
-          </p>
-        </div>
-
-        {/* The selling side on its own. Blasts from the app are outbound
-            drafts the scheduler sends, staggered; the rest are guarded. */}
-        <div className="mt-4 space-y-3 rounded-lg border border-slate-200 p-3">
-          <div className="text-sm font-semibold">Dispositions autopilot</div>
-          {/* One buyer, one week (shared/buyer-touch.js, 2026-10-05). */}
-          <div className="rounded-md bg-slate-50 p-2.5">
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.touchBudget?.enabled !== false} onChange={(e) => setTouch("enabled")(e.target.checked)} />
-              <span>
-                <span className="font-medium">A buyer hears from the machine at most so often</span>
-                <span className="mt-1 block text-xs text-slate-500">
-                  Deal texts, follow-ups, pulse checks and walkthrough texts all count; answers to their texts and anything you send don't.
-                  A deal text goes the day the deal is signed and counts as their text that week, unless you tick the box below.
-                  Walkthrough reminders still go to buyers who booked a time.
-                </span>
-              </span>
-            </label>
-            {form.dispoAutopilot?.touchBudget?.enabled !== false && (
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                <Num label="A week, to a buyer who never wrote back" value={form.dispoAutopilot?.touchBudget?.quietPerWeek ?? 1} onChange={setTouch("quietPerWeek")} />
-                <Num label="A week, to a buyer we're talking to" value={form.dispoAutopilot?.touchBudget?.talkingPerWeek ?? 2} onChange={setTouch("talkingPerWeek")} />
-                <Num label="Talking = wrote back within" suffix="days" value={form.dispoAutopilot?.touchBudget?.talkingDays ?? 30} onChange={setTouch("talkingDays")} />
-                <Num label="Most deals in one text" value={form.dispoAutopilot?.touchBudget?.bundleMax ?? 3} onChange={setTouch("bundleMax")} />
-                <label className="flex items-start gap-2 text-sm sm:col-span-2">
-                  <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.touchBudget?.holdDealTexts === true} onChange={(e) => setTouch("holdDealTexts")(e.target.checked)} />
-                  <span>Deal texts wait for the weekly limit too<span className="block text-xs text-slate-500">Off: everyone who fits gets the deal the day it's signed. On: a buyer over their week gets it when their week opens, in one text with anything else new for them.</span></span>
-                </label>
-              </div>
-            )}
-          </div>
-          <label className="block">
-            <span className="text-xs font-medium text-slate-600">How a blast goes out</span>
-            <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-              value={form.dispoAutopilot?.sendWith || "app"} onChange={(e) => setDispoAuto("sendWith")(e.target.value)}>
-              <option value="app">From the app — one text per buyer, staggered, recorded (drafts until "sent them a deal" is ticked)</option>
-              <option value="ghl">The GHL workflow — the app only applies the trigger tag</option>
-            </select>
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="col-span-2 block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">The package link in a deal text</span>
-              <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                value={form.dispoAutopilot?.blastLink || "always"} onChange={(e) => setDispoAuto("blastLink")(e.target.value)}>
-                <option value="on_reply">Send it when they answer (the text offers photos and numbers)</option>
-                <option value="always">In the first text</option>
-              </select>
-              <span className="mt-1 block text-xs text-slate-500">
-                Carriers block texts with links far more often: deal texts with the link were blocked about a third of the time to buyers who'd never written back, the same texts without it almost never. Emailed deals always carry the link.
-              </span>
-            </label>
-            <Num label="Seconds between texts" value={form.dispoAutopilot?.spreadSec ?? 60} onChange={setDispoAuto("spreadSec")} />
-          </div>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.autoBlastOnPromote)} onChange={(e) => setDispoAuto("autoBlastOnPromote")(e.target.checked)} />
-            <span><span className="font-semibold">Blast on promote</span><span className="block text-xs text-slate-500">When an offer becomes a deal, send it to everyone who bought in its city or told us they buy in its city, ZIP or region, whatever their tier, best fit first. Each morning after, anyone new who fits and hasn't had it, until a buyer commits. A borrower-list region tag alone isn't enough. Never to a buyer whose own buy box rules it out, or who is on another live deal. A mobile home goes only to buyers who said they buy them, wherever they are on file.</span></span>
-          </label>
-          {/* A buyer with no phone (2026-10-01: fourteen of the twenty mobile
-              home buyers had only an email). Drafting is on; sending is yours. */}
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.email?.draft !== false}
-              onChange={(e) => setDispoAuto("email")({ ...(form.dispoAutopilot?.email || {}), draft: e.target.checked })} />
-            <span><span className="font-semibold">Email the deal to buyers with no phone</span><span className="block text-xs text-slate-500">A buyer who fits a wave but has only an email gets the deal by email: a subject line with what it is and the price, the same facts as the text, their package link. A buyer who asked for deals by email (Deals by email on their record) gets each deal by email as well as the text. They wait for your Send in the Companion window.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm pl-6">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.email?.autoSend)}
-              onChange={(e) => setDispoAuto("email")({ ...(form.dispoAutopilot?.email || {}), autoSend: e.target.checked })} />
-            <span><span className="font-semibold">Emailed deals send themselves</span><span className="block text-xs text-slate-500">Off: each one waits for you to press Send. On: they go out staggered like the texts, under the same switches.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.dataroomOnPromote)} onChange={(e) => setDispoAuto("dataroomOnPromote")(e.target.checked)} />
-            <span><span className="font-semibold">Build the buyer package on promote</span><span className="block text-xs text-slate-500">When an offer becomes a deal, build its dataroom straight away, before any wave, so every "want the details?" has a package behind it. A deal still without one a day after contract shows as a deal leak on More → Line either way.</span></span>
-          </label>
-          {/* The buyer walkthrough (shared/showing.js). Asking isn't committing:
-              a blast may ask on its own; confirming a buyer's time stays yours. */}
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.showings?.askInBlast !== false}
-              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), askInBlast: e.target.checked })} />
-            <span><span className="font-semibold">Blasts ask buyers to walk it</span><span className="block text-xs text-slate-500">A blast ends on the walkthrough: the deal's window ("Walkthrough is Sat Oct 3, 10am-12pm. Can you make it?") or, with none set, when they could get out to see it. Replies that say yes are drafts for you to confirm.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.askAgentOnPromote)}
-              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), askAgentOnPromote: e.target.checked })} />
-            <span><span className="font-semibold">Ask the listing agent for a walkthrough window on promote</span><span className="block text-xs text-slate-500">When an offer becomes a deal, text the listing agent asking for a day and an hour window for buyers, and whether they let them in or there's a lockbox. You set the window on the deal when they answer.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.remindDayBefore)}
-              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), remindDayBefore: e.target.checked })} />
-            <span><span className="font-semibold">Remind buyers the afternoon before a walkthrough</span><span className="block text-xs text-slate-500">Between 3 and 6pm Pacific the day before a window, one text to each buyer who said they're coming: see you tomorrow, the time, how they get in (only what the deal's access says). Once per buyer per window.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.followUpAfter)}
-              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), followUpAfter: e.target.checked })} />
-            <span><span className="font-semibold">Follow up after a walkthrough</span><span className="block text-xs text-slate-500">Two hours to two days after a window, one text to each buyer who came or said they would: how did it look, do they want it. Never to a no-show, a buyer who said they couldn't make it, or one who already answered.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm pl-6">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.autoSend)}
-              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), autoSend: e.target.checked })} />
-            <span><span className="font-semibold">Walkthrough texts send themselves</span><span className="block text-xs text-slate-500">Off: they wait for your Send in the Companion window. Confirming a buyer's time is always yours.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.autoInvite)} onChange={(e) => setDispoAuto("autoInvite")(e.target.checked)} />
-            <span><span className="font-semibold">Dataroom link on its own</span><span className="block text-xs text-slate-500">When a buyer already evaluating a deal asks for details and their buy box fits it — or they rank 60+ for the deal and aren't Cold — the tracked link is texted without a click. A cold "send me details" still asks you.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.paperworkOnCommit)} onChange={(e) => setDispoAuto("paperworkOnCommit")(e.target.checked)} />
-            <span><span className="font-semibold">Draft the assignment when a buyer commits</span><span className="block text-xs text-slate-500">The assignment PDF is generated from the deal and the buyer for you to review. Nothing is sent.</span></span>
-          </label>
-          {/* The delivery check's one retry (delivery-watch.js, 2026-11-09). */}
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.retryBlocked)} onChange={(e) => setDispoAuto("retryBlocked")(e.target.checked)} />
-            <span><span className="font-semibold">Send a blocked deal text once more without the link</span><span className="block text-xs text-slate-500">When the carrier blocks a deal text, the same text goes once more with no link, to that buyer for that deal, never a third time. It goes by itself only if the first one did. Needs the delivery check on (Conversation AI).</span></span>
-          </label>
-        </div>
-
-        {/* Between deals. The pool only ever hears from us when we're selling;
-            this asks a few of them a day whether they're buying and what. */}
-        <label className="mt-4 flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.bookSync?.enabled)} onChange={(e) => setDispoAuto("bookSync")({ ...(form.dispoAutopilot?.bookSync || {}), enabled: e.target.checked })} />
-          <span><span className="font-semibold">Sync the investor list from GHL every night at 4am</span><span className="block text-xs text-slate-500">Brings in new buyers, tag changes and fields edited in GHL, the same as pressing Sync on Dispositions. What investors text us reaches the list straight away either way. Reads GHL only; nothing is sent.</span></span>
-        </label>
-        <label className="mt-3 flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.reads?.enabled)} onChange={(e) => setDispoAuto("reads")({ ...(form.dispoAutopilot?.reads || {}), enabled: e.target.checked })} />
-          <span><span className="font-semibold">Keep "In their words" current every night at 5am</span><span className="block text-xs text-slate-500">Re-reads each investor's texts, emails and calls once their thread has moved, and keeps what they said about how they buy, word for word, on Dispositions. One AI call per thread that moved (up to {form.dispoAutopilot?.reads?.maxPerRun || 150} a night). Nothing is sent, and their buy box only changes when you press Add to buy box.</span></span>
-        </label>
-        <div className="mt-4 space-y-3 rounded-lg border border-slate-200 p-3">
-          <div className="text-sm font-semibold">Pulse check between deals</div>
-          <p className="text-xs text-slate-500">
-            A few buyers each workday get one personal text with no deal in it: are you buying right now, and what's your
-            buy box. The bot writes each one from their thread and record (deals we've sent, the city they last bought in,
-            what they buy). Buyers who never wrote back go first; buyers you've talked with keep a share of every day.
-            Nobody mid-conversation, just blasted, on a live deal, or opted out.
-          </p>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.enabled)} onChange={(e) => setPulse("enabled")(e.target.checked)} />
-            <span><span className="font-semibold">Draft pulse checks every workday at 11am</span><span className="block text-xs text-slate-500">They wait in the Companion window for you to read, edit and send.</span></span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.autoSend)} onChange={(e) => setPulse("autoSend")(e.target.checked)} />
-            <span><span className="font-semibold">Let them send themselves</span><span className="block text-xs text-slate-500">Spread across the day. A draft that names any number, or that the bot flagged, still waits for you. Needs DISPO_BLASTS_ENABLED=true on the broker.</span></span>
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <Num label="Buyers a day" value={form.dispoAutopilot?.pulse?.dailyCap ?? 10} onChange={setPulse("dailyCap")} />
-            <Num label="Same buyer again after" suffix="days" value={form.dispoAutopilot?.pulse?.everyDays ?? 90} onChange={setPulse("everyDays")} />
-            <Num label="Skip anyone texted in the last" suffix="days" value={form.dispoAutopilot?.pulse?.quietDays ?? 7} onChange={setPulse("quietDays")} />
-            <Num label="Share for buyers we've talked with" suffix="%" value={form.dispoAutopilot?.pulse?.conversedShare ?? 20} onChange={setPulse("conversedShare")} />
-            <Num label="Same buyer again, if they never wrote back" suffix="days" value={form.dispoAutopilot?.pulse?.quietEveryDays ?? form.dispoAutopilot?.pulse?.everyDays ?? 90} onChange={setPulse("quietEveryDays")} />
-            <Num label="After a deal they never answered, ask what fits" suffix="days later" value={form.dispoAutopilot?.pulse?.afterDealDays ?? 10} onChange={setPulse("afterDealDays")} />
-          </div>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.pulse?.afterDeal !== false} onChange={(e) => setPulse("afterDeal")(e.target.checked)} />
-            <span><span className="font-semibold">Ask buyers who never answered a deal what fits them</span><span className="block text-xs text-slate-500">Instead of nudging them about that house, they go first in line for a pulse check that uses it as the way in ("guessing Lake Forest Park wasn't your kind of house — what is?"). Two pulses in a row with no answer and they're asked again in 90 days, not sooner.</span></span>
-          </label>
-          <label className="block text-sm">
-            <span className="font-semibold">How you want these to sound</span>
-            <textarea rows={3} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-              placeholder="e.g. short, like a friend who flips too, never a pitch; I'm Matt and I pass along what I can't take on"
-              value={form.dispoAutopilot?.pulse?.voice || ""} onChange={(e) => setPulse("voice")(e.target.value)} />
-          </label>
-          <BuyerPulsePreview />
-          <BuyerPulseSamples />
-        </div>
-      </section>
-      )}
-
-      {(mode === "offers" || mode === "dispo") && (
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Property photos from Google Drive</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Lets the dataroom photo box take a Drive <em>folder</em> link and import everything in it,
-          instead of one photo at a time. A plain API key is all it needs — no Google sign-in — because
-          it only ever reads folders you've shared "Anyone with the link".
-        </p>
-        <Secret label="Google API key" value={form.googleApiKey || ""} onChange={set("googleApiKey")} placeholder="AIza..." secret={form.__secrets?.googleApiKey} />
-        <p className="mt-1 text-xs text-slate-500">
-          console.cloud.google.com → APIs &amp; Services → <span className="font-mono">Enable APIs</span> →
-          Google Drive API, then Credentials → Create credentials → API key. Restrict it to the Drive API.
-          Leave any HTTP-referrer restriction off — the broker calls from a server, not a browser.
-        </p>
-      </section>
-      )}
-
-      {mode === "offers" && (<>
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">Company (printed on the document)</h2>
+      <Fold id="settings-company" open={isOpen("company")} onOpen={setOpen("company")} title="Company" hint="name on the letter, the header buyers see">
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Company</h3>
+        <p className={HINT}>Printed on every offer letter and contract.</p>
         <div className="grid grid-cols-2 gap-3">
           <Txt label="Company name" value={form.company.name} onChange={setCo("name")} placeholder="Shep Flips" />
           <Txt label="Tagline" value={form.company.tagline} onChange={setCo("tagline")} placeholder="Cash offers on listed property" />
@@ -1997,11 +785,10 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         </div>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">Investor page header</h2>
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Buyer page header</h3>
         <p className="mb-3 text-xs text-slate-500">
-          The wordmark across the top of every investor-facing page — deal packages, teasers, and the
-          portfolio. These are read live, so editing them here rebrands links you have already sent.
+          The wordmark across the top of every page a buyer sees. A change here also changes links you already sent.
         </p>
         <div className="grid grid-cols-2 gap-3">
           <Txt label="Wordmark" value={form.company.wordmark || ""} onChange={setCo("wordmark")}
@@ -2020,7 +807,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           at your own image (https only) to use that instead.
         </p>
         <div className="mt-4">
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Header links</h3>
+          <h3 className="mb-1 text-xs font-semibold text-slate-600">Header links</h3>
           <p className="mb-3 text-xs text-slate-500">
             The first link is where the wordmark points; the rest become nav. Mark one as CTA to render it
             as a button — on phones the plain links hide and only the CTA survives.
@@ -2028,16 +815,88 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
           <BrandLinksEditor value={form.company.brandLinks} onChange={setCo("brandLinks")} />
         </div>
       </section>
+      </Fold>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">Purchase &amp; sale agreement (the official offer)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Standing values for the Washington PSA — the signable agreement generated from an offer
-          (New Offer → result → <b>Generate Offer PSA</b>). These are the parts that are the same on
-          every deal; price, dates and the legal description are filled in per offer. The clause
-          language itself is fixed: its section numbers are cross-referenced inside the document, so
-          it isn't edited here. Not legal advice — have a Washington real estate attorney read the
-          document once before you send it.
+      <Fold id="settings-pricing" open={isOpen("pricing")} onOpen={setOpen("pricing")} title="Pricing" hint="costs, profit and fee behind every offer, the letter">
+      <section className={BLOCK}>
+        <h3 className={HEAD}>How offers are priced</h3>
+        <p className={HINT}>
+          <b>Our offer = ARV − selling costs − flip profit − repairs − holding − our fee.</b> Any of these can be changed on one offer, on its New offer page.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="Selling costs" suffix="% of ARV" value={form.sellingCostPct} onChange={set("sellingCostPct")} />
+          <Num label="Flip profit" suffix="% of ARV" value={form.flipProfitPct} onChange={set("flipProfitPct")} />
+          <Num label="Holding period" suffix="months" value={form.holdMonths} onChange={set("holdMonths")} />
+          <Num label="Our fee" suffix="$" money value={form.wholesaleFee} onChange={set("wholesaleFee")} />
+          <Num label="Maximum offer (MAO)" suffix="% of ARV" value={form.maoPctOfArv} onChange={set("maoPctOfArv")} />
+        </div>
+        <p className="mt-3 text-xs text-slate-500">
+          Selling costs of 7% are 3% to the listing agent, 3% to the buyer's agent and about 1% closing. The maximum offer is used by
+          the MAO and Blended ways of pricing.
+        </p>
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Comps and what we buy</h3>
+        <label className="block max-w-sm">
+          <span className={LABEL}>Sold comps on New offer come from</span>
+          <select value={form.compsSource || "zillow"} onChange={(e) => set("compsSource")(e.target.value)} className={INPUT_CLS}>
+            <option value="zillow">Zillow (the Apify key)</option>
+            <option value="realestateapi">County and MLS records (the RealEstateAPI key)</option>
+          </select>
+        </label>
+        <fieldset className="mt-4">
+          <legend className={LABEL}>Houses we buy</legend>
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            {[["sfr", "Single family"], ["multi_family", "Multi-family (2-4 units)"]].map(([k, label]) => (
+              <label key={k} className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" checked={focusKinds.includes(k)} onChange={(e) => {
+                  const next = e.target.checked ? [...new Set([...focusKinds, k])] : focusKinds.filter((x) => x !== k);
+                  set("focusKinds")(next.length ? next : ["sfr"]);
+                }} />
+                {label}
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            The bot tells agents this is what we're buying. Condos, townhouses, mobile homes and rural land are a no either way.
+          </p>
+        </fieldset>
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>The letter and the seller's net</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="Offer valid for" suffix="days" value={form.validityDays} onChange={set("validityDays")} />
+          <Num label="Earnest money" suffix="$" money value={form.earnestMoney} onChange={set("earnestMoney")} />
+          <Num label="Seller's agent commission" suffix="%" value={form.sellerAgentPct} onChange={set("sellerAgentPct")} />
+          <Num label="Buyer's agent commission" suffix="%" value={form.buyerAgentPct} onChange={set("buyerAgentPct")} />
+        </div>
+      </section>
+
+      <section className={BLOCK} data-testid="pricing-math-settings">
+        <h3 className={HEAD}>How we got our number</h3>
+        <p className={HINT}>
+          What the agent sees behind our price: what it's worth fixed up, less buying, selling and holding costs, the work, and a
+          <b> profit &amp; risk</b> line that makes it add up to the number we sent. Our fee is never its own line, and a text never puts a figure on profit &amp; risk.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="Purchase closing" suffix="% of the price (explanation only)" value={form.buyClosingPct} onChange={set("buyClosingPct")} />
+        </div>
+        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={form.showPricingMath !== false}
+            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, showPricingMath: e.target.checked })); }} />
+          Show how we priced it on the letter, the offer text and email, and the agent page
+        </label>
+      </section>
+      </Fold>
+
+      <Fold id="settings-contracts" open={isOpen("contracts")} onOpen={setOpen("contracts")} title="Contracts" hint="purchase agreements and the assignment">
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Washington purchase agreement</h3>
+        <p className={HINT}>
+          What is the same on every agreement; price, dates and the legal description come from the offer. The clauses are fixed. Not legal
+          advice: have a Washington real estate attorney read one before you send it.
         </p>
         <div className="grid grid-cols-2 gap-3">
           <Txt label="Buyer entity" value={form.psa.buyerEntity} onChange={setPsa("buyerEntity")}
@@ -2098,43 +957,1104 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
         </div>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">Generic purchase contract (non-WA)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Clause language for the generic, multi-state contract (New Offer → result → Generate purchase
-          contract). The Washington agreement above is the one to send on a WA listing; this is the
-          fallback for everything else.
-          Clauses are numbered by their position here, so reference other clauses by name ("under the
-          Inspection Period paragraph"), never by number. Not legal advice — have your attorney review
-          your template.
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Purchase contract for other states</h3>
+        <p className={HINT}>
+          For a house outside Washington. Clauses are numbered by their place here, so refer to another one by name, never by number. Not
+          legal advice: have your attorney read it.
         </p>
         <ClauseEditor value={form.contractTemplate} defaults={DEFAULT_CONTRACT_CLAUSES}
           tokens={CONTRACT_TOKENS} onChange={setTemplate("contractTemplate")} />
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-bold">Assignment contract (dispositions)</h2>
-        <p className="mb-3 text-xs text-slate-500">
-          Clause language for the Assignment of Contract agreement — the document your dispositions
-          side sends to the END BUYER (assignee), never the seller. Generated from an offer's result
-          page or History → Generate assignment. Clauses are numbered by their position here, so
-          reference other clauses by name, never by number. Not legal advice — have your attorney
-          review your template.
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Assignment contract</h3>
+        <p className={HINT}>
+          Goes to the buyer who takes over our contract, never the seller. Refer to another clause by name, never by number. Not legal
+          advice: have your attorney read it.
         </p>
         <ClauseEditor value={form.assignmentTemplate} defaults={DEFAULT_ASSIGNMENT_CLAUSES}
           tokens={ASSIGNMENT_TOKENS} onChange={setTemplate("assignmentTemplate")} />
       </section>
+      </Fold>
+
+      <Fold id="settings-alerts" open={isOpen("alerts")} onOpen={setOpen("alerts")} title="Alerts" hint="Slack, today's calls, the GoHighLevel pipeline">
+      <section className={BLOCK} data-testid="slack-settings">
+        <h3 className={HEAD}>Slack</h3>
+        <p className={HINT}>
+          Houses that reach Tier 1, what only you can do, buyers on a deal, errors, and a morning and evening summary. A message has the
+          house, the numbers and a first name, never a phone, an email or what anyone wrote.
+        </p>
+        <label className="mb-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={slack.enabled} onChange={(e) => setSlack("enabled")(e.target.checked)} />
+          <span className="font-semibold">Send to Slack</span>
+        </label>
+        <Secret label="Bot token" value={form.slackBotToken || ""} onChange={set("slackBotToken")} placeholder="xoxb-..." secret={form.__secrets?.slackBotToken} />
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {SLACK_STREAMS.map((s) => {
+            const typed = form.slack?.channels?.[s] ?? "";
+            return (
+              <div key={s} className="rounded-lg border border-slate-200 p-2">
+                <label className="mb-2 flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={slack.streams[s]} onChange={(e) => setSlackIn("streams", s)(e.target.checked)} />
+                  <span className="font-semibold">{SLACK_STREAM_LABEL[s]}</span>
+                  <span className="text-xs text-slate-500">{SLACK_CHANNEL_HINT[s]}</span>
+                </label>
+                <Txt label="Channel ID" value={typed} onChange={setSlackIn("channels", s)} placeholder="C0…" />
+                {typed && !slackChannelId(typed)
+                  ? <p className="mt-1 text-xs text-red-600">That doesn't look like a channel ID — it starts with C.</p>
+                  : slack.streams[s] && !typed
+                  ? <p className="mt-1 text-xs text-amber-700">Nothing goes here until the channel ID is set.</p>
+                  : null}
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-3">
+          <Txt label="Link to this app inside GoHighLevel" value={form.slack?.appLink ?? ""} onChange={setSlack("appLink")}
+            placeholder="https://app.gohighlevel.com/v2/location/…/custom-menu-link/…" />
+          <p className="mt-1 text-xs text-slate-500">Used by the morning and evening summaries.</p>
+          {form.slack?.appLink && !/^https:\/\/\S+$/.test(form.slack.appLink.trim()) && <p className="mt-1 text-xs text-red-600">That doesn't look like a link — it starts with https://.</p>}
+        </div>
+        <div className="mt-3">
+          <Txt label="Your Slack member ID (so it can @-mention you)" value={form.slack?.mattUserId ?? ""} onChange={setSlack("mattUserId")} placeholder="U0…" />
+          {form.slack?.mattUserId && !slackUserId(form.slack.mattUserId) && <p className="mt-1 text-xs text-red-600">That doesn't look like a member ID — it starts with U.</p>}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+          <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            disabled={slackTest === "running"} title="Save first: this uses the saved token and channels"
+            onClick={async () => { setSlackTest("running"); try { setSlackTest(await testSlack()); } catch (e) { setSlackTest({ error: e.message }); } }}>
+            Send test
+          </button>
+          {slackTest && slackTest !== "running" && (
+            <span className={slackTest.error || slackTest.results?.some((r) => !r.ok) ? "text-red-700" : "text-emerald-700"}>
+              {slackTest.error || (slackTest.results?.length
+                ? slackTest.results.map((r) => `${SLACK_STREAM_LABEL[r.stream]} ${r.ok ? "✓" : `✗ ${r.error}`}`).join(" · ")
+                : "no channels set yet")}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Save, then Send test: each channel that's set gets a hello. Invite the bot to each channel first (/invite @Shep Flips).
+          The morning summary goes at {slack.morningHour}:00 and the evening one at {slack.eveningHour}:00 Pacific.
+        </p>
+      </section>
+
+      <section className={BLOCK} data-testid="ghl-calls-settings">
+        <h3 className={HEAD}>Today's calls in GoHighLevel</h3>
+        <p className={HINT}>
+          At 8:30am on workdays the day's calls go to GoHighLevel's Manual Actions. Urgent ones (a call we promised, a counter, a missed
+          call on a live house) follow as they come in until 5pm. Nothing is texted.
+        </p>
+        <label className="mb-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ghlCalls.enabled} onChange={(e) => setGhlCalls("enabled")(e.target.checked)} />
+          <span className="font-semibold">Send calls to GoHighLevel</span>
+        </label>
+        <Txt label="GoHighLevel workflow link" value={ghlCalls.workflowId} onChange={setGhlCalls("workflowId")}
+          placeholder="https://app.gohighlevel.com/location/…/workflow/…" />
+        <p className="mt-1 text-xs text-slate-500">
+          Build a workflow with one Manual call step (re-entry on), publish it, and paste its link here. Each call also gets a contact note saying why and what to say.
+        </p>
+        {ghlCalls.workflowId && !workflowIdFrom(ghlCalls.workflowId)
+          ? <p className="mt-1 text-xs text-red-600">That doesn't look like a GoHighLevel workflow link.</p>
+          : ghlCalls.enabled && !ghlCalls.workflowId
+          ? <p className="mt-1 text-xs text-amber-700">Nothing goes over until the workflow link is here.</p>
+          : null}
+        <label className="mt-3 flex items-center gap-2 text-sm" data-testid="buyer-calls-setting">
+          <input type="checkbox" checked={buyerCalls} onChange={(e) => setBuyerCalls(e.target.checked)} />
+          <span><span className="font-semibold">Buyers on a live deal are calls too</span>: a buyer on a deal under contract who named a number, walked it, or is checking with a lender, and heard nothing from us for a workday. The call is to them, never the listing agent.</span>
+        </label>
+      </section>
+
+      <section className={BLOCK} data-testid="ghl-stages-settings">
+        <h3 className={HEAD}>GoHighLevel pipeline follows the offers</h3>
+        <p className={HINT}>
+          Each agent's card in GoHighLevel moves when their offers do: Tier 2 (replied, nothing live), Tier 1 (gave us a house), Offer Out, Contract.
+          A card you drag yourself stays where you put it.
+        </p>
+        <label className="mb-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ghlStages.mode === "on"} onChange={(e) => setGhlStages("mode")(e.target.checked ? "on" : "off")} />
+          <span><span className="font-semibold">Move each agent's card with their offers</span> — and make a card for an agent with a live offer and none.</span>
+        </label>
+        <label className="mb-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ghlStages.tier2Repliers} onChange={(e) => setGhlStages("tier2Repliers")(e.target.checked)} />
+          <span><span className="font-semibold">Give every agent we've talked with a Tier 2 card</span>, offer or not, so you can see who to follow up with. A lost card or one you deleted stays that way.</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ghlStages.allowNurtureTrigger} onChange={(e) => setGhlStages("allowNurtureTrigger")(e.target.checked)} />
+          <span>Move into Tier 2 even while a "nurture" workflow is published in GoHighLevel — <span className="font-semibold">it will text them</span>.</span>
+        </label>
+        <OldStagesMove />
+      </section>
+      </Fold>
+
+      <Fold id="settings-connections" open={isOpen("connections")} onOpen={setOpen("connections")} title="Connections" hint="keys for the services the app uses, the Zillow button">
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Keys</h3>
+        <p className={HINT}>A saved key is never shown again, only its last four characters. Leave a box blank to keep the key it has.</p>
+        <div className="space-y-4">
+          <KeyField {...secretProps("aiApiKey")} label="Anthropic" placeholder="sk-ant-..."
+            does="Writes replies, reads conversations and searches buyers in plain English. From console.anthropic.com → API Keys." />
+          <KeyField {...secretProps("apifyToken")} label="Apify" placeholder="apify_api_..."
+            does="Reads Zillow: sold comps on New offer, the lot finder, listing photos and agents' phone numbers. From apify.com → Settings → API tokens." />
+          <KeyField {...secretProps("rentcastApiKey")} label="RentCast" placeholder="..."
+            does="Finds new listing agents to text. From rentcast.io/api." />
+          <KeyField {...secretProps("compsApiKey")} label="RealEstateAPI" placeholder="APIKEY-..."
+            does="County and MLS sold comps, if you use those instead of Zillow. From realestateapi.com." />
+          <KeyField {...secretProps("brickedApiKey")} label="Bricked" placeholder="bricked.ai → Settings → API"
+            does="A second opinion on a house's ARV and repairs, on New offer. Each lookup uses one on your Bricked plan." />
+          <KeyField {...secretProps("googleApiKey")} label="Google Drive" placeholder="AIza..."
+            does={GOOGLE_DOES} />
+          <div>
+            <KeyField {...secretProps("githubToken")} label="GitHub" placeholder="github_pat_..."
+              does="Files a code fix the nightly coach suggests as an issue. Use a token limited to one repository, with Issues read and write. Names are cut to first names, and phones, emails and addresses are taken out first." />
+            <div className="mt-2 max-w-sm"><Txt label="GitHub repository" value={form.githubRepo || ""} onChange={set("githubRepo")} placeholder="owner/repo" /></div>
+          </div>
+        </div>
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Grab comps from Zillow</h3>
+        <p className={HINT}>
+          For comps you find by eye. Drag the button to your bookmarks bar, then click it on a Zillow house or a page of results. The
+          comps land in the <b>Zillow inbox</b> in the comps step of New offer, photos included.
+        </p>
+        {bmError && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{bmError}</div>}
+        {bookmarklet ? (
+          <div className="flex flex-wrap items-center gap-3">
+            {/* eslint-disable-next-line jsx-a11y/anchor-is-valid */}
+            <a href={bookmarklet}
+              onClick={(e) => { e.preventDefault(); setBmHint(true); }}
+              title="Drag this to your bookmarks bar"
+              className={`${BTN} cursor-grab`}>
+              Grab comp
+            </a>
+            <button type="button" onClick={makeBookmarklet} disabled={bmBusy}
+              className={BTN}>
+              {bmBusy ? <Loader2 size={13} className="inline animate-spin" /> : null} Regenerate
+            </button>
+            {bmHint && (
+              <span className="text-xs text-amber-700">
+                Don't click it here — <b>drag</b> it onto your bookmarks bar, then click it while you're on Zillow.
+              </span>
+            )}
+          </div>
+        ) : (
+          <button type="button" onClick={makeBookmarklet} disabled={bmBusy}
+            className={BTN}>
+            {bmBusy ? <Loader2 size={14} className="animate-spin" /> : null} Make the button
+          </button>
+        )}
+        <p className="mt-3 text-xs text-slate-500">
+          The button can only add comps to your inbox. <b>Regenerate</b> makes a new one and stops the old one working.
+        </p>
+      </section>
+      </Fold>
+
+      <Fold id="settings-advanced" open={isOpen("advanced")} onOpen={setOpen("advanced")} title="Advanced" hint={`automatic pricing (${pricingOn ? "on" : "off"}), holding costs, targets, contact upkeep`}>
+        <Fold id="settings-auto-pricing" open={isOpen("auto-pricing")} onOpen={setOpen("auto-pricing")} title={`Automatic pricing: ${pricingOn ? "On" : "Off"}`}
+          hint={pricingOn ? "the app prices houses agents name" : "you price every house"}>
+          <section className={BLOCK} data-testid="auto-pricing-settings">
+            {pricingOn ? (<>
+              <p className="text-sm text-slate-700">
+                <b>On.</b> When an agent names a house, the app looks up comps and photos and works out a number. It sends one by itself only
+                where a switch here, or on Automation → Bot replies → Playbooks, says so.
+              </p>
+              {underwriteEnabled === false && <p className="mt-1 text-sm text-amber-800">Sending priced offers is off on the server, so every price waits for you.</p>}
+              <button type="button" className={`${BTN} mt-2`} onClick={() => setAutoPricing(false)}>Turn off</button>
+            </>) : asking ? (
+              <AskFirst title="Let the app price houses by itself?" no="Keep pricing by hand" yes="Turn it on"
+                onNo={() => setAsking(false)} onYes={() => { setAutoPricing(true); setAsking(false); }}>
+                Each house an agent names costs about 50 cents to look up, and the app can text its own number where the switches below say
+                so. Only houses named after you turn it on are priced. It starts when you press Save.
+              </AskFirst>
+            ) : (<>
+              <p className="text-sm text-slate-700"><b>Off.</b> You price every house. One an agent names waits for you on Offers.</p>
+              <p className="mt-1 text-xs text-slate-500">The choices below are kept and do nothing while this is off. Changing one doesn't turn it on.</p>
+              <button type="button" className={`${BTN} mt-2`} onClick={() => setAsking(true)}>Turn on…</button>
+            </>)}
+          </section>
+          <section className={BLOCK}>
+            <h4 className={HEAD}>When an agent names a house</h4>
+        <label className="mb-1 block">
+          <span className="sr-only">When an agent names a house</span>
+          <select value={["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full"} onChange={(e) => set("autoUnderwriteMode")(e.target.value)}
+            className={INPUT_CLS}>
+            <option value="engine">Price it — our own comps, a photo read of the repairs, the offer engine's number</option>
+            <option value="skeleton">Just start it — the agent and the address, nothing looked up</option>
+            <option value="draft">Look up the house — you price it</option>
+            <option value="full">Price it the old way — comps, a photo scan and a finished offer</option>
+          </select>
+        </label>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Renovated comps decided by</span>
+            <select value={form.compsCondition || "price"} onChange={(e) => set("compsCondition")(e.target.value)}
+              className={INPUT_CLS}>
+              <option value="price">Top of the $/sqft spread (free)</option>
+              <option value="ai">Reading each comp's sold photos (slow, ~$1)</option>
+            </select>
+          </label>
+              <div>
+                <Txt label="Houses a day" value={String(form.autoUnderwriteDailyCap ?? "")}
+                  onChange={(v) => set("autoUnderwriteDailyCap")(v.replace(/[^\d]/g, ""))} placeholder="25" />
+                <p className="mt-1 text-xs text-slate-500">Each one costs money to look up. Blank is 25; 0 means no limit.</p>
+              </div>
+            </div>
+          </section>
+          <section className={BLOCK}>
+            <h4 className={HEAD}>The offer engine</h4>
+          <p className="mb-2 text-xs text-slate-500">
+            {form.pricingV2?.maoPct ?? 70}% of ARV less repairs and a ${Number(form.pricingV2?.targetFee ?? 30000).toLocaleString("en-US")} target fee.
+            Minimum fee ${Number(form.pricingV2?.minFee ?? 15000).toLocaleString("en-US")}.
+            {form.pricingV2?.targetFee === form.pricingV2?.minFee && " Grade A opens at the ceiling."}
+          </p>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.shadow)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), shadow: e.target.checked })} />
+            Price every house in the background and compare it with yours (never sent; the scorecard is on Reports → Results)
+          </label>
+          <label className="mt-1 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.reads)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), reads: e.target.checked })} />
+            Read every agent and buyer conversation that moved, each night (texts, emails and call transcripts; uses model calls)
+          </label>
+          <p className="mb-1 mt-3 text-xs text-slate-500">
+            When the scorecard on Reports → Results says grade A is ready (two weeks compared with your own numbers):
+          </p>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.liveA)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), liveA: e.target.checked })} />
+            Send grade-A numbers by themselves — floated with the math, the letter of intent on their yes, the NWMLS write-up ask at or under the walk-away
+          </label>
+          <label className="mt-1 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.walkaway)} disabled={!form.pricingV2?.liveA}
+              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), walkaway: e.target.checked })} />
+            Negotiate grade-A counters up to the walk-away — at most two moves, never past it; anything higher comes to you as a call
+          </label>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">Grade B numbers</span>
+              <select value={form.pricingV2?.liveB || "off"} className={INPUT_CLS}
+                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), liveB: e.target.value })}>
+                <option value="off">Off</option>
+                <option value="shadow">Trial: write the number it would send, send nothing</option>
+                <option value="live" disabled={!form.pricingV2?.liveA}>Live: send them, at the lower opening</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">Grade B opens this % lower</span>
+              <input type="number" min={0} max={25} value={form.pricingV2?.gradeBOpenPct ?? 10}
+                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), gradeBOpenPct: e.target.value === "" ? 10 : Number(e.target.value) })} className={INPUT_CLS} />
+            </label>
+          </div>
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={form.pricingV2?.requireVerifiedValue === true}
+              onChange={e => set("pricingV2")({ ...(form.pricingV2 || {}), requireVerifiedValue: e.target.checked })} />
+            <span>Require verified value and property type for Grade B
+              <span className="block text-xs text-slate-500">Only a repair uncertainty can qualify for the discounted opening. Other cases stay in review.</span>
+            </span>
+          </label>
+          <p className="mt-1 text-xs text-slate-500">
+            A grade-B house is one the engine is less sure of. On trial it writes the number it would have sent on the house's
+            draft, its timeline and the scorecard, and sends nothing. Live, it goes out the way grade A does and under every same
+            guard, opening this much under the engine's number. It never comes up on a counter by itself, and a yes on it waits
+            for your approval. Live needs grade A live too.
+          </p>
+          <label className="mt-3 block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Hold for me when the walk-away is this % over the seller's number</span>
+            <input type="number" min={0} max={50} value={form.pricingV2?.overSellerPct ?? 10}
+              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), overSellerPct: e.target.value === "" ? 10 : Number(e.target.value) })} className={INPUT_CLS} />
+          </label>
+          <p className="mt-1 text-xs text-slate-500">
+            The engine never opens or walks away above the number the seller said they'd take. A walk-away further over it than
+            this is likely a wrong ARV, so the house waits for you to price. 0 holds any amount over.
+          </p>
+          <label className="mt-3 block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Still send a low number down to this % of their number or the list</span>
+            <input type="number" min={30} max={70} value={form.pricingV2?.sendFloorPct ?? 70}
+              onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), sendFloorPct: e.target.value === "" ? 70 : Number(e.target.value) })} className={INPUT_CLS} />
+          </label>
+          <p className="mt-1 text-xs text-slate-500">
+            A grade A or B number under 70% of the seller's number (or the list price) is a "no fit". At 70 it is held for you,
+            as before. Lower this and the number goes out anyway when what it opens at is at least this share, as what we can
+            do as-is. Every other hold stands.
+          </p>
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.pricingV2?.passSaysNumber)} onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), passSaysNumber: e.target.checked })} />
+            When we pass on a house for want of a number, the pass note says the number we had (grade A or B, nothing of ours sent yet)
+          </label>
+          </section>
+          <section className={BLOCK}>
+            <h4 className={HEAD}>Tier 1 houses</h4>
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={tierOne.autoUnderwrite} onChange={(e) => setTierOne("autoUnderwrite")(e.target.checked)} />
+          <span><span className="font-semibold">Price Tier 1 houses too</span>: a Tier 1 card with an address and no price gets a draft for you to check. Hourly, 8am to 5pm Pacific. It never sends one.</span>
+        </label>
+        <label className="mt-2 ml-6 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={tierOne.underwriteUnlimited===true} onChange={e=>setTierOne("underwriteUnlimited")(e.target.checked)} />
+          No daily limit (up to 10 an hour)
+        </label>
+        {!tierOne.underwriteUnlimited && <div className="mt-2 ml-6 w-48">
+          <Num label="At most a day" value={tierOne.underwriteMax} onChange={setTierOne("underwriteMax")} />
+        </div>}
+          </section>
+          <section className={BLOCK} data-testid="buyer-view-settings">
+            <h4 className={HEAD}>Buyer view checks</h4>
+            <p className={HINT}>
+              Takes off what a buyer would: a busy street, no garage, what similar houses are listed for today, work the repairs left
+              out. Every line shows on the offer and can be removed.
+            </p>
+        <label className="mb-3 flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={uwcVal(null, "enabled") === true} onChange={(e) => setUwc(null, "enabled")(e.target.checked)} />
+          Check each price the way a buyer would
+        </label>
+        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+          {[["site", "The street (OpenStreetMap)"], ["layout", "Size, garage, lot, baths"], ["actives", "Today's listings (~$0.15 a run)"], ["rehab", "Buyer allowance lines"], ["flags", "Flags (exposure, septic, thin pool)"]].map(([sec, label]) => (
+            <label key={sec} className="flex items-center gap-1.5">
+              <input type="checkbox" checked={uwcVal(sec, "enabled") !== false} onChange={(e) => setUwc(sec, "enabled")(e.target.checked)} /> {label}
+            </label>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="Busy road" suffix="% of ARV" value={uwcVal("site", "busyRoadPct")} onChange={setUwc("site", "busyRoadPct")} />
+          <Num label="Backs commercial" suffix="% of ARV" value={uwcVal("site", "commercialPct")} onChange={setUwc("site", "commercialPct")} />
+          <Num label="Rail line" suffix="% of ARV" value={uwcVal("site", "railroadPct")} onChange={setUwc("site", "railroadPct")} />
+          <Num label="Arterial counts within" suffix="metres" value={uwcVal("site", "nearPrimaryMeters")} onChange={setUwc("site", "nearPrimaryMeters")} />
+          <Num label="No garage" suffix="% of ARV" value={uwcVal("layout", "garagePct")} onChange={setUwc("layout", "garagePct")} />
+          <Num label="Add a bath" suffix="$" value={uwcVal("layout", "addBathCost")} onChange={setUwc("layout", "addBathCost")} />
+          <Num label="Listings cap, cut at most" suffix="%" value={uwcVal("actives", "maxCutPct")} onChange={setUwc("actives", "maxCutPct")} />
+          <Num label="Distressed rehab at least" suffix="% of ARV" value={uwcVal("rehab", "distressedMinPctOfArv")} onChange={setUwc("rehab", "distressedMinPctOfArv")} />
+          <Num label="Systems allowance before" suffix="year built" value={uwcVal("rehab", "systemsBeforeYear")} onChange={setUwc("rehab", "systemsBeforeYear")} />
+          <Num label="Auto ARV cuts, at most" suffix="%" value={uwcVal("limits", "maxArvCutPct")} onChange={setUwc("limits", "maxArvCutPct")} />
+        </div>
+        <p className="mt-3 text-xs text-slate-500">
+          Cuts are scaled by how many of the ARV comps share the trait — a busy-road house comped against busy-road
+          sales isn't cut twice, and a quieter one gets up to 3% back.
+        </p>
+          </section>
+          <section className={BLOCK}>
+            <h4 className={HEAD}>Bricked</h4>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={Boolean(form.brickedOnDrafts)} onChange={(e) => set("brickedOnDrafts")(e.target.checked)} />
+            Look up every new draft on Bricked
+          </label>
+          <p className="mb-2 mt-1 text-xs text-slate-500">
+            Its ARV and repairs go on the draft for you to check. One lookup a house, on your Bricked plan. The key is under Connections.
+          </p>
+          <label className="mt-3 flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={Boolean(form.brickedSendsConfident)} disabled={!form.brickedOnDrafts}
+              onChange={(e) => set("brickedSendsConfident")(e.target.checked)} />
+            Send the confident ones by themselves
+          </label>
+          <p className="mb-2 mt-1 text-xs text-slate-500">
+            When Bricked is sure of its ARV, priced the repairs from what the agent said, and the number is under the list cap, the
+            draft becomes an offer. It goes out by itself when "Send the written offer right away" is on (Automation → Bot replies → What it may send → Playbooks). It's priced at the
+            share of ARV below, not your own rule. Anything else stays a draft for you, with the reason on it.
+          </p>
+          {(() => {
+            const mode = ["skeleton", "draft", "engine"].includes(form.autoUnderwriteMode) ? form.autoUnderwriteMode : "full";
+            const why = mode === "engine" ? "with \"Price it\" the offer engine prices every house and Bricked never sends"
+              : mode === "full" ? "with \"Price it the old way\" our own comps and photo scan price the offer and Bricked never sends"
+                : form.pricingV2?.liveA ? "with grade A live, the offer engine's number replaces Bricked's send" : "";
+            return why ? (
+              <p className="mb-2 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">
+                Not used now: {why}, so
+                this switch, the rehab-by-size box and the two send numbers under it do nothing.{mode === "full" ? "" : " The lookups a day still count."}
+              </p>
+            ) : null;
+          })()}
+          <label className="mb-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(form.brickedRepairsBySize)} disabled={!form.brickedSendsConfident}
+              onChange={(e) => set("brickedRepairsBySize")(e.target.checked)} />
+            When Bricked has no repair estimate, use the medium rehab for the house's size
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">% of ARV when it sends itself</span>
+              <input type="number" min={50} max={90} value={form.brickedSendPct ?? 70} onChange={(e) => set("brickedSendPct")(e.target.value === "" ? "" : Number(e.target.value))} className={INPUT_CLS} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">Sends at Bricked confidence of at least (%)</span>
+              <input type="number" min={50} max={100} value={form.brickedSendMinConfidence ?? 80} onChange={(e) => set("brickedSendMinConfidence")(e.target.value === "" ? "" : Number(e.target.value))} className={INPUT_CLS} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">Bricked lookups a day when we price it ourselves</span>
+              <input type="number" min={0} max={50} value={form.pricingV2?.brickedPerDay ?? 3}
+                onChange={(e) => set("pricingV2")({ ...(form.pricingV2 || {}), brickedPerDay: e.target.value === "" ? 3 : Number(e.target.value) })} className={INPUT_CLS} />
+            </label>
+          </div>
+          </section>
+        </Fold>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Holding costs</h3>
+        <p className={HINT}>
+          What it costs to hold a house while the work gets done: loan points, then interest, taxes, insurance and utilities each month.
+          The loan is sized off the purchase price plus the rehab, so nothing extra is entered per offer.
+        </p>
+        <label className="mb-3 flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={form.holdingModel !== "flat"}
+            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, holdingModel: e.target.checked ? "scaled" : "flat" })); }} />
+          Size the carry off the deal (uncheck for a flat monthly figure)
+        </label>
+        {form.holdingModel === "flat" ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Num label="Holding cost" suffix="$ / month" money value={form.holdMonthlyCost} onChange={set("holdMonthlyCost")} />
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Num label="Loan to cost" suffix="% of purchase + rehab" value={form.loanToCostPct} onChange={set("loanToCostPct")} />
+              <Num label="Loan rate" suffix="% / year, interest-only" value={form.loanRatePct} onChange={set("loanRatePct")} />
+              <Num label="Origination points" suffix="% of loan, once" value={form.loanPointsPct} onChange={set("loanPointsPct")} />
+              <Num label="Property tax" suffix="% of ARV / year" value={form.taxRatePct} onChange={set("taxRatePct")} />
+              <Num label="Insurance" suffix="% of ARV / year" value={form.insuranceRatePct} onChange={set("insuranceRatePct")} />
+              <Num label="Utilities & upkeep" suffix="$ / month" money value={form.utilitiesMonthly} onChange={set("utilitiesMonthly")} />
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              Defaults are typical hard-money terms — 85% LTC at 11% with 2 points. Set loan to cost to <b>0</b>
+              {" "}for an all-cash buyer and only taxes, insurance and utilities carry. Insurance assumes a vacant
+              or builder's-risk policy, which runs well above an owner-occupied one.
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Lowball pricing</h3>
+        <p className={HINT}>
+          A second, more aggressive way to price an offer: a share of ARV, less repairs multiplied up, less our fee. The usual way of pricing doesn't use it.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="Percent of ARV" suffix="%" value={form.cashPctOfArv} onChange={set("cashPctOfArv")} />
+          <Num label="Small-repair buffer" suffix="$" money value={form.repairBuffer} onChange={set("repairBuffer")} />
+          <Num label="Repair multiplier" suffix="×" value={form.repairBaseMult} onChange={set("repairBaseMult")} />
+          <Num label="Heavy-repair threshold" suffix="% of ARV" value={form.repairHeavyPctOfArv} onChange={set("repairHeavyPctOfArv")} />
+          <Num label="Heavy-repair multiplier" suffix="×" value={form.repairHeavyMult} onChange={set("repairHeavyMult")} />
+        </div>
+        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={Boolean(form.precisionJitter)}
+            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, precisionJitter: e.target.checked })); }} />
+          Offer odd amounts, like $161,847.23, instead of round ones
+        </label>
+      </section>
+
+      <section className={BLOCK} data-testid="tier-one-settings">
+        <h3 className={HEAD}>Tier 1 cards in GoHighLevel</h3>
+        <p className={HINT}>
+          Every morning at 7am the app reads the Tier 1 stage in GoHighLevel and flags cards that probably aren't a live house. These let it tidy up too.
+        </p>
+        <label className="mb-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={tierOne.autoKick} onChange={(e) => setTierOne("autoKick")(e.target.checked)} />
+          <span><span className="font-semibold">Clear sure misses every morning</span> — sold, not a flip in their words, not single-family, already
+            passed, or no house after a week. The card goes to Not a Good Deal. Never a card you added this week.</span>
+        </label>
+        <div className="mb-3 ml-6 w-48">
+          <Num label="At most a morning" value={tierOne.autoKickMax} onChange={setTierOne("autoKickMax")} />
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={tierOne.followMachineSends} onChange={(e) => setTierOne("followMachineSends")(e.target.checked)} />
+          <span><span className="font-semibold">Written offers it sends by itself move the card to Offer Out</span> — as yours already do.</span>
+        </label>
+      </section>
+
+      <section className={BLOCK} data-testid="ghl-pings-settings">
+        <h3 className={HEAD}>Alert me in GoHighLevel</h3>
+        <p className={HINT}>
+          One alert each for the things only you can do: paperwork to sign, a number to approve, a closing task, a question only you can
+          answer. Between {ghlPings.from}:00 and {ghlPings.until}:00 Pacific. Nobody else is texted.
+        </p>
+        <label className="mb-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ghlPings.enabled} onChange={(e) => setGhlPings("enabled")(e.target.checked)} />
+          <span className="font-semibold">Alert me in GoHighLevel</span>
+        </label>
+        <Txt label="GoHighLevel workflow link" value={ghlPings.workflowId} onChange={setGhlPings("workflowId")}
+          placeholder="https://app.gohighlevel.com/location/…/workflow/…" />
+        <p className="mt-1 text-xs text-slate-500">
+          Build a workflow with one Internal notification step to you (re-entry on), publish it, and paste its link here. The why is on the contact as App ping why, and on a note.
+        </p>
+        {ghlPings.workflowId && !workflowIdFrom(ghlPings.workflowId)
+          ? <p className="mt-1 text-xs text-red-600">That doesn't look like a GoHighLevel workflow link.</p>
+          : ghlPings.enabled && !ghlPings.workflowId
+          ? <p className="mt-1 text-xs text-amber-700">Nothing is sent until the workflow link is here.</p>
+          : null}
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>GoHighLevel opportunities copy</h3>
+        <p className={HINT}>
+          Copies every offer and deal onto GoHighLevel's Opportunities board every fifteen minutes, one way. A stage dragged there is overwritten.
+        </p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={Boolean(form.ghlMirror?.enabled)} onChange={(e) => setMirror({ enabled: e.target.checked })} />
+          <span className="font-semibold">Copy offers and deals to Opportunities</span>
+        </label>
+        {form.ghlMirror?.enabled && (
+          <div className="mt-3 space-y-4">
+            {pipelines?.scopeMissing && <p className="text-xs text-amber-700">{pipelines.error}</p>}
+            {[["acquisitions", "Acquisitions", null, null],
+              ["dispositions", "Deals to buyers", DISPO_STAGES, { under_contract: "Under contract", buyer_found: "Buyer found", assigned: "Assigned", closed: "Closed (won)", fell_through: "Fell through (lost)" }]].map(([side, title, keysIn, labelsIn]) => {
+              const cfg = (form.ghlMirror || {})[side] || {};
+              const pl = (pipelines?.list || []).find((p) => p.id === cfg.pipelineId);
+              const tiers = side === "acquisitions" && (cfg.mode || "tiers") === "tiers";
+              const keys = keysIn || (tiers ? TIER_KEYS : [...ACQ_LANES, ...ACQ_TERMINAL]);
+              const labels = labelsIn || (tiers
+                ? { "tier-1": "Tier 1 — has a deal / new property", "tier-2": "Tier 2 — open to working with us", "tier-3": "Tier 3 — passed / no fit", none: "No tier yet (optional)" }
+                : { ready: "Not sent", floated: "Floated", sent: "Sent", countered: "Countered", needs_review: "Needs review", dead: "Passed / no response (marked lost)", won: "Under contract (marked won)" });
+              return (
+                <div key={side} className="rounded-lg border border-slate-200 p-3">
+                  <div className="mb-2 flex flex-wrap items-center gap-3">
+                    <span className="text-sm font-semibold">{title}</span>
+                    {side === "acquisitions" && (
+                      <select className="rounded-lg border border-slate-300 px-2 py-1 text-xs" value={cfg.mode || "tiers"}
+                        onChange={(e) => setMirrorSide(side, { mode: e.target.value, stages: {} })}
+                        title="Tiers: one opportunity per agent, in the stage their tier tag maps to — the way your Acquisitions pipeline reads. Lanes: one per property, by where the offer sits on the board.">
+                        <option value="tiers">one per agent, by tier (tier-1 / tier-2 / tier-3)</option>
+                        <option value="lanes">one per property, by offer lane</option>
+                      </select>
+                    )}
+                  </div>
+                  {tiers && cfg.pipelineId && (
+                    <p className="mb-2 text-xs text-slate-500">
+                      An agent's tier is their tier tag — the one the bot's rules set and your workflows read — with a live deal counting as Tier 1.
+                      Tag snapshots older than a day are re-read from GoHighLevel, and a tier the bot moves is written to the pipeline at once.
+                    </p>
+                  )}
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-600">Pipeline</span>
+                    {pipelines?.list?.length ? (
+                      <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={cfg.pipelineId || ""}
+                        onChange={(e) => { const p = pipelines.list.find((x) => x.id === e.target.value); setMirrorSide(side, { pipelineId: e.target.value, pipelineName: p?.name || "", stages: {} }); }}>
+                        <option value="">Not mirrored</option>
+                        {pipelines.list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    ) : (
+                      <input className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder={pipelines ? "pipeline id" : "loading pipelines…"}
+                        value={cfg.pipelineId || ""} onChange={(e) => setMirrorSide(side, { pipelineId: e.target.value })} />
+                    )}
+                  </label>
+                  {cfg.pipelineId && (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {keys.map((k) => (
+                        <label key={k} className="block">
+                          <span className="text-xs text-slate-600">{labels[k]}</span>
+                          {pl ? (
+                            <select className="mt-0.5 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" value={cfg.stages?.[k] || ""} onChange={(e) => setMirrorStage(side, k, e.target.value)}>
+                              <option value="">— leave the stage alone —</option>
+                              {pl.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                          ) : (
+                            <input className="mt-0.5 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" placeholder="stage id" value={cfg.stages?.[k] || ""} onChange={(e) => setMirrorStage(side, k, e.target.value)} />
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+              <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                disabled={mirrorRun === "running"} title="Save your mapping first if you changed it, then write every offer whose copy is behind"
+                onClick={async () => { setMirrorRun("running"); try { setMirrorRun(await runGhlMirror()); } catch (e) { setMirrorRun({ error: e.message }); } }}>
+                Sync now
+              </button>
+              {mirrorRun && mirrorRun !== "running" && (
+                <span className={mirrorRun.error ? "text-red-700" : ""}>{mirrorRun.error || `wrote ${mirrorRun.wrote} of ${mirrorRun.considered}${mirrorRun.errors?.length ? ` · ${mirrorRun.errors[0]}` : ""}`}</span>
+              )}
+              {pipelines?.lastRun?.at && !mirrorRun && <span>last pass {new Date(pipelines.lastRun.at).toLocaleString()} · wrote {pipelines.lastRun.doc?.wrote ?? 0}</span>}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Targets</h3>
+        <p className="mb-3 text-xs text-slate-500">
+          What Reports → Results measures against. Nothing here sends, spends or changes an offer.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Num label="New agents texted" suffix="a day" value={lineTargets.newAgentsPerDay} onChange={setLine("newAgentsPerDay")} />
+          <Num label="Warn below (new agents)" suffix="a day" value={lineTargets.minNewAgentsPerDay} onChange={setLine("minNewAgentsPerDay")} />
+          <Num label="Offers out" suffix="a day" value={lineTargets.offersPerDay} onChange={setLine("offersPerDay")} />
+          <Num label="Offers to one contract" value={lineTargets.offersPerContract} onChange={setLine("offersPerContract")} />
+          <Num label="Deals" suffix="a month" value={lineTargets.dealsPerMonth} onChange={setLine("dealsPerMonth")} />
+          <Num label="Fee per deal" suffix="$" money value={lineTargets.feePerDeal} onChange={setLine("feePerDeal")} />
+          <Num label="Touch every agent who's replied" suffix="days" value={lineTargets.agentTouchDays} onChange={setLine("agentTouchDays")} />
+          <Num label="Touch every buyer" suffix="days" value={lineTargets.buyerTouchDays} onChange={setLine("buyerTouchDays")} />
+        </div>
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Contact record</h3>
+        <p className={HINT}>
+          The app keeps its own record of every agent and buyer: what they buy, what they told us, every offer and deal. Fill it once
+          from what already exists; running it again is harmless.
+        </p>
+        <ContactBackfill />
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Fill in contacts from their conversations</h3>
+        <p className={HINT}>
+          Reads recent conversations and fills in the contact's fields in GoHighLevel: what a buyer buys, where an agent works. Leaves a
+          note on each one it changes. Skips anyone who didn't reply. About 2 to 5 cents a contact.
+        </p>
+        <EnrichSweep />
+        <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={Boolean(form.enrichSweepNightly)}
+            onChange={(e) => { setSaved(false); setForm((f) => ({ ...f, enrichSweepNightly: e.target.checked })); }} />
+          Do this every night for the last day's conversations
+        </label>
+        <label className="mt-3 block">
+          <span className={LABEL}>Extra instructions (optional)</span>
+          <textarea rows={3} value={form.enrichExtraInstructions || ""} onChange={(e) => set("enrichExtraInstructions")(e.target.value)}
+            placeholder="e.g. what 'hot' means for our team" className={INPUT_CLS} />
+          <span className="mt-1 block text-xs text-slate-500">Also used when the app reads a plain-English buyer search.</span>
+        </label>
+      </section>
+
+      <section className={BLOCK}>
+        <h3 className={HEAD}>Contact fields</h3>
+        <p className={HINT}>Every custom field on a GoHighLevel contact, with a preview where you can see and edit one person's values.</p>
+        <button type="button" onClick={() => setShowFields(true)}
+          className="rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold hover:bg-slate-50">
+          Open fields manager
+        </button>
+      </section>
+      </Fold>
+
+      <p className="px-1 text-sm text-slate-600">
+        Texts are set up on Automation: <a className="font-semibold underline" href={appHref("/", "agents")}>Agent texts</a>, <a className="font-semibold underline" href={appHref("/", "investors")}>Buyer texts</a> and <a className="font-semibold underline" href={appHref("/", "bot")}>Bot replies</a>.
+      </p>
       </>)}
 
-      <div className="flex items-center gap-3">
-        <button type="button" disabled={saving} onClick={save}
-          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40 hover:bg-blue-700">
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
-          Save settings
-        </button>
-        {saved && <span className="text-sm font-medium text-emerald-700">Saved ✓</span>}
-        {error && <span className="text-sm text-red-700">{error}</span>}
-      </div>
+      {mode === "outreach" && (
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-sm font-bold">Finding agents</h2>
+        <p className={HINT}>Pulls active listings and their agents from RentCast. The zips or city here are where a pull looks first.</p>
+        {STANDALONE
+          ? <Secret label="RentCast API key" value={form.rentcastApiKey || ""} onChange={set("rentcastApiKey")} placeholder="..." secret={form.__secrets?.rentcastApiKey} />
+          : form.__secrets && !form.__secrets.rentcastApiKey?.set && (
+            <p className="text-sm text-amber-800">There is no RentCast key, so no listings can be pulled. <a className="font-semibold underline" href={settingsHref("connections")}>Add it in Settings</a>.</p>)}
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <Txt label="Default zip codes" value={form.outreachZips || ""} onChange={set("outreachZips")} placeholder="98092, 98002" />
+          <div className="grid grid-cols-2 gap-3">
+            <Txt label="City" value={form.outreachCity || ""} onChange={set("outreachCity")} placeholder="Auburn" />
+            <Txt label="State" value={form.outreachState || ""} onChange={set("outreachState")} placeholder="WA" />
+          </div>
+          <Num label="Max listing age" suffix="days" value={form.outreachDaysOld} onChange={set("outreachDaysOld")} />
+        </div>
+
+        {/* The daily sweep. Pull on the defaults above, import the most
+            distressed new agents under the cap, and have the Conversation AI
+            say hello. The import needs OUTREACH_IMPORTS_ENABLED on the broker;
+            the hello needs "First text to new agents" on the agent playbook. */}
+        <div className="mt-4 rounded-lg border border-slate-200 p-3">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.enabled)}
+              onChange={(e) => setOutreachAuto("enabled")(e.target.checked)} />
+            <span>
+              <span className="font-semibold">Run outreach every day on its own</span>
+              <span className="block text-xs text-slate-500">
+                Each morning: pull the defaults above, pick the most distressed agents nobody has talked to, import them, and draft the first text.
+                Nothing sends unless "first text about their listing" is ticked on Automation → Bot replies.
+              </span>
+            </span>
+          </label>
+          {form.outreachAutopilot?.enabled && (
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <Num label="New agents a day" suffix="0 = no cap" value={form.outreachAutopilot?.dailyCap ?? 12} onChange={setOutreachAuto("dailyCap")} />
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600">Who says hello</span>
+                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  value={form.outreachAutopilot?.firstTouch || "app"} onChange={(e) => setOutreachAuto("firstTouch")(e.target.value)}>
+                  <option value="app">The app writes it, in your voice (no GoHighLevel workflow)</option>
+                  <option value="ghl">The GoHighLevel workflow template (trigger tag, as before)</option>
+                  <option value="workflow">Enroll them in a GoHighLevel workflow I pick</option>
+                </select>
+              </label>
+              {(form.outreachAutopilot?.firstTouch || "app") === "app" && (
+                <p className="col-span-2 text-xs text-slate-500">
+                  The first texts and the follow-ups are written on the chart at the top of this page.
+                </p>
+              )}
+              {(form.outreachAutopilot?.firstTouch || "app") === "app" && <div className="col-span-2"><FirstTextSamples /></div>}
+              {form.outreachAutopilot?.firstTouch === "workflow" && (
+                <WorkflowPick className="col-span-2" label="First-text workflow" workflows={outreachWorkflows}
+                  value={form.outreachAutopilot?.workflowId || ""} onChange={setOutreachAuto("workflowId")}
+                  hint="Only contacts the import creates are enrolled — anyone already in GoHighLevel is left alone." />
+              )}
+              <label className="col-span-2 block">
+                <span className="mb-1 block text-xs font-semibold text-slate-600">Counties, read in turn</span>
+                <textarea className={INPUT_CLS} rows={3} placeholder={"King, WA\nPierce, WA\nSnohomish, WA"}
+                  value={Array.isArray(form.outreachAutopilot?.counties) ? form.outreachAutopilot.counties.map((c) => `${c.county}, ${c.state}`).join("\n") : form.outreachAutopilot?.counties || ""}
+                  onChange={(e) => setOutreachAuto("counties")(e.target.value)} />
+                <span className="mt-1 block text-xs text-slate-500">
+                  One "County, ST" per line (no state = WA). Each run reads the counties in turn from where the last run stopped, and keeps going to the next county until it has the day's number or its requests for the day are spent.
+                  Requests are spread over the billing month and stop at your plan's number (RentCast bills every request past it). Blank = the zips/city defaults above.
+                </span>
+              </label>
+              <label className="col-span-2 block">
+                <span className="mb-1 block text-xs font-semibold text-slate-600">How to read them</span>
+                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  value={form.outreachAutopilot?.coverage || "counties"} onChange={(e) => setOutreachAuto("coverage")(e.target.value)}>
+                  <option value="counties">One county at a time (a circle around each)</option>
+                  <option value="statewide">The whole state in one read, kept to these counties (best on a paid plan); a county in another state is read on its own</option>
+                </select>
+                <span className="mt-1 block text-xs text-slate-500">
+                  The whole-state read asks RentCast for every listing in the state and files each one under its county, so neighbouring counties don't overlap and rural edges aren't missed. Each county's agents still land in their own batch.
+                </span>
+              </label>
+              <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
+                <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.zillowLookup?.enabled)}
+                  onChange={(e) => setOutreachAuto("zillowLookup")({ ...(form.outreachAutopilot?.zillowLookup || {}), enabled: e.target.checked })} />
+                <span>
+                  Find a phone on Zillow for agents RentCast has none for
+                  <span className="block text-xs text-slate-500">
+                    Reads the agent's own listing on Zillow (about a fifth of a cent each, up to {form.outreachAutopilot?.zillowLookup?.perRun || 25} a pull) and keeps the phone only when Zillow's agent has the same last name. Never the office line.
+                  </span>
+                </span>
+              </label>
+              <Num label="Listed at least" suffix="days ago" value={form.outreachAutopilot?.minDaysOnMarket ?? 45} onChange={setOutreachAuto("minDaysOnMarket")} />
+              <Num label="Max list price, $ (0 = any)" value={form.outreachAutopilot?.maxListPrice ?? 1500000} onChange={setOutreachAuto("maxListPrice")} />
+              <Num label="Built in or before (0 = any)" value={form.outreachAutopilot?.maxYearBuilt ?? 0} onChange={setOutreachAuto("maxYearBuilt")} />
+              <Num label="Requests kept for the Pull button" value={form.outreachAutopilot?.reserveRequests ?? 2} onChange={setOutreachAuto("reserveRequests")} />
+              <Num label="RentCast requests a month (your plan; blank = 48)" value={form.outreachAutopilot?.monthlyRequests || ""} onChange={setOutreachAuto("monthlyRequests")} />
+              <Num label="Plan renews on day (1–28)" value={form.outreachAutopilot?.cycleDay ?? 1} onChange={setOutreachAuto("cycleDay")} />
+              <div className="col-span-2">
+                <span className="mb-1 block text-xs font-semibold text-slate-600">Property types</span>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {OUTREACH_PROPERTY_TYPES.map((t) => {
+                    const on = (form.outreachAutopilot?.propertyTypes ?? OUTREACH_DEFAULT_TYPES).includes(t);
+                    return (
+                      <label key={t} className="flex items-center gap-1.5 text-sm text-slate-700">
+                        <input type="checkbox" checked={on} onChange={(e) => {
+                          const cur = form.outreachAutopilot?.propertyTypes ?? OUTREACH_DEFAULT_TYPES;
+                          setOutreachAuto("propertyTypes")(e.target.checked ? [...cur, t] : cur.filter((x) => x !== t));
+                        }} />
+                        {t}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600">Daily pull starts at (Pacific)</span>
+                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  value={form.outreachAutopilot?.hour ?? 10} onChange={(e) => setOutreachAuto("hour")(Number(e.target.value))}>
+                  {[7, 8, 9, 10, 11, 12, 13, 14, 15].map((h) => <option key={h} value={h}>{h === 12 ? "12pm" : h > 12 ? `${h - 12}pm` : `${h}am`}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600">Days it runs (Pacific) — the pull, the import, and the follow-ups</span>
+                <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                  value={form.outreachAutopilot?.days || (form.outreachAutopilot?.weekdaysOnly === false ? "all" : "mon_fri")}
+                  onChange={(e) => { setOutreachAuto("days")(e.target.value); setOutreachAuto("weekdaysOnly")(e.target.value !== "all"); }}>
+                  <option value="mon_fri">Monday to Friday</option>
+                  <option value="sun_fri">Sunday to Friday</option>
+                  <option value="all">Every day</option>
+                </select>
+              </label>
+              <label className="col-span-2 flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={form.outreachAutopilot?.requireDistress !== false}
+                  onChange={(e) => setOutreachAuto("requireDistress")(e.target.checked)} />
+                <span>
+                  Only agents with a distressed listing
+                  <span className="block text-xs text-slate-500">
+                    A price cut, or a house built before 1980. A cheap $/sqft alone doesn't count (that finds finished houses in slow towns), and neither does days on market — every listing the sweep pulls is already that old.
+                  </span>
+                </span>
+              </label>
+              {form.outreachAutopilot?.requireDistress !== false && (
+                <label className="col-span-2 block">
+                  <span className="mb-1 block text-xs font-semibold text-slate-600">Share of first texts to agents with turnkey listings</span>
+                  <span className="flex items-center gap-2">
+                    <input type="number" min={0} max={100} className={`${INPUT_CLS} w-24`} value={form.outreachAutopilot?.turnkeyShare ?? 0}
+                      onChange={(e) => setOutreachAuto("turnkeyShare")(e.target.value === "" ? 0 : Math.min(100, Math.max(0, Number(e.target.value) || 0)))} />
+                    <span className="text-sm text-slate-500">%</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    The off-market deals with committed buyers started on turnkey listings: the agent said "it's turnkey", we asked about their other fixers, and they brought us their next house. This share of the day goes to those agents, and their first text leans on that ask. 0 = distressed listings only.
+                  </span>
+                </label>
+              )}
+              <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
+                <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.followUpEnabled)}
+                  onChange={(e) => setOutreachAuto("followUpEnabled")(e.target.checked)} />
+                <span>
+                  Follow up with agents who never answered
+                  <span className="block text-xs text-slate-500">
+                    Agents enrolled by this sweep with no reply (no text or call back, nothing inbound in GoHighLevel) go into a second workflow.
+                  </span>
+                </span>
+              </label>
+              {form.outreachAutopilot?.followUpEnabled && (
+                <>
+                  <Num label="Follow up after" suffix="days" value={form.outreachAutopilot?.followUpDays ?? 14} onChange={setOutreachAuto("followUpDays")} />
+                  <WorkflowPick label="Follow-up workflow" workflows={outreachWorkflows}
+                    value={form.outreachAutopilot?.followUpWorkflowId || ""} onChange={setOutreachAuto("followUpWorkflowId")} />
+                </>
+              )}
+            </div>
+          )}
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.enabled)}
+                onChange={(e) => setAgentPulse("enabled")(e.target.checked)} />
+              <span>
+                <span className="font-semibold">Check in with every agent</span>
+                <span className="block text-xs text-slate-500">
+                  Agents who have written back hear from us every few weeks — about a new distressed listing of theirs when there is one, the house
+                  they had with us once its follow-ups end, or what's coming up. Agents who never answered hear only about a new listing of theirs,
+                  and stop after a few with nothing back. Anyone another follow-up, a live offer, a deal or a waiting reply already has is left to it.
+                  Drafts wait in their reply box (the offer pane or the side window for GoHighLevel) until you let them send themselves.
+                </span>
+              </span>
+            </label>
+            <div className="mt-3 space-y-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-600">How the check-ins should sound (optional)</span>
+                <textarea className={`${INPUT_CLS} h-20`} maxLength={600} value={form.outreachAutopilot?.pulse?.voice || ""}
+                  placeholder="e.g. Two sentences at most. If we talked about a house, mention it by street. Friendly, never salesy."
+                  onChange={(e) => setAgentPulse("voice")(e.target.value)} />
+                <span className="mt-1 block text-xs text-slate-500">
+                  Each check-in opens on one real thing from your history with that agent (something they told you, the last house, their market) and
+                  asks what's coming up. Your notes here steer the rest. Save, then write samples to hear it.
+                </span>
+              </label>
+              <AgentPulseSamples />
+              <TierDripsCleanup pulseOn={Boolean(form.outreachAutopilot?.pulse?.enabled)} pulse={form.outreachAutopilot?.pulse || {}}
+                onPick={setAgentPulse("replacesWorkflowIds")} />
+            </div>
+            {form.outreachAutopilot?.pulse?.enabled && (
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <Num label="Check-ins a day" suffix="0 = no cap" value={form.outreachAutopilot?.pulse?.dailyCap ?? 20} onChange={setAgentPulse("dailyCap")} />
+                <Num label="Every" suffix="days" value={form.outreachAutopilot?.pulse?.everyDays ?? 21} onChange={setAgentPulse("everyDays")} />
+                <Num label="Never-answered agents, at most every" suffix="days" value={form.outreachAutopilot?.pulse?.coldEveryDays ?? 60} onChange={setAgentPulse("coldEveryDays")} />
+                <Num label="Stop never-answered agents after" suffix="texts" value={form.outreachAutopilot?.pulse?.coldMaxUnanswered ?? 3} onChange={setAgentPulse("coldMaxUnanswered")} />
+                <Num label="Agents gone quiet: listings only after" suffix="unanswered, 0 = never" value={form.outreachAutopilot?.pulse?.engagedMaxUnanswered ?? 6} onChange={setAgentPulse("engagedMaxUnanswered")} />
+                <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
+                  <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.autoSend)}
+                    onChange={(e) => setAgentPulse("autoSend")(e.target.checked)} />
+                  <span>
+                    Let them send themselves
+                    <span className="block text-xs text-slate-500">
+                      A check-in that names no number and passes every check goes on its own, spread across the afternoon. Off: each waits for your Send in the offer pane or the side window for GoHighLevel.
+                    </span>
+                  </span>
+                </label>
+                <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
+                  <input type="checkbox" className="mt-1" checked={Boolean(form.outreachAutopilot?.pulse?.thanksAutoSend)}
+                    onChange={(e) => setAgentPulse("thanksAutoSend")(e.target.checked)} />
+                  <span>
+                    Let the thank-you after a close send itself
+                    <span className="block text-xs text-slate-500">
+                      A few days after a deal of theirs closes, the agent is thanked and asked whether anything else like it has crossed their desk. Skipped when you already texted them since the close. Off: it waits for your Send in the offer pane or the side window for GoHighLevel.
+                    </span>
+                  </span>
+                </label>
+                <div className="col-span-2"><AgentPulsePreview /></div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+      )}
+
+      {mode === "dispo" && (<>
+      {STANDALONE && (
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-sm font-bold">Keys</h2>
+        <div className="space-y-4">
+          <KeyField {...secretProps("aiApiKey")} label="Anthropic" placeholder="sk-ant-..." does="Searches buyers in plain English." />
+          <KeyField {...secretProps("googleApiKey")} label="Google Drive" placeholder="AIza..." does={GOOGLE_DOES} />
+        </div>
+      </section>
+      )}
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-sm font-bold">Buyers and deal texts</h2>
+        <p className={HINT}>Which GoHighLevel contacts count as buyers, and how a deal reaches them.</p>
+        <Txt label="Buyer tags" value={form.dispoTags || ""} onChange={set("dispoTags")}
+          placeholder="investor, investor-active, investor-stale, on-deal, disposition-*" />
+        <p className="mt-1 text-xs text-slate-500">
+          Comma separated. A trailing <span className="font-mono">*</span> matches a family of tags —
+          <span className="font-mono"> disposition-*</span> picks up every market you text deals to, including
+          ones you add later, without editing this again. Leave blank for the defaults
+          (<span className="font-mono">investor, investor-active, investor-stale, on-deal</span>).
+        </p>
+        <div className="mt-3">
+          <Txt label="Deal tag prefix" value={form.dispoBlastTagPrefix || ""} onChange={set("dispoBlastTagPrefix")}
+            placeholder="dispo" />
+          <p className="mt-1 text-xs text-slate-500">
+            Buyers texted a deal get its own "&lt;prefix&gt;-&lt;deal&gt;" tag, so you can find them in GoHighLevel later.
+            Nothing sends by itself unless deal texts are also allowed on the server.
+          </p>
+        </div>
+
+        {/* The selling side on its own. Blasts from the app are outbound
+            drafts the scheduler sends, staggered; the rest are guarded. */}
+        <div className="mt-4 space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="text-sm font-semibold">Deal texts</div>
+          {/* One buyer, one week (shared/buyer-touch.js, 2026-10-05). */}
+          <div className="rounded-md bg-slate-50 p-2.5">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.touchBudget?.enabled !== false} onChange={(e) => setTouch("enabled")(e.target.checked)} />
+              <span>
+                <span className="font-medium">Limit how often a buyer is texted automatically</span>
+                <span className="mt-1 block text-xs text-slate-500">
+                  Deal texts, follow-ups, pulse checks and walkthrough texts all count; answers to their texts and anything you send don't.
+                  A deal text goes the day the deal is signed and counts as their text that week, unless you tick the box below.
+                  Walkthrough reminders still go to buyers who booked a time.
+                </span>
+              </span>
+            </label>
+            {form.dispoAutopilot?.touchBudget?.enabled !== false && (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <Num label="A week, to a buyer who never wrote back" value={form.dispoAutopilot?.touchBudget?.quietPerWeek ?? 1} onChange={setTouch("quietPerWeek")} />
+                <Num label="A week, to a buyer we're talking to" value={form.dispoAutopilot?.touchBudget?.talkingPerWeek ?? 2} onChange={setTouch("talkingPerWeek")} />
+                <Num label="Talking = wrote back within" suffix="days" value={form.dispoAutopilot?.touchBudget?.talkingDays ?? 30} onChange={setTouch("talkingDays")} />
+                <Num label="Most deals in one text" value={form.dispoAutopilot?.touchBudget?.bundleMax ?? 3} onChange={setTouch("bundleMax")} />
+                <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                  <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.touchBudget?.holdDealTexts === true} onChange={(e) => setTouch("holdDealTexts")(e.target.checked)} />
+                  <span>Deal texts wait for the weekly limit too<span className="block text-xs text-slate-500">Off: everyone who fits gets the deal the day it's signed. On: a buyer over their week gets it when their week opens, in one text with anything else new for them.</span></span>
+                </label>
+              </div>
+            )}
+          </div>
+          <label className="block">
+            <span className="text-xs font-medium text-slate-600">How a deal text goes out</span>
+            <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              value={form.dispoAutopilot?.sendWith || "app"} onChange={(e) => setDispoAuto("sendWith")(e.target.value)}>
+              <option value="app">From the app — one text per buyer, staggered, recorded (drafts until "sent them a deal" is ticked)</option>
+              <option value="ghl">The GoHighLevel workflow — the app only applies the trigger tag</option>
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="col-span-2 block">
+              <span className="mb-1 block text-xs font-semibold text-slate-600">The package link in a deal text</span>
+              <select className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+                value={form.dispoAutopilot?.blastLink || "always"} onChange={(e) => setDispoAuto("blastLink")(e.target.value)}>
+                <option value="on_reply">Send it when they answer (the text offers photos and numbers)</option>
+                <option value="always">In the first text</option>
+              </select>
+              <span className="mt-1 block text-xs text-slate-500">
+                Carriers block texts with links far more often: deal texts with the link were blocked about a third of the time to buyers who'd never written back, the same texts without it almost never. Emailed deals always carry the link.
+              </span>
+            </label>
+            <Num label="Seconds between texts" value={form.dispoAutopilot?.spreadSec ?? 60} onChange={setDispoAuto("spreadSec")} />
+          </div>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.autoBlastOnPromote)} onChange={(e) => setDispoAuto("autoBlastOnPromote")(e.target.checked)} />
+            <span><span className="font-semibold">Text buyers when an offer becomes a deal</span><span className="block text-xs text-slate-500">It goes to everyone who bought in its city or told us they buy in its city, ZIP or region, whatever their tier, best fit first. Each morning after, anyone new who fits and hasn't had it, until a buyer commits. A borrower-list region tag alone isn't enough. Never to a buyer whose own buy box rules it out, or who is on another live deal. A mobile home goes only to buyers who said they buy them, wherever they are on file.</span></span>
+          </label>
+          {/* A buyer with no phone (2026-10-01: fourteen of the twenty mobile
+              home buyers had only an email). Drafting is on; sending is yours. */}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.email?.draft !== false}
+              onChange={(e) => setDispoAuto("email")({ ...(form.dispoAutopilot?.email || {}), draft: e.target.checked })} />
+            <span><span className="font-semibold">Email the deal to buyers with no phone</span><span className="block text-xs text-slate-500">A buyer who fits but has only an email gets the deal by email: a subject line with what it is and the price, the same facts as the text, their package link. A buyer who asked for deals by email (Deals by email on their record) gets each deal by email as well as the text. They wait for your Send in the side window for GoHighLevel.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm pl-6">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.email?.autoSend)}
+              onChange={(e) => setDispoAuto("email")({ ...(form.dispoAutopilot?.email || {}), autoSend: e.target.checked })} />
+            <span><span className="font-semibold">Emailed deals send themselves</span><span className="block text-xs text-slate-500">Off: each one waits for you to press Send. On: they go out staggered like the texts, under the same switches.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.dataroomOnPromote)} onChange={(e) => setDispoAuto("dataroomOnPromote")(e.target.checked)} />
+            <span><span className="font-semibold">Build the buyer page when an offer becomes a deal</span><span className="block text-xs text-slate-500">Built straight away, before anyone is texted, so every "want the details?" has a page behind it.</span></span>
+          </label>
+          {/* The buyer walkthrough (shared/showing.js). Asking isn't committing:
+              a blast may ask on its own; confirming a buyer's time stays yours. */}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.showings?.askInBlast !== false}
+              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), askInBlast: e.target.checked })} />
+            <span><span className="font-semibold">Deal texts ask buyers to walk it</span><span className="block text-xs text-slate-500">The text ends on the walkthrough: the deal's window ("Walkthrough is Sat Oct 3, 10am-12pm. Can you make it?") or, with none set, when they could get out to see it. Replies that say yes are drafts for you to confirm.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.askAgentOnPromote)}
+              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), askAgentOnPromote: e.target.checked })} />
+            <span><span className="font-semibold">Ask the listing agent for a walkthrough window</span><span className="block text-xs text-slate-500">When an offer becomes a deal, text the listing agent asking for a day and an hour window for buyers, and whether they let them in or there's a lockbox. You set the window on the deal when they answer.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.remindDayBefore)}
+              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), remindDayBefore: e.target.checked })} />
+            <span><span className="font-semibold">Remind buyers the afternoon before a walkthrough</span><span className="block text-xs text-slate-500">Between 3 and 6pm Pacific the day before a window, one text to each buyer who said they're coming: see you tomorrow, the time, how they get in (only what the deal's access says). Once per buyer per window.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.followUpAfter)}
+              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), followUpAfter: e.target.checked })} />
+            <span><span className="font-semibold">Follow up after a walkthrough</span><span className="block text-xs text-slate-500">Two hours to two days after a window, one text to each buyer who came or said they would: how did it look, do they want it. Never to a no-show, a buyer who said they couldn't make it, or one who already answered.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm pl-6">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.showings?.autoSend)}
+              onChange={(e) => setDispoAuto("showings")({ ...(form.dispoAutopilot?.showings || {}), autoSend: e.target.checked })} />
+            <span><span className="font-semibold">Walkthrough texts send themselves</span><span className="block text-xs text-slate-500">Off: they wait for your Send in the side window for GoHighLevel. Confirming a buyer's time is always yours.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.autoInvite)} onChange={(e) => setDispoAuto("autoInvite")(e.target.checked)} />
+            <span><span className="font-semibold">Send the buyer page link by itself</span><span className="block text-xs text-slate-500">When a buyer already evaluating a deal asks for details and their buy box fits it — or they rank 60+ for the deal and aren't Cold — the tracked link is texted without a click. A cold "send me details" still asks you.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.paperworkOnCommit)} onChange={(e) => setDispoAuto("paperworkOnCommit")(e.target.checked)} />
+            <span><span className="font-semibold">Draft the assignment when a buyer commits</span><span className="block text-xs text-slate-500">The assignment PDF is generated from the deal and the buyer for you to review. Nothing is sent.</span></span>
+          </label>
+          {/* The delivery check's one retry (delivery-watch.js, 2026-11-09). */}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.retryBlocked)} onChange={(e) => setDispoAuto("retryBlocked")(e.target.checked)} />
+            <span><span className="font-semibold">Send a blocked deal text once more without the link</span><span className="block text-xs text-slate-500">When the carrier blocks a deal text, the same text goes once more with no link, to that buyer for that deal, never a third time. It goes by itself only if the first one did. Needs the delivery check on (Automation → Bot replies).</span></span>
+          </label>
+        </div>
+
+        {/* Between deals. The pool only ever hears from us when we're selling;
+            this asks a few of them a day whether they're buying and what. */}
+        <label className="mt-4 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.bookSync?.enabled)} onChange={(e) => setDispoAuto("bookSync")({ ...(form.dispoAutopilot?.bookSync || {}), enabled: e.target.checked })} />
+          <span><span className="font-semibold">Sync the buyer list from GoHighLevel every night at 4am</span><span className="block text-xs text-slate-500">Brings in new buyers, tag changes and fields edited in GoHighLevel, the same as pressing Sync on Buyers. What buyers text us reaches the list straight away either way. Reads GoHighLevel only; nothing is sent.</span></span>
+        </label>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.reads?.enabled)} onChange={(e) => setDispoAuto("reads")({ ...(form.dispoAutopilot?.reads || {}), enabled: e.target.checked })} />
+          <span><span className="font-semibold">Keep "In their words" current every night at 5am</span><span className="block text-xs text-slate-500">Re-reads each buyer's texts, emails and calls once their thread has moved, and keeps what they said about how they buy, word for word, on Buyers. One AI call per thread that moved (up to {form.dispoAutopilot?.reads?.maxPerRun || 150} a night). Nothing is sent, and their buy box only changes when you press Add to buy box.</span></span>
+        </label>
+        <div className="mt-4 space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="text-sm font-semibold">Pulse check between deals</div>
+          <p className="text-xs text-slate-500">
+            A few buyers each workday get one personal text with no deal in it: are you buying right now, and what's your
+            buy box. The bot writes each one from their thread and record (deals we've sent, the city they last bought in,
+            what they buy). Buyers who never wrote back go first; buyers you've talked with keep a share of every day.
+            Nobody mid-conversation, just sent a deal, on a live deal, or opted out.
+          </p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.enabled)} onChange={(e) => setPulse("enabled")(e.target.checked)} />
+            <span><span className="font-semibold">Draft pulse checks every workday at 11am</span><span className="block text-xs text-slate-500">They wait in the side window for GoHighLevel for you to read, edit and send.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={Boolean(form.dispoAutopilot?.pulse?.autoSend)} onChange={(e) => setPulse("autoSend")(e.target.checked)} />
+            <span><span className="font-semibold">Let them send themselves</span><span className="block text-xs text-slate-500">Spread across the day. A draft that names any number, or that the bot flagged, still waits for you. Deal texts must also be allowed on the server.</span></span>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <Num label="Buyers a day" value={form.dispoAutopilot?.pulse?.dailyCap ?? 10} onChange={setPulse("dailyCap")} />
+            <Num label="Same buyer again after" suffix="days" value={form.dispoAutopilot?.pulse?.everyDays ?? 90} onChange={setPulse("everyDays")} />
+            <Num label="Skip anyone texted in the last" suffix="days" value={form.dispoAutopilot?.pulse?.quietDays ?? 7} onChange={setPulse("quietDays")} />
+            <Num label="Share for buyers we've talked with" suffix="%" value={form.dispoAutopilot?.pulse?.conversedShare ?? 20} onChange={setPulse("conversedShare")} />
+            <Num label="Same buyer again, if they never wrote back" suffix="days" value={form.dispoAutopilot?.pulse?.quietEveryDays ?? form.dispoAutopilot?.pulse?.everyDays ?? 90} onChange={setPulse("quietEveryDays")} />
+            <Num label="After a deal they never answered, ask what fits" suffix="days later" value={form.dispoAutopilot?.pulse?.afterDealDays ?? 10} onChange={setPulse("afterDealDays")} />
+          </div>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={form.dispoAutopilot?.pulse?.afterDeal !== false} onChange={(e) => setPulse("afterDeal")(e.target.checked)} />
+            <span><span className="font-semibold">Ask buyers who never answered a deal what fits them</span><span className="block text-xs text-slate-500">Instead of nudging them about that house, they go first in line for a pulse check that uses it as the way in ("guessing Lake Forest Park wasn't your kind of house — what is?"). Two pulses in a row with no answer and they're asked again in 90 days, not sooner.</span></span>
+          </label>
+          <label className="block text-sm">
+            <span className="font-semibold">How you want these to sound</span>
+            <textarea rows={3} className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              placeholder="e.g. short, like a friend who flips too, never a pitch; I'm Matt and I pass along what I can't take on"
+              value={form.dispoAutopilot?.pulse?.voice || ""} onChange={(e) => setPulse("voice")(e.target.value)} />
+          </label>
+          <BuyerPulsePreview />
+          <BuyerPulseSamples />
+        </div>
+      </section>
+      </>)}
+
+      <SaveBar dirty={dirty} saving={saving} saved={saved} error={error} onSave={save} />
       {showFields && <FieldsManager onClose={() => setShowFields(false)} />}
     </div>
   );
@@ -2153,7 +2073,7 @@ function OldStagesMove() {
     <div className="mt-4 border-t border-slate-100 pt-3" data-testid="old-stages-move">
       <div className="mb-2 text-xs text-slate-500">
         <span className="font-semibold text-slate-700">Move off the old stages, once.</span> Live offers go where they put the agent, replied
-        agents to Tier 2, never-replied agents' cards are closed (they stay in outreach). Then delete the empty stages in GHL.
+        agents to Tier 2, never-replied agents' cards are closed (they stay in outreach). Then delete the empty stages in GoHighLevel.
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50" disabled={Boolean(busy)} onClick={() => run(false)}>

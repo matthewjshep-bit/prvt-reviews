@@ -1,6 +1,6 @@
 // deal-pulse.js — how a deal's dispo is going, in one line for the Deals list
-// (2026-11-23 audit, D4), and the go / re-trade / cancel call before the
-// inspection ends (D3).
+// (2026-11-23 audit, D4), and the inspection decision before its date passes
+// (D3).
 //
 // Read only from what the deal row already carries, plus the one count the
 // broker adds on GET /deals (`deal.sends`: buyers this deal actually went to,
@@ -66,12 +66,13 @@ export function bestBuyerNumber(deal = {}, { now = Date.now() } = {}) {
  *   walking, walked,        walkthrough RSVPs coming / attended
  *   best,                   bestBuyerNumber
  *   lastBuyerAt, lastBuyerDays, stalled,
- *   parts: ["sent 12", "on it 4", …], line: "sent 12 · on it 4 · …"
+ *   parts: ["sent to 12", "4 on it", …], line: "sent to 12 · 4 on it · …"
  * }
  *
- * "On it" is every buyer on the deal: the bot files a buyer who answers about
- * the house, and Matt adds one he talked to. "Interested" is the ones on it
- * who haven't passed.
+ * `onDeal` is every buyer ever put on the deal: the bot files a buyer who
+ * answers about the house, and a person adds one they talked to. On screen "on
+ * it" is the ones who haven't passed (`interested`), as the deal's own buyer
+ * list splits them.
  */
 export function dispoPulse(deal = {}, { now = Date.now() } = {}) {
   const inv = (deal.investors || []).filter(Boolean);
@@ -92,11 +93,10 @@ export function dispoPulse(deal = {}, { now = Date.now() } = {}) {
   const live = !["closed", "fell_through", "assigned"].includes(deal.stage);
   const stalled = live && !committed && (lastBuyerDays == null ? (ageDays(deal.createdAt, now) ?? 0) >= STALLED_DAYS : lastBuyerDays >= STALLED_DAYS);
   const parts = [];
-  if (sent != null) parts.push(`sent ${sent}`);
-  parts.push(`on it ${inv.length}`);
-  if (inv.length) parts.push(`${interested} interested`);
+  if (sent) parts.push(`sent to ${sent}`);
+  parts.push(inv.length ? `${interested} on it` : "no buyers yet");
   if (passed) parts.push(`${passed} passed`);
-  if (walking) parts.push(`${walking} walking`);
+  if (walking) parts.push(`${walking} coming to see it`);
   if (walked) parts.push(`${walked} walked it`);
   if (best) parts.push(`best ${shortMoney(best.amount)}`);
   return {
@@ -108,22 +108,22 @@ export function dispoPulse(deal = {}, { now = Date.now() } = {}) {
 }
 
 /**
- * bestWords(best) → "best $455K, Oak agreed" | "best $430K, feedback page 2d old" | ""
+ * bestWords(best) → "best $455K, Oak agreed" | "best $430K, named in what buyers said 2d old" | ""
  * Where the best number came from, said plainly, so an old one is read as old.
  */
 export function bestWords(best) {
   if (!best) return "";
   const n = shortMoney(best.amount);
   if (best.from === "agreed") return `best ${n}${best.name ? `, ${best.name} agreed` : ", agreed"}`;
-  if (best.from === "buyerRead") return `best ${n}, what you typed${best.ageDays != null ? ` ${best.ageDays}d ago` : ""}`;
+  if (best.from === "buyerRead") return `best ${n}, typed in${best.ageDays != null ? ` ${best.ageDays}d ago` : ""}`;
   const age = best.ageDays == null ? "" : best.ageDays === 0 ? " today" : ` ${best.ageDays}d old`;
-  return `best ${n}, named on the feedback page${age}`;
+  return `best ${n}, named in what buyers said${age}`;
 }
 
 /**
  * moneyLine(deal) → { line, contract, buyerPrice, fee, over, ceiling } | null
  *
- * "Contract → buyer · fee" in one cell: "$400K → $430K · fee $30K". `over`
+ * Contract, buyer pays, our fee in one cell: "$400K → $430K · our fee $30K". `over`
  * is how far contract + fee sits above the buyer ceiling recorded at promote
  * (deal.ceilingAtPromote.noFee), 0 when at or under it, null when unknown.
  */
@@ -136,8 +136,8 @@ export function moneyLine(deal = {}) {
   const ceiling = c?.computable && round(c.noFee) > 0 ? round(c.noFee) : null;
   const over = ceiling == null || !contract ? null : Math.max(0, buyerPrice - ceiling);
   const line = contract
-    ? `${shortMoney(contract)} → ${shortMoney(buyerPrice)}${fee ? ` · fee ${shortMoney(fee)}` : ""}`
-    : `fee ${shortMoney(fee)}`;
+    ? `${shortMoney(contract)} → ${shortMoney(buyerPrice)}${fee ? ` · our fee ${shortMoney(fee)}` : ""}`
+    : `our fee ${shortMoney(fee)}`;
   return { line, contract, buyerPrice, fee, over, ceiling };
 }
 
@@ -148,16 +148,17 @@ const dueWords = (d) => (d > 1 ? `in ${d} days` : d === 1 ? "tomorrow" : d === 0
 /**
  * inspectionCall(deal, { now }) → null | {
  *   dueYmd, dueDays, tone: "urgent" | "soon" | "lapsed",
- *   headline: "Inspection ends Nov 28, in 2 days: go, re-trade or cancel",
- *   lines: ["No committed buyer.", "6 buyers passed: Price too high ×4, …", "Buyers named $380K to $410K (feedback page, 1d old)."],
+ *   headline: "Inspection ends Nov 28, in 2 days: extend, ask for a lower price, go ahead or cancel",
+ *   lines: ["No buyer signed up.", "6 passed: Price too high ×4, …", "Buyers named $380K to $410K (read 1d ago)."],
  * }
  *
- * The go / re-trade / cancel decision, with what buyers have said so far.
- * Display only. The window is inspectionDecision's (shared/deal-checklist.js),
+ * The go ahead, extend or cancel decision, with what buyers have said so far.
+ * Display only, so its words are the screen's: the pipeline row and the Slack
+ * ping keep their own titles, which stop a ping repeating. The window is inspectionDecision's (shared/deal-checklist.js),
  * the same one the pipeline's "Extend, re-trade or cancel" row and Slack use:
  * null once the inspection item is ticked, or outside the window. A deal
- * still under contract days past the date asks "extension on paper, or fell
- * through?" until the item is ticked.
+ * still under contract days past the date asks "did you get an extension, or
+ * did it fall through?" until the item is ticked.
  */
 export function inspectionCall(deal = {}, { now = Date.now() } = {}) {
   const it = inspectionDecision(deal, { now });
@@ -166,10 +167,10 @@ export function inspectionCall(deal = {}, { now = Date.now() } = {}) {
   const lines = [];
   const committed = (deal.investors || []).find((i) => status(i?.status) === "committed");
   const soft = (deal.investors || []).find((i) => status(i?.status) === "soft_commit");
-  if (committed) lines.push(`${committed.name || "A buyer"} is committed${committed.agreedPrice?.amount ? ` at ${shortMoney(committed.agreedPrice.amount)}` : ""}.`);
-  else if (soft) lines.push(`No committed buyer. ${soft.name || "A buyer"} is a soft commit.`);
-  else lines.push("No committed buyer.");
-  const reach = [p.sent != null ? `Sent to ${p.sent}` : "", `${p.onDeal} on it`, p.interested ? `${p.interested} still interested` : "", p.walked ? `${p.walked} walked it` : p.walking ? `${p.walking} walking it` : ""].filter(Boolean);
+  if (committed) lines.push(`${committed.name || "A buyer"} is buying it${committed.agreedPrice?.amount ? ` at ${shortMoney(committed.agreedPrice.amount)}` : ""}.`);
+  else if (soft) lines.push(`Nobody has signed. ${soft.name || "A buyer"} says yes.`);
+  else lines.push("No buyer has said yes.");
+  const reach = [p.sent ? `Sent to ${p.sent}` : "", `${p.interested} on it`, p.walked ? `${p.walked} walked it` : p.walking ? `${p.walking} coming to see it` : ""].filter(Boolean);
   lines.push(`${reach.join(", ")}.`);
   // One reason per buyer per code: a pass is filed on the investor and in
   // the deal's feedback both, and counting it twice makes one buyer two.
@@ -188,48 +189,42 @@ export function inspectionCall(deal = {}, { now = Date.now() } = {}) {
   if (named.length) {
     const lo = Math.min(...named), hi = Math.max(...named);
     const age = ageDays(pkg.generatedAt, now);
-    lines.push(`Buyers named ${lo === hi ? shortMoney(lo) : `${shortMoney(lo)} to ${shortMoney(hi)}`} (feedback page${age == null ? "" : age === 0 ? ", today" : `, ${age}d old`}).`);
+    lines.push(`Buyers named ${lo === hi ? shortMoney(lo) : `${shortMoney(lo)} to ${shortMoney(hi)}`} ${age == null ? "" : age === 0 ? "(read today)" : `(read ${age}d ago)`}.`);
   } else if (p.best && p.best.from !== "feedback") {
     lines.push(`${bestWords(p.best).replace(/^best/, "Best number")}.`);
   }
   const tone = it.dueDays < 0 ? "lapsed" : it.dueDays <= 2 ? "urgent" : "soon";
-  const verb = it.dueDays < 0 ? "ended" : "ends";
   return {
     dueYmd: it.dueYmd, dueDays: it.dueDays, tone,
-    // Days past it, still under contract (inspectionDecision `lapsed`, 2026-12-05).
-    headline: it.lapsed
-      ? `Inspection date passed ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: extension on paper, or fell through?`
-      : `Inspection ${verb} ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: go, re-trade or cancel`,
+    // The three answers are the three buttons under it (2026-12-16): until then
+    // it asked one question and the buttons answered another.
+    headline: it.dueDays < 0
+      ? `Inspection ended ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}. Extended, going ahead, or did it fall through?`
+      : `Inspection ends ${ymdLabel(it.dueYmd)}, ${dueWords(it.dueDays)}: extend, ask for a lower price, go ahead or cancel`,
     lines,
   };
 }
 
 /* ---------- one buyer on the deal (D6) ---------- */
 
-const RSVP_WORDS = {
-  interested: "wants to walk it", coming: "coming to the walkthrough", cant_make_it: "can't make the walkthrough",
-  attended: "walked it", no_show: "didn't show for the walkthrough",
-};
-
 /**
- * buyerFacts(inv, { rsvps, invite, now }) → ["on it 3d", "coming to the walkthrough", "agreed $415K", "opened the package 2×"]
+ * buyerFacts(inv, { invite, now }) → ["updated 3d ago", "agreed $415K", "opened the buyer page 2×"]
  *
  * What the Buyers tab says under each buyer: how long since they moved on
- * the deal, their walkthrough answer, a price they agreed, and whether they
- * opened their own package link (the dataroom invite, when it was read).
+ * the deal, a price they agreed, and whether they opened their own link to the
+ * buyer page (the dataroom invite, when it was read). Their walkthrough answer
+ * is its own menu on the row.
  */
-export function buyerFacts(inv = {}, { rsvps = [], invite = null, now = Date.now() } = {}) {
+export function buyerFacts(inv = {}, { invite = null, now = Date.now() } = {}) {
   const out = [];
   const moved = latest(inv.updatedAt, inv.addedAt);
   const age = ageDays(moved, now);
-  if (age != null) out.push(age === 0 ? "moved today" : `last moved ${age}d ago`);
-  const r = (rsvps || []).find((x) => x?.contactId && x.contactId === inv.contactId);
-  if (r && RSVP_WORDS[r.status]) out.push(RSVP_WORDS[r.status]);
+  if (age != null) out.push(age === 0 ? "updated today" : `updated ${age}d ago`);
   const agreed = round(inv.agreedPrice?.amount);
   if (agreed > 0) out.push(`agreed ${shortMoney(agreed)}`);
   if (invite) {
     const n = Math.max(0, Math.round(Number(invite.viewCount) || 0));
-    out.push(n > 0 ? `opened the package ${n}×` : invite.sentAt ? "package not opened" : "package link not sent");
+    out.push(n > 0 ? `opened the buyer page ${n}×` : invite.sentAt ? "hasn't opened the buyer page" : "has a link, not texted");
   }
   return out;
 }

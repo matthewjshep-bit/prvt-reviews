@@ -245,6 +245,21 @@ export async function sampleBlastTexts({ store = defaultStore, locationId, offer
 }
 
 /**
+ * dealTextMode(saved, { sendsEnabled, blastsEnabled }) → { sendThemselves, reason }
+ * Whether a deal text goes out by itself or waits as a draft for your Send,
+ * and why. queueBlastDrafts goes by it, and Find buyers says it before you
+ * press (2026-12-16).
+ */
+export function dealTextMode(saved = {}, { sendsEnabled = false, blastsEnabled = DISPO_BLASTS_ENABLED } = {}) {
+  const config = conversationConfig(saved);
+  const auto = config.parties.investor.autoSend;
+  const reason = !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : !blastsEnabled ? "blasts are off on the broker (DISPO_BLASTS_ENABLED)"
+    : !config.enabled ? "Conversation AI is switched off"
+    : !(auto?.enabled && (auto.intents || []).includes("blast_open")) ? "'sent them a deal' is not on the investor auto-send list" : "";
+  return { sendThemselves: !reason, reason };
+}
+
+/**
  * queueBlastDrafts({ store, locationId, offer, investors, saved, now, dryRun })
  *   → { queued, drafted, dryRun, rows: [{ contactId, name, status, sendAt, text }] }
  *
@@ -262,12 +277,9 @@ export async function sampleBlastTexts({ store = defaultStore, locationId, offer
 export async function queueBlastDrafts({ store = defaultStore, locationId, offer, investors = [], saved = {}, now = Date.now(), dryRun = false, sendsEnabled = false, blastsEnabled = DISPO_BLASTS_ENABLED, label = "", startAfterMs = 0, note: noteOverride = "", presell = false }) {
   const da = normalizeDispoAutopilot(saved.dispoAutopilot);
   const config = conversationConfig(saved);
-  const pb = config.parties.investor;
-  const allowed = Boolean(pb.autoSend?.enabled && (pb.autoSend.intents || []).includes("blast_open"));
-  const live = !dryRun && sendsEnabled && blastsEnabled;
-  const willSchedule = live && config.enabled && allowed && !presell;
-  const reason = !live ? (dryRun ? "dry run" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "blasts are off on the broker (DISPO_BLASTS_ENABLED)")
-    : !config.enabled ? "Conversation AI is switched off" : !allowed ? "'sent them a deal' is not on the investor auto-send list" : "";
+  const mode = dealTextMode(saved, { sendsEnabled, blastsEnabled });
+  const willSchedule = !dryRun && mode.sendThemselves && !presell;
+  const reason = dryRun ? "dry run" : mode.reason;
 
   // A line the operator wrote for this blast rides on each draft, so the
   // text rewritten at send keeps it.
@@ -390,7 +402,7 @@ export async function queueBlastDrafts({ store = defaultStore, locationId, offer
           : `Puts ${offer.address} in front of ${name || "a buyer"} at ${facts.price ? `$${facts.price.toLocaleString("en-US")}` : "the buyer price"}.`,
         propertyAddress: offer.address || "", counterAmount: null, autoSendable: !presell, flags, party: "investor", partySource: "deal",
         matchedTags: { agent: [], investor: [] }, contextSummary: { deal: offer.id }, offersInContext: 0,
-        autoSend: { decided: schedule, reason: schedule ? "" : presell ? `needs a person: ${PRESELL_WAITS}` : hold.held ? `${holdText(hold)} — it waits for you` : (willSchedule ? "emailed deals wait for you (Settings → Dispositions)" : reason) }, humanActive: null, actions: [],
+        autoSend: { decided: schedule, reason: schedule ? "" : presell ? `needs a person: ${PRESELL_WAITS}` : hold.held ? `${holdText(hold)} — it waits for you` : (willSchedule ? "emailed deals wait for you (Automation → Buyer texts)" : reason) }, humanActive: null, actions: [],
         supersededIds: replaced.filter((o) => (o.channel === "email" ? "email" : "sms") === channel).map((o) => o.id), warnings: [], noteOnAutoSend: config.notes?.onAutoSend !== false, promptVersion: 3,
         ...(schedule ? { sendAt, scheduledAt: ts } : {}), updatedAt: ts,
       });

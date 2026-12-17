@@ -219,6 +219,7 @@ import { sentDeal, pickDealForReply } from "../shared/deal-reply-match.js";
 import { agentRuledOut, reopensOnTheirNumbers } from "../shared/held-underwrites.js";
 import { startPassNote } from "../pass-note.js";
 import { wantsPassNote } from "../shared/pass-note.js";
+import { ownersPaused } from "../shared/lot-finder.js";
 
 const CARD_SERVICE_URL = (process.env.CARD_SERVICE_URL || "").replace(/\/$/, "");
 const CARD_SENDS_ENABLED = process.env.CARD_SENDS_ENABLED === "true";
@@ -965,6 +966,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A save that doesn't name one of these leaves it as it is.
       for (const k of PRICING_KEYS) if (!(k in incoming) && current?.[k] !== undefined) incoming[k] = current[k];
       incoming.autoPricing = stampAutoPricing(incoming.autoPricing, current?.autoPricing);
+      // No page turns owner texts on through here (the lot finder's own switch is
+      // the PATCH below), so a pause outlives any whole-blob save.
+      if (incoming.lotFinder?.focus === "both" && current && ownersPaused(current.lotFinder)) incoming.lotFinder = { ...incoming.lotFinder, focus: "builders" };
       const settings = effectiveSettings({ ...incoming, conversationAi: current?.conversationAi || null });
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -1009,6 +1013,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const unknown = Object.keys(body).filter((k) => k !== "location_id" && k !== "location_key" && !PATCHABLE.includes(k));
       if (unknown.length) return res.status(400).json({ error: `only ${PATCHABLE.join(" and ")} can be patched (got ${unknown.join(", ")})` });
       const current = (await store.getOfferSettings(locationId)) || {};
+      // Owner texts come back on only by the lot finder page's own confirmed Turn
+      // on (`ownersOn`). A tab opened before the pause still sends its whole old
+      // copy, `focus: "both"` included, to save one neighborhood.
+      if (body.lotFinder?.focus === "both" && ownersPaused(current.lotFinder) && req.body?.ownersOn !== true) {
+        return res.status(409).json({ error: "Not saved: owner texts are paused, and this page is from before that. Reload it and save again." });
+      }
       const next = { ...current };
       for (const k of PATCHABLE) if (isPlain(body[k])) next[k] = mergeInto(current[k], body[k]);
       if (isPlain(body.autoPricing)) next.autoPricing = stampAutoPricing(next.autoPricing, current.autoPricing);
@@ -1185,7 +1195,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       const aiApiKey = String(saved?.aiApiKey || "").trim();
-      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
 
       const contact = await getContact(client, req.params.id);
       if (!contact) return res.status(404).json({ error: "contact not found" });
@@ -1434,7 +1444,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client } = resolveLocation(req);
       const saved = await store.getOfferSettings(locationId);
       if (!String(saved?.aiApiKey || "").trim()) {
-        return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+        return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
       }
       const sinceMs = new Date(String(req.body?.since || "")).getTime();
       const now = Date.now();
@@ -2294,6 +2304,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // This form's row already has paper (Send made it the offer, here or in
       // another window): it's no longer a draft to save over. Hand it back.
       if (mine && !wasDraft) return res.json({ ok: true, offer: mine, stale: true });
+      // A save with no address never blanks the house a row already has: a
+      // form that opened empty (a row the bot moved past draft, 2026-12-16)
+      // would write its blank over the address, comps and facts. The row is
+      // handed back as it is; what's typed saves once the address is there.
+      if (mine && String(mine.address || "").trim() && !String(record.address || "").trim()) return res.json({ ok: true, offer: mine, kept: "address" });
       const there = await houseRow({ locationId, contactId: record.contactId, address: record.address, exceptId: wasDraft ? id : null });
       // This form's draft was already on this house, and the house has a
       // second row (two held auto-underwrites, a draft beside a sent offer):
@@ -3026,6 +3041,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId } = resolveLocation(req);
       const offer = await store.getOffer(req.params.id);
       if (!offer || offer.locationId !== locationId) return res.status(404).json({ error: "offer not found" });
+      // A draft deletes on its own say-so. Anything else — an offer with a
+      // letter, sends, a deal — only when the caller says it means the offer
+      // (?kind=offer, the offer's own "Delete this offer…"). A "Delete this
+      // draft…" still on screen after Send made the draft an offer is refused
+      // here instead of taking the offer with it (2026-12-16).
+      const isDraft = offer.status === "draft" && !offer.pdfUrl && !(offer.sends || []).length && !offer.deal;
+      if (!isDraft && req.query.kind !== "offer") {
+        return res.status(409).json({ error: "This isn't a draft any more: it's an offer. Delete it from the offer's own menu if you mean to." });
+      }
       // Video bytes live in R2, which the store can't reach: clear them here
       // before the rows go, or every deleted deal leaves its walkthrough behind.
       for (const v of await store.listOfferVideos(offer.id)) {
@@ -5402,7 +5426,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!parseUsAddress(address).houseNo) return res.status(400).json({ error: "the address needs its house number — Bricked would price some other house on the street" });
       const saved = await store.getOfferSettings(locationId);
       const apiKey = String(saved?.brickedApiKey || "").trim();
-      if (!apiKey) return res.status(400).json({ error: "no Bricked API key — add it in Settings → Auto-underwrite" });
+      if (!apiKey) return res.status(400).json({ error: "no Bricked API key — add it in Settings → Connections" });
       let read;
       try {
         read = await brickedProperty(address, { apiKey, ...(work ? { repairs: work } : {}) });
@@ -7217,7 +7241,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         if (/daily cap/.test(skipped)) {
           console.log(`conversation webhook skipped ${contactId}: ${skipped}`);
           createContactNote(client, contactId, {
-            body: `Conversation AI did not answer this text — ${skipped}. The message is in the thread above; answer it by hand, or raise the cap on the Conversation AI page and redraft it.`,
+            body: `Conversation AI did not answer this text — ${skipped}. The message is in the thread above; answer it by hand, or raise the cap on Automation → Bot replies → Advanced and redraft it.`,
           }).catch(() => {});
         }
         return res.json({ ok: true, started: false, skipped });
@@ -7977,7 +8001,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId, client, offer } = ctx;
       const saved = await store.getOfferSettings(locationId);
       const aiApiKey = String(saved?.aiApiKey || "").trim();
-      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → AI features" });
+      if (!aiApiKey) return res.status(400).json({ error: "Anthropic API key required — add it in Settings → Connections" });
 
       const linkedHere = new Set(offer.deal.investors.map((i) => i.contactId));
       const byId = new Map();
@@ -8339,7 +8363,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           `<tr><td><strong>Our offer</strong></td><td align="right"><strong>${esc(fmtMoney(math.total))}</strong></td></tr></table>`,
         ] : []),
         ...(pageLink ? [
-          `<p>${math && !math.premium ? "The comps, the rehab scope and what your seller nets" : "How we got to the number — the comps, the rehab scope and what your seller nets"}: ` +
+          `<p>${math && !math.premium ? "The" : "How we got to the number — the"} comps${offer.scope?.length ? ", the rehab scope" : ""} and what your seller nets: ` +
           `<a href="${esc(pageLink)}">${esc(pageLink)}</a></p>`,
         ] : []),
         `<p>Attached:</p><ul>${picked.map(([, label]) => `<li>${esc(label)}</li>`).join("")}</ul>`,
