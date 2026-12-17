@@ -23,7 +23,7 @@ import { ChevronDown, Ellipsis, ExternalLink, History, Loader2, MessageSquareWar
 import { CARD_STAGES, CARD_STAGE_LABEL } from "@shared/ghl-stages.js";
 import { annotateCurrent } from "@shared/current-offer.js";
 import { BTN, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
-import { heldLine, needWhy, passesLine } from "./needs-view.js";
+import { heldLine, keepsNeed, needWhy, passesLine } from "./needs-view.js";
 import { draftButton } from "./pane-model.js";
 import { passAtOf } from "./offer-place.js";
 import StarButton from "./StarButton.jsx";
@@ -237,14 +237,22 @@ export function NeedsMattLine({ contactId, party, need: rows = null, held = null
   const loaded = useLoad(on && card === undefined ? ghlCardKey(contactId) : null, () => getGhlCard(contactId), { maxAgeMs: 120000 });
   if (!on) return null;
   const data = card !== undefined ? card : loaded.data;
-  const need = rows?.why ? rows : data?.needsMatt;
-  if (!need?.why && held) return <p className="mt-1 text-sm leading-snug text-rose-800"><span className="font-semibold">Needs you:</span> {heldLine(held)}</p>;
-  if (!need?.why && !(data?.key === "needsMatt" && data?.status === "open")) return null;
-  if (!need?.why) return <p className="mt-0.5 text-xs text-slate-500">Nothing open for you on file: what needed you is done, or the card was moved here by hand.</p>;
+  const item = rows?.why ? rows : data?.needsMatt;
+  // A card's item names no house: with one open that can't pass, it doesn't say so.
+  const passAtOfItem = (n) => (n === rows || !offer ? n.passAt : passAtOf(n, offer));
+  // Only what Offers → Needs you lists says "Needs you" (needs-view.js keepsNeed, Matt 2026-12-17).
+  // Of the rest, a house waiting for its price still says when it passes by itself.
+  const need = item?.why && keepsNeed(item) ? item : null;
+  if (!need && item?.why) {
+    const passes = item.kind === "price" ? passAtOfItem(item) : null;
+    return passes ? <p className="mt-1 text-xs text-slate-600">{passesLine(passes)} unless you price it</p> : null;
+  }
+  if (!need && held) return <p className="mt-1 text-sm leading-snug text-rose-800"><span className="font-semibold">Needs you:</span> {heldLine(held)}</p>;
+  if (!need && !(data?.key === "needsMatt" && data?.status === "open")) return null;
+  if (!need) return <p className="mt-0.5 text-xs text-slate-500">Nothing open for you on file: what needed you is done, or the card was moved here by hand.</p>;
   const why = needWhy(need);
   const landed = /waited/.test(why) ? "" : ago(need.at || need.landedAt);   // since when, as the row counts it
-  // A card's item names no house: with one open that can't pass, it doesn't say so.
-  const passAt = need === rows || !offer ? need.passAt : passAtOf(need, offer);
+  const passAt = passAtOfItem(need);
   return (
     <p className="mt-1 text-sm leading-snug text-rose-800">
       <span className="font-semibold">Needs you:</span> {why}

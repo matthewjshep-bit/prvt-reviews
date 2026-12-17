@@ -97,14 +97,14 @@ test("a card in Needs Matt says under their name why it's there, and when the bo
   const { NeedsMattLine, cardNote } = await import("../PaneParts.jsx");
   const inNeeds = { stage: "Needs Matt", key: "needsMatt", name: "Needs Matt", status: "open", open: 1,
     needsMatt: { kind: "price", why: "Price it on Lincoln St: the agent has waited 2 days for our number", landedAt: new Date(Date.now() - 3 * 3600000).toISOString(), passAt: "2026-11-01T22:00:00.000Z" } };
+  // A price isn't on Needs you since 2026-12-17: only the day the house passes by itself.
   const html = renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={inNeeds} />);
-  expect(html).toContain("The agent has waited 2 days for our number");
-  expect(html).not.toContain("3h ago");   // the sentence says how long already
-  expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ ...inNeeds, needsMatt: { ...inNeeds.needsMatt, kind: "paper", why: "They asked for proof of funds" } }} />)).toContain("3h ago");
+  expect(html).not.toContain("waited 2 days");
+  expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={{ ...inNeeds, needsMatt: { ...inNeeds.needsMatt, kind: "paper", reason: "proof_of_funds", why: "They asked for proof of funds" } }} />)).toContain("3h ago");
   expect(html).toMatch(/Passes automatically .+ unless you price it/);
   expect(cardNote(inNeeds)).not.toMatch(/old stage/);
   // The list's row says it without GHL, and once when both do (2026-12-16).
-  const row = { kind: "price", why: "They named 600K on Lincoln St: price it or pass", passAt: null };
+  const row = { kind: "yes", reason: "writing_up", why: "They named 600K on Lincoln St and are writing it up", passAt: null };
   expect(renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" need={row} card={null} />)).toContain("They named 600K on Lincoln St");
   const both = renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" need={row} card={inNeeds} />);
   expect(both.match(/Needs you:/g)).toHaveLength(1);
@@ -139,4 +139,23 @@ test("someone on no deal shows no deals in the companion", async () => {
   const { default: CompanionDeals } = await import("../CompanionDeals.jsx");
   expect(renderToStaticMarkup(<CompanionDeals rec={{ offers: [{ id: "plain", address: "1 No Deal St" }], deals: [] }} />)).toBe("");
   expect(renderToStaticMarkup(<CompanionDeals rec={null} />)).toBe("");
+});
+
+// 2026-12-17, Matt: Needs you is only a yes, an offer that didn't go out, or
+// proof of funds or paper. The open offer and this window said "Needs you" for
+// a held bot reply or a price the agent waited on, which the tab no longer lists.
+test("the line under their name says Needs you only for what's on the Needs you tab", async () => {
+  const { NeedsMattLine } = await import("../PaneParts.jsx");
+  const card = (needsMatt) => ({ stage: "Needs Matt", key: "needsMatt", name: "Needs Matt", status: "open", open: 1, needsMatt });
+  const line = (needsMatt, more = {}) => renderToStaticMarkup(<NeedsMattLine contactId={CONTACT} party="agent" card={card(needsMatt)} {...more} />);
+  expect(line({ kind: "paper", reason: "held_reply", why: "Their text is held for you: they asked if this is a bot" })).toBe("");
+  expect(line({ kind: "paper", reason: "sent_flagged", why: "The bot answered their text and flagged it for you: x" })).toBe("");
+  // A price item: never "Needs you" or how long they waited, only when the house passes by itself.
+  const price = line({ kind: "price", why: "Price it on Lincoln St: the agent has waited 2 days for our number", passAt: "2030-01-03T08:00:00Z" });
+  expect(price).not.toMatch(/Needs you|waited/);
+  expect(price).toMatch(/Passes automatically .+ unless you price it/);
+  expect(line({ kind: "price", why: "They named 600K on Lincoln St: price it or pass" })).toBe("");
+  // What stays says so.
+  expect(line({ kind: "yes", reason: "writing_up", why: "They're writing it up" })).toMatch(/Needs you:.*They.*writing it up/);
+  expect(line({ kind: "paper", reason: "proof_of_funds", why: "They asked for proof of funds" })).toMatch(/Needs you:.*proof of funds/);
 });

@@ -25,6 +25,9 @@
 .sf-act{border:1px solid #9cc5bd;background:white;color:#006957;border-radius:8px;padding:6px 14px;font-size:13px;font-weight:650;line-height:1.35}
 .sf-act:hover{background:#eaf4f2;border-color:var(--accent)}
 .sf-act:disabled{opacity:.5}
+.sf-edit{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:2px 0;font-size:12px;font-weight:600;color:#475569}
+.sf-edit:hover{color:#006957;text-decoration:underline}
+.sf-edit:disabled{opacity:.5}
 .sf-auto{font-size:13px;color:#486067}
 .sf-yours{font-weight:600;color:#006957}
 .sf-row .sf-passes,.sf-passes{font-size:12px;color:#91421b}
@@ -80,6 +83,7 @@
   .sf-why{grid-column:1/-1;margin-top:0}
   .sf-next{grid-column:1/-1;grid-row:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 12px}
   .sf-act{min-height:40px;padding-inline:18px}
+  .sf-edit{min-height:40px}
   .sf-search{flex-basis:100%;max-width:none}
 }
 @media(max-width:480px){

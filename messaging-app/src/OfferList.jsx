@@ -3,9 +3,10 @@
 // person, our number, one status word and one next step (offer-place.js), and
 // under them why it needs you. A click anywhere on the row opens it (it bubbles
 // from the name, which is the button a keyboard reaches); the button does the
-// one thing. Nothing here sends anything.
+// one thing, and Edit offer beside it opens the editor. Nothing here sends anything.
 
 import React, { useEffect, useState } from "react";
+import { Pencil } from "lucide-react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { shortMoney } from "@shared/deal-pulse.js";
 import { agreedNumber, nextStep, statusWord, theirNumber } from "./offer-place.js";
@@ -32,7 +33,9 @@ function Given({ offer }) {
 
 /**
  * <OfferRow offer ctx onOpen onAct onStar busy starBusy /> — onAct(action, offer) is the button's
- * press; onStar(offer, HOT_ON | HOT_OFF) the ★'s (StarButton.jsx: a star is Hot).
+ * press, and onAct("edit", offer) Edit offer's; onStar(offer, HOT_ON | HOT_OFF) the ★'s
+ * (StarButton.jsx: a star is Hot). Edit offer is on every row but a deal's and
+ * one whose button already opens the editor (Price it, Check the price, Review and send).
  */
 export function OfferRow({ offer: o, ctx, onOpen, onAct, onStar = null, busy = false, starBusy = false }) {
   const [street, ...city] = String(o.address || "No address yet").split(",");
@@ -41,6 +44,7 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, onStar = null, busy = f
   const theirs = theirNumber(o);
   const agreed = agreedNumber(o);
   const pricing = step?.action === "price" && !(Number(o.cashAmount) > 0);
+  const editable = onAct && !o.deal && step?.action !== "price";
   return (
     <li className="sf-row" onClick={onOpen}>
       {/* The ★ beside the house; the spot is kept on a row that can't take one, so the streets line up. */}
@@ -64,7 +68,15 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, onStar = null, busy = f
           {pricing && <Given offer={o} />}
         </span>
       )}
-      <span className="sf-next" onClick={step?.who === "you" ? own : undefined}><NextStep step={step} onAct={onAct ? () => onAct(step.action, o) : null} subject={street} busy={busy} /></span>
+      <span className="sf-next" onClick={step?.who === "you" ? own : undefined}>
+        {step && <NextStep step={step} onAct={onAct ? () => onAct(step.action, o) : null} subject={street} busy={busy} />}
+        {editable && (
+          <button type="button" className="sf-edit" aria-label={`Edit offer: ${street}`} title="Open the full offer to change it"
+            disabled={busy} onClick={(e) => { own(e); onAct("edit", o); }}>
+            <Pencil size={12} aria-hidden="true" /> Edit offer
+          </button>
+        )}
+      </span>
     </li>
   );
 }
