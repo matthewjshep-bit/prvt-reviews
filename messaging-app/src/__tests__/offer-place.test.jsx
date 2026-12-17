@@ -35,10 +35,10 @@ test("every current offer that isn't a deal is in exactly one tab; a deal and a 
   for (const id of ["deal", "closed", "replaced"]) expect(place[id], id).toBe(null);
   for (const o of book) if (!o.deal && !o.supersededBy) expect(keys, o.id).toContain(place[o.id]);
   const inTab = (key) => Object.keys(place).filter((id) => place[id] === key);
-  expect(inTab("needs")).toEqual(["stuck", "failed", "accepted-no-deal"]);
+  expect(inTab("needs")).toEqual(["failed", "accepted-no-deal"]);
   expect(inTab("notsent")).toEqual(["unpriced", "priced", "auto", "old-draft"]);
   expect(inTab("negotiating")).toEqual(["countered", "hot"]);
-  expect(inTab("active")).toEqual(["sent", "texted"]);
+  expect(inTab("active")).toEqual(["sent", "texted", "stuck"]);
   expect(inTab("done")).toEqual(["they-passed", "we-passed", "gone", "quiet"]);
   // Each has a status word, and everything still open says what's next.
   for (const o of book) {
@@ -105,10 +105,10 @@ test("a number worked out automatically says Check the price until a person stan
   const approved = { ...auto, approved: { amount: 300000, at: ago(1), by: "revise" } };
   expect(statusWord(approved, ctx).label).toBe("Priced");
   expect(nextStep(approved, ctx)).toMatchObject({ label: "Send", action: "send" });
-  // Hot doesn't skip the look.
+  // Hot doesn't skip the look, and waits at the top of Not sent yet.
   const hot = { ...auto, hot: { at: ago(1), by: "operator", reason: "agent is writing it up" } };
   expect(nextStep(hot, ctx)).toMatchObject({ label: "Check the price", action: "price" });
-  expect(nextStep(hot, ctx).why).toContain("our number hasn't gone out");
+  expect(placeOf(hot, ctx)).toBe("notsent");
 });
 
 // 2026-12-16: the row said Priced and Price it, and the same offer opened on Check the price.
@@ -153,19 +153,18 @@ test("what goes by itself says Automatic and when; what you stopped says so", ()
   expect(says({ who: null, kind: "stopped", label: "They opted out" }).text).toBe("They asked us to stop texting");
 });
 
-test("a live offer with nothing coming, or running late, needs you; one with a date ahead, a deal or our pass doesn't", () => {
-  const needs = (next, over = {}) => placeOf(out({ nextFollowUp: next, ...over }), ctx) === "needs";
-  expect(needs({ kind: "none", at: null, reason: "the nudges ran out" })).toBe(true);
-  expect(needs({ kind: "promise", who: "you", at: ago(0) })).toBe(true);
-  expect(needs({ kind: "checkin_due", who: "you", at: ago(1) })).toBe(true);
-  expect(needs({ kind: "verify_nudge", at: ago(1) })).toBe(true);
-  expect(needs({ kind: "offer_nudge", who: "machine", at: ago(2) })).toBe(true);
-  expect(needs({ kind: "promise", who: "you", at: inDays(4) })).toBe(false);
-  expect(needs({ kind: "offer_nudge", who: "machine", at: inDays(2) })).toBe(false);
-  expect(needs({ kind: "we_passed", at: null }, { status: "we_passed" })).toBe(false);
-  expect(needs({ kind: "none", at: null }, { supersededBy: { id: "y" } })).toBe(false);
-  expect(needs({ kind: "deal", at: null }, { deal: { stage: "under_contract" } })).toBe(false);
-  expect(askOf(out({ nextFollowUp: { kind: "none", at: null, reason: "the nudges ran out" } }), ctx).why).toContain("the nudges ran out");
+// 2026-12-17, Matt: a follow-up running late or with nothing coming isn't his to do.
+test("a live offer with nothing coming, or running late, stays on Active; our pass, a replaced offer and a deal are not there", () => {
+  const tab = (next, over = {}) => placeOf(out({ nextFollowUp: next, ...over }), ctx);
+  for (const next of [
+    { kind: "none", at: null, reason: "the nudges ran out" }, { kind: "promise", who: "you", at: ago(0) }, { kind: "checkin_due", who: "you", at: ago(1) },
+    { kind: "verify_nudge", at: ago(1) }, { kind: "offer_nudge", who: "machine", at: ago(2) }, { kind: "promise", who: "you", at: inDays(4) },
+    { kind: "offer_nudge", who: "machine", at: inDays(2) },
+  ]) expect(tab(next), next.kind).toBe("active");
+  expect(tab({ kind: "we_passed", at: null }, { status: "we_passed" })).toBe("done");
+  expect(tab({ kind: "none", at: null }, { supersededBy: { id: "y" } })).toBe(null);
+  expect(tab({ kind: "deal", at: null }, { deal: { stage: "under_contract" } })).toBe(null);
+  expect(askOf(out({ nextFollowUp: { kind: "none", at: null, reason: "the nudges ran out" } }), ctx)).toBe(null);
 });
 
 test("a letter that didn't go says why, in our words, with the button that fixes it", () => {
@@ -186,106 +185,89 @@ test("a countered offer says what they want", () => {
 
 /* ---------- who needs you (DAY-1: nothing waiting on a person is missing) ---------- */
 
-test("every Needs Matt item and every held reply is on the list once, with an offer or without", () => {
+test("every Needs Matt item still on Needs you is on the list once, with an offer or without", () => {
   const book = [
     out({ id: "elm", contactId: "a", address: "12 Elm St, Kent, WA" }), out({ id: "oak", contactId: "a", address: "4 Oak Ave, Kent, WA" }),
     row({ id: "birch", contactId: "b", status: "draft", cashAmount: 0, address: "1 Birch Ln, Kent, WA" }),
-    out({ id: "fir", contactId: "c", address: "3 Fir St, Kent, WA" }),
     out({ id: "pine", contactId: "d", address: "9 Pine Rd, Kent, WA" }), out({ id: "ash", contactId: "d", address: "8 Ash Ct, Kent, WA" }),
     out({ id: "live-deal", contactId: "e", status: "accepted", deal: { stage: "under_contract" } }),
   ];
   const needs = [
     { contactId: "a", kind: "yes", offerId: "oak", why: "They said yes on 4 Oak Ave", name: "Agent A" },          // on its offer
-    { contactId: "b", kind: "price", offerId: null, why: "Price it", name: "Agent B" },                             // their only open house
-    { contactId: "no-offer", kind: "price", offerId: null, why: "Price it on 77 New St: the agent has waited 6 days for our number", address: "77 New St, Kent, WA", name: "Agent F" },
-    { contactId: "e", kind: "paper", offerId: "live-deal", why: "Paperwork to sign", name: "Agent E" },             // the Deals page's
+    { contactId: "b", kind: "price", offerId: null, why: "Price it", name: "Agent B" },                             // not on Needs you
+    { contactId: "no-offer", kind: "paper", reason: "proof_of_funds", offerId: null, why: "They asked for proof of funds on 77 New St", address: "77 New St, Kent, WA", name: "Agent F" },
+    { contactId: "d", kind: "paper", rowKind: "undelivered", offerId: null, why: "Your answer didn't reach them: call or email", name: "Agent D" },  // two houses: can't tell
+    { contactId: "e", kind: "paper", rowKind: "paper_to_sign", offerId: "live-deal", why: "Paperwork to sign", name: "Agent E" },  // the Deals page's
   ];
-  const held = [
-    { draftId: "r1", contactId: "c", name: "Agent C", address: null, at: ago(1), text: "Is it still available?" },
-    { draftId: "r2", contactId: "d", name: "Agent D", address: null, at: ago(2), text: "Which one?" },               // two houses: can't tell
-    { draftId: "r3", contactId: "stranger", name: "Agent G", address: null, at: ago(3), text: "Do you buy land?" },
-    { draftId: "r4", contactId: "a", name: "Agent A", address: "4 Oak Ave, Kent, WA", at: ago(1), text: "Yes" },    // already there
-  ];
+  const held = [{ draftId: "r1", contactId: "stranger", name: "Agent G", address: null, at: ago(3), text: "Do you buy land?" }];
   const { rows, people } = placed(book, needs, held);
-  const onRows = rows.filter((o) => placeOf(o, ctx) === "needs").map((o) => o.id);
-  expect(onRows.sort()).toEqual(["birch", "fir", "oak"]);
-  expect(people.map((p) => p.contactId).sort()).toEqual(["d", "no-offer", "stranger"]);
-  expect(people.find((p) => p.contactId === "d")).toMatchObject({ houses: 2, ask: { label: "Reply", why: "They wrote: “Which one?”" } });
-  expect(people.find((p) => p.contactId === "no-offer")).toMatchObject({ address: "77 New St, Kent, WA", houses: 0, ask: { label: "Price it", action: "price" } });
-  // Nobody twice, and nobody missing but the live deal.
-  const who = [...rows.filter((o) => o.needsMatt || o.heldReply).map((o) => o.contactId), ...people.map((p) => p.contactId)];
-  expect(who.sort()).toEqual(["a", "b", "c", "d", "no-offer", "stranger"]);
+  expect(rows.filter((o) => placeOf(o, ctx) === "needs").map((o) => o.id)).toEqual(["oak"]);
+  expect(people.map((p) => p.contactId).sort()).toEqual(["d", "no-offer"]);
+  expect(people.find((p) => p.contactId === "d")).toMatchObject({ houses: 2, ask: { label: "Call or reply" } });
+  expect(people.find((p) => p.contactId === "no-offer")).toMatchObject({ address: "77 New St, Kent, WA", houses: 0 });
+  expect(placeOf(rows.find((o) => o.id === "birch"), ctx)).toBe("notsent");
 });
 
 test("an item goes on its house's current offer when a newer one replaced the one it names", () => {
   const rows = [out({ id: "old", contactId: "b", supersededBy: { id: "new" } }), out({ id: "new", contactId: "b" })];
-  const { rows: marked, people } = needsYou(rows, [{ contactId: "b", kind: "paper", offerId: "old", why: "They asked for proof of funds" }], []);
+  const { rows: marked, people } = needsYou(rows, [{ contactId: "b", kind: "paper", reason: "proof_of_funds", offerId: "old", why: "They asked for proof of funds" }], []);
   expect(marked.filter((o) => o.needsMatt).map((o) => o.id)).toEqual(["new"]);
   expect(people).toEqual([]);
   expect(needsYou(rows, [], []).rows).toBe(rows);
 });
 
-test("a held reply the list hasn't caught up with still shows, once for the agent, not on each of their houses", () => {
+test("an offer the bot holds a reply on stays in its own tab and says it waits on your reply", () => {
   const owed = { kind: "reply_owed", who: "you", at: ago(1) };
   const { rows, people } = placed([
     out({ id: "one", contactId: "a", address: "12 Elm St, Kent, WA", nextFollowUp: owed }), out({ id: "two", contactId: "a", address: "4 Oak Ave, Kent, WA", nextFollowUp: owed }),
-    out({ id: "three", contactId: "b", nextFollowUp: owed }),
+    out({ id: "three", contactId: "b", status: "countered", counter: { amount: 340000 }, nextFollowUp: owed }),
   ]);
-  expect(people.map((p) => p.contactId)).toEqual(["a"]);
-  expect(rows.filter((o) => o.heldReply).map((o) => o.id)).toEqual(["three"]);
-  expect(nextStep(rows.find((o) => o.id === "one"), ctx).text).toBe("Waiting on your reply to them");
+  expect(people).toEqual([]);
+  expect(rows.map((o) => placeOf(o, ctx))).toEqual(["active", "active", "negotiating"]);
+  expect(nextStep(rows[0], ctx)).toMatchObject({ who: "auto", text: "Waiting on your reply to them" });
 });
 
-test("an agent who already has our number is owed an answer, not a price", () => {
+test("an agent who already has our number and named theirs is on Active, not Needs you", () => {
   const { rows } = placed([out({ id: "named", contactId: "a", address: "12 Elm St, Kent, WA" })], [{ contactId: "a", kind: "price", offerId: "named", why: "They named 600K on 12 Elm St: price it or pass", passAt: inDays(2) }]);
-  expect(nextStep(rows[0], ctx)).toMatchObject({ label: "Reply", action: "reply", why: "They named 600K", passes: "" });
+  expect(placeOf(rows[0], ctx)).toBe("active");
+  expect(rows[0].needsMatt).toBeUndefined();
 });
 
 // 2026-12-16 review: a sent house read "Passes automatically soon" and sat
 // above people who had waited longer. The clock only passes a draft nothing
 // went out on and nobody started pricing (ghl-broker/needs-matt.js passUnpriced).
-test("only an unsent, unpriced draft says it passes by itself; an offer that went out waits its turn", () => {
+test("only an unsent, unpriced draft says it passes by itself; an offer that went out never does", () => {
   const due = { kind: "price", why: "They named 600K", at: ago(2), passAt: ago(1) };
-  const { rows } = placed([
+  const { rows, people } = placed([
     out({ id: "went-out", contactId: "a", address: "12 Elm St, Kent, WA" }),
     out({ id: "texted", contactId: "b", address: "4 Oak Ave, Kent, WA", status: "new", sends: [], floatSentAt: ago(3) }),
     row({ id: "priced-draft", contactId: "c", status: "draft", address: "1 Birch Ln, Kent, WA" }),
     row({ id: "unpriced-draft", contactId: "d", status: "draft", cashAmount: 0, address: "3 Fir St, Kent, WA" }),
-    out({ id: "waited-longer", contactId: "e", address: "9 Pine Rd, Kent, WA" }),
   ], [
     { ...due, contactId: "a", offerId: "went-out" }, { ...due, contactId: "b", offerId: "texted" },
     { ...due, contactId: "c", offerId: "priced-draft" }, { ...due, contactId: "d", offerId: "unpriced-draft" },
-    { contactId: "e", kind: "paper", offerId: "waited-longer", why: "They asked for proof of funds", at: ago(15) },
     { ...due, contactId: "f", offerId: "not-in-the-book", address: "77 New St, Kent, WA" },
   ]);
-  const step = (id) => nextStep(rows.find((o) => o.id === id), ctx);
+  const find = (id) => rows.find((o) => o.id === id);
   for (const id of ["went-out", "texted", "priced-draft"]) {
-    expect(step(id).passes, id).toBe("");
-    expect(askOf(rows.find((o) => o.id === id), ctx).passAt, id).toBe(null);
+    expect(find(id).passAt, id).toBeUndefined();
+    expect(nextStep(find(id), ctx).passes ?? "", id).toBe("");
   }
-  expect(step("unpriced-draft").passes).toBe("Passes automatically soon");
-  const order = rows.filter((o) => placeOf(o, ctx) === "needs").sort(orderOf("needs", ctx)).map((o) => o.id);
-  expect(order[0]).toBe("unpriced-draft");
-  expect(order.indexOf("waited-longer")).toBeLessThan(order.indexOf("went-out"));
-  // A line about no offer in the book can't say what the clock will do.
-  const { people } = placed([], [{ ...due, contactId: "f", offerId: "not-in-the-book", address: "77 New St, Kent, WA" }]);
-  expect(people[0].ask.passAt).toBe(null);
+  expect(placeOf(find("unpriced-draft"), ctx)).toBe("notsent");
+  expect(nextStep(find("unpriced-draft"), ctx).passes).toBe("Passes automatically soon");
+  expect(people).toEqual([]);
 });
 
 // 2026-12-16: a fresh "they're writing it up" sat 24th of 38, under every older question.
-test("Needs you reads anyone who said yes first, then a house passing within a day, then whoever has waited longest, then our own loose ends", () => {
+test("Needs you reads anyone who said yes first, then whoever has waited longest, then our own letter that didn't go", () => {
   const need = (kind, waited, more = {}) => ({ needsMatt: { kind, at: ago(waited), landedAt: ago(0), why: "x", ...more } });
   const rows = [
-    out({ id: "question", ...need("paper", 5) }), out({ id: "our-own", nextFollowUp: { kind: "none", at: null } }),
-    row({ id: "unpriced", status: "draft", cashAmount: 0, ...need("price", 9, { passAt: inDays(1.2) }) }),
-    row({ id: "passes-today", status: "draft", cashAmount: 0, ...need("price", 3, { passAt: inDays(0.4) }) }), row({ id: "passes-now", status: "draft", cashAmount: 0, ...need("price", 2, { passAt: inDays(0.1) }) }),
-    out({ id: "held", heldReply: { contactId: "q", at: ago(1), text: "When can you close?" } }),
+    out({ id: "question", ...need("paper", 5, { reason: "proof_of_funds" }) }), out({ id: "our-own", sends: went(1, false) }),
+    out({ id: "paper", ...need("paper", 2, { rowKind: "paper_to_sign" }) }),
     out({ id: "yes-today", ...need("yes", 0, { reason: "writing_up" }) }), out({ id: "yes-before", ...need("yes", 1, { reason: "approve" }) }),
     out({ id: "accepted", status: "accepted", statusAt: ago(2) }),
-    // Their question is held, and they've already agreed our price.
-    out({ id: "agreed", agreed: { amount: 300000, at: ago(1), via: "acceptance" }, heldReply: { contactId: "r", at: ago(0.5), text: "What's next?" } }),
   ];
-  const want = ["accepted", "yes-before", "agreed", "yes-today", "passes-now", "passes-today", "unpriced", "question", "held", "our-own"];
+  const want = ["accepted", "yes-before", "yes-today", "question", "paper", "our-own"];
   expect([...rows].sort(orderOf("needs", ctx)).map((o) => o.id)).toEqual(want);
   expect([...rows].sort((a, b) => byNeed(askOf(a, ctx), askOf(b, ctx))).map((o) => o.id)).toEqual(want);
   expect(TABS[0].hint).toMatch(/said yes is first/);
@@ -313,24 +295,21 @@ test("the Offers chip is the Needs you count, and moves with the list and what y
     row({ id: "lot", contactId: "e", status: "draft", cashAmount: 0, lane: "luxury" }),
   ];
   const needs = [
-    { contactId: "a", kind: "paper", offerId: "elm", why: "They asked for proof of funds", at: ago(2), readAt },
-    { contactId: "b", kind: "price", offerId: "birch", why: "Price it", at: ago(1), readAt },
-    { contactId: "no-offer", kind: "price", why: "Price it on 77 New St", address: "77 New St, Kent, WA", readAt },
+    { contactId: "a", kind: "paper", reason: "proof_of_funds", offerId: "elm", why: "They asked for proof of funds", at: ago(2), readAt },
+    { contactId: "b", kind: "price", offerId: "birch", why: "Price it", at: ago(1), readAt },                  // not on Needs you
+    { contactId: "no-offer", kind: "yes", why: "They said yes on 77 New St", address: "77 New St, Kent, WA", readAt },
   ];
-  const held = [{ draftId: "r1", contactId: "d", address: null, at: ago(1), text: "Is it still available?" }];
+  const held = [{ draftId: "r1", contactId: "d", address: null, at: ago(1), text: "Is it still available?" }];   // not on Needs you
   const only = (o) => o.lane !== "luxury";
   const count = (list = needs, more = {}) => offersNeedCount(book, list, held, { only, now: NOW, ...more });
   // What Offers → Needs you lists: rows plus lines about no single offer.
   const { rows, people } = needsYou(annotateCurrent(book.filter(only)), needs, held, { now: NOW });
   expect(count()).toBe(rows.filter((o) => placeOf(o, ctx) === "needs").length + people.length);
-  expect(count()).toBe(5);
+  expect(count()).toBe(2);
   // A new yes read by the poll, wherever you are.
-  expect(count([...needs, { contactId: "f", kind: "yes", why: "They said yes", readAt }])).toBe(6);
-  // You answered the agent with the held reply, from any page.
-  expect(count(needs, { replied: new Map([["d", { at: NOW - 1000, sent: true }]]) })).toBe(4);
-  // You sent our number on the house they were waiting on (the editor's save patches the book).
-  const sentNow = book.map((o) => (o.id === "birch" ? { ...o, status: "sent", cashAmount: 300000, sends: [{ ts: new Date(NOW - 1000).toISOString(), results: { sms: { ok: true } } }] } : o));
-  expect(offersNeedCount(sentNow, needs, held, { only, now: NOW })).toBe(4);
+  expect(count([...needs, { contactId: "f", kind: "yes", why: "They said yes", readAt }])).toBe(3);
+  // You answered the agent who asked for proof of funds, from any page.
+  expect(count(needs, { replied: new Map([["a", { at: NOW - 1000, sent: true }]]) })).toBe(1);
   expect(offersNeedCount(null, needs, held, { only, now: NOW })).toBe(null);
 });
 
@@ -338,20 +317,16 @@ test("the Offers chip is the Needs you count, and moves with the list and what y
 
 test("a row you just answered leaves Needs you at once, and comes back only if the list still has it later", () => {
   const readAt = ago(0.005);   // seven minutes ago
-  const book = [out({ id: "asks", contactId: "a" }), out({ id: "waits", contactId: "b" }), row({ id: "unpriced", contactId: "c", status: "draft", cashAmount: 0 })];
+  const book = [out({ id: "asks", contactId: "a" }), out({ id: "signs", contactId: "b" })];
   const needs = [
-    { contactId: "a", kind: "paper", offerId: "asks", why: "They asked for proof of funds", at: ago(1), readAt },
-    { contactId: "c", kind: "price", offerId: "unpriced", why: "Price it", at: ago(1), readAt },
+    { contactId: "a", kind: "paper", reason: "proof_of_funds", offerId: "asks", why: "They asked for proof of funds", at: ago(1), readAt },
+    { contactId: "b", kind: "paper", reason: "paper_ask", offerId: "signs", why: "They sent paper to sign", at: ago(1), readAt },
   ];
-  const held = [{ draftId: "d", contactId: "b", address: null, at: ago(1), text: "Which house?" }];
-  const left = (replied, now = NOW, list = needs) => needsYou(annotateCurrent(book), list, held, { replied: new Map(replied), now }).rows.filter((o) => o.needsMatt || o.heldReply).map((o) => o.id);
-  expect(left([])).toEqual(["asks", "waits", "unpriced"]);
-  expect(left([["a", { at: NOW, sent: true }]])).toEqual(["waits", "unpriced"]);
-  expect(left([["b", { at: NOW, sent: true }]])).toEqual(["asks", "unpriced"]);
-  // Binning the bot's words answers the held reply, not what they asked for.
-  expect(left([["a", { at: NOW, sent: false }], ["b", { at: NOW, sent: false }]])).toEqual(["asks", "unpriced"]);
-  // A text isn't a price: they're still waiting for our number.
-  expect(left([["c", { at: NOW, sent: true }]])).toEqual(["asks", "waits", "unpriced"]);
+  const left = (replied, now = NOW, list = needs) => needsYou(annotateCurrent(book), list, [], { replied: new Map(replied), now }).rows.filter((o) => o.needsMatt).map((o) => o.id);
+  expect(left([])).toEqual(["asks", "signs"]);
+  expect(left([["a", { at: NOW, sent: true }]])).toEqual(["signs"]);
+  // Binning the bot's words isn't answering them.
+  expect(left([["a", { at: NOW, sent: false }]])).toEqual(["asks", "signs"]);
   // The list was read again after the reply and still has them: believe it.
   const later = NOW + 20 * 60000;
   expect(left([["a", { at: NOW, sent: true }]], later, needs.map((n) => ({ ...n, readAt: new Date(later).toISOString() })))).toContain("asks");
@@ -368,14 +343,6 @@ test("approving the number, sending it or closing the house settles its line at 
   expect(doneSince(price, out({ sends: [{ ts: now, channels: ["sms"], results: { sms: { ok: true } } }] }), null, NOW)).toBe(true);
   expect(doneSince(price, row({ status: "we_passed", statusAt: now }), null, NOW)).toBe(true);
   expect(doneSince(price, row({ status: "we_passed", statusAt: ago(3) }), null, NOW)).toBe(false);
-});
-
-test("a held reply says what they wrote and, in plain words, why ours didn't go", () => {
-  const { rows } = placed([out({ id: "h", contactId: "a" })], [], [{ draftId: "d", contactId: "a", address: null, at: ago(1), text: "Which house?", reason: "asked if this is a bot" }]);
-  const step = nextStep(rows[0], ctx);
-  expect(step.why).toBe("They wrote: “Which house?”");
-  expect(step.note).toBe("The bot wrote a reply but didn't send it: they asked if they're talking to a bot.");
-  expect(step.title).toBe("asked if this is a bot");
 });
 
 /* ---------- small things ---------- */
@@ -418,25 +385,23 @@ test("an agent's older item doesn't hide Price it on a house they sent after it"
   // The call is still asked for, once, on its own line.
   expect(people).toHaveLength(1);
   expect(people[0]).toMatchObject({ contactId: "a", ask: { label: "Call or reply" } });
-  // A price item with no house named still goes on the one waiting for our number.
+  // A price item is not on Needs you: the house waits on Not sent yet with Price it.
   const priced = placed(book, [{ ...undelivered, kind: "price", rowKind: "price_it", why: "Price it: the agent has waited 5 hours for our number" }]);
-  expect(priced.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
+  expect(priced.rows.find((o) => o.id === "new-house").needsMatt).toBeUndefined();
+  expect(placeOf(priced.rows.find((o) => o.id === "new-house"), ctx)).toBe("notsent");
   expect(priced.people).toEqual([]);
 });
 
-// Same walk: with nothing else open for that agent, the new house sat under
-// Not sent yet until the Needs Matt list was read again (every 15 minutes),
-// and not at all while the agent had another item on it.
-test("a house an agent sent us waits in Needs you for its price, even before the list names it", () => {
+// Same walk: a house an agent sent us waits for its price. Since 2026-12-17
+// (Matt) that is Not sent yet, not Needs you.
+test("a house an agent sent us waits on Not sent yet with Price it, even before the list names it", () => {
   const bare = { autoUnderwrite: { jobId: "j9", draftOnly: true, held: ["ready for your comps — you price it"] } };
   const sent = row({ id: "sent-house", status: "draft", cashAmount: 0, createdAt: ago(0.1), ...bare });
-  expect(placeOf(sent, ctx)).toBe("needs");
-  expect(nextStep(sent, ctx)).toMatchObject({ label: "Price it", action: "price" });
-  expect(askOf(sent, ctx).why).toMatch(/sent us this house/i);
-  // One you started yourself, or one you've priced, is yours to finish: Not sent yet.
+  expect(placeOf(sent, ctx)).toBe("notsent");
+  expect(askOf(sent, ctx)).toBe(null);
+  expect(nextStep(sent, ctx)).toMatchObject({ who: "you", label: "Price it", action: "price" });
   expect(placeOf(row({ status: "draft", cashAmount: 0 }), ctx)).toBe("notsent");
   expect(placeOf({ ...sent, cashAmount: 250000, approved: { amount: 250000, at: ago(0), by: "operator" } }, ctx)).toBe("notsent");
-  // Passed on, or untouched for two weeks: not on Needs you.
   expect(placeOf({ ...sent, status: "we_passed" }, ctx)).toBe("done");
   expect(placeOf({ ...sent, createdAt: ago(30), updatedAt: ago(30) }, ctx)).toBe("notsent");
 });
@@ -456,41 +421,17 @@ test("a priced offer nobody sent says the bot's number text waits for you when i
 });
 
 // 2026-12-16 walk (N1): an agent's answer from us never reached them, and that
-// item named no house. They sent a new house, we priced it, and the item moved
-// onto it. When they countered on it, the row and the open offer kept "Call or
-// reply" and the old reason, the counter didn't show, and the bot's held
-// answer to it was dropped.
-test("an older item that names no house never hides a counter, a held reply or a yes on a house of theirs, and still shows on its own line", () => {
+// item named no house. It went on a house of theirs that waited on a yes of its
+// own, and hid it.
+test("an older item that names no house never hides a yes on a house of theirs, and still shows on its own line", () => {
   const old = row({ id: "old", contactId: "a", status: "we_passed", address: "12 Elm St, Kent, WA", createdAt: ago(20) });
   const priced = row({ id: "new-house", contactId: "a", status: "draft", cashAmount: 320000, address: "4 Oak Ave, Kent, WA", createdAt: ago(0.5) });
   const undelivered = { contactId: "a", kind: "paper", rowKind: "undelivered", offerId: null, address: null, why: "Your answer didn't reach them (the carrier blocked it): call or email", at: ago(1), name: "Agent A" };
-  const counter = { draftId: "r1", contactId: "a", name: "Agent A", address: "4 Oak Ave, Kent, WA", at: ago(0.1), text: "Seller would do 380 on Oak.", reason: "their 380K vs our unsent 320K on 4 Oak Ave: float ours or pass" };
 
-  // Before the counter, the call goes on their one priced house, as it always has.
+  // The call goes on their one priced house.
   const before = placed([old, priced], [undelivered]);
   expect(before.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
   expect(before.people).toEqual([]);
-
-  // The counter is on its house, with Reply and their words; the call is a line of its own.
-  const after = placed([old, priced], [undelivered], [counter]);
-  const house = after.rows.find((o) => o.id === "new-house");
-  expect(house.needsMatt).toBeUndefined();
-  expect(house.heldReply).toBe(counter);
-  expect(nextStep(house, ctx)).toMatchObject({ who: "you", label: "Reply", action: "reply", why: "They wrote: “Seller would do 380 on Oak.”" });
-  expect(after.people).toHaveLength(1);
-  expect(after.people[0]).toMatchObject({ contactId: "a", ask: { label: "Call or reply", why: "Your answer didn't reach them (the carrier blocked it): call or email" } });
-  expect(offersNeedCount([old, priced], [undelivered], [counter], { now: NOW })).toBe(2);
-
-  // A held reply that names no house goes on their one open house the same way.
-  const bare = placed([old, priced], [undelivered], [{ ...counter, address: null }]);
-  expect(bare.rows.find((o) => o.id === "new-house").heldReply).toBeTruthy();
-  expect(bare.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
-
-  // A held reply on one house of an agent with several still shows beside their call.
-  const oak2 = out({ id: "oak2", contactId: "a", address: "9 Pine Rd, Kent, WA" });
-  const several = placed([old, priced, oak2], [undelivered], [counter]);
-  expect(several.rows.find((o) => o.id === "new-house").heldReply).toBe(counter);
-  expect(several.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
 
   // A yes on their house keeps Mark under contract; the call is its own line.
   const yes = out({ id: "yes-house", contactId: "a", address: "4 Oak Ave, Kent, WA", status: "accepted", statusAt: ago(0.2) });
@@ -498,11 +439,12 @@ test("an older item that names no house never hides a counter, a held reply or a
   expect(withYes.rows.find((o) => o.id === "yes-house").needsMatt).toBeUndefined();
   expect(nextStep(withYes.rows.find((o) => o.id === "yes-house"), ctx)).toMatchObject({ label: "Mark under contract", action: "deal" });
   expect(withYes.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
+  expect(offersNeedCount([old, yes], [undelivered], [], { now: NOW })).toBe(2);
 
-  // The item is the held reply itself: one line says both, as before.
-  const sameDraft = { ...undelivered, rowKind: "draft_waiting", reason: "held_reply", why: "Their text is held for you: counter is a person's call" };
-  const one = placed([old, priced], [sameDraft], [{ ...counter, address: null }]);
-  expect(one.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
+  // The item is a held bot reply: not on Needs you at all.
+  const heldItem = { ...undelivered, rowKind: "draft_waiting", reason: "held_reply", why: "Their text is held for you: counter is a person's call" };
+  const one = placed([old, priced], [heldItem], [{ draftId: "r1", contactId: "a", address: null, at: ago(0.1), text: "380?" }]);
+  expect(one.rows.find((o) => o.id === "new-house").needsMatt).toBeUndefined();
   expect(one.rows.find((o) => o.id === "new-house").heldReply).toBeUndefined();
   expect(one.people).toEqual([]);
 });
@@ -532,8 +474,8 @@ test("the offers we're negotiating, hot or countered, are on one Negotiating tab
   expect(TABS.find((t) => t.key === "negotiating").label).toBe("Negotiating");
   const hot = out({ id: "hot", hot: { at: ago(1), by: "operator" } });
   const countered = out({ id: "countered", status: "countered", counter: { amount: 340000 } });
-  // Hot, and a reply waits on you: on Needs you, and still on Negotiating, with its button.
-  const hotStuck = out({ id: "hot-stuck", hot: { at: ago(2), by: "operator" }, nextFollowUp: { kind: "none", at: null } });
+  // Hot, and they said yes: on Needs you, and still on Negotiating, with its button.
+  const hotStuck = out({ id: "hot-stuck", hot: { at: ago(2), by: "operator" }, needsMatt: { kind: "yes", reason: "writing_up", why: "They're writing it up", at: ago(1) } });
   const sent = out({ id: "sent" });
   const passed = row({ id: "passed", status: "passed", hot: { at: ago(1), by: "operator" } });
   const deal = out({ id: "deal", status: "accepted", hot: { at: ago(1), by: "operator" }, deal: { stage: "under_contract" } });
@@ -556,4 +498,68 @@ test("Negotiating reads hot first, then countered, the newest news first in each
     out({ id: "hot-new", hot: { at: ago(1), by: "operator" } }),
   ];
   expect(rows.slice().sort(order).map((o) => o.id)).toEqual(["hot-new", "hot-old", "counter-new", "counter-old"]);
+});
+
+/* ---------- 2026-12-17, Matt: Needs you is only what truly needs him ---------- */
+// "the bot is inaccurately flagging a bunch of stuff that doesn't actually need
+// me": 94 lines live, ~57 of them held bot replies and ~22 "the agent has
+// waited". He kept three things: they said yes, our offer didn't go out, and
+// proof of funds or paper to sign.
+
+const item = (over) => ({ contactId: "c-x", kind: "paper", reason: "", why: "x", at: ago(1), ...over });
+
+test("a reply the bot held, a price the agent has waited on, a stuck follow-up and a countered offer the bot held a reply on are not on Needs you", () => {
+  const priced = out({ id: "held-on", contactId: "h1", status: "countered", counter: { amount: 350000 } });
+  const waiting = row({ id: "to-price", contactId: "p1", status: "draft", cashAmount: 0, createdAt: ago(3), autoUnderwrite: { draftOnly: true } });
+  const stuck = out({ id: "stuck", contactId: "s1", nextFollowUp: { kind: "none", at: null } });
+  const late = out({ id: "late", contactId: "l1", nextFollowUp: { who: "machine", kind: "offer_nudge", at: ago(4) } });
+  const unsure = out({ id: "unsure", contactId: "u1", nextFollowUp: { who: "machine", kind: "verify_nudge", at: ago(1) } });
+  const owed = out({ id: "owed", contactId: "o1", nextFollowUp: { who: "you", kind: "promise", at: ago(1) } });
+  const starredUnsent = row({ id: "hot-unsent", contactId: "q1", status: "new", hot: { at: ago(0), by: "operator" } });
+  const needs = [
+    item({ contactId: "p1", kind: "price", reason: "number_owed", offerId: "to-price", why: "Price it on 101 Sample Ln: the agent has waited 6 days for our number", passAt: inDays(1) }),
+    item({ contactId: "h1", reason: "held_reply", offerId: "held-on", why: "Their text on 101 Sample Ln is held for you: a counter is a person's call" }),
+    item({ contactId: "z1", reason: "sent_flagged", why: "The bot answered their text and flagged it for you: x" }),
+    item({ contactId: "z2", reason: "lane", why: "They offered land: the bot's no is held, it's yours to look at" }),
+    item({ contactId: "z3", kind: "price", reason: "asked_our_number", why: "They asked what we'd pay on 5 Elm: price it or pass" }),
+  ];
+  const held = [{ draftId: "d1", contactId: "h1", name: "Agent h", address: null, at: ago(1), text: "can you do 350?", reason: "needs a person: a counter is a person's call" },
+    { draftId: "d2", contactId: "n1", name: "Agent n", address: null, at: ago(1), text: "hi", reason: "needs a person: reads like a machine" }];
+  const list = [priced, waiting, stuck, late, unsure, owed, starredUnsent];
+  const { rows, people } = placed(list, needs, held);
+  expect(people).toEqual([]);
+  for (const o of rows) expect(placeOf(o, ctx), o.id).not.toBe("needs");
+  const at = Object.fromEntries(rows.map((o) => [o.id, placeOf(o, ctx)]));
+  expect(at["held-on"]).toBe("negotiating");
+  expect(at["to-price"]).toBe("notsent");
+  expect(at["hot-unsent"]).toBe("notsent");
+  for (const id of ["stuck", "late", "unsure", "owed"]) expect(at[id], id).toBe("active");
+});
+
+test("they said yes, our offer didn't go out, and proof of funds or paper to sign are still on Needs you", () => {
+  const yes = out({ id: "yes", contactId: "y1" });
+  const accepted = out({ id: "accepted", contactId: "a1", status: "accepted" });
+  const failed = out({ id: "failed", contactId: "f1", sends: went(1, false) });
+  const pof = out({ id: "pof", contactId: "pf" });
+  const needs = [
+    item({ contactId: "y1", kind: "yes", reason: "writing_up", offerId: "yes", why: "They're writing it up on 101 Sample Ln: send the terms" }),
+    item({ contactId: "pf", reason: "proof_of_funds", offerId: "pof", why: "They asked for proof of funds" }),
+    item({ contactId: "b1", reason: "undelivered", rowKind: "undelivered", why: "Your answer didn't reach them (the carrier blocked it): call or email" }),
+    item({ contactId: "s1", reason: "", rowKind: "paper_to_sign", why: "Paper to sign" }),
+  ];
+  const { rows, people } = placed([yes, accepted, failed, pof], needs, []);
+  const at = Object.fromEntries(rows.map((o) => [o.id, placeOf(o, ctx)]));
+  for (const id of ["yes", "accepted", "failed", "pof"]) expect(at[id], id).toBe("needs");
+  expect(people.map((p) => p.contactId).sort()).toEqual(["b1", "s1"]);
+});
+
+test("a house waiting for your price is on Not sent yet with Price it, says when it passes by itself, and never says how long the agent has waited", () => {
+  const waiting = row({ id: "to-price", contactId: "p1", status: "draft", cashAmount: 0, createdAt: ago(3), autoUnderwrite: { draftOnly: true } });
+  const needs = [item({ contactId: "p1", kind: "price", reason: "number_owed", offerId: "to-price", why: "Price it on 101 Sample Ln: the agent has waited 6 days for our number", passAt: inDays(1) })];
+  const [o] = placed([waiting], needs, []).rows;
+  expect(placeOf(o, ctx)).toBe("notsent");
+  const step = nextStep(o, ctx);
+  expect(step).toMatchObject({ who: "you", label: "Price it", action: "price" });
+  expect(step.passes).toMatch(/^Passes automatically /);
+  expect(JSON.stringify(step)).not.toMatch(/waited/);
 });
