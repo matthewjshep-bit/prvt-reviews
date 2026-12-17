@@ -111,3 +111,33 @@ describe("the send window", () => {
     expect(checkProblem({ error: "timed out" })).toBe("Couldn't check it: timed out");
   });
 });
+
+// 2026-12-16 round 3 walk W6: a house the app found, opened to price, showed "Cash offer $258,750" and a flip
+// profit before anyone typed an ARV or repairs: the form stood the agent's asking price in for the ARV. With
+// automatic pricing off that reads as the app's price. The form waits for an ARV (or your own number).
+describe("the cash offer before an ARV", () => {
+  const where = "41 Maple St, Tacoma, WA 98402";
+  const priceIt = (inputs = {}) => ({ id: "d7", status: "draft", contactId: "c1", address: where,
+    autoUnderwrite: { draftOnly: true, held: ["ready for your comps — you price it"] },
+    draft: { mode: "existing", inputs: { address: where, askingPrice: "385,000", ...inputs } } });
+  const NewOffer = async () => (await import("../NewOffer.jsx")).default;
+
+  test("with automatic pricing off, a house nobody has put an ARV on shows no cash offer", async () => {
+    const Form = await NewOffer();
+    const html = renderToStaticMarkup(<Form settings={{}} restore={priceIt()} />);
+    expect(html).not.toContain("Est. flip profit");
+    expect(html).not.toMatch(/>Cash offer</);
+    expect(html).toContain("Enter an ARV and repairs to see your offer.");
+  });
+
+  test("an ARV you typed, or your own number, shows the cash offer", async () => {
+    const Form = await NewOffer();
+    expect(renderToStaticMarkup(<Form settings={{}} restore={priceIt({ arv: "450,000", repairs: "50,000" })} />)).toMatch(/>Cash offer</);
+    expect(renderToStaticMarkup(<Form settings={{}} restore={priceIt({ priceOverride: "250,000" })} />)).toMatch(/>Cash offer</);
+  });
+
+  test("with automatic pricing on, the asking price stands in for the ARV as before", async () => {
+    const Form = await NewOffer();
+    expect(renderToStaticMarkup(<Form settings={{ autoPricing: { enabled: true } }} restore={priceIt()} />)).toMatch(/>Cash offer</);
+  });
+});

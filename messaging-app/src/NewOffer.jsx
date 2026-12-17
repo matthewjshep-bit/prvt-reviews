@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronDown, ChevronUp, ExternalLink, FileText, Layers, Loader2, Maximize2, Plus, RotateCcw, Save, Search, Send, Trash2, X } from "lucide-react";
 import { flipMargin } from "@shared/flip-margin.js";
-import { calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
+import { autoPricingOn, calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
 import { buyerCeiling } from "@shared/post-mortem.js";
 import { checksFor, combineChecks } from "@shared/underwrite-checks.js";
 import { ASSET_TYPE_LABELS, MH_LAND, MH_LAND_LABELS, assetFromHomeType } from "@shared/asset-type.js";
@@ -1220,14 +1220,21 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     // percentage, watch the field change, and the offer never moved.
     [settings, priced, underwriteMode, feeOverride, uwOverrides, offerExpires, letterTerms]);
 
+  // With automatic pricing off the form shows no number a person didn't make:
+  // the agent's asking price no longer stands in for a blank ARV, so a house
+  // opened to price says what it needs instead of "Cash offer $258,750"
+  // (2026-12-16, review W6). Your own number, or a sent letter, still prices.
+  const noArvYet = uwModel === "comps" && !autoPricingOn(settings) && !hasPaper(row)
+    && !moneyNum(inputs.arv) && !moneyNum(inputs.priceOverride);
   const calc = useMemo(() => {
     try {
       if (uwModel !== "comps") return buildUnderwriteCalc({ model: uwModel, deal: uwDeal, inputs, settings: effSettings });
+      if (noArvYet) return null;
       return calculateOffers(inputs, effSettings);
     } catch {
       return null;
     }
-  }, [inputs, effSettings, uwModel, uwDeal]);
+  }, [inputs, effSettings, uwModel, uwDeal, noArvYet]);
   // The analyzer's full answer (tests, metrics, flags) for the income and land panes.
   const uwRun = useMemo(
     () => (uwModel === "comps" ? null : runAnalyzer(uwModel, { ...uwDeal, askingPrice: moneyNum(inputs.askingPrice) })),
