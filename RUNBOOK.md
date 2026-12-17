@@ -259,6 +259,16 @@ handoff, which floats the number or sends on a clean run. Plain Send never
 hands it to the bot, which would float the number you're about to send. A
 second publish of the same row answers 409.
 
+Close the send window without sending and the offer is priced and nothing went
+out, so the float timer texts our number by itself `floatAfterHours` after it
+was priced (`timerMoves`; the same on main). That text goes by itself only when
+sending is on and our number is on the list that sends itself (the
+`mechanismStatuses` float, the same read as Scheduled & sent). Otherwise the
+Offers row says "Automatic · writes our number today, waits for you"
+(`markFloatWaits` in `offers-list.js` marks the row; who sends it is not
+changed), and Automation's "Texts a price that has sat unsent" says Waits for
+you, as "Texts our number before the written offer" does (2026-12-16 walk).
+
 **Repairs are one number you type (2026-12-16).** The rehab checklist, its
 photo scan and the Auto-underwrite button came off the form. The form shows
 the range for a house that size under the field. The first Send on a comps
@@ -268,7 +278,21 @@ it, and every save sends it back unchanged, so the scope-of-work PDF, the
 agent page and the deal page still have it. The form shows it read-only as
 "Itemized repairs on file", says so when your number is more than 10% away
 from it, and can remove it. The words are in `offer-form-lines.js`. The
-bot's own pricing still builds a scope (`shared/rehab-scope.js`).
+bot's own pricing still builds a scope (`shared/rehab-scope.js`). An old
+offer's light / medium / heavy level (`snapshot.rehab.bucket`) goes back with
+a save while the repairs are still its amount; once you retype them a save
+drops it, so buyer texts don't describe work by a level that no longer fits
+(`savedRehab`).
+
+**What the form prices (2026-12-16 walk).** With automatic pricing off it
+shows no cash offer until you type an ARV or your own number: the agent's
+asking price no longer stands in for a blank ARV. Load comps and the Bricked.ai
+lookup say "Paid lookup" beside the button. Under the offer's stack the form
+says the percentage the text to the agent will give ("about 70% of ARV, less
+the work": our offer plus repairs, never our fee, `mathSentence`), since the
+stack's own percentage is before the fee. An offer the app only found and a
+person priced says "priced by hand" in the pane and the offer window, never
+"priced automatically" (`pricedBy` in `OfferDetailModal.jsx`).
 
 **The send window is one screen (2026-12-16, `SendModal.jsx`).** It opens on
 the message and the letter as they'll go. It runs the server's dry run on
