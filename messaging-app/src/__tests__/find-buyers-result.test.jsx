@@ -7,7 +7,7 @@ import { blastResultLine, pickFits, textConfirm } from "../MatchInvestorsModal.j
 test("an app send says how many were queued, not undefined", () => {
   const line = blastResultLine({ ok: true, sendWith: "app", blastTag: "dispo-12-alder", queued: 4, drafted: 2, waiting: 1, dryRun: false });
   expect(line.text).not.toMatch(/undefined/);
-  expect(line.text).toBe("4 deal texts queued, going out over the sending hours; 2 waiting for your Send in the Companion window; 1 of them held for a buyer's weekly limit.");
+  expect(line.text).toBe("4 deal texts queued, going out over the sending hours; 2 waiting for your Send in the side window for GoHighLevel; 1 of them held for a buyer's weekly limit.");
   expect(line.tone).toBe("ok");
 });
 
@@ -50,5 +50,5 @@ test("when nobody could be texted it says why they were left out, not that texts
   expect(blastResultLine({ ...r, rows: [skip("no phone, and email drafting is off"), skip("no phone, and email drafting is off")] }).text).toBe("Nothing went out: no phone number on file.");
   expect(blastResultLine({ ...r, rows: [skip("no phone, and email drafting is off"), skip("they opted out (text or email)")] }).text).toBe("Nothing went out: 1 no phone number on file, 1 they opted out (text or email).");
   expect(blastResultLine({ ...r, drafted: 2, rows: [skip("they opted out (text or email)")] }).text)
-    .toBe("2 waiting for your Send in the Companion window (sends are off on the server); 1 left out: they opted out (text or email).");
+    .toBe("2 waiting for your Send in the side window for GoHighLevel (sends are off on the server); 1 left out: they opted out (text or email).");
 });

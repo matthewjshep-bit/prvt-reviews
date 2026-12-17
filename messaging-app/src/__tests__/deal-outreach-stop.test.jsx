@@ -40,9 +40,9 @@ test("a stopped deal says Resume sends what it pulled back", () => {
 test("after Resume the pane says how many deal texts went back in the queue and who was left out", () => {
   expect(resumedLine(undefined)).toBe("");
   expect(resumedLine({ firstWave: false, queued: 14, drafted: 10, dropped: 1 }))
-    .toBe("Texts are back on: 14 deal texts queued, starting about 10 minutes from now (sending hours only); 10 are waiting for your Send in the Companion window; 1 buyer left out: passed, unsubscribed or no longer a fit.");
+    .toBe("Texts are back on: 14 deal texts queued, starting about 10 minutes from now (sending hours only); 10 are waiting for your Send in the side window for GoHighLevel; 1 buyer left out: passed, unsubscribed or no longer a fit.");
   expect(resumedLine({ firstWave: true, queued: 0, drafted: 3, dropped: 0, reason: "sends are off on the broker (CARD_SENDS_ENABLED)" }))
-    .toBe("Buyers picked: 3 are waiting for your Send in the Companion window (sends are off on the broker (CARD_SENDS_ENABLED)).");
+    .toBe("Buyers picked: 3 are waiting for your Send in the side window for GoHighLevel (sends are off on the broker (CARD_SENDS_ENABLED)).");
   expect(resumedLine({ firstWave: false, queued: 0, drafted: 0, dropped: 0 })).toMatch(/Nothing was waiting to go back out/);
   expect(resumedLine({ firstWave: false, queued: 0, drafted: 0, dropped: 0, reason: "a buyer committed to 9311 12th Pl SE" }))
     .toBe("Texts are back on, but nothing went back out: a buyer committed to 9311 12th Pl SE.");

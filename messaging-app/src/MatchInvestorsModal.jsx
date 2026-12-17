@@ -52,7 +52,7 @@ export function blastResultLine(r) {
   if (!queued && !drafted) return { text: `Nothing went out${why ? `: ${why}` : ", every buyer picked already has it or can't be texted"}.`, tone: "warn" };
   const parts = [
     queued && `${s(queued, "deal text", "deal texts")} queued, going out over the sending hours`,
-    drafted && `${drafted} waiting for your Send in the Companion window${r.reason ? ` (${plainReason(r.reason)})` : ""}`,
+    drafted && `${drafted} waiting for your Send in the side window for GoHighLevel${r.reason ? ` (${plainReason(r.reason)})` : ""}`,
     waiting && `${waiting} of them held for a buyer's weekly limit`,
     left && `${left} left out: ${why}`,
   ].filter(Boolean);
