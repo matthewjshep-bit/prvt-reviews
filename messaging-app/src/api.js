@@ -85,8 +85,10 @@ export const saveSettings = ({ __secrets, ...settings }, { loaded } = {}) => {
 };
 // One part of outreachAutopilot or dispoAutopilot, merged in on the broker
 // (the Autopilot charts): never a stale copy of the rest of Settings.
-export const patchSettings = (part) =>
-  post(`/api/offers/settings`, { settings: part }, "PATCH").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
+// `ownersOn` is the lot finder page's confirmed "Turn on" for owner texts; the
+// broker refuses to unpause them without it.
+export const patchSettings = (part, { ownersOn = false } = {}) =>
+  post(`/api/offers/settings`, { settings: part, ...(ownersOn ? { ownersOn } : {}) }, "PATCH").then((r) => ({ ...r, settings: { ...r.settings, __secrets: r.secrets || {} } }));
 // Store a standing PSA exhibit (earnest money check copy / proof of funds
 // letter) and get back the URL to save into settings.psa. `kind` is
 // "emdCheck" or "proofOfFunds".
@@ -219,7 +221,7 @@ export const createOffer = ({ contactId, newContact, inputs, settings, scope, dr
 export const saveDraft = (id, draft, { keep = false } = {}) =>
   announced(post(`/api/offers/draft`, { id, draft, ...(keep ? { keep: true } : {}) }));
 // A draft becomes its own offer on the same row: paper, the contact's fields,
-// note and tag. Send on a draft calls this first; "Let the bot take it" passes
+// note and tag. Send on a draft calls this first; "Let the bot send it" passes
 // handToBot. `form` is the create body (contactId/newContact, inputs, …).
 export const publishOffer = (id, form, { handToBot = false } = {}) =>
   announced(post(`/api/offers/${encodeURIComponent(id)}/publish`, { form, ...(handToBot ? { handToBot: true } : {}) }));
@@ -289,8 +291,6 @@ export const offerVideoPosterUrl = (offerId, videoId, variant = "thumb") =>
 export const offerVideoStreamUrl = (offerId, videoId) =>
   `${API_BASE}${videoPath(offerId, `/${encodeURIComponent(videoId)}/stream`)}?${locq()}`;
 
-export const scanRehab = (address, { beds, baths, sqft, yearBuilt, images } = {}) =>
-  post(`/api/offers/scan-rehab`, { address, beds, baths, sqft, yearBuilt, images });
 export const gradeComps = (address, comps) =>
   post(`/api/offers/comps/grade`, { address, comps });
 
@@ -316,24 +316,13 @@ export const getActives = ({ address, lat, lng, beds, baths, sqft, homeType } = 
 // watches them. A run takes 2-5 minutes, so History polls while any is live.
 export const getUnderwrites = () =>
   fetch(`${API_BASE}/api/offers/automations/underwrite?${locq()}`).then(j);
-// The offer form's button: underwrite THIS address for THIS contact.
-// `declined`: the buyer-view lines a person took off on this form, so the
-// run doesn't put them back.
-export const runUnderwrite = ({ contactId, address, askingPrice, declined }) =>
-  post(`/api/offers/automations/underwrite/run`, { contactId, address, askingPrice, declined });
-// The form's other option: Bricked.ai's read of the typed address, in one
+// Bricked.ai's read of the typed address, in one
 // request. `work` is what needs doing — the only thing it prices repairs from.
 export const brickedRead = ({ address, work }) =>
   post(`/api/offers/bricked`, { address, work });
-export const getUnderwrite = (jobId) =>
-  fetch(`${API_BASE}/api/offers/automations/underwrite?${locq()}&jobId=${encodeURIComponent(jobId)}`).then(j).then((r) => r.job);
 export const cancelUnderwrite = (jobId) =>
   post(`/api/offers/automations/underwrite/${encodeURIComponent(jobId)}/cancel`, {});
-// Same contact, same house, again — replacing whatever draft the last try left.
-export const retryUnderwrite = (jobId) =>
-  post(`/api/offers/automations/underwrite/retry`, { jobId });
-// The same, for a held draft whose run is long out of memory: by contact and
-// house, replacing the draft it left.
+// A held draft's house again, by contact and house, replacing the draft it left.
 export const rerunHeldUnderwrite = ({ contactId, address, askingPrice = 0, offerId }, { anyKind = false } = {}) =>
   post(`/api/offers/automations/underwrite/retry`, { contactId, address, askingPrice, replaceOfferId: offerId, ...(anyKind ? { anyKind: true } : {}) });
 
@@ -349,9 +338,6 @@ export const getConversationAi = () =>
 // counting-down replies it held.
 export const setConversationEnabled = (enabled) =>
   post(`/api/offers/automations/conversation/enabled`, { enabled });
-// Take the hands-off tags off one contact so the bot may answer them again.
-export const resumeConversationBot = (contactId) =>
-  post(`/api/offers/automations/conversation/resume`, { contactId });
 export const saveConversationAi = (config) =>
   post(`/api/offers/automations/conversation/config`, { config }, "PUT").then((r) => r.config);
 // The autonomy dial: Off / Cautious / Normal / Fully autonomous. One PUT
@@ -429,10 +415,6 @@ export const listOffers = ({ contactId = "", limit = 50, lean = false, activity 
   if (contactId) p.set("contact_id", contactId);
   return fetch(`${API_BASE}/api/offers?${p}`).then(j).then((r) => r.offers);
 };
-// GHL's four stages over the offers' three, and what would move if GHL
-// followed the offers. Read-only; cached five minutes on the broker.
-export const getGhlPipeline = (fresh = false) =>
-  fetch(`${API_BASE}/api/dashboard/ghl/pipeline?${locq()}${fresh ? "&fresh=1" : ""}`).then(j);
 // One agent's GHL Acquisitions card: { stage: "Tier 2" | "Tier 1" | "Offer Out" | "Contract" | other name | null }.
 export const getGhlCard = (contactId) =>
   fetch(`${API_BASE}/api/dashboard/ghl/card?${locq()}&contact_id=${encodeURIComponent(contactId)}`).then(j);
@@ -449,8 +431,11 @@ export const getHoldText = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}/hold?${locq()}`).then(j);
 export const getOffer = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}`).then(j).then((r) => r.offer);
-export const deleteOffer = (id) =>
-  fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}`, { method: "DELETE" }).then(j);
+// A draft deletes as it is. Anything past draft (a letter, sends, a deal)
+// only with { offer: true }, which the offer's own "Delete this offer…" says:
+// the broker refuses a draft's delete that reaches an offer (2026-12-16).
+export const deleteOffer = (id, { offer = false } = {}) =>
+  fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}${offer ? "&kind=offer" : ""}`, { method: "DELETE" }).then(j);
 // Record an offer outcome. "accepted" promotes to a deal server-side and comes
 // back with `promoted: true` — the caller navigates to the Deals tab.
 // "Hot" rides the same menu as status but is its own axis (offerHeat), so the
@@ -493,10 +478,6 @@ export const requoteOffer = (id, amount) =>
 // what was agreed; sends nothing. Returns { offer, cleared }.
 export const clearAgreedPrice = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}/agreed?${locq()}`, { method: "DELETE" }).then(j);
-// Bulk outcome for the history selection bar. Returns { results, offers } —
-// per-id so one failure doesn't hide the rest.
-export const setOfferStatusBulk = (ids, status, note = "") =>
-  post(`/api/offers/status`, { ids, status, note }, "PATCH");
 // The Washington purchase & sale agreement — the seller-facing "official
 // offer". `fields.mode` is "standard" or "short_sale".
 export const generatePsa = (id, fields) =>
@@ -685,8 +666,12 @@ export const getOutreachScorecard = () =>
 // settings row on the broker; words only.
 export const getMachineTrouble = () =>
   fetch(`${API_BASE}/api/dashboard/machine?${locq()}`).then(j);
-// The switchboard alone: { autopilot, conversationEnabled }. The Autopilot
-// pages read only this, never the whole pipeline.
+// Automation → Background jobs: { jobs, errors }, without the rest of /line.
+export const getBackgroundJobs = () =>
+  fetch(`${API_BASE}/api/dashboard/jobs?${locq()}`).then(j);
+// The switchboard alone: { autopilot, conversationEnabled, sendsEnabled,
+// scheduled, replies, dailyMax }. The Automation pages read only this, never
+// the whole pipeline.
 export const getDashboardAutopilot = () =>
   fetch(`${API_BASE}/api/dashboard/autopilot?${locq()}`).then(j);
 export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${locq()}`).then(j);
@@ -697,10 +682,16 @@ export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${
 // → { needs, heldBuyers, heldBuyerDeals }: each item says where it lands
 // (`where`), the live deals it marks (`dealIds`) and a `name`; heldBuyers is
 // how many buyers have a reply held on an agent's live deal, heldBuyerDeals
-// those deals' ids (null from a broker that doesn't send them).
-export const getNeedsMatt = () =>
-  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => ({ needs: r.needs || [], heldBuyers: Number(r.heldBuyers) || 0,
-    heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null }));
+// those deals' ids (null from a broker that doesn't send them). heldReplies are
+// agents' texts whose drafted answer waits for a person, dealsWaiting the live
+// deals whose next step is a person's.
+// `fresh`: skip the broker's minute-long memo (after you changed a deal).
+export const getNeedsMatt = ({ fresh = false } = {}) =>
+  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}${fresh ? "&fresh=1" : ""}`).then(j).then((r) => {
+    const list = (v) => (Array.isArray(v) ? v : []);
+    return { needs: list(r.needs), heldBuyers: Number(r.heldBuyers) || 0, heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null,
+      heldReplies: list(r.heldReplies), dealsWaiting: list(r.dealsWaiting) };
+  });
 // Close an "Owed a number" row by hand. `reason` is { code, note } from
 // PROMISE_DISMISS_REASONS; the nightly coach reads it.
 export const dismissPromise = (contactId, address = "", reason = null) => post(`/api/dashboard/promises/dismiss`, { contactId, address, reason });

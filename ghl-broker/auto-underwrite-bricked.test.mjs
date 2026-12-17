@@ -65,7 +65,7 @@ const until = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { 
 const ghl = () => { const sent = []; return { sent, client: { call: async (...a) => { sent.push(JSON.stringify(a)); return {}; } } }; };
 const noOffer = { createOffer: async () => { throw new Error("a draft makes no offer"); },
   onOfferCreated: async () => { throw new Error("a draft floats nothing"); } };
-const base = { aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk-123", brickedOnDrafts: true };
+const base = { autoPricing: { enabled: true }, aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk-123", brickedOnDrafts: true };
 const settle = (job) => until(() => ["held", "done", "error"].includes(job.status));
 
 test("Bricked is on only with the switch and a key both saved", () => {

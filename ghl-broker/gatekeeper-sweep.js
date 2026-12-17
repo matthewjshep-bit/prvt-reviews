@@ -174,7 +174,7 @@ export async function runGatekeeperSweep({ client, locationId, saved = {}, store
       summary: `${GATEKEEPER_KIND_LABEL[row.kind] || "Gatekeeper"} · ${next.step}${hook ? ` · ${hook.kind === "estate" ? `Estate of ${hook.decedent || hook.caseNo}` : hook.address || ""}` : ""}`,
       propertyAddress: hook?.house?.address || hook?.address || "", counterAmount: null, autoSendable: !flagged, flags: (d.flags || []).map((f) => `reads like a machine: ${f}`),
       party: "gatekeeper", partySource: "gatekeeper", matchedTags: { agent: [], investor: [] }, contextSummary: {}, offersInContext: 0,
-      autoSend: { decided: goes, reason: goes ? "" : flagged ? "it waits for you: it reads like a machine" : !g.autoSend ? "gatekeeper notes wait for you (Autopilot → Gatekeepers)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
+      autoSend: { decided: goes, reason: goes ? "" : flagged ? "it waits for you: it reads like a machine" : !g.autoSend ? "gatekeeper notes wait for you (Automation → Agent texts)" : !sendsEnabled ? "sends are off on the broker (CARD_SENDS_ENABLED)" : "Conversation AI is switched off" },
       humanActive: null, actions: [], supersededIds: [], warnings: [], noteOnAutoSend: false, promptVersion: 1,
       ...(goes ? { sendAt, scheduledAt: ts } : {}), updatedAt: ts,
     });

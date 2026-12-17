@@ -15,7 +15,7 @@ import { needsMattPassDue } from "./shared/needs-matt.js";
 
 const NOW = Date.parse("2026-11-19T18:05:00Z");   // Thursday 10:05am Pacific
 const ago = (h) => new Date(NOW - h * 3600000).toISOString();
-const saved = { aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: true } } }) };
+const saved = { autoPricing: { enabled: true }, aiApiKey: "k", conversationAi: normalizeConversationAi({ enabled: true, driver: { timers: { enabled: true } } }) };
 const APIFY_401 = "stopped early — Zillow comps lookup failed (Apify 401)";
 const stopped = (over = {}) => ({ id: "d1", locationId: "LOC", contactId: "c1", address: "18 Larch Ln, Kent, WA 98031", status: "draft", cashAmount: null, sends: [],
   createdAt: ago(5 * 24), autoUnderwrite: { jobId: "j-old", held: [APIFY_401], finishedAt: ago(5 * 24) }, ...over });

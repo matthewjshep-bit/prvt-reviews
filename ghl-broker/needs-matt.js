@@ -51,7 +51,7 @@ import { needsMattByContact, needsMattFromCursor, needsMattPassDue, botTakesHous
 import { STRANDED_REASONS } from "./shared/stranded-asks.js";
 import { waitsOnRetry, stoppedEarlyOn, retryHoldFrom } from "./shared/underwrite-retry.js";
 import { engineNumberFor } from "./price-v2.js";
-import { effectiveStatus } from "./shared/offer-status.js";
+import { effectiveStatus, startedByPerson } from "./shared/offer-status.js";
 import { reopensOnTheirNumbers } from "./shared/held-underwrites.js";
 import { ghlPingNote } from "./shared/ghl-pings.js";
 import { normalizeConversationAi } from "./shared/conversation-ai.js";
@@ -101,8 +101,13 @@ async function patchCursor(store, locationId, patch) {
 // `landedAt`: when the runner first saw this thing (the pass clock's start).
 // `engine`: the offer engine's number on a price card ({ grade, open, walkAway }), which keeps the
 // clock off it (2026-11-10).
+// `address`: the house it is about, as the row named it; never a way to find the
+// offer (an offerId starts the pass clock, so it is only ever the row's own).
 const keep = (v, placed = false, landedAt = null) => ({ kind: v.kind, rowKind: v.rowKind || "", why: v.why || "", at: v.at || null, key: v.key, offerId: v.offerId || null, placed, landedAt,
+  address: v.address || null, reason: v.reason || null,
   ...(v.engine ? { engine: v.engine } : {}),
+  // Someone has started pricing it: off the pass clock.
+  ...(v.started ? { started: true } : {}),
   // The underwrite died on a provider's error (shared/underwrite-retry.js):
   // off the pass clock until its retry, and counted from the retry after.
   ...(v.waitsRetry ? { waitsRetry: true } : {}), ...(v.retriedAt ? { retriedAt: v.retriedAt } : {}) });
@@ -226,13 +231,18 @@ export async function runNeedsMatt({ store = defaultStore, locationId, client, s
   // provider named and the key check on, nobody's number on the house):
   // otherwise the card is on the normal clock.
   const hold = { ...retryHoldFrom(saved), now, offers: read.offers || [] };
-  for (const v of needs.values()) {
-    delete v.waitsRetry; delete v.retriedAt;
+  for (const [contactId, v] of needs) {
+    delete v.waitsRetry; delete v.retriedAt; delete v.started;
     if (v.kind !== "price" || !v.offerId) continue;
     const o = await offerOf(v.offerId);
     if (!o || o.locationId !== locationId) continue;
+    if (startedByPerson(o)) v.started = true;
     if (o.autoUnderwrite?.reviewOnly || waitsOnRetry(o, hold)) v.waitsRetry = true;
     else if (stoppedEarlyOn(o) && o.autoUnderwrite?.retriedAt) v.retriedAt = o.autoUnderwrite.retriedAt;
+    // It was off the clock for a retry, and automatic pricing went off: its
+    // three days start today, not on the day it landed, or every old one would
+    // be passed, and its agent told, on the next tick.
+    else if (hold.pricingOff && prev.get(contactId)?.waitsRetry && prev.get(contactId).key === v.key) v.landedAt = iso(now);
   }
   out.needs = needs.size;
   for (const v of needs.values()) out.byKind[v.kind] = (out.byKind[v.kind] || 0) + 1;
@@ -310,6 +320,8 @@ async function passUnpriced({ store, locationId, client, contactId, offerId, rea
   const full = await store.getOffer?.(offerId).catch(() => null);
   if (!full || full.locationId !== locationId || full.deal || effectiveStatus(full) !== "draft") return false;
   if ((full.sends || []).length || full.floatSentAt) return false;
+  // Someone is pricing it: their ARV, repairs, comps or number is on the draft.
+  if (startedByPerson(full)) return false;
   // The clock never passes a house the engine priced at grade A or B (2026-11-10), even one it
   // priced since the read. A grade-C number doesn't keep it.
   if (reason === "quiet" && engineKeeps(await engineNumberFor({ store, locationId, offer: full }))) return false;

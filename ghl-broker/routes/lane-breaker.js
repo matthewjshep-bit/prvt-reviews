@@ -1,7 +1,7 @@
-// routes/lane-breaker.js — the lane breaker's strip on the Offers page
+// routes/lane-breaker.js — the lane breaker's strip on the Automation page
 // (ghl-broker/lane-breaker.js, rules in shared/lane-breaker.js).
 //
-//   GET  /api/lane-breaker          { enabled, trips: [{ kind, label, at, rule, why, held, counts }], last, history }
+//   GET  /api/lane-breaker          { enabled, ownersPaused, trips: [{ kind, label, at, rule, why, held, counts }], last, history }
 //   POST /api/lane-breaker/clear    { kind, backOnClock, includeStale } → { cleared, kind, released, rescheduled }
 //
 // Clearing lets that kind of text go by itself again and judges it afresh

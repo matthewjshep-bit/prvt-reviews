@@ -111,7 +111,7 @@ export function mechanismStatuses({ config, saved = {}, env = {} }) {
   const bp = buyerPulseSettings(saved);
   const kindOn = (pb, k) => Boolean(OUTBOUND_KINDS[k]?.enabled(pb));
   const listed = (pb, k) => Boolean(pb.autoSend?.enabled && (pb.autoSend.intents || []).includes(k));
-  const AI_OFF = { state: "off", why: "the Conversation AI is off" };
+  const AI_OFF = { state: "off", why: "automatic texts are paused" };
   const SENDS_OFF = "sending is off on the broker (CARD_SENDS_ENABLED)";
   // on: the switch; auto: it sends itself; why: what keeps it a draft.
   const st = (on, auto, offWhy, draftWhy) => {
@@ -121,30 +121,30 @@ export function mechanismStatuses({ config, saved = {}, env = {} }) {
   };
   const ai = (fn) => (config.enabled ? fn() : AI_OFF);
   const agentKind = (k, extraOn = true, extraWhy = "") => ai(() => st(kindOn(pa, k) && extraOn, env.sends && listed(pa, k),
-    extraWhy && !extraOn ? extraWhy : "switched off in Autopilot", env.sends ? "not on the agent auto-send list — it waits for you" : SENDS_OFF));
+    extraWhy && !extraOn ? extraWhy : "switched off in Automation", env.sends ? "not on the list of agent replies that send themselves" : SENDS_OFF));
 
   const out = {};
   // First texts
   if (oa.firstTouch === "app") {
-    out.outreach_open = !oa.enabled ? { state: "off", why: "the outreach autopilot is off" }
-      : !env.imports ? { state: "off", why: "imports are off on the broker (OUTREACH_IMPORTS_ENABLED)" }
+    out.outreach_open = !oa.enabled ? { state: "off", why: "finding new agents is off" }
+      : !env.imports ? { state: "off", why: "adding new agents is switched off on the server" }
       : agentKind("outreach_open");
-    out.ghl_first = { state: "off", why: "first touch is the app's" };
+    out.ghl_first = { state: "off", why: "the app sends the first text" };
   } else {
-    out.outreach_open = { state: "off", why: `first touch is set to ${oa.firstTouch === "ghl" ? "GHL" : "a GHL workflow"}` };
-    out.ghl_first = oa.enabled && env.imports ? { state: "ghl", why: "" } : { state: "off", why: "the outreach autopilot is off" };
+    out.outreach_open = { state: "off", why: "GoHighLevel sends the first text" };
+    out.ghl_first = oa.enabled && env.imports ? { state: "ghl", why: "" } : { state: "off", why: "finding new agents is off" };
   }
   // Agents
-  out.agent_pulse = ai(() => st(ap.enabled, ap.autoSend && env.sends, "the agent check-in is off", env.sends ? "check-ins are drafted for you (auto-send is off)" : SENDS_OFF));
+  out.agent_pulse = ai(() => st(ap.enabled, ap.autoSend && env.sends, "the agent check-in is off", env.sends ? "check-ins are written for you to send" : SENDS_OFF));
   out.matts_fifteen = ap.mattsFifteen?.enabled ? { state: "drafts", why: "always yours to send" } : { state: "off", why: "Matt's 15 is off" };
   out.outreach_nudge = agentKind("outreach_nudge");
-  out.ghl_followup = oa.enabled && oa.followUpEnabled && oa.followUpWorkflowId ? { state: "ghl", why: "" } : { state: "off", why: "the GHL follow-up workflow is off" };
+  out.ghl_followup = oa.enabled && oa.followUpEnabled && oa.followUpWorkflowId ? { state: "ghl", why: "" } : { state: "off", why: "the GoHighLevel workflow is off" };
   out.checkin_due = agentKind("checkin_due");
   out.promise_due = config.driver?.promises?.enabled && config.enabled && kindOn(pa, "promise_due")
     ? (env.sends ? { state: "on", why: "" } : { state: "drafts", why: SENDS_OFF }) : agentKind("promise_due");
   out.address_chase = agentKind("address_chase");
   out.held_underwrite = ai(() => st(kindOn(pa, "take_ask") && config.nightlyAudit?.enabled !== false, env.sends && (listed(pa, "take_ask") || listed(pa, "kind_pass")),
-    "follow-ups or the nightly audit are off", env.sends ? "not on the agent auto-send list — it waits for you" : SENDS_OFF));
+    "follow-ups or the nightly audit are off", env.sends ? "not on the list of agent replies that send themselves" : SENDS_OFF));
   // Its own switch is its place on the auto-send list (shared/pass-note.js).
   out.pass_note = ai(() => st(Boolean(pa.passNote?.enabled), env.sends, "the pass note is off", SENDS_OFF));
   // Offers
@@ -159,23 +159,23 @@ export function mechanismStatuses({ config, saved = {}, env = {} }) {
   }
   out.float = ai(() => st((kindOn(pa, "realm_check") || kindOn(pa, "take_check")) && Boolean(config.driver?.timers?.enabled),
     env.sends && (listed(pa, "realm_check") || listed(pa, "take_check")), "the float timer is off",
-    env.sends ? "not on the agent auto-send list — it waits for you" : SENDS_OFF));
+    env.sends ? "not on the list of agent replies that send themselves" : SENDS_OFF));
   out.passed_checkin = agentKind("passed_checkin", Boolean(pa.followUp?.relist), "only relisted houses get one, and Relist is off");
   out.second_look = agentKind("second_look");
   out.price_drop = agentKind("price_drop");
   // Buyers
   const blastOn = env.sends && env.blasts;
-  out.buyer_pulse = ai(() => st(bp.enabled, bp.autoSend && blastOn, "the buyer check-in is off", blastOn ? "buyer check-ins are drafted for you" : "deal texts are off on the broker (DISPO_BLASTS_ENABLED)"));
+  out.buyer_pulse = ai(() => st(bp.enabled, bp.autoSend && blastOn, "the buyer check-in is off", blastOn ? "buyer check-ins are written for you to send" : "deal texts are switched off on the server"));
   const blastStatus = (needsAuto) => {
     if (da.sendWith === "ghl") return { state: "ghl", why: "" };
     // Without blast on promote a deal goes to buyers when you press Blast: yours, not the machine's.
-    if (!da.autoBlastOnPromote) return { state: "off", why: needsAuto ? "blast on promote is off" : "blast on promote is off — a deal goes out when you press Blast" };
-    return ai(() => st(true, blastOn && listed(pi, "blast_open"), "", blastOn ? "\"sent them a deal\" isn't on the investor auto-send list" : "deal texts are off on the broker (DISPO_BLASTS_ENABLED)"));
+    if (!da.autoBlastOnPromote) return { state: "off", why: needsAuto ? "deals go out only when you send them" : "a deal goes out when you send it" };
+    return ai(() => st(true, blastOn && listed(pi, "blast_open"), "", blastOn ? "\"sent them a deal\" isn't on the list of buyer texts that send themselves" : "deal texts are switched off on the server"));
   };
   out.blast_first = blastStatus(false);
   out.blast_wave = blastStatus(true);
-  out.deal_followup = ai(() => st(kindOn(pi, "deal_followup"), env.sends && listed(pi, "deal_followup"), "switched off in Autopilot", env.sends ? "not on the investor auto-send list — it waits for you" : SENDS_OFF));
-  out.showing = ai(() => st(da.showings.remindDayBefore || da.showings.followUpAfter, da.showings.autoSend && blastOn, "walkthrough texts are off", "walkthrough texts are drafted for you"));
+  out.deal_followup = ai(() => st(kindOn(pi, "deal_followup"), env.sends && listed(pi, "deal_followup"), "switched off in Automation", env.sends ? "not on the list of buyer texts that send themselves" : SENDS_OFF));
+  out.showing = ai(() => st(da.showings.remindDayBefore || da.showings.followUpAfter, da.showings.autoSend && blastOn, "walkthrough texts are off", "walkthrough texts are written for you to send"));
   return out;
 }
 

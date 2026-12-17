@@ -69,5 +69,5 @@ test("a yes far under the list price tells Matt to check it's the same house bef
   const offer = (askingPrice) => ({ id: "o1", contactId: "c1", address: "9 Elm St, Kent, WA", status: "countered", calc: { inputs: { askingPrice } } });
   const why = (list) => needsMattByContact([{ id: "approve_number:o1", kind: "approve_number", contactId: "c1", offerId: "o1", address: "9 Elm St, Kent, WA", amount: 435000 }], { offers: [offer(list)] }).get("c1").why;
   assert.match(why(700000), /check it's about this house, then approve the number/);
-  assert.equal(why(500000), "They agreed on 9 Elm St at 435K: approve the number in Offers → Hot, then the machine asks for the write-up");
+  assert.equal(why(500000), "They agreed on 9 Elm St at 435K: approve the number in Offers → Needs you, then the machine asks for the write-up");
 });

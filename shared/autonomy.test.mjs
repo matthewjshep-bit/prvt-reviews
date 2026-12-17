@@ -240,3 +240,15 @@ test("a reply the dial pulled back can go back on its clock, but only one the di
   assert.match(no({}, applyAutonomy(starter(), "cautious")), /not on the agent auto-send list/, "Cautious drafts nudges; an undo never outruns the dial");
   assert.match(no({}, applyAutonomy(starter(), "off")), /off/);
 });
+
+// The presets sit beside the stop button on Automation: one click there must
+// never price houses on its own or bring the paused owner texts back.
+test("no preset turns automatic pricing on or changes the paused lot owner texts", () => {
+  const before = { ...starter(), autoPricing: { enabled: false }, lotFinder: { enabled: true, focus: "builders", autoSend: false } };
+  for (const mode of AUTONOMY_MODES) {
+    const out = applyAutonomy(before, mode);
+    assert.deepEqual(out.autoPricing, before.autoPricing, mode);
+    assert.deepEqual(out.lotFinder, before.lotFinder, mode);
+    assert.ok(!("autoPricing" in applyAutonomy(starter(), mode)), mode);
+  }
+});

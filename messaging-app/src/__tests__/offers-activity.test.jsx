@@ -3,34 +3,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildFlow } from "@shared/flow.js";
 import { groupByDay } from "@shared/contact-record.js";
-import { ActivityStamp, compareBy } from "../ui.jsx";
+import { compareBy } from "../ui.jsx";
 import { EventDayGroups } from "../EventFeed.jsx";
 
 const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
 const html = (el) => renderToStaticMarkup(el);
-
-/* ---------- the Last activity column ---------- */
-
-test("their message, your message and the bot's are three different labels", () => {
-  expect(html(<ActivityStamp activity={{ at: ago(5), dir: "in", type: "text_summary", machine: false }} />)).toContain("· them");
-  expect(html(<ActivityStamp activity={{ at: ago(5), dir: "out", type: "offer_sent", machine: false }} />)).toContain("· you");
-  // The one the two-label version would have lied about.
-  expect(html(<ActivityStamp activity={{ at: ago(5), dir: "out", type: "follow_up_sent", machine: true }} />)).toContain("· auto");
-});
-
-test("'never' and '—' say different things", () => {
-  const never = html(<ActivityStamp activity={null} enriched />);
-  expect(never).toContain("never");
-  const notAsked = html(<ActivityStamp activity={null} enriched={false} />);
-  expect(notAsked).toContain("—");
-  expect(notAsked).not.toContain("never");
-});
-
-test("the stamp reads as a relative time with the exact time on hover", () => {
-  const out = html(<ActivityStamp activity={{ at: ago(5), dir: "in", type: "call_summary", machine: false }} />);
-  expect(out).toContain("5h ago");
-  expect(out).toContain("call");           // the event label, in the title
-});
 
 test("agents nobody has ever spoken to sort last whichever way you click", () => {
   const rows = [

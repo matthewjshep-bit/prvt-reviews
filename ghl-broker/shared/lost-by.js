@@ -204,7 +204,7 @@ export function lostBy(offers = [], { engineByHouse = null } = {}) {
     }
     const when = sentAt(last);
     items.push({
-      id: last.id, ours, oursIs: walk && walk >= cash ? "walk_away" : "offer", theirs: theirs.amount, source: theirs.source,
+      id: last.id, address: last.address || "", ours, oursIs: walk && walk >= cash ? "walk_away" : "offer", theirs: theirs.amount, source: theirs.source,
       gapPct: gapOf(theirs.amount, ours),
       month: when ? new Date(when).toISOString().slice(0, 7) : null,
       grade: (last.autoUnderwrite?.basis === "engine" ? last.autoUnderwrite.grade : null) || last.pricing?.grade || engine?.grade || null,

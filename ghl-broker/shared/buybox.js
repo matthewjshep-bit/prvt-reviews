@@ -194,24 +194,24 @@ const saidDay = (at) => {
   return d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", timeZone: "America/Los_Angeles" });
 };
 
-/** paysLine({ value, at }) → "pays: hard money (said 10/30)" | "pays: unknown" */
+/** paysLine({ value, at }) → "Pays hard money (said 10/30)" | "" when nobody knows */
 export function paysLine(fact) {
   const label = BUYER_FUNDING_LABELS[fact?.value];
-  if (!label) return "pays: unknown";
+  if (!label) return "";
   const day = saidDay(fact.at);
-  return `pays: ${label}${day ? ` (said ${day})` : ""}`;
+  return `Pays ${label}${day ? ` (said ${day})` : ""}`;
 }
 
 /**
  * buyerMoneyLine(fact, { committed, proofOnFile }) → the deal's buyer row line
  *
- * How they pay, and for the buyer who committed, "no proof of funds on file"
+ * How they pay, and for the buyer who committed, "No proof of funds on file"
  * until the checklist's proof of funds item (shared/deal-checklist.js
- * assignee_funds) is ticked.
+ * assignee_funds) is ticked. "" when there's nothing to say.
  */
 export function buyerMoneyLine(fact, { committed = false, proofOnFile = false } = {}) {
   const pays = paysLine(fact);
-  return committed && !proofOnFile ? `${pays} · no proof of funds on file` : pays;
+  return [pays, committed && !proofOnFile ? "No proof of funds on file" : ""].filter(Boolean).join(" · ");
 }
 
 /* ---------- what their own words refuse ---------- */

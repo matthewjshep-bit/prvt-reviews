@@ -24,7 +24,7 @@ function Companion() {
 // 2026-10-20: the Desk is gone (no Today); the Offers split and the companion remain.
 test("the Offers split and the companion show one pane: the same name line, the same buttons, the same two sides", () => {
   const panes = {
-    offers: renderToStaticMarkup(<OfferPane offer={offer} index={0} total={3} onPrev={null} onNext={() => {}} onClose={() => {}} bodies={bodies} />),
+    offers: renderToStaticMarkup(<OfferPane offer={offer} bodies={bodies} />),
     companion: renderToStaticMarkup(<Companion />),
   };
   for (const [where, html] of Object.entries(panes)) {
@@ -33,10 +33,8 @@ test("the Offers split and the companion show one pane: the same name line, the 
     // Gone everywhere.
     for (const s of ['aria-label="Bot:', ">History<", "What happened", "Checked", 'aria-label="GHL pipeline stage"']) expect(html, `${where}: ${s}`).not.toContain(s);
   }
-  // What's each page's own: the Offers split walks a list; the companion follows GHL.
-  expect(panes.offers).toContain('aria-label="Next offer"');
-  expect(panes.offers).toContain('aria-label="Back to the table"');
-  expect(panes.companion).not.toContain('aria-label="Next');
+  // Neither has arrows of its own: the Offers page's row above the pane walks its list (offers-list.test.jsx).
+  for (const html of Object.values(panes)) expect(html).not.toContain('aria-label="Next');
 });
 
 // Matt, 2026-10-21: "Start one" only showed when they had no offer; with one

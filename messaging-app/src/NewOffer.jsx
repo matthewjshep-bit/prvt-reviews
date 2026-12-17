@@ -6,27 +6,26 @@
 // the letter follows what you type. Send and the Status menu are the verbs.
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bot, Check, ChevronDown, ChevronUp, ExternalLink, FileSignature, FileText, Layers, Link2, Loader2, Maximize2, Plus, RotateCcw, Save, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronUp, ExternalLink, FileText, Layers, Loader2, Maximize2, Plus, RotateCcw, Save, Search, Send, Trash2, X } from "lucide-react";
 import { flipMargin } from "@shared/flip-margin.js";
-import { calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
+import { autoPricingOn, calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
+import { mathSentence, offerMath } from "@shared/offer-breakdown.js";
 import { buyerCeiling } from "@shared/post-mortem.js";
-import { checksFor, combineChecks, checksLines } from "@shared/underwrite-checks.js";
+import { checksFor, combineChecks } from "@shared/underwrite-checks.js";
 import { ASSET_TYPE_LABELS, MH_LAND, MH_LAND_LABELS, assetFromHomeType } from "@shared/asset-type.js";
 import { buildUnderwriteCalc, modelForAsset, runUnderwrite as runAnalyzer } from "@shared/underwrite-model.js";
 import { blankIncomeDeal } from "@shared/income-underwrite.js";
 import { blankLandDeal } from "@shared/land-underwrite.js";
 import { lotDealFromSubject } from "@shared/lot-underwrite.js";
 import {
-  addContactNote, cancelUnderwrite, getContactDetail, getContactNotes, getOffer, getSettings, getUnderwrite,
-  ghlContactUrl, listDatarooms, listOffers, previewDocument, promoteDeal, publishOffer, runUnderwrite, brickedRead, saveDraft,
+  addContactNote, getContactDetail, getContactNotes, getOffer, getSettings,
+  ghlContactUrl, listDatarooms, listOffers, previewDocument, promoteDeal, publishOffer, brickedRead, saveDraft,
   saveOfferWorkspace, saveSettings, searchContacts, setOfferStatus, updateDataroom,
   updateOffer, zillowUrl,
   requoteOffer, MAKE_CURRENT, getLotTeardowns,
 } from "./api.js";
-import { LIVE as UW_LIVE, PHASE as UW_PHASE } from "./UnderwriteStrip.jsx";
 import AddressInput from "./AddressInput.jsx";
 import CompsPane from "./CompsPane.jsx";
-import RehabPane from "./RehabPane.jsx";
 import IncomeUnderwriter from "./IncomeUnderwriter.jsx";
 import LandUnderwriter from "./LandUnderwriter.jsx";
 import LotUnderwriter from "./LotUnderwriter.jsx";
@@ -38,11 +37,14 @@ import AssignmentModal from "./AssignmentModal.jsx";
 import NetSheetModal from "./NetSheetModal.jsx";
 import EnrichModal from "./EnrichModal.jsx";
 import OfferPageModal from "./OfferPageModal.jsx";
-import OfferDetailModal from "./OfferDetailModal.jsx";
+import OfferDetailModal, { RehabScope } from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
+import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
-import { DRAFT_DELAY_MS, createAutosaver, hasPaper, namesAHouse, saveKindFor, restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, savedRehab, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
 import { onOfferChanged } from "./offer-sync.js";
+import { modeWords } from "./page-words.js";
 
 // Pick the best address from a contact's custom fields: prefer a
 // "…address…short…" key (the Property Address Short Hand field), then any
@@ -78,146 +80,14 @@ const TYPE_CHOICES = [
   { type: "land", label: "Land" },
   { type: "manufactured", label: "Mobile" },
 ];
-const MODEL_WORDS = { comps: "comps & rehab", income: "income", land: "land value", lot: "lot value" };
+const MODEL_WORDS = { comps: "comps", income: "income", land: "land value", lot: "lot value" };
 const LABEL_CLS = "mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500";
 
-// The Auto-underwrite button: the same robot the GHL workflow fires, pointed
-// at the address in the form — and its answer lands IN this form. It runs in
-// the background on the broker (two to five minutes, the listing scrapes
-// dominate), so the button turns into a status row that polls the job, and
-// when the run lands the workspace it built — comps, grades, ARV, the photo
-// scope, repairs — is taken into the open form. No second offer, no draft:
-// the record it belongs to is the one on screen, and Create/Save is still
-// yours to press.
-//
-// It needs an EXISTING contact: the run reads the listing for their record
-// and files its notes there, and a contact that doesn't exist yet has none.
-const UW_POLL_MS = 4000;
-
-function AutoUnderwrite({ contactId, address, askingPrice, onApply, declined, alongside = null }) {
-  const [job, setJob] = useState(null);     // the polled job, once started
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState("");
-  const [applied, setApplied] = useState(false);
-  const timer = useRef(null);
-
-  // Poll while the job is live; stop when it lands.
-  useEffect(() => {
-    if (!job?.id || !UW_LIVE.has(job.status)) return undefined;
-    let alive = true;
-    const tick = async () => {
-      try {
-        const j = await getUnderwrite(job.id);
-        if (!alive) return;
-        if (j) setJob(j);
-      } catch { /* a blip; the next tick tries again */ }
-      if (alive) timer.current = setTimeout(tick, UW_POLL_MS);
-    };
-    timer.current = setTimeout(tick, UW_POLL_MS);
-    return () => { alive = false; clearTimeout(timer.current); };
-  }, [job?.id, job?.status]);
-
-  // The moment the numbers are back they go into the form. Once, not on
-  // every poll, and never over a workspace the operator has since replaced.
-  useEffect(() => {
-    if (applied || job?.status !== "done" || !job.snapshot) return;
-    setApplied(true);
-    onApply?.(job.snapshot);
-  }, [job?.status, job?.snapshot, applied, onApply]);
-
-  const ready = Boolean(contactId) && Boolean(String(address || "").trim());
-  const why = !contactId ? "Pick an existing contact first — the run reads the listing for their record"
-    : !String(address || "").trim() ? "Type the property address first" : "";
-
-  async function start() {
-    setError("");
-    setStarting(true);
-    setApplied(false);
-    try {
-      const r = await runUnderwrite({ contactId, address: address.trim(), askingPrice: askingPrice || 0, declined: declined?.() || null });
-      setJob({ id: r.jobId, status: "queued", phase: "queued", startedAt: new Date().toISOString() });
-    } catch (e) {
-      setError(e.message || "Couldn't start the underwrite.");
-    } finally { setStarting(false); }
-  }
-
-  const live = job && UW_LIVE.has(job.status);
-  const btn = "inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:cursor-not-allowed disabled:opacity-50";
-
-  if (!job) {
-    return (
-      <div className="mt-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={btn} disabled={!ready || starting} title={why || "Pull comps, grade them, scan the listing photos and fill in ARV, repairs and the scope below — 2 to 5 minutes"} onClick={start}>
-            {starting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-            Auto-underwrite this address
-          </button>
-          {alongside}
-        </div>
-        {why && <div className="mt-1 text-[11px] text-slate-400">{why}</div>}
-        {error && <div className="mt-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{error}</div>}
-      </div>
-    );
-  }
-
-  const flagged = job.status === "done" && (job.held || []).length > 0;
-  return (
-    <div className={`mt-2 rounded-lg border px-3 py-2 text-xs ${
-      live ? "border-violet-200 bg-violet-50/60"
-      : job.status === "done" ? (flagged ? "border-amber-300 bg-amber-50" : "border-emerald-200 bg-emerald-50/60")
-      : "border-red-200 bg-red-50"}`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {live ? <Loader2 size={13} className="animate-spin text-violet-700" />
-          : job.status === "done" ? (flagged ? <AlertTriangle size={13} className="text-amber-700" /> : <Check size={13} className="text-emerald-700" />)
-          : <AlertTriangle size={13} className="text-red-700" />}
-        <span className="font-semibold text-slate-800">
-          {live ? (UW_PHASE[job.phase] || "Working") + "…"
-            : job.status === "done" ? (flagged ? "Filled in, with flags" : "Filled in")
-            : job.status === "held" ? "Stopped" : "Didn't finish"}
-        </span>
-        {job.status === "done" && (
-          <span className="text-slate-600">
-            ARV {fmtMoney(job.arv || 0)} · repairs {fmtMoney(job.repairs || 0)}
-            {job.compsUsed?.length ? ` · ${job.compsUsed.length} comps` : ""}
-            {job.photosAnalyzed ? ` · ${job.photosAnalyzed} photos` : ""}
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          {live && (
-            <button type="button" className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50" disabled={job.stopping}
-              onClick={() => cancelUnderwrite(job.id).catch(() => {})}>
-              {job.stopping ? "Stopping…" : "Stop"}
-            </button>
-          )}
-          {!live && (
-            <button type="button" className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50" onClick={() => { setJob(null); setError(""); }}>
-              {job.status === "done" ? "Done" : "Try again"}
-            </button>
-          )}
-        </span>
-      </div>
-      {(job.held || []).length > 0 && (
-        <ul className="mt-1 list-inside list-disc text-amber-900">{job.held.map((h, i) => <li key={i}>{h}</li>)}</ul>
-      )}
-      {job.status === "done" && checksLines(job.checks).length > 0 && (
-        <ul className="mt-1 list-inside list-disc text-sky-900" data-testid="fill-checks">
-          {checksLines(job.checks).map((l, i) => <li key={i}>{l}</li>)}
-        </ul>
-      )}
-      {job.status === "done" && !flagged && (
-        <div className="mt-1 text-slate-500">The comps, the grades and the photo scope are in the panes below. Check them, then create the offer.</div>
-      )}
-      {job.status === "error" && job.error && <div className="mt-1 text-red-700">{job.error}</div>}
-      {error && <div className="mt-1 text-red-700">{error}</div>}
-    </div>
-  );
-}
-
-// The other option (Matt, 2026-10-29): Bricked.ai instead of our run. One
-// lookup on the typed address, answered in seconds; its ARV and repairs go
-// into the form like a typed number, and its read shows above the comps. It
-// needs no contact. Bricked prices repairs only from a description of the
-// work, so the box asks for one before the lookup is spent.
+// Bricked.ai's read of the typed address (Matt, 2026-10-29), answered in
+// seconds; its ARV and repairs go into the form like a typed number, and its
+// read shows above the comps. It needs no contact, and shows once a Bricked key
+// is saved. Bricked prices repairs only from a description of the work, so the
+// box asks for one before the lookup is spent.
 function BrickedButton({ address, onApply }) {
   const [open, setOpen] = useState(false);
   const [work, setWork] = useState("");
@@ -240,17 +110,17 @@ function BrickedButton({ address, onApply }) {
   const btn = "inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50";
   if (!open) {
     return (
-      <button type="button" className={btn} disabled={!typed} title={typed ? "Bricked.ai's ARV, as-is value and repairs for this address — one lookup on your Bricked plan" : "Type the property address first"}
+      <button type="button" disabled={!typed} title={typed ? "Bricked.ai's ARV, as-is value and repairs for this address. Uses one lookup on your Bricked plan." : "Type the property address first"}
+        className="text-xs font-medium text-blue-700 underline hover:text-blue-900 disabled:cursor-not-allowed disabled:text-slate-500 disabled:no-underline"
         onClick={() => { setOpen(true); setError(""); }}>
-        <Layers size={13} />
-        Price with Bricked.ai
+        Look up ARV and repairs (Bricked.ai, paid lookup)
       </button>
     );
   }
   return (
     <div className="mt-2 w-full rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5 text-xs">
-      <label className="mb-1 block font-semibold text-indigo-900">What needs doing? <span className="font-normal text-slate-500">Optional. Bricked prices repairs only from this.</span></label>
-      <textarea className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-indigo-500 focus:outline-none" rows={2}
+      <label htmlFor="bricked-work" className="mb-1 block font-semibold text-indigo-900">What needs doing? <span className="font-normal text-slate-600">Bricked only prices repairs you describe here.</span></label>
+      <textarea id="bricked-work" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-indigo-500 focus:outline-none" rows={2}
         value={work} onChange={(e) => setWork(e.target.value)} placeholder="Dated kitchen and baths, roof near end of life, needs paint and flooring" />
       <div className="mt-1.5 flex items-center gap-2">
         <button type="button" className={btn} disabled={busy || !typed} onClick={look}>
@@ -258,7 +128,7 @@ function BrickedButton({ address, onApply }) {
           {busy ? "Asking Bricked…" : "Look it up"}
         </button>
         <button type="button" className="rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-white" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-        <span className="text-[11px] text-slate-500">Uses one lookup on your Bricked plan.</span>
+        <span className="text-slate-600">Uses one paid lookup on your Bricked plan.</span>
       </div>
       {error && <div className="mt-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-red-700">{error}</div>}
     </div>
@@ -293,10 +163,10 @@ function BrickedRead({ b }) {
 
 function Field({ label, children }) {
   return (
-    <div>
+    <label className="block">
       <span className={LABEL_CLS}>{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
@@ -369,7 +239,7 @@ function ContactPicker({ selected, onSelect, newContact, setNewContact, mode, se
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-sm font-bold"><StepBadge n={1} /> Seller contact</h2>
+        <h2 className="flex items-center gap-2 text-sm font-bold"><StepBadge n={1} /> Who it's for</h2>
         <div className="flex gap-1 text-xs">
           {["existing", "new"].map((m) => (
             <button
@@ -397,7 +267,7 @@ function ContactPicker({ selected, onSelect, newContact, setNewContact, mode, se
                 </div>
                 <div className="text-xs text-slate-500">{[selected.phone, selected.email].filter(Boolean).join(" · ")}</div>
               </a>
-              <button type="button" onClick={() => onSelect(null)} className="rounded p-1 text-slate-400 hover:bg-slate-200">
+              <button type="button" onClick={() => onSelect(null)} aria-label="Pick someone else" title="Pick someone else" className="rounded p-1 text-slate-500 hover:bg-slate-200">
                 <X size={16} />
               </button>
             </div>
@@ -429,7 +299,7 @@ function ContactPicker({ selected, onSelect, newContact, setNewContact, mode, se
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search contacts by name, phone, or email…"
+                placeholder="Search agents and sellers by name, phone or email" aria-label="Who it's for"
                 className="w-full text-sm focus:outline-none"
               />
               {searching && <Loader2 size={15} className="animate-spin text-slate-400" />}
@@ -481,7 +351,7 @@ export function StepBadge({ n }) {
 function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, setPriceOverride, feeOverride, setFeeOverride, uwOverrides, setUw, settings, fmtTyped }) {
   const modeToggle = (
     <div className="inline-flex flex-wrap rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
-      {UNDERWRITE_MODES.map((m) => (
+      {UNDERWRITE_MODES.map(modeWords).map((m) => (
         <button key={m.key} type="button" onClick={() => setUnderwriteMode(m.key)} title={m.hint}
           className={`rounded-md px-3 py-1.5 ${underwriteMode === m.key ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
           {m.label}
@@ -491,13 +361,22 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
   );
   if (!calc) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">
-        <div className="mb-3">{modeToggle}</div>
-        Enter an ARV (or use the comps below) to see the cash offer.
+      <div className="rounded-xl border border-dashed border-slate-300 p-5 text-sm text-slate-600">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><StepBadge n={4} /> Your offer</h2>
+          {modeToggle}
+        </div>
+        Enter an ARV and repairs to see your offer.
       </div>
     );
   }
   const { cash } = calc.offers;
+  // The percentage the send window's text gives the agent (shared/offer-breakdown.js
+  // mathSentence): our offer plus repairs over the ARV, never our fee. The stack's
+  // own percentage is before the fee, so the two differed with nothing saying why
+  // (2026-12-16, review W10). Null when the text carries no math.
+  const sayMath = calc.settings?.showPricingMath === false ? null : offerMath({ calc });
+  const said = sayMath && mathSentence(sayMath) ? sayMath.pctOfArv : null;
   // Every leg of the carry, spelled out on hover — the number moved a long way
   // when it stopped being a flat guess, so it has to be inspectable.
   const hd = cash.holdingDetail;
@@ -536,7 +415,7 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
       </span>
     </div>
   );
-  const feeRow = feeRowWith(cash.mode === "backstack" ? "Assignment fee" : "Fee / spread");
+  const feeRow = feeRowWith("Our fee");
   // A percent/number input that shows the saved setting as its placeholder, so
   // an empty field visibly means "use the default" rather than "zero".
   // Deliberately a function returning JSX, NOT a component: a component
@@ -556,13 +435,12 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
   return (
     <div className="rounded-xl border border-amber-400 bg-amber-50 p-5">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-600"><StepBadge n={5} /> All-cash offer</div>
+        <h2 className="flex items-center gap-2 text-sm font-bold"><StepBadge n={4} /> Your offer</h2>
         {modeToggle}
       </div>
       {cash.underwater && (
         <div className="mb-3 mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-          The stack is underwater — repairs, profit and costs exceed the ARV. There's no offer to make here at this
-          repair number.
+          Repairs, profit and costs come to more than the ARV, so there's no offer to make at this repair number.
         </div>
       )}
       <div className="sm:flex sm:items-center sm:justify-between sm:gap-8">
@@ -570,18 +448,18 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
           <div className="mt-1 text-4xl font-black tracking-tight">{fmtMoney(cash.amount)}</div>
           {cash.overridden ? (
             <div className="mt-1 text-xs text-slate-600">
-              manually set — system: {fmtMoney(cash.systemAmount)}{" "}
+              You typed this. The numbers come to {fmtMoney(cash.systemAmount)}.{" "}
               <button type="button" onClick={() => setPriceOverride("")} className="font-semibold underline hover:text-slate-800">
-                use calculated
+                Use that instead
               </button>
             </div>
           ) : (
             <div className="mt-1 text-xs text-slate-600">
-              {cash.pctOfAsking != null ? `≈ ${cash.pctOfAsking}% of asking · ` : ""}as-is
+              {cash.pctOfAsking != null ? `About ${cash.pctOfAsking}% of asking, as-is` : "As-is"}
             </div>
           )}
           <label className="mt-3 flex items-center gap-2 text-xs text-slate-600">
-            Offer amount on letter $
+            Or type your own offer $
             <input
               className="w-32 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-right text-sm font-semibold tabular-nums focus:border-blue-500 focus:outline-none"
               inputMode="numeric" placeholder="auto"
@@ -620,8 +498,8 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
                 <span className="font-medium tabular-nums" title={holdTip}>− {fmtMoney(cash.holding)}</span>
               </div>
               {feeRow}
-              <div className="!mt-2 border-t border-amber-200 pt-2 text-[11px] text-slate-600">
-                lands at ≈{cash.pctOfArv}% of ARV before repairs, holding and fee
+              <div className="!mt-2 border-t border-amber-200 pt-2 text-xs text-slate-600">
+                About {cash.pctOfArv}% of ARV before repairs, holding and our fee
                 {hd?.model === "scaled" && hd.loanAmount > 0 && (
                   <> · carry on a {fmtMoney(hd.loanAmount)} loan</>
                 )}
@@ -639,9 +517,9 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
                 <span className="text-slate-700">Average</span>
                 <span className="tabular-nums">{fmtMoney(cash.amount)}</span>
               </div>
-              {feeRowWith("Fee / spread (inside each)", false)}
-              <div className="!mt-2 border-t border-amber-200 pt-2 text-[11px] text-slate-600">
-                the mean of all three models — ≈{cash.pctOfArv}% of ARV, already net of your fee
+              {feeRowWith("Our fee (already out of each)", false)}
+              <div className="!mt-2 border-t border-amber-200 pt-2 text-xs text-slate-600">
+                About {cash.pctOfArv}% of ARV, with our fee already out
               </div>
             </>
           ) : (
@@ -650,6 +528,11 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
               <Row label={cash.mode === "mao" ? "Repairs" : "Repair adjustment"} value={`− ${fmtMoney(cash.repairAdjustment)}`} />
               {feeRow}
             </>
+          )}
+          {said != null && (
+            <div className="!mt-2 border-t border-amber-200 pt-2 text-xs text-slate-600">
+              The text to the agent says about {said}% of ARV, less the work: our offer plus repairs, without our fee.
+            </div>
           )}
         </div>
       </div>
@@ -712,21 +595,21 @@ const moneyNum = (v) => Number(String(v ?? "").replace(/[^\d]/g, "")) || 0;
 // Said beside the field being typed in, with the one button that fixes it.
 // Where the save as you type stands (offer-autosave.js). Quiet on purpose:
 // it's there to be glanced at, not read.
-// The offer engine's read on a held draft, one line: "Engine: grade B · open
-// 238k · walk-away 249k · rehab 62k (1950s house: age floor) · comps thin".
+// What the automatic estimate on an earlier draft was made of, one line: "Grade B ·
+// open 238k · walk-away 249k · repairs 62k (1950s house: age floor) · comps thin".
 const kAmt = (n) => (Number(n) > 0 ? (Number(n) % 1000 === 0 ? `${Number(n) / 1000}k` : Number(n).toLocaleString("en-US")) : "");
 export function engineLine(e) {
   const bits = [
-    `Engine: grade ${e.grade || "?"}`,
+    `Grade ${e.grade || "?"}`,
     kAmt(e.open) && `open ${kAmt(e.open)}`,
     kAmt(e.walkAway) && `walk-away ${kAmt(e.walkAway)}`,
-    kAmt(e.rehab) && `rehab ${kAmt(e.rehab)}${e.rehabWhy ? ` (${e.rehabWhy})` : ""}`,
+    kAmt(e.rehab) && `repairs ${kAmt(e.rehab)}${e.rehabWhy ? ` (${e.rehabWhy})` : ""}`,
     ...(Array.isArray(e.reasons) ? e.reasons.slice(0, 3).map(String) : []),
   ].filter(Boolean);
   const scope = e.scopeComparison;
   if (scope) bits.push(`Photo scope ${kAmt(scope.total)} · ${scope.scope} guide ${kAmt(scope.low)}–${kAmt(scope.reference)}${scope.openEnded ? "+" : ""}`,
     scope.aboveReference ? "Verify major work" : scope.reserve > 0 ? `${kAmt(scope.reserve)} added above photo scope` : "");
-  if (e.theirArv) bits.push(`ARV conflict · agent ${kAmt(e.theirArv)} vs engine ${kAmt(e.arv)}`);
+  if (e.theirArv) bits.push(`ARV conflict · agent ${kAmt(e.theirArv)} vs ours ${kAmt(e.arv)}`);
   if (e.misses?.length) bits.push("Check " + e.misses.join(", "));
   const b = gradeBBit(e.gradeB);
   return [b, ...bits].filter(Boolean).join(" · ");
@@ -735,7 +618,7 @@ export function engineLine(e) {
 /**
  * engineNumber(e) → the number the engine would put on the letter, or 0:
  * grade B's lower open when B is live, else the engine's open. The note's
- * "Use $…" button puts it in the offer amount and nothing else (2026-12-10).
+ * "Use it" button puts it in the offer amount and nothing else (2026-12-10).
  */
 export function engineNumber(e) {
   const b = e?.gradeB;
@@ -743,25 +626,60 @@ export function engineNumber(e) {
   return Number(e?.open) > 0 ? Math.round(Number(e.open)) : 0;
 }
 
-// Grade B's lower open (2026-11-10), first on the line: "Engine (B): would send $280,250" in the
+// Grade B's lower open (2026-11-10), first on the line: "Would send $280,250" in the
 // shadow; live and held, the number it opens at and why it waited.
 const dollars = (n) => `$${Math.round(Number(n) || 0).toLocaleString("en-US")}`;
 function gradeBBit(b) {
   if (!b || !(Number(b.open) > 0)) return "";
-  if (b.mode === "shadow") return b.wouldSend ? `Engine (B): would send ${dollars(b.open)}` : `Engine (B): would open at ${dollars(b.open)}, held (${b.held || "a guard"})`;
-  return `Engine (B): opens at ${dollars(b.open)}, held for you (${b.held || "a guard"})`;
+  if (b.mode === "shadow") return b.wouldSend ? `Would send ${dollars(b.open)}` : `Would open at ${dollars(b.open)}, held (${b.held || "a guard"})`;
+  return `Opens at ${dollars(b.open)}, held for you (${b.held || "a guard"})`;
 }
 
-export function SaveStatus({ state, row }) {
+export function SaveStatus({ state, row, hint = "" }) {
   const at = state?.at ? new Date(state.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
-  const text = state?.phase === "pending" || state?.phase === "saving" ? "Saving…"
+  const text = hint && state?.phase !== "error" ? hint
+    : state?.phase === "pending" || state?.phase === "saving" ? "Saving…"
     : state?.phase === "error" ? `Couldn't save${state.error?.message ? ` (${state.error.message})` : ""} — trying again`
     : state?.phase === "saved" ? `Saved ${at}`
     : state?.phase === "confirm" ? "Not saved yet: it raises a sent offer"
     : row ? "Saved" : "Saves as you type";
-  const tone = state?.phase === "error" ? "text-red-700" : state?.phase === "confirm" ? "text-amber-700" : "text-slate-400";
+  const tone = state?.phase === "error" ? "text-red-700" : state?.phase === "confirm" ? "text-amber-700" : "text-slate-500";
   return <p role="status" aria-live="polite" className={`mt-0.5 text-xs ${tone}`}>{text}</p>;
 }
+
+/** The itemized rehab an offer from before 2026-12-16 carries: read-only, and removable. */
+export function ScopeOnFile({ scope, repairs, contingency, onRemove }) {
+  const on = scopeOnFile({ scope, repairs, contingency });
+  if (!on) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+      <details>
+        <summary className="cursor-pointer select-none"><strong>{on.line}.</strong> It prints on the scope-of-work PDF, the agent page and the deal page.</summary>
+        <div className="mt-2"><RehabScope scope={scope} /></div>
+        <button type="button" className="mt-2 font-semibold text-red-700 underline hover:text-red-800"
+          onClick={() => { if (window.confirm("Remove the itemized list? The scope-of-work PDF goes with it. Your repairs number stays.")) onRemove(); }}>
+          Remove the itemized list
+        </button>
+      </details>
+      {on.differs && <p className="mt-1 font-medium text-amber-800">Your number is different from this list. Remove the list if it no longer fits.</p>}
+    </div>
+  );
+}
+
+const BAR_TONES = { red: "border-red-300 bg-red-50 text-red-800", green: "border-emerald-300 bg-emerald-50 text-emerald-900", amber: "border-amber-300 bg-amber-50 text-amber-900" };
+function BarNote({ tone, onClose, children }) {
+  return (
+    <div role={tone === "red" ? "alert" : "status"} className={`mb-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${BAR_TONES[tone]}`}>
+      <div className="min-w-0 flex-1">{children}</div>
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="rounded p-0.5 hover:bg-black/5"><X size={14} /></button>
+    </div>
+  );
+}
+
+const sentLine = (offer, send) => {
+  const went = (send.channels || []).filter((c) => send.results?.[c]?.ok !== false);
+  return `Sent to ${String(offer?.contactName || "").split(" ")[0] || "them"} by ${went.map((c) => CHANNEL_LABELS[c] || c).join(" and ")}`;
+};
 
 function FigureNotice({ field, typed, saved, rooms, unpinning, onFollow }) {
   const pinned = rooms.filter((r) => Number(r.pins?.[field]) > 0);
@@ -789,7 +707,8 @@ function FigureNotice({ field, typed, saved, rooms, unpinning, onFollow }) {
 }
 
 /**
- * <NewOffer settings restore? initialContactId? initialAddress? onOfferSaved onOpenOffer onDeal />
+ * <NewOffer settings restore? initialContactId? initialAddress? onOfferSaved onRowChange? onOpenOffer onDeal />
+ *   onRowChange      (row) the row the form is on, each time it changes
  *   restore          the draft or offer to edit; absent starts a new one
  *   initialAddress   a full address to start a new one on (a pane row's house)
  *
@@ -812,18 +731,23 @@ export default function NewOffer(props) {
   );
 }
 
-function OfferEditor({ settings, initialContactId, initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onDeal, openedNote = "", onSwap, startLane = "" }) {
+function OfferEditor({ settings, initialContactId, initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onRowChange, onDeal, openedNote = "", onSwap, startLane = "" }) {
   // `restore` reopens a saved draft or an existing offer. Both carry a full
   // form snapshot (drafts in .draft, created offers in .snapshot) so the
   // comps workspace and rehab scope come back exactly as they were; very old
   // offers without a snapshot fall back to deriving inputs from the calc.
-  const snap = restore?.status === "draft" ? restore.draft : restore?.snapshot || null;
+  // A row past draft with no paper (the bot moved it on before anyone priced
+  // it) reopens from its draft workspace (restoredSnap).
+  const snap = restoredSnap(restore);
   // The row this form is on. It starts as `restore` and moves with every save:
   // the first one makes the row, Send turns the draft into the offer on it.
   const [row, setRow] = useState(restore || null);
   const rowRef = useRef(row);
   rowRef.current = row;
   useEffect(() => { if (restore?.id && restore.id === rowRef.current?.id) setRow(restore); }, [restore]);
+  // The host (the editor sheet) follows the row as it is now: a draft, or the
+  // offer Send made of it.
+  useEffect(() => { onRowChange?.(row); }, [row]);   // eslint-disable-line react-hooks/exhaustive-deps
   const fromOffer = row && row.status !== "draft" ? row : null;
   // On a deal the contract is the letter's price (the live save pins it).
   const dealPrice = fromOffer?.deal ? Math.round(Number(fromOffer.deal.contractPrice) || 0) : 0;
@@ -865,14 +789,14 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Settings load async on a fresh form — reseed the default rows once they
   // arrive, unless the rows came from a snapshot or were already edited.
   const termsTouchedRef = useRef(Boolean(snap?.letterTerms || snap?.terms));
-  // Not an edit: the save-as-you-type signature takes the reseeded rows as
-  // its starting point (rebaseline), so opening an older offer never
+  // Not an edit (createLetterWatch), so opening an older offer never
   // re-renders its letter.
-  const rebaseline = useRef(false);
+  const letterWatch = useRef(null);
   useEffect(() => {
     if (termsTouchedRef.current || !settings) return;
-    rebaseline.current = true;
-    setLetterTerms(defaultTermRows(settings));
+    const usual = defaultTermRows(settings);
+    if (letterWatch.current.reseed(letterTerms, usual)) setLetterTerms(usual);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
   const touchTerms = () => { termsTouchedRef.current = true; };
   const patchTerm = (id, p) => { touchTerms(); setLetterTerms((rows) => rows.map((r) => (r.id === id ? { ...r, ...p } : r))); };
@@ -994,53 +918,24 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   const compsHomeType = assetType === "manufactured" ? "MANUFACTURED" : assetType === "multi_family" ? "MULTI_FAMILY" : undefined;
   const [scope, setScope] = useState(snap?.scope || fromOffer?.scope || []); // applied rehab line items
   const [saveWarnings, setSaveWarnings] = useState([]);
+  // Offers from before 2026-12-16 may carry an itemized rehab (`scope`) and the
+  // photo notes and level behind it. Nothing here edits them; the scope and the
+  // notes go back with every save, or the offer would lose its scope PDF. The
+  // level goes once the repairs are retyped (savedRehab): nothing shows it,
+  // and buyers would hear it.
   const rehabStateRef = useRef(snap?.rehab || null);
   const compsStateRef = useRef(snap?.comps || null);
   // The buyer-view checks (shared/underwrite-checks.js) when switched on in
-  // Settings: the Comps pane takes the ARV half, the Rehab pane the scope
-  // half; the add-a-bath cure and the listing's remarks cross between them.
+  // Settings: the Comps pane takes the ARV half.
   const uwChecks = useMemo(() => checksFor(settings), [settings]);
-  const [paneCures, setPaneCures] = useState([]);
-  const [scanRemarks, setScanRemarks] = useState(snap?.rehab?.listing?.remarks || "");
-  // What the comps and rehab panes open on. State, not a constant, because
-  // an auto-underwrite from this form replaces both workspaces in place:
-  // the nonce remounts the two panes on the new state and nothing else.
-  const [paneInit, setPaneInit] = useState(() => ({
-    nonce: 0,
-    rehab: snap?.rehab ||
-      (fromOffer?.scope?.length
-        ? { custom: fromOffer.scope.map((s, i) => ({ id: `c-${i}`, label: s.label, cost: s.cost })) }
-        : undefined),
-    comps: snap?.comps || undefined,
-  }));
-  const rehabInit = paneInit.rehab;
-  const compsInit = paneInit.comps;
-
-  // Take an auto-underwrite's workspace into THIS form. Everything the run
-  // decided lands where a person would have put it: the numbers in the
-  // Property step, the subject facts, the priced scope, and both panes
-  // reopened on the run's comps and room-by-room rehab state. The address
-  // is left as typed — the run resolved it, and the resolved form is what
-  // the comps were pulled on, so that one is adopted.
-  const applyUnderwrite = React.useCallback((uw) => {
-    if (!uw) return;
-    const inp = uw.inputs || {};
-    setInputs((s) => ({
-      ...s,
-      address: inp.address || s.address,
-      arv: fmtN(inp.arv) || s.arv,
-      repairs: fmtN(inp.repairs) || s.repairs,
-      askingPrice: s.askingPrice || fmtN(inp.askingPrice),
-    }));
-    if (uw.subjectSqft) setSubjectSqft(String(uw.subjectSqft));
-    if (uw.subjectInfo) setSubjectInfo(uw.subjectInfo);
-    if (Array.isArray(uw.scope)) setScope(uw.scope);
-    if (uw.underwriteMode) setUnderwriteMode(uw.underwriteMode);
-    rehabStateRef.current = uw.rehab || null;
-    compsStateRef.current = uw.comps || null;
-    setPaneInit((p) => ({ nonce: p.nonce + 1, rehab: uw.rehab || undefined, comps: uw.comps || undefined }));
-  }, []);
-  // Bricked.ai's read: from the draft, or the form's "Price with Bricked.ai".
+  // The photo notes stay (the pre-contract checks read them); the priced rows and
+  // the light/medium/heavy level go, or buyers would still hear it.
+  const removeScope = () => {
+    const { listing, aiResult } = rehabStateRef.current || {};
+    rehabStateRef.current = listing || aiResult ? { listing, aiResult } : null;
+    setScope([]);
+  };
+  // Bricked.ai's read: from the draft, or the form's own lookup.
   // Its ARV and repairs go in as if typed; an empty repairs (nothing
   // described the work) leaves what's there. Sqft only fills a blank.
   const [bricked, setBricked] = useState(snap?.bricked || null);
@@ -1056,6 +951,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   }, []);
   const [preview, setPreview] = useState(null);   // data-url image
   const [previewing, setPreviewing] = useState(false);
+  const previewRef = useRef(null);
   const [error, setError] = useState("");
   const [sendOpen, setSendOpen] = useState(false); // SendModal (text and/or email via GHL)
   const [contractOpen, setContractOpen] = useState(false); // ContractModal (generic contract PDF)
@@ -1152,6 +1048,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // in exactly one place, so a status set from here is indistinguishable from
   // one set from the table. "accepted" promotes to a deal server-side and comes
   // back flagged, which is why this can land you on the Deals tab.
+  const [signingId, setSigningId] = useState(null);   // "Mark under contract" was picked: the offer it asks about
   async function changeOfferStatus(o, status) {
     if (!o?.id || statusBusy) return;
     setStatusBusy(true);
@@ -1289,14 +1186,21 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     // percentage, watch the field change, and the offer never moved.
     [settings, priced, underwriteMode, feeOverride, uwOverrides, offerExpires, letterTerms]);
 
+  // With automatic pricing off the form shows no number a person didn't make:
+  // the agent's asking price no longer stands in for a blank ARV, so a house
+  // opened to price says what it needs instead of "Cash offer $258,750"
+  // (2026-12-16, review W6). Your own number, or a sent letter, still prices.
+  const noArvYet = uwModel === "comps" && !autoPricingOn(settings) && !hasPaper(row)
+    && !moneyNum(inputs.arv) && !moneyNum(inputs.priceOverride);
   const calc = useMemo(() => {
     try {
       if (uwModel !== "comps") return buildUnderwriteCalc({ model: uwModel, deal: uwDeal, inputs, settings: effSettings });
+      if (noArvYet) return null;
       return calculateOffers(inputs, effSettings);
     } catch {
       return null;
     }
-  }, [inputs, effSettings, uwModel, uwDeal]);
+  }, [inputs, effSettings, uwModel, uwDeal, noArvYet]);
   // The analyzer's full answer (tests, metrics, flags) for the income and land panes.
   const uwRun = useMemo(
     () => (uwModel === "comps" ? null : runAnalyzer(uwModel, { ...uwDeal, askingPrice: moneyNum(inputs.askingPrice) })),
@@ -1317,14 +1221,17 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   }, [calc, effSettings]);
 
   const contactName = mode === "existing" ? contact?.name || "" : newContact.name;
-  // Send needs a house, a number and someone to send it to.
-  const canSend = Boolean(calc && namesAHouse(inputs.address) && (mode === "existing" ? contact?.id : newContact.phone.trim()));
+  // Send needs a house, a number and someone to send it to (offer-form-lines.js).
+  const waitsFor = sendNeeds({ model: uwModel, priced: Boolean(calc), hasLetter: hasPaper(row), address: inputs.address, seller: luxuryLot,
+    reachable: Boolean(mode === "existing" ? contact?.id : newContact.phone.trim()), repairs: inputs.repairs, typedOffer: inputs.priceOverride });
+  const canSend = !waitsFor;
 
   async function doPreview() {
     setError(""); setPreviewing(true);
     try {
       const r = await previewDocument(inputs, effSettings, contactName, uwBody);
       setPreview(r.image);
+      setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch (e) { setError(e.message); }
     setPreviewing(false);
   }
@@ -1335,10 +1242,12 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     mode, contact, newContact, inputs, subjectSqft, subjectInfo, assetPick, scope, underwriteMode, feeOverride, uwOverrides, letterTerms, offerExpires,
     // How it's priced, and the income or land deal when it isn't comps.
     model: uwModel, underwrite: uwBody || null,
-    rehab: rehabStateRef.current,
+    // The old light / medium / heavy level goes once the repairs are retyped:
+    // nothing here shows it (savedRehab).
+    rehab: savedRehab(rehabStateRef.current, inputs.repairs),
     comps: compsStateRef.current,
-    // The buyer-view checks' record: the Comps pane's ARV half and the Rehab
-    // pane's scope half, as one — what a retry reads to keep removals removed.
+    // The buyer-view checks' record: the Comps pane's ARV half and the saved
+    // rehab half, as one — what a retry reads to keep removals removed.
     checks: combineChecks(compsStateRef.current?.checks || null, rehabStateRef.current?.checks || null),
     // Bricked.ai's read, so it is still beside the numbers when this reopens.
     ...(bricked ? { bricked } : {}),
@@ -1414,7 +1323,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     onSwap?.(other, note);
   }
 
-  // Comps that can't be re-fetched, or a rehab scope built by hand.
+  // Comps that can't be re-fetched, or a saved rehab scope.
   const hasWorkToLose = (body) => {
     const c = body.comps || {};
     const d = body.underwrite?.deal || {};
@@ -1436,8 +1345,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     const cur = rowRef.current;
     if (!hasPaper(cur)) {
       const body = draftBodyRef.current();
-      if (!cur && !worthARow(body)) return;
-      if (!kind && cur) return;   // leaving a draft with nothing pending
+      if (!cur && !worthARow(body)) return false;   // nothing to say "Saved" about
+      if (!kind && cur) return false;   // leaving a draft with nothing pending
       // `keep`: what you typed saves here; the house's other row is named
       // (houseRow, below), never swapped in over your numbers.
       const r = await saveDraft(cur?.id || null, body, { keep: true });
@@ -1459,7 +1368,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       }
       return;
     }
-    if (kind === "workspace") await saveOfferWorkspace(cur.id, snapshotRef.current());
+    if (kind !== "workspace") return false;
+    await saveOfferWorkspace(cur.id, snapshotRef.current());
   }
   const runSaveRef = useRef(runSave);
   runSaveRef.current = runSave;
@@ -1475,12 +1385,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Everything the letter prints, as one string: when it moves after you've
   // touched the form, that's an edit.
   const letterSig = JSON.stringify([mode, contact?.id || "", newContact, inputs, effSettings, scope, uwBody || null, assetPick || null]);
-  const lastSig = useRef(letterSig);
+  if (!letterWatch.current) letterWatch.current = createLetterWatch(letterSig);
   useEffect(() => {
-    if (letterSig === lastSig.current) return;
-    lastSig.current = letterSig;
-    if (rebaseline.current) { rebaseline.current = false; return; }
-    if (touchedRef.current) scheduleSave(true);
+    if (letterWatch.current.moved(letterSig) && touchedRef.current) scheduleSave(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [letterSig]);
 
@@ -1533,6 +1440,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // waiting to save; otherwise say so and let you choose.
   useEffect(() => onOfferChanged((msg) => {
     const cur = rowRef.current;
+    // Deleted, here or in another window: what's waiting to save must not make it again.
+    if (msg.deleted && cur?.id === msg.id) { leavingRef.current = true; saver.current.cancel(); setError("This offer was deleted, so nothing here saves. Start a new one to keep working."); return; }
     if (!cur?.id || msg.local || msg.focus || msg.id !== cur.id) return;
     if (msg.updatedAt && cur.updatedAt && msg.updatedAt <= cur.updatedAt) return;
     if (!saver.current.idle()) { setOtherWindow(true); return; }
@@ -1559,10 +1468,11 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
 
   // Send on a draft makes it the offer first (the same row: paper, the
   // contact's fields, note and tag), then opens the send window. On a held
-  // auto-underwrite, "Let the bot take it" does the first half and hands the
+  // auto-underwrite, "Let the bot send it" does the first half and hands the
   // conversation to the bot instead.
   async function publish({ handToBot = false } = {}) {
     setError("");
+    setLastSend(null);
     setPublishing(true);
     try {
       await saver.current.flush();
@@ -1587,7 +1497,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       if (handToBot) setHanded(true);
       else setSendOpen(true);
     } catch (e) {
-      setError(e.message);
+      setError(publishError(e));
     } finally {
       publishingRef.current = false;
       if (skippedRef.current) { skippedRef.current = false; scheduleSave(true); }
@@ -1613,14 +1523,15 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold tracking-tight">
-            {row ? (hasPaper(row) ? "Editing offer" : "Editing draft") : "New cash offer"}
+            {row ? (hasPaper(row) ? "Editing offer" : "Editing draft") : luxuryLot ? "New luxury offer" : "New agent offer"}
           </h1>
           <p className="text-xs text-slate-500">
             {row
               ? `${row.address || inputs.address || "this house"} — saves as you type`
-              : "Work top to bottom: contact → property → comps → rehab → offer. It saves as you type."}
+              : luxuryLot ? "Work top to bottom: seller, property, sold teardowns, offer."
+                : "Work top to bottom: contact, property, comps, offer."}
           </p>
-          <SaveStatus state={saveState} row={row} />
+          <SaveStatus state={saveState} row={row} hint={saveHint({ row, address: inputs.address, hasWork: worthARow(draftBody()) })} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* Where this offer stands, settable in place. An agent's "we're
@@ -1630,8 +1541,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
           {statusOffer && (
             <span className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm">
               <span className="text-xs font-medium text-slate-500">Status</span>
-              <StatusMenu offer={statusOffer} busy={statusBusy} onDealNav={onDeal}
-                onSelect={(status) => changeOfferStatus(statusOffer, status)} />
+              <StatusMenu offer={statusOffer} busy={statusBusy} onDealNav={onDeal} settings={effSettings}
+                onSelect={(status) => (status === "accepted" ? setSigningId(statusOffer.id) : changeOfferStatus(statusOffer, status))} />
             </span>
           )}
           {/* The editor shows the working copy; this is the offer as it went
@@ -1647,6 +1558,11 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
         </div>
       </div>
 
+      {/* Under contract starts things: it says what before it does them. */}
+      {signingId && statusOffer?.id === signingId && !statusOffer.deal && (
+        <UnderContractConfirm offer={statusOffer} settings={effSettings} busy={statusBusy} onClose={() => setSigningId(null)}
+          onYes={async () => { await changeOfferStatus(statusOffer, "accepted"); setSigningId(null); }} />
+      )}
       {openedNote && (
         <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">{openedNote}</div>
       )}
@@ -1680,17 +1596,18 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       )}
 
       {engine && !fromOffer && (
-        <p role="note" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-          {engineLine(engine)}
+        <div role="note" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          <span className="mr-2">Earlier automatic estimate: <strong>{engineNumber(engine) > 0 ? dollars(engineNumber(engine)) : "no number"}</strong></span>
           {engineNumber(engine) > 0 && (
-            <>
-              {" · "}
-              <button type="button" className="font-semibold text-blue-700 underline hover:text-blue-800"
-                onClick={() => setInputs((s) => ({ ...s, priceOverride: engineNumber(engine).toLocaleString("en-US") }))}
-                title="Put the engine's number in the offer amount. It saves like anything you type; nothing is sent.">Use {dollars(engineNumber(engine))}</button>
-            </>
+            <button type="button" className="font-semibold text-blue-700 underline hover:text-blue-800"
+              onClick={() => setInputs((s) => ({ ...s, priceOverride: engineNumber(engine).toLocaleString("en-US") }))}
+              title="Put this number in your offer amount. It saves like anything you type; nothing is sent.">Use it</button>
           )}
-        </p>
+          <details className="mt-1">
+            <summary className="cursor-pointer select-none font-medium text-slate-600">Details</summary>
+            <p className="mt-1">{engineLine(engine)}</p>
+          </details>
+        </div>
       )}
 
       <AgentOfferTabs offers={agentBook} currentId={fromOffer?.id}
@@ -1777,14 +1694,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
                 View on Zillow ↗
               </a>
             )}
-            {uwModel === "comps" && <AutoUnderwrite
-              contactId={mode === "existing" ? contact?.id || null : null}
-              address={inputs.address}
-              askingPrice={moneyNum(inputs.askingPrice)}
-              onApply={applyUnderwrite}
-              declined={() => combineChecks(compsStateRef.current?.checks || null, rehabStateRef.current?.checks || null)?.declined || null}
-              alongside={settings?.brickedOnDrafts && <BrickedButton address={inputs.address} onApply={applyBricked} />}
-            />}
+            {uwModel === "comps" && settings?.__secrets?.brickedApiKey?.set && (
+              <div className="mt-2"><BrickedButton address={inputs.address} onApply={applyBricked} /></div>
+            )}
           </div>
           {uwModel === "comps" && <div>
             <Field label="After-repair value / ARV ($)">
@@ -1796,14 +1708,16 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
           </div>}
           {uwModel === "comps" && <div>
             <Field label="Estimated repairs ($)">
-              <input className={INPUT_CLS} inputMode="numeric" value={inputs.repairs} onChange={setMoney("repairs")} placeholder="from scope below" />
+              <input className={INPUT_CLS} inputMode="numeric" value={inputs.repairs} onChange={setMoney("repairs")} placeholder="your estimate, e.g. 60,000" />
             </Field>
             <FigureNotice field="repairs" typed={moneyNum(inputs.repairs)} saved={moneyNum(savedInputs.repairs)}
               rooms={pinnedRooms}
               unpinning={unpinning === "repairs"} onFollow={() => followOffer("repairs")} />
+            {repairGuideLine(subjectSqft) && <p className="mt-1 text-xs text-slate-600">{repairGuideLine(subjectSqft)}</p>}
+            <ScopeOnFile scope={scope} repairs={inputs.repairs} contingency={rehabStateRef.current?.contingency} onRemove={removeScope} />
           </div>}
           <Field label={uwModel === "comps" || uwModel === "lot" ? "Asking price ($, optional)" : "Asking price ($)"}>
-            <input className={INPUT_CLS} inputMode="numeric" value={inputs.askingPrice} onChange={setMoney("askingPrice")} placeholder={uwModel === "comps" ? "for %-of-asking context" : uwModel === "lot" ? "what the owner wants, if they've said" : "what the seller wants"} />
+            <input className={INPUT_CLS} inputMode="numeric" value={inputs.askingPrice} onChange={setMoney("askingPrice")} placeholder={uwModel === "comps" ? "what it's listed at" : uwModel === "lot" ? "what the owner wants, if they've said" : "what the seller wants"} />
           </Field>
           <div>
             {assetType === "manufactured" && (
@@ -1846,40 +1760,16 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       {uwModel === "comps" && <>
       {bricked && <BrickedRead b={bricked} />}
       <CompsPane
-        key={`comps-${paneInit.nonce}`}
         address={inputs.address}
         homeType={compsHomeType}
         sqft={subjectSqft}
         setSqft={setSubjectSqft}
         onSubjectInfo={setSubjectInfo}
-        initialState={compsInit}
+        initialState={snap?.comps || undefined}
         onStateChange={reportPaneState("comps", compsStateRef)}
         onUseArv={(arv) => setInputs((s) => ({ ...s, arv: Number(arv).toLocaleString("en-US") }))}
         checks={uwChecks}
-        remarks={scanRemarks}
-        onChecks={(c) => setPaneCures((prev) => (JSON.stringify(prev) === JSON.stringify(c?.cures || []) ? prev : (c?.cures || [])))}
-      />
-
-      <RehabPane
-        key={`rehab-${paneInit.nonce}`}
-        sqft={subjectSqft}
-        beds={Number(subjectInfo?.beds) || 0}
-        baths={Number(subjectInfo?.baths) || 0}
-        yearBuilt={Number(subjectInfo?.yearBuilt) || 0}
-        address={inputs.address}
-        initialState={rehabInit}
-        onStateChange={(st) => {
-          reportPaneState("rehab", rehabStateRef)(st);
-          const r = st?.listing?.remarks || "";
-          setScanRemarks((prev) => (prev === r ? prev : r));
-        }}
-        checks={uwChecks}
-        arv={Number(String(inputs.arv || "").replace(/[^\d.]/g, "")) || 0}
-        cures={paneCures}
-        onApply={(total, lines) => {
-          setInputs((s) => ({ ...s, repairs: Number(total).toLocaleString("en-US") }));
-          setScope(lines);
-        }}
+        remarks={snap?.rehab?.listing?.remarks || ""}
       />
 
       <OfferCards calc={calc} underwriteMode={underwriteMode} setUnderwriteMode={setUnderwriteMode}
@@ -1969,84 +1859,74 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
       </div>
 
       {/* Sticky action bar: the live number + actions stay in reach while
-          scrolling through comps and rehab above. */}
+          scrolling, and what happened when you pressed Send is said right
+          above it: at the foot of the form nobody saw it fail (2026-12-16). */}
       <div className="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        {error && (
+          <BarNote tone="red" onClose={() => setError("")}>
+            {error.title ? <><strong>{error.title}</strong>{error.detail && <span className="mt-0.5 block text-xs">{error.detail}</span>}</> : error}
+          </BarNote>
+        )}
+        {handed && <BarNote tone="green" onClose={() => setHanded(false)}>Handed to the bot. It floats the number or sends the letter.</BarNote>}
+        {lastSend && <BarNote tone="green" onClose={() => setLastSend(null)}>{sentLine(fromOffer, lastSend)}</BarNote>}
+        {saveWarnings.length > 0 && (
+          <BarNote tone="amber" onClose={() => setSaveWarnings([])}>
+            <ul className="max-h-24 list-inside list-disc overflow-y-auto text-xs">{saveWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+          </BarNote>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="mr-auto min-w-0">
+          <div className="mr-auto min-w-0 basis-full sm:basis-auto">
             {calc ? (
               <>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cash offer</div>
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Cash offer</div>
                 <div className="truncate text-lg font-black leading-tight tracking-tight">{fmtMoney(calc.offers.cash.amount)}</div>
                 {ceiling?.margin && <div className={`text-xs ${ceiling.margin.downside <= 0 ? "font-semibold text-amber-800" : "text-slate-600"}`}>
-                  Est. flip profit {fmtMoney(ceiling.margin.base)} · {fmtMoney(ceiling.margin.downside)} if resale falls 5% and repairs rise 15%
+                  Est. flip profit {signedMoney(ceiling.margin.base)} · {signedMoney(ceiling.margin.downside)} if resale falls 5% and repairs rise 15%
                 </div>}
                 {ceiling && (
-                  <div className={`truncate text-[11px] ${ceiling.over > 0 ? "font-semibold text-amber-700" : "text-slate-500"}`}
+                  <div className={`text-xs ${ceiling.over > 0 ? "font-semibold text-amber-700" : "text-slate-500"}`}
                     title={`${ceiling.pct}% × ARV − repairs = ${fmtMoney(ceiling.noFee)}; this offer + the ${fmtMoney(effSettings.wholesaleFee)} fee = ${fmtMoney(ceiling.ask)}${ceiling.note ? `. ${ceiling.note}` : ""}`}>
-                    Buyer ceiling {fmtMoney(ceiling.noFee)} · offer + fee {ceiling.over > 0 ? `${fmtMoney(ceiling.over)} over` : `${fmtMoney(-ceiling.over)} under`}
+                    {buyerLine(ceiling)}
                   </div>
                 )}
               </>
             ) : (
-              <span className="text-xs text-slate-400">Enter an ARV (or use comps) to see the offer.</span>
+              <span className="text-sm text-slate-600">{waitsFor}</span>
             )}
           </div>
           <button type="button" disabled={!calc || previewing} onClick={doPreview}
-            className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold disabled:opacity-40 hover:bg-slate-50">
+            className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold sm:flex-none disabled:opacity-40 hover:bg-slate-50">
             {previewing ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-            Preview document
+            Preview letter
           </button>
-          {/* A held auto-underwrite you've priced: the bot can take it from
+          {/* A held auto-underwrite you've priced: the bot can send it from
               here — float the number, or send the letter on a clean run. */}
           {row && !hasPaper(row) && row.autoUnderwrite && (
             <button type="button" disabled={!canSend || publishing} onClick={() => publish({ handToBot: true })}
-              title="Make this the offer and let the bot float the number or send the letter, as it would after a clean underwrite"
-              className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold disabled:opacity-40 hover:bg-slate-50">
-              <Bot size={16} /> Let the bot take it
+              title="Make this the offer and let the bot float the number or send the letter, as it does by itself when a price is clean"
+              className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold sm:flex-none disabled:opacity-40 hover:bg-slate-50">
+              <Bot size={16} /> Let the bot send it
             </button>
           )}
           {/* The one way out. On a draft it makes the offer first — the same
               row, now with its letter — then opens the send window. */}
           <button type="button" disabled={!canSend || publishing} onClick={sendNow}
-            title={hasPaper(row) ? "Text or email this offer to the agent" : "Make the offer and send it to the agent"}
-            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40 hover:bg-blue-700">
-            {publishing ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Send
+            title={hasPaper(row) ? `Text or email this offer to the ${luxuryLot ? "seller" : "agent"}` : `Make the letter and send it to the ${luxuryLot ? "seller" : "agent"}`}
+            className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white sm:flex-none disabled:opacity-40 hover:bg-blue-700">
+            {publishing ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} {publishing ? "Making the letter…" : "Send"}
           </button>
         </div>
-        {!canSend && calc && (
-          <div className="mt-1 text-right text-xs text-slate-400">
-            {!namesAHouse(inputs.address) ? "Add the house number and street to send." : "Pick the agent in step 1 (or enter a phone) to send."}
-          </div>
-        )}
+        {calc && waitsFor && <div className="mt-1 sm:text-right text-sm font-medium text-slate-700">{waitsFor}</div>}
         {hasPaper(row) && (row.sends || []).length > 0 && (
-          <div className="mt-1 text-right text-xs text-slate-400">Live: the agent's link and the bot's number update as you type.</div>
+          <div className="mt-1 text-right text-xs text-slate-500">Live: the agent's link and the bot's number update as you type.</div>
         )}
       </div>
 
-      {handed && (
-        <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
-          Handed to the bot — it floats the number or sends the letter, as after a clean underwrite.
-        </div>
-      )}
-      {saveWarnings.length > 0 && (
-        <ul className="list-inside list-disc rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          {saveWarnings.map((w, i) => <li key={i}>{w}</li>)}
-        </ul>
-      )}
-
-      {lastSend && (
-        <div className="rounded-lg bg-emerald-100 px-3 py-2 text-sm font-medium text-emerald-800">
-          Sent via {(lastSend.channels || []).map((c) => CHANNEL_LABELS[c] || c).join(" + ")} ✓
-        </div>
-      )}
-
-      {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-
       {preview && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div ref={previewRef} className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-bold">Document preview</h2>
-            <button type="button" onClick={() => setPreview(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100">
+            <h2 className="text-sm font-bold">Letter preview</h2>
+            <button type="button" onClick={() => setPreview(null)} aria-label="Close the preview" className="rounded p-1 text-slate-500 hover:bg-slate-100">
               <X size={16} />
             </button>
           </div>
@@ -2096,7 +1976,7 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
         onPromote={onDeal ? promoteFromPeek : undefined}
         onStatus={changeOfferStatus}
         onRequote={requote} requoting={requoting}
-        statusBusy={statusBusy}
+        statusBusy={statusBusy} settings={effSettings}
         onDealNav={onDeal} />
     )}
     {/* Sending the offer that's open in the form (Send makes a draft the

@@ -36,6 +36,40 @@ export function namesAHouse(address) {
 export const hasPaper = (row) => Boolean(row && (row.pdfUrl || row.documents));
 
 /**
+ * savedRehab(state, repairs) → the rehab record a save sends back. An offer
+ * priced with the old Rehab pane carries the light / medium / heavy level it
+ * picked (bucket, bucketAmount), and the pane set the repairs to that amount.
+ * Nothing here shows or changes the level any more, and buyer texts and the
+ * buyer bot still describe the work by it (shared/blast-text.js
+ * pickedRehabLevel). While the form's repairs are still the level's amount it
+ * still describes them and goes back as it was; once the repairs are retyped
+ * a save drops it. The photo notes, the contingency and the checks stay
+ * (2026-12-16, reviews #8 and round 3 B). Nothing left is null.
+ */
+const wholeDollars = (v) => Number(String(v ?? "").replace(/[^\d]/g, "")) || 0;
+export function savedRehab(state, repairs) {
+  if (!state || typeof state !== "object") return null;
+  if (!("bucket" in state) && !("bucketAmount" in state)) return state;
+  const level = wholeDollars(state.bucketAmount);
+  if (level > 0 && wholeDollars(repairs) === level) return state;
+  const { bucket: _level, bucketAmount: _amount, ...rest } = state;
+  return Object.keys(rest).length ? rest : null;
+}
+
+/**
+ * restoredSnap(restore) → the form copy a row reopens from: a draft's own
+ * workspace, an offer's snapshot, or — for a row the bot moved past draft
+ * before anyone priced it (countered, passed, we passed), which has no paper
+ * and no snapshot — its draft workspace. That row opened blank, and the first
+ * edit saved the blank over its address and comps (2026-12-16, review #9).
+ */
+export function restoredSnap(restore) {
+  if (!restore) return null;
+  if (restore.status === "draft") return restore.draft || null;
+  return restore.snapshot || (hasPaper(restore) ? null : restore.draft || null);
+}
+
+/**
  * saveKindFor({ row, letterChanged }) → "draft" | "live" | "workspace"
  *   row            the row the form is on, or null for a blank form
  *   letterChanged  a figure, a term, the address — something the letter prints
@@ -65,6 +99,9 @@ export const PRICE_SETTING_KEYS = [
 ];
 const BLANK_INPUTS = { address: "", askingPrice: "", arv: "", repairs: "", priceOverride: "" };
 const fmtN = (n) => (Number(n) ? Number(n).toLocaleString("en-US") : "");
+// A machine's draft holds a number 0 for a figure it never had: that's a blank, not "no work
+// needed". What a person types is text, so their "0" stays.
+const typedOnly = (inputs) => Object.fromEntries(Object.entries(inputs).map(([key, v]) => [key, v === 0 ? "" : v]));
 // A row with paper priced by comps: income and land rows are priced from their deal, which the
 // form restores as it always has.
 const pricedRow = (row) => (row && row.status !== "draft" && row.calc?.inputs
@@ -112,7 +149,7 @@ export function restoredInputs({ restore = null, snap = null, initialAddress = "
     ...(engineArv > 0 ? { arv: fmtN(engineArv) } : {}),
     ...(Number(engine.rehab) > 0 ? { repairs: fmtN(engine.rehab) } : {}),
   } : null;
-  if (snap?.inputs) return { ...BLANK_INPUTS, ...snap.inputs, ...(figures || fromEngine || {}) };
+  if (snap?.inputs) return { ...BLANK_INPUTS, ...typedOnly(snap.inputs), ...(figures || fromEngine || {}) };
   if (!restore && /,/.test(initialAddress)) return { ...BLANK_INPUTS, address: initialAddress };
   if (r) return { ...BLANK_INPUTS, address: r.calc.inputs.address || "", ...figures };
   // An income or land row with no saved workspace opens on its calc.inputs, as it always did.
@@ -158,6 +195,33 @@ export function editorSettings({ settings = null, priced = null, underwriteMode 
   return s;
 }
 
+const sameRows = (a = [], b = []) => a.length === b.length && a.every((r, i) => r.label === b[i].label && r.value === b[i].value);
+
+/**
+ * createLetterWatch(signature) → { reseed, moved }: which changes to what the letter prints are yours.
+ *   reseed(rows, next)  your usual terms arrived and are going into the form. True when they change
+ *                       it; that one change isn't an edit, so opening an older offer saves nothing
+ *   moved(signature)    true when the letter moved and a person moved it
+ */
+export function createLetterWatch(signature = "") {
+  let last = signature;
+  let reseeding = false;
+  return {
+    reseed(rows, next) {
+      // The same rows move nothing: waiting for a change would swallow your first edit.
+      if (sameRows(rows, next)) return false;
+      reseeding = true;
+      return true;
+    },
+    moved(now) {
+      if (now === last) return false;
+      last = now;
+      if (reseeding) { reseeding = false; return false; }
+      return true;
+    },
+  };
+}
+
 /** raiseAskFrom(error) → { from, to, line } when the server refused a save as a raise on a sent offer. */
 export function raiseAskFrom(error) {
   if (!error || error.needsConfirm !== "raise") return null;
@@ -183,8 +247,9 @@ const merge = (a, b) => (!a ? b : !b ? a : RANK[b] >= RANK[a] ? b : a);
 /**
  * createAutosaver({ run, onState, timers }) → { schedule, flush, confirm, asking, cancel, idle }
  *   run(kind, { final, confirmRaise? })  does the save; reads the form at call
- *                         time, so a save queued behind a slow one sends the latest
- *   onState({ phase, at?, error?, ask? })  "pending" | "saving" | "saved" |
+ *                         time, so a save queued behind a slow one sends the latest;
+ *                         answers false when there was nothing to write yet
+ *   onState({ phase, at?, error?, ask? })  "idle" | "pending" | "saving" | "saved" |
  *                         "error" | "confirm" (the save would raise a sent
  *                         offer: `ask` is { from, to, line })
  *   timers                { setTimeout, clearTimeout } (tests pass fakes)
@@ -232,10 +297,10 @@ export function createAutosaver({ run, onState = () => {}, timers = globalThis }
     chain = chain.then(async () => {
       onState({ phase: "saving" });
       try {
-        await run(kind, confirmRaise ? { final, confirmRaise: true } : { final });
+        const wrote = await run(kind, confirmRaise ? { final, confirmRaise: true } : { final });
         tries = 0;
         held = null;
-        onState(pending ? { phase: "pending" } : { phase: "saved", at: Date.now() });
+        onState(pending ? { phase: "pending" } : wrote === false ? { phase: "idle" } : { phase: "saved", at: Date.now() });
       } catch (error) {
         // Put it back and try again shortly — unless the next edit already did.
         pending = merge(pending, kind);

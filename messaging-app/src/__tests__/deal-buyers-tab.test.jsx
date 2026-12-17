@@ -1,7 +1,8 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DealModal } from "../DealsView.jsx";
+import DealModal from "../DealModal.jsx";
+import { splitBuyers } from "../DealBuyers.jsx";
 
 // 2026-11-23 audit (D6): one Buyers tab. The package, the feedback page and
 // what buyers said it's worth sat on Terms & paperwork, and the deal always
@@ -15,18 +16,18 @@ const deal = (over = {}) => ({
 const render = (d) => renderToStaticMarkup(<DealModal offer={{ id: "o1", address: "12 Alder Ln, Kent, WA 98030", deal: d }} settings={{}}
   onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
 
-test("a deal being shopped opens on one Buyers tab with the package, the feedback page and what buyers said it's worth", () => {
+test("a deal being shopped opens on its buyers, with Find buyers, the buyer page and the walkthrough", () => {
   const html = render(deal());
   expect(html).toMatch(/aria-selected="true"[^>]*>Buyers/);
-  expect(html).toContain("Investor dataroom");
-  expect(html).toContain("Buyer feedback page");
-  expect(html).toContain("What buyers said it&#x27;s worth");
-  expect(html).toContain("coming to the walkthrough");
+  expect(html).toContain("Find buyers");
+  expect(html).toContain("Buyer page");
+  expect(html).toContain("Add a buyer&#x27;s number");
+  expect(html).toMatch(/aria-label="Walkthrough: Oak Tran"[^>]*>.*?<option value="coming" selected="">/);
   expect(html).toContain("agreed $415K");
 });
 
 test("once a buyer is found the deal opens on the checklist", () => {
-  expect(render(deal({ stage: "buyer_found" }))).toMatch(/aria-selected="true"[^>]*>Overview/);
+  expect(render(deal({ stage: "buyer_found" }))).toMatch(/aria-selected="true"[^>]*>Closing/);
 });
 
 // 2026-12-05 audit (UX-2): a buyer's counter on a live deal was held for a
@@ -47,4 +48,18 @@ test("a buyer's held counter shows beside them on the Buyers tab, with the reply
     onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />)).toMatch(/aria-selected="true"[^>]*>Buyers/);
   // Nobody held: no marker.
   expect(render(deal())).not.toContain("Buyer replied: held");
+});
+
+// 2026-12-16 audit (DEAL-8): passed buyers sat among the live ones, 14 of 22
+// rows on one deal.
+test("passed buyers are folded away, except one whose reply is waiting for you", () => {
+  const d = deal({ investors: [
+    { contactId: "b1", name: "Oak Tran", status: "evaluating" }, { contactId: "b2", name: "Elm Ruiz", status: "passed" },
+    { contactId: "b3", name: "Fir Osei", status: "passed" }, { contactId: "b4", name: "Yew Park", status: "soft_commit" }] });
+  expect(splitBuyers(d).on.map((i) => i.name)).toEqual(["Yew Park", "Oak Tran"]);
+  expect(splitBuyers(d).passed).toHaveLength(2);
+  const back = splitBuyers(d, [{ contactId: "b3" }]);
+  expect(back.on.map((i) => i.name)).toEqual(["Fir Osei", "Yew Park", "Oak Tran"]);
+  expect(back.passed.map((i) => i.name)).toEqual(["Elm Ruiz"]);
+  expect(render(d)).toMatch(/<details[^>]*><summary[^>]*>Passed (<!-- -->)?2/);
 });

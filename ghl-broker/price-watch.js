@@ -35,11 +35,11 @@
 // ours?" told her we hadn't read the thread.
 
 import { recordEvent } from "./contact-record.js";
-import { conversationConfig, startProactive } from "./reply-agent.js";
+import { conversationConfig, startProactive, startWaitsForYou } from "./reply-agent.js";
 import { fetchZillowListings } from "./rehab-scan.js";
 import { streetKey } from "./comps-zillow.js";
 import { addressKey } from "./shared/us-address.js";
-import { effectiveStatus } from "./shared/offer-status.js";
+import { effectiveStatus, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { supersededIds, pricedAt, houseKey } from "./shared/current-offer.js";
 import { localHour } from "./promise-sweep.js";
 import { followUpRows } from "./follow-up-sweep.js";
@@ -194,7 +194,7 @@ export async function runPriceWatch({ client, locationId, saved = {}, store, sen
     const to = Math.round(Number(hit.listPrice) || 0);
     const onMarket = stillForSale(hit.status);
     const back = onMarket && seen.offMarketAt ? seen.offMarketAt : null;
-    const { offMarketAt: _off, ...rest } = seen;
+    const { offMarketAt: _off, lostOwed: _owed, ...rest } = seen;
     const sold = onMarket ? null : soldOf(hit, { since: full.createdAt });
     full.priceWatch = { ...(onMarket ? rest : seen), listPrice: to || from || null, status: hit.status || null, checkedAt: iso(now),
       ...(onMarket ? {} : { offMarketAt: seen.offMarketAt || iso(now) }),
@@ -218,12 +218,23 @@ export async function runPriceWatch({ client, locationId, saved = {}, store, sen
           address: full.address, offerId: full.id, source: "sweep", dedupeKey: `listing_off_market:${full.id}`,
           data: { status: hit.status || null, lastListPrice: from || null } });
         out.results.push({ offerId: full.id, address: full.address, status: "off_market", listing: hit.status });
+      }
+      // `lostOwed`: a second look that waited, unclaimed, for someone to
+      // check our number (manual pricing, 2026-12-16), is asked again.
+      if (!seen.offMarketAt || seen.lostOwed) {
+        let owed = false;
         // Came off without selling, on a house our number was in front of:
         // one second look, our same number (followUp.lostHouse).
         if (lostOn && unsoldOffMarket(hit.status) && SECOND_LOOK_STATUSES.has(effectiveStatus(full)) && numberPresented(full)) {
           const r = await reopenLostHouse({ client, locationId, saved, store, sendsEnabled, deps, start, offer: full, status: hit.status, now });
+          owed = Boolean(r.waitsForYou || (seen.lostOwed && r.unclaimed));
           out.reopened = (out.reopened || 0) + (r.started ? 1 : 0);
           out.results.push({ offerId: full.id, address: full.address, status: "lost_house", ...(r.started ? { jobId: r.jobId } : { reason: r.reason }) });
+        }
+        if (owed !== Boolean(seen.lostOwed)) {
+          const { lostOwed: _l, ...pw } = full.priceWatch;
+          full.priceWatch = owed ? { ...pw, lostOwed: true } : pw;
+          await store.updateOffer(full.id, full).catch(() => {});
         }
       }
       continue;
@@ -242,7 +253,10 @@ export async function runPriceWatch({ client, locationId, saved = {}, store, sen
     // Written down, never texted, and not kept for later.
     const theirAsk = theirLastAsk([full, ...siblings]);
     const askedUnder = Boolean(theirAsk && theirAsk <= to);
-    const waiting = askedUnder ? null : await waitingReason({ store, locationId, contactId: full.contactId });
+    // Nor at a number nobody has checked, that they were never given (manual
+    // pricing): the drop is kept, unclaimed, and goes once someone has.
+    const waiting = askedUnder ? null : await waitingReason({ store, locationId, contactId: full.contactId })
+      || (await startWaitsForYou({ client, store, locationId, saved, contactId: full.contactId, kind: "price_drop", offer: full }) ? WAITS_FOR_PERSON_LINE : null);
     if (waiting) {
       full.priceWatch = { ...full.priceWatch, dropOwed: { from, to, at: seen.dropOwed?.at || iso(now) } };
       await store.updateOffer(full.id, full).catch(() => {});
@@ -278,7 +292,12 @@ export async function runPriceWatch({ client, locationId, saved = {}, store, sen
  */
 export async function reopenLostHouse({ client, locationId, saved = {}, store, sendsEnabled = false, deps = {}, start, offer, status = "", now = Date.now() }) {
   const waiting = await waitingReason({ store, locationId, contactId: offer.contactId });
-  if (waiting) return { started: false, reason: waiting };
+  if (waiting) return { started: false, reason: waiting, unclaimed: true };
+  // A number nobody has checked, that they were never given: unclaimed, so
+  // the second look goes once someone has (`waitsForYou`).
+  if (await startWaitsForYou({ client, store, locationId, saved, contactId: offer.contactId, kind: SECOND_LOOK_KIND, offer })) {
+    return { started: false, reason: WAITS_FOR_PERSON_LINE, waitsForYou: true, unclaimed: true };
+  }
   const claim = await recordEvent({ store, locationId, contactId: offer.contactId, party: "agent", type: "lost_house_reopened", at: iso(now),
     address: offer.address, offerId: offer.id, source: "sweep", dedupeKey: `lost_house_reopened:${offer.id}`, data: { listing: status || null } });
   if (!claim.inserted) return { started: false, reason: "already reopened once" };

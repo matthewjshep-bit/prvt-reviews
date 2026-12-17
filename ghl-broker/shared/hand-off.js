@@ -16,7 +16,7 @@
 //   machine  the bot sends it, or it closes itself
 //   price    Matt sets the number (the GHL Tier 1 card)
 //   call     the calendar, or GHL's Manual Actions
-//   ping     GHL tells Matt; the thing lives on Offers → Hot or Deals
+//   ping     GHL tells Matt; the thing lives on Offers → Needs you or Deals
 //   drop     nothing to do; closed quietly, a note in GHL at most
 //
 // Pure.

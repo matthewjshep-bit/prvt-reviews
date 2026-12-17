@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BuyerMoney } from "../DealsView.jsx";
+import { BuyerMoney } from "../DealBuyers.jsx";
 import { assignmentDefaults } from "../AssignmentModal.jsx";
 
 // 2026-11-09: how a buyer pays was unknown in 283 of 307 buyer threads, and
@@ -9,13 +9,14 @@ import { assignmentDefaults } from "../AssignmentModal.jsx";
 // with nothing on the deal saying so.
 test("a buyer who says they use hard money has it on the deal row", () => {
   const html = renderToStaticMarkup(<BuyerMoney fact={{ value: "hard_money", at: "2026-10-30T19:00:00Z" }} />);
-  expect(html).toContain("pays: hard money (said 10/30)");
-  expect(renderToStaticMarkup(<BuyerMoney fact={null} />)).toContain("pays: unknown");
+  expect(html).toContain("Pays hard money (said 10/30)");
+  // Nobody knows how they pay: the row says nothing rather than "unknown".
+  expect(renderToStaticMarkup(<BuyerMoney fact={null} />)).toBe("");
 });
 
 test("the buyer who committed shows no proof of funds until the checklist has it", () => {
-  expect(renderToStaticMarkup(<BuyerMoney fact={{ value: "cash" }} committed />)).toContain("pays: cash · no proof of funds on file");
-  expect(renderToStaticMarkup(<BuyerMoney fact={{ value: "cash" }} committed proofOnFile />)).not.toContain("proof of funds");
+  expect(renderToStaticMarkup(<BuyerMoney fact={{ value: "cash" }} committed />)).toContain("Pays cash · No proof of funds on file");
+  expect(renderToStaticMarkup(<BuyerMoney fact={{ value: "cash" }} committed proofOnFile />)).not.toContain("roof of funds");
 });
 
 // The assignment used to open at contract price plus fee even when the

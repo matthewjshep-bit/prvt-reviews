@@ -267,18 +267,18 @@ export const FOLLOW_UP_GROUPS = [
 export const FOLLOW_UP_MECHANISMS = [
   { key: "outreach_open", group: "outreach", label: "First text", kinds: ["outreach_open"], sentFrom: "event", ahead: "event", followUp: false,
     fires: "when the daily sweep imports a new agent" },
-  { key: "ghl_first", group: "outreach", label: "First text by GHL workflow", kinds: [], sentFrom: "event", ahead: "event", followUp: false, ghl: true,
-    fires: "when an import goes to the GHL first-text workflow" },
+  { key: "ghl_first", group: "outreach", label: "First text from GoHighLevel", kinds: [], sentFrom: "event", ahead: "event", followUp: false, ghl: true,
+    fires: "when a new agent is added to the GoHighLevel workflow" },
 
   { key: "agent_pulse", group: "agent", label: "Agent check-in", kinds: ["agent_pulse"], sentFrom: "event", ahead: "plan", followUp: true },
   { key: "matts_fifteen", group: "agent", label: "Matt's 15", kinds: [], sentFrom: "event", ahead: "plan", followUp: true },
   { key: "outreach_nudge", group: "agent", label: "Cold-agent follow-up", kinds: ["outreach_nudge", "outreach_email", "checkin_email"], sentFrom: "draft", ahead: "plan", followUp: true },
-  { key: "ghl_followup", group: "agent", label: "GHL follow-up workflow", kinds: [], sentFrom: "event", ahead: "plan", followUp: true, ghl: true },
+  { key: "ghl_followup", group: "agent", label: "GoHighLevel follow-up", kinds: [], sentFrom: "event", ahead: "plan", followUp: true, ghl: true },
   { key: "checkin_due", group: "agent", label: "Check-in they asked for", kinds: ["checkin_due"], sentFrom: "draft", ahead: "plan", followUp: true },
   { key: "promise_due", group: "agent", label: "Promise we made", kinds: ["promise_due"], sentFrom: "draft", ahead: "plan", followUp: true },
   { key: "address_chase", group: "agent", label: "Address chase", kinds: ["address_chase"], sentFrom: "draft", ahead: "plan", followUp: true },
-  { key: "held_underwrite", group: "agent", label: "Held underwrite ask / pass", kinds: ["take_ask", "kind_pass"], sentFrom: "draft", ahead: "event", followUp: true,
-    fires: "when the nightly audit finds an underwrite held on missing facts" },
+  { key: "held_underwrite", group: "agent", label: "Missing facts on a house", kinds: ["take_ask", "kind_pass"], sentFrom: "draft", ahead: "event", followUp: true,
+    fires: "when the nightly check finds a house we couldn't price" },
   { key: "pass_note", group: "agent", label: "Pass note on a house you marked", kinds: ["pass_note"], sentFrom: "draft", ahead: "event", followUp: false,
     fires: "when you mark a house they sent \"We passed\" (10 minutes after your last mark)" },
 
@@ -308,7 +308,7 @@ export const MECHANISM_BY_KEY = Object.fromEntries(FOLLOW_UP_MECHANISMS.map((m) 
 //   partner_answer  a person pressed the button
 //   showing_ask     the ask to the listing agent for access, sent on promote
 //   blast_nudge, dataroom_nudge  retired 2026-10-05 (shared/follow-up.js)
-//   gatekeeper_*    the gatekeeper line's own notes, on Autopilot → Gatekeepers
+//   gatekeeper_*    the gatekeeper line's own notes, on Automation → Agent texts
 //                   (ghl-broker/gatekeeper-sweep.js), not an agent or buyer clock
 export const EXCLUDED_KINDS = new Set(["check_in", "partner_answer", "showing_ask", "blast_nudge", "dataroom_nudge",
   "gatekeeper_email", "gatekeeper_text", "gatekeeper_checkin", "lot_owner_open", "lot_owner_follow"]);
@@ -356,26 +356,26 @@ export function describeMechanism(key, s = {}) {
     return `${after}: ${days(l.steps)}${rep}`;
   };
   switch (key) {
-    case "outreach_open": return `The app texts each agent the daily sweep imports (weekdays from 10am)${oa.firstTouch && oa.firstTouch !== "app" ? `; first touch is set to ${oa.firstTouch === "ghl" ? "GHL" : "a GHL workflow"}, so GHL sends it` : ""}.`;
-    case "ghl_first": return "Imports set to GHL's first-text workflow: GHL sends the first text, outside the app's outbox.";
+    case "outreach_open": return `The app texts each new agent it finds (weekdays from 10am)${oa.firstTouch && oa.firstTouch !== "app" ? `; right now GoHighLevel sends it instead` : ""}.`;
+    case "ghl_first": return "GoHighLevel sends the first text itself, not this app.";
     case "agent_pulse": return `Every agent who has replied, every ${ap.everyDays ?? 21} days; a cold agent only about a fresh listing (${ap.coldEveryDays ?? 60} days apart, dropped after ${ap.coldMaxUnanswered ?? 3} unanswered). Weekdays at ${hourText(ap.hour ?? 12)}${ap.dailyCap > 0 ? `, up to ${ap.dailyCap} a day` : ", no daily cap"}.`;
     case "matts_fifteen": return `Once a week, your ${ap.mattsFifteen?.size ?? 15} best agents' check-ins are drafted for you to make your own and send. Never sends itself.`;
     case "outreach_nudge": return ladder(L.outreach_nudge, "An agent who never answered the first text");
-    case "ghl_followup": return `GHL's follow-up workflow, ${oa.followUpDays ?? 14} days after a first text nobody answered (the app enrols them at 11am).`;
+    case "ghl_followup": return `GoHighLevel's own follow-up, ${oa.followUpDays ?? 14} days after a first text nobody answered (picked at 11am).`;
     case "checkin_due": return "On the day they named (\"next week\", \"in the spring\", a date), the bot checks back in about it.";
     case "promise_due": return "The bot said we'd get back to them with a number or an answer: if nothing has gone out by then, it follows through.";
     case "address_chase": return "They said a house is coming but gave no address: days 2, 5, 9, 14, 21 and 30, until they give it, say no, or you take it.";
-    case "held_underwrite": return "An underwrite held on missing facts: the nightly audit asks the agent for their read, or passes kindly.";
+    case "held_underwrite": return "We couldn't price a house because facts are missing: the app asks the agent what they think, or says no kindly.";
     case "offer_nudge": return ladder(L.offer_nudge, "Our offer is out and they haven't answered") + ` (from the last reply we dealt with, at least ${fu.minHoursBetween ?? 72} hours apart).`;
     case "hot_push": return ladder(L.hot_push, "A price is agreed; push them to write it up");
     case "counter_nudge": return `We held our number on their counter: ${s.counterHold?.checkIns ?? 2} check-ins, ${fu.minHoursBetween ?? 72} hours apart, then we pass.`;
-    case "paper_after_float": return `The written offer follows a texted number nobody answered, after ${s.afterFloat?.silenceHours ?? 24} working hours${s.afterFloat?.withFloat ? " (or straight after the float)" : ""}${s.afterFloat?.dailyCap ? `, up to ${s.afterFloat.dailyCap} a day` : ""}.`;
-    case "float": return `A priced offer whose number hasn't gone out: the timer floats it ${s.timers?.floatAfterHours ?? 4} hours after pricing (a first touch, not counted as follow-up).`;
+    case "paper_after_float": return `The written offer follows a texted number nobody answered, after ${s.afterFloat?.silenceHours ?? 24} working hours${s.afterFloat?.withFloat ? " (or straight after the number)" : ""}${s.afterFloat?.dailyCap ? `, up to ${s.afterFloat.dailyCap} a day` : ""}.`;
+    case "float": return `A priced offer whose number hasn't gone out: the number is texted ${s.timers?.floatAfterHours ?? 4} hours after pricing.`;
     case "passed_checkin": return ladder(L.passed_checkin, "A house they passed on comes back on the market");
     case "second_look": return `A strong past offer, ${s.secondLook?.afterDays ?? 21} days on and every ${s.secondLook?.everyDays ?? 45} after, at most ${s.secondLook?.maxPerHouse ?? 2} per house. Picked each morning.`;
     case "price_drop": return "The price watch sees a house we offered on drop at least $5k and 2%.";
     case "buyer_pulse": return `Every buyer about every ${bp.everyDays ?? 90} days, ${bp.dailyCap ?? 10} a weekday, from ${hourText(bp.hour ?? 11)}.`;
-    case "blast_first": return "When an offer becomes a deal, everyone who buys in the area gets it, ten minutes after promote.";
+    case "blast_first": return "When an offer becomes a deal, everyone who buys in the area gets it ten minutes later.";
     case "blast_wave": return "Each morning while nobody has committed: anyone who has come to fit since and hasn't had it.";
     case "deal_followup": return ladder(s.ifu?.ladders?.deal_followup ? { ...s.ifu.ladders.deal_followup, repeatEvery: 0, steps: (s.ifu.ladders.deal_followup.steps || []).slice(0, 1) } : null, "A buyer spoke up on a deal and went quiet") + " (once per house).";
     case "showing": return `The afternoon before a walkthrough to buyers coming${da.showings?.followUpAfter ? ", and a follow-up two hours after it" : ""}.`;

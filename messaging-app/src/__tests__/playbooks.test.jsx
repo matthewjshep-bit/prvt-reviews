@@ -1,34 +1,30 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PartyPlaybooks, BookingCard, BootPassCard, HeldToNeedsMattCard, AutoSendCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
+import { PartyPlaybooks, BootPassCard, HeldToNeedsMattCard, AutoSendCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
 import { normalizeConversationAi, NEVER_AUTO, INTENT_LABEL } from "@shared/conversation-ai.js";
 
 test("the playbook grid offers every eligible intent as a box and every locked one as a lock", () => {
   const config = normalizeConversationAi({ parties: { agent: { autoSend: { enabled: true, intents: ["question"] } } } });
   const html = renderToStaticMarkup(<PartyPlaybooks config={config} patch={() => {}} workflows={{ list: [], loading: false }} />);
   expect(html).toContain("First text to new agents");
-  expect(html).toContain("Send the offer after a clean underwrite");
+  expect(html).toContain("Send the written offer right away");
   expect(html).toContain(INTENT_LABEL.agent.outreach_open);
   for (const intent of NEVER_AUTO.agent) expect(html).toContain(INTENT_LABEL.agent[intent]);
   expect(html).toContain("Never on its own");
+  expect(html).toContain(">Buyers</button>");
 });
 
-// Matt, 2026-11-10: the bot never books or promises a call. The card says so
-// and has nothing to switch, even on a config saved with booking on.
-test("the booking card shows booking as retired with nothing to switch, and the auto-send card renders", () => {
+// Matt, 2026-11-10: the bot never books or promises a call. Nothing on the
+// page offers a calendar (its card went 2026-12-16), even on a config saved
+// with booking on.
+test("a config saved with booking on still reads off, and the sending card offers no calendar", () => {
   const config = normalizeConversationAi({ booking: { enabled: true, calendarId: "c1", calendarName: "Afternoons" } });
   expect(config.booking.enabled).toBe(false);
-  const booking = renderToStaticMarkup(<BookingCard config={config} patch={() => {}} calendars={{ list: [{ id: "c1", name: "Afternoons" }], loading: false }} />);
-  expect(booking).toContain("Booking calls (retired)");
-  expect(booking).toContain("Call me whenever, or text here.");
-  expect(booking).toContain("Slack ping");
-  expect(booking).not.toContain("Let it offer times");
-  expect(booking).not.toContain("type=\"checkbox\"");
-  expect(booking).not.toContain("Afternoons");
   const auto = renderToStaticMarkup(<AutoSendCard config={config} patch={() => {}} />);
   expect(auto).toContain("Quick replies");
   expect(auto).toContain("Weekends");
+  expect(auto).not.toMatch(/calendar/i);
 });
 
 test("the days-off box saves a list of dates and drops a typo", () => {
@@ -39,7 +35,7 @@ test("the days-off box saves a list of dates and drops a typo", () => {
   expect(normalizeConversationAi({ autoSend: { offDays: read.days } }).autoSend.offDays).toEqual(read.days);
   const config = normalizeConversationAi({ autoSend: { offDays: ["2026-11-26", "2026-12-25"] } });
   const html = renderToStaticMarkup(<AutoSendCard config={config} patch={() => {}} />);
-  expect(html).toContain("Days off (no machine texts; replies still go)");
+  expect(html).toContain("Days off (no automatic texts; replies still go)");
   expect(html).toContain("2026-11-26\n2026-12-25");
 });
 
@@ -111,7 +107,7 @@ test("the boot pass has a switch on the page, off by default, and turning it on 
 test("the held replies to Needs Matt box starts unticked and keeps a tick through a save", () => {
   const config = normalizeConversationAi({});
   const off = renderToStaticMarkup(<HeldToNeedsMattCard config={config} patch={() => {}} />);
-  expect(off).toContain("Put held replies to agents on Needs Matt");
+  expect(off).toContain("Put held replies to agents on the Needs you list");
   expect(off).toContain("never sends or holds anything");
   expect(off).not.toContain("checked=\"\"");
   const saved = normalizeConversationAi({ ...config, heldToNeedsMatt: { enabled: true } });
@@ -123,10 +119,31 @@ test("the held replies to Needs Matt box starts unticked and keeps a tick throug
 // box of their own, unticked when the held replies box is ticked.
 test("replies the bot sent flagged have their own box, unticked under a ticked held replies box", () => {
   const off = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({})} patch={() => {}} />);
-  expect(off).not.toContain("replies the bot sent flagged");
+  expect(off).not.toContain("replies the bot sent but flagged");
   const held = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({ heldToNeedsMatt: { enabled: true } })} patch={() => {}} />);
-  expect(held).toContain("Also put replies the bot sent flagged for you on Needs Matt");
+  expect(held).toContain("Also put replies the bot sent but flagged for you on the list");
   expect(held.match(/checked=""/g)).toHaveLength(1);
   const both = renderToStaticMarkup(<HeldToNeedsMattCard config={normalizeConversationAi({ heldToNeedsMatt: { enabled: true, sentFlagged: true } })} patch={() => {}} />);
   expect(both.match(/checked=""/g)).toHaveLength(2);
+});
+
+// 2026-12-16, automatic pricing ships off: the playbook still said "when an
+// auto-underwrite creates an offer", which nothing does now.
+test("with automatic pricing off the playbook says you price the house, and a saved direct-letter switch is kept and said to be waiting", () => {
+  const config = normalizeConversationAi({ driver: { timers: { enabled: true, floatAfterHours: 4 } }, parties: { agent: { realmCheck: { enabled: true }, qualifyFirst: { enabled: true }, sendOffer: { onClearUnderwrite: true, directGradeAFrom: "2026-11-01T00:00:00.000Z" } } } });
+  const patches = [];
+  const page = (pricingOn) => renderToStaticMarkup(<PartyPlaybooks config={config} patch={(p) => patches.push(p)} pricingOn={pricingOn} workflows={{ list: [], loading: false }} />);
+  const off = page(false);
+  expect(off).not.toMatch(/underwrite (creates|lands|is confident)|auto-underwrite|clean underwrite/i);
+  expect(off).toContain("About 4 hours after you price a house");
+  expect(off).toContain("instead of going on your price list");
+  expect(off).toContain("automatic pricing is off");
+  expect(off).toContain("section=auto-pricing");
+  expect(off).not.toContain("Send new hot or workable Grade A offers immediately");
+  const on = page(true);
+  expect(on).toContain("When the app prices a house");
+  expect(on).toContain("Send new hot or workable Grade A offers immediately");
+  expect(on).not.toContain("automatic pricing is off");
+  // Words only: drawing the page either way changes no setting.
+  expect(patches).toEqual([]);
 });

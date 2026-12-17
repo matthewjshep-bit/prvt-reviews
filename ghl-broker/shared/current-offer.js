@@ -762,6 +762,121 @@ export function lastQuoteOnHouse(o, transcript = "", { offers = null } = {}) {
   return quotesOnHouse(o, transcript, { offers }).at(-1) || null;
 }
 
+/* ---------- has the agent been given this number? (2026-12-16) ---------- */
+
+// Our own words in the thread, a whole message at a time: the lines under an
+// email's greeting, and our side of a call. `about` is what the house is read
+// from: on a call either side may name it. GHL's channel 0 is us
+// (call-intake.js fetchTranscript); numbered any other way it doesn't say
+// who spoke, so every line counts.
+const ENTRY_RX = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] (US|THEM) \w+( TRANSCRIPT)?:? ?(.*)$/;
+const QUOTED_BACK_RX = /^\s*(?:>|on\b.{4,120}\bwrote:|-{2,}\s*original message|from:\s)/i;
+function ourWords(transcript = "") {
+  const entries = [];
+  for (const line of String(transcript || "").split(/\r?\n/)) {
+    const m = ENTRY_RX.exec(line);
+    if (m) entries.push({ ours: m[1] === "US", call: Boolean(m[2]), lines: [m[3]] });
+    else entries.at(-1)?.lines.push(line);
+  }
+  return entries.flatMap((e) => {
+    if (e.call) {
+      const turns = e.lines.map((l) => /^\s*Speaker (\S+): (.*)$/.exec(l)).filter(Boolean);
+      const us = turns.some((t) => t[1] === "0") ? turns.filter((t) => t[1] === "0") : turns;
+      return [{ call: true, text: us.map((t) => t[2]).join("\n"), about: e.lines.join("\n") }];
+    }
+    if (!e.ours) return [];
+    const cut = e.lines.findIndex((l) => QUOTED_BACK_RX.test(l));
+    const text = quotedPart((cut < 0 ? e.lines : e.lines.slice(0, cut)).join("\n").trim());
+    return [{ call: false, text, about: text }];
+  });
+}
+const nearly = (n, amount) => Math.abs(n - amount) <= Math.max(1000, amount * 0.01);
+// The number said back, or said the rough way the bot says it: down to a
+// round figure ("around 365" on 367,500), never up past it.
+const restates = (n, amount) => nearly(n, amount) || [5000, 10000, 25000].some((step) => Math.floor(amount / step) * step === n);
+// Our number written the ways the price reader passes over: "1.195M", "$1.2
+// million", "the 1.01 we were at", "an offer at $275", "367500", "the 360s".
+// Only numberGiven reads a thread this way; the reply gates read as before.
+const NOT_MONEY_AFTER = "(?![\\d,]|\\.\\d| ?(?:k|%|percent|x|acres?|ac|miles?|mi|baths?|ba|beds?|br|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|yrs?|sq|sf|ft|feet)\\b| ?%)";
+const DECIMAL_RX = new RegExp(`(?<![\\w.,$])\\$?(\\d{1,2}\\.\\d{1,3}|\\d{3}\\.\\d)${NOT_MONEY_AFTER}`, "g");
+const BARE_RX = new RegExp(`(?<![\\w.,$#-])(\\$\\d{3}|\\d{6,7})${NOT_MONEY_AFTER}(?!-)`, "g");
+// A rough number with a comma or an "I" after it, which the shorthand reader
+// passes over: "we could do 375, if the seller can get there", "we'd get to
+// 375 I think" (a round number Matt typed by hand above the app's, 2026-11
+// replay). Any number of ours it could be, not only the book's. Left out: a
+// figure that is itself a time, "at" or "around" right after a word to call,
+// talk, meet, be there or fit you in ("can I call you at 430, I have a
+// question", "I'll be around 330, I think"), or before am, pm or o'clock; and
+// a house number before a street ("at 925 I St"). The rest of the sentence
+// doesn't matter: "we'd be at 375, I can send it over today" and "I'd be
+// around 260, I think" are prices.
+const CUE_SHORT_RX = /(\b(?:at|to|for|do|of|around|about|pay|paying|offer|go|be|near|up\s+to)\s+)(\d{2,4})(?=,\s|\s+I\b(?!\s+(?:st|street|ave|avenue|pl|place|way|rd|road|dr|drive|ct|court|ln|lane)\b))/gi;
+const TIME_BEFORE_RX = /\b(?:call(?:s|ing)?|talk(?:s|ing)?|chat|speak|meet(?:ing)?|free|be (?:there|by|over)|(?:swing|stop|come|drop) by|fit (?:you|them|him|her|it|us|me) in|i(?:['’]ll| will) be)(?:\s+(?:you|them|him|her|me|us))?\s+$/i;
+const CLOCK_AFTER_RX = /^\s*,?\s*(?:[ap]\.?m\b|o['’]?clock\b)/i;
+const aTime = (text, cue, at, end) => (/^(?:at|around)\s/i.test(cue) && TIME_BEFORE_RX.test(/[^\n]*$/.exec(text.slice(0, at))[0])) || CLOCK_AFTER_RX.test(text.slice(end));
+function writtenOut(transcript, amount) {
+  const full = (n) => Math.round(n).toLocaleString("en-US");
+  const ifOurs = (whole, n) => (nearly(n, amount) ? full(n) : whole);
+  const ifPrice = (whole, cue, n, at, text) => (!/^(?:19|20)\d\d$/.test(n) && n * 1000 >= amount * 0.4 && n * 1000 <= amount * 3 && !aTime(text, cue, at, at + whole.length) ? `${cue}${full(n * 1000)}` : whole);
+  return String(transcript || "")
+    .replace(CUE_SHORT_RX, ifPrice)
+    .replace(/(?<![\w.,$])\$?(\d{1,2}(?:\.\d{1,4})?) ?(?:mm?|mill?|million)\b/gi, (_, n) => full(Number(n) * 1e6))
+    .replace(DECIMAL_RX, (w, n) => ifOurs(w, Number(n) * (Number(n) < 100 ? 1e6 : 1000)))
+    .replace(BARE_RX, (w) => ifOurs(w, w[0] === "$" ? Number(w.slice(1)) * 1000 : Number(w)))
+    .replace(/(?<![\w.,])(\d{2,3})0['’]?s\b/g, (w, n) => (Math.floor(amount / 10000) === Number(n) ? full(amount) : w));
+}
+// A call's own line on the timeline says who said what: "we offered $250,000".
+const WE_SAID_RX = /\b(?:we|we'd|we're|our|us|matt)\b/i;
+
+/**
+ * numberGiven(offer, transcript, { offers, events, exact }) → boolean
+ *
+ * Have we given the agent a number on this offer's house, in any form the
+ * thread or the timeline shows: a price in a text of ours (lastQuoteOnHouse),
+ * or the offer's own number in an email, on a call, or in a text that names no
+ * house. `exact`: the offer's own number only, for a caller about to send it.
+ * What went out from the app (a letter, a float, their yes) is on the offer:
+ * shared/offer-status.js waitsForPerson.
+ */
+export function numberGiven(o, transcript = "", { offers = null, events = [], exact = false } = {}) {
+  const amount = Math.round(Number(o?.cashAmount) || 0);
+  if (!amount || !o?.address) return false;
+  transcript = writtenOut(transcript, amount);
+  const last = lastQuoteOnHouse(o, transcript, { offers });
+  if (last && (!exact || restates(last.amount, amount))) return true;
+  const onThis = (address) => houseKey(address) === houseKey(o.address) || oneAgentsHouse(address, o.address);
+  const others = (offers || []).filter((r) => r && String(r.address || "").trim() && (!o.contactId || !r.contactId || r.contactId === o.contactId) && !onThis(r.address));
+  const mine = streetWordOf(o.address);
+  const otherWords = others.map((r) => streetWordOf(r.address)).filter((w) => w && w.toLowerCase() !== mine.toLowerCase());
+  const elsewhere = (text, call) => !namesHouse(text, o.address) && !wordIn(text, mine)
+    && (others.some((r) => namesHouse(text, r.address)) || otherWords.some((w) => wordIn(text, w)) || (!call && ANY_HOUSE_RX.test(text)));
+  const says = (text) => pricesWeName(text, amount).some((n) => nearly(n, amount));
+  if (ourWords(transcript).some((w) => says(w.text) && !elsewhere(w.about, w.call))) return true;
+  return (events || []).some((e) => e?.type === "call_summary" && (!e.address || onThis(e.address))
+    && writtenOut(e.data?.summary, amount).split(/(?<=[.!?;])\s+/).some((s) => WE_SAID_RX.test(s) && says(s)) && !elsewhere(String(e.data?.summary || ""), true));
+}
+
+/**
+ * oursOnFile(drafts) → our own texts off the reply drafts, as thread lines
+ *
+ * The thread is read 60 messages back; a text of ours from before that is
+ * still on file: what the bot sent, and what Matt typed over a draft of its.
+ * Only a question of what they were given reads it, never the prompt.
+ */
+export function oursOnFile(drafts = []) {
+  return (drafts || []).map((d) => {
+    const text = d?.status === "sent" ? d.sentText || d.reply : d?.status === "dismissed" ? d.answeredWith : "";
+    const at = ms(d?.sentAt || d?.dismissedAt || d?.createdAt);
+    return text && at && d.party !== "investor" ? `[${new Date(at).toISOString().slice(0, 16).replace("T", " ")}] US sms: ${String(text).replace(/\s+/g, " ").trim()}` : "";
+  }).filter(Boolean).join("\n");
+}
+
+/** weSaidFigure(figure, transcript) → we have put this figure (a value, the work) to them, in a text, an email or a call. */
+export function weSaidFigure(figure, transcript = "") {
+  const n = Math.round(Number(figure) || 0);
+  return n > 0 && ourWords(writtenOut(transcript, n)).some((w) => lineMoney(w.text).some((x) => nearly(x, n)));
+}
+
 /**
  * typedAboveBook({ offer, transcript, offers, events }) → { typed, book, ts, line } | null
  *

@@ -16,7 +16,7 @@ export default function BuyerViewPanel({ view, busy = false, declined = { arv: [
   const cap = view.cap || null;
   const site = view.status?.site;
   const removed = declined?.arv || [];
-  const quiet = !auto.length && !capped && !(view.flags || []).length && site === "ok";
+  const quiet = !auto.length && !capped && !(view.flags || []).length && !(view.cures || []).length && site === "ok";
   return (
     <div className="mb-2 rounded-lg border border-sky-200 bg-sky-50 p-2 text-xs" data-testid="buyer-view">
       <div className="mb-1 flex items-center justify-between">
@@ -55,6 +55,9 @@ export default function BuyerViewPanel({ view, busy = false, declined = { arv: [
           ))}
         </div>
       )}
+      {(view.cures || []).map((c) => (
+        <div key={c.key} className="mt-1 font-medium text-sky-900">{c.label.replace(" — ", ": ")}. Make sure your repairs cover it (about {fmtMoney(c.cost)}).</div>
+      ))}
       {(view.flags || []).length > 0 && (
         <ul className="mt-1 list-disc pl-4 text-sky-900">
           {view.flags.map((f) => <li key={f.key}>{f.label}</li>)}

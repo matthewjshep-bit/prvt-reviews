@@ -202,6 +202,14 @@ export function lastMark(events = []) {
 /** followUpDue(lead, today) → true when the day Matt set is today or past (today: YYYY-MM-DD). */
 export const followUpDue = (lead, today) => Boolean(lead?.followUpOn && today && lead.followUpOn <= today);
 
+/**
+ * sellersWaiting(leads, today) → how many sellers need something from us: the
+ * ones to talk to, the ones with no number yet, and anyone whose follow-up day
+ * has come, each once. The Luxury pill's count.
+ */
+export const sellersWaiting = (leads = [], today = "") =>
+  (leads || []).filter((l) => l.stage === "talk" || l.stage === "new" || (l.stage !== "closed" && followUpDue(l, today))).length;
+
 /** sellersByStage(leads, today) → [{ key, label, rows }] for the open stages, the due ones first in each. */
 export function sellersByStage(leads = [], today = "") {
   const due = (l) => (followUpDue(l, today) ? 0 : 1);

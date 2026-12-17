@@ -8,13 +8,14 @@
 // cross-referenced inside the document); only these fill-ins vary per deal.
 //
 // Standing values — buyer entity, title company, lender, the exhibit files —
-// come from Settings → Purchase & sale agreement. Regenerating rehydrates the
+// come from Settings → Contracts → Washington purchase agreement. Regenerating rehydrates the
 // last-used fields from offer.psa.fields.
 
 import React, { useState } from "react";
 import { FileSignature, Loader2, X } from "lucide-react";
 import { writtenTerms } from "@shared/offer-calc.js";
 import { psaTermsPrefill, PSA_EARNEST_DUE_CHOICES } from "@shared/wa-psa-template.js";
+import Dialog from "./Dialog.jsx";
 import { generatePsa } from "./api.js";
 
 const INPUT_CLS =
@@ -109,8 +110,7 @@ export default function PsaModal({ offer, settings, onClose, onGenerated }) {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="Purchase and sale agreement" onClose={onClose}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <div className="text-lg font-bold">Offer purchase &amp; sale agreement</div>
@@ -118,7 +118,7 @@ export default function PsaModal({ offer, settings, onClose, onGenerated }) {
               {offer.address || "Offer"} · {offer.contactName || offer.contactId}
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
             <X size={18} />
           </button>
         </div>
@@ -202,7 +202,7 @@ export default function PsaModal({ offer, settings, onClose, onGenerated }) {
 
         <div className="mt-3 text-xs text-slate-500">
           Empty fields print as blank lines to fill in by hand. The earnest money check and proof-of-funds
-          letter attach as exhibits when they're set in Settings → Purchase &amp; sale agreement.
+          letter attach as exhibits when they're set in Settings → Contracts → Washington purchase agreement.
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -218,7 +218,6 @@ export default function PsaModal({ offer, settings, onClose, onGenerated }) {
             </a>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

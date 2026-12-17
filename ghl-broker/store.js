@@ -849,12 +849,17 @@ const pgStore = {
          and doc->>'sendingAt' is null returning id`, [locationId,ids,at,at,ownerKinds]);
     return rows.length;
   },
-  async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null } = {}) {
+  // `party` counts one side only, `exceptParty` every side but one, and
+  // `answersOnly` drafts answering something they wrote (as listReplyDrafts).
+  async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, party = null, exceptParty = null, answersOnly = false } = {}) {
     const params = [locationId];
     let where = "";
     if (Array.isArray(status) && status.length) { params.push(status); where += ` and status = any($${params.length}::text[])`; }
     else if (status && !Array.isArray(status)) { params.push(status); where += ` and status = $${params.length}`; }
     if (contactId) { params.push(contactId); where += ` and contact_id = $${params.length}`; }
+    if (party) { params.push(party); where += ` and (doc->>'party') = $${params.length}`; }
+    if (exceptParty) { params.push(exceptParty); where += ` and coalesce(doc->>'party', '') <> $${params.length}`; }
+    if (answersOnly) where += ` and jsonb_typeof(doc->'outbound') is distinct from 'object'`;
     const { rows } = await query(`select count(*)::int as n from reply_drafts where location_id = $1${where}${laneSql(messageLane)}`, params);
     return Number(rows[0]?.n) || 0;
   },
@@ -2582,12 +2587,14 @@ const fileStore = (() => {
       if(changed) persist();
       return changed;
     },
-    async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null } = {}) {
+    async countReplyDrafts(locationId, { messageLane = null, status = null, contactId = null, party = null, exceptParty = null, answersOnly = false } = {}) {
       ensure();
       return Object.values(data.replyDrafts)
         .filter((d) => d.locationId === locationId && inMessageLane(d,messageLane))
         .filter((d) => !status || (Array.isArray(status) ? !status.length || status.includes(d.status) : d.status === status))
         .filter((d) => !contactId || d.contactId === contactId)
+        .filter((d) => (!party || d.party === party) && (!exceptParty || (d.party || "") !== exceptParty))
+        .filter((d) => !answersOnly || !(d.outbound && typeof d.outbound === "object" && !Array.isArray(d.outbound)))
         .length;
     },
     async heldDraftGroups(locationId, { messageLane = null, staleBefore = null } = {}) {

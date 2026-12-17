@@ -24,7 +24,7 @@ const LOC = "loc-requote-dep";
 const client = { call: async () => ({}) };
 const router = createOffersRouter({ resolveLocation: () => ({ locationId: LOC, client }), uploadDir: process.env.DATA_DIR, publicBaseUrl: "http://127.0.0.1:4995" });
 await store.init();
-await store.saveOfferSettings(LOC, { conversationAi: { enabled: true, parties: { agent: { requote: { enabled: true, maxPerOffer: 1, maxArvLiftPct: 10, maxRepairCutPct: 25 } } } } });
+await store.saveOfferSettings(LOC, { autoPricing: { enabled: true }, conversationAi: { enabled: true, parties: { agent: { requote: { enabled: true, maxPerOffer: 1, maxArvLiftPct: 10, maxRepairCutPct: 25 } } } } });
 
 const ADDRESS = "10412 Se 219th St, Kent, WA 98031";
 

@@ -28,12 +28,12 @@
 // Log lines and results carry ids and move names only.
 
 import { recordEvent } from "./contact-record.js";
-import { conversationConfig } from "./reply-agent.js";
+import { conversationConfig, numberWaits } from "./reply-agent.js";
 import { listJobs as listUnderwriteJobs, knownAddressesFor } from "./auto-underwrite.js";
 import { getContact as ghlGetContact, searchOpportunities as ghlSearchOpportunities, smsUnsubscribed } from "./ghl.js";
 import { carryOutHeldVerdict } from "./held-underwrites.js";
 import { triageHeldUnderwrite } from "./shared/held-underwrites.js";
-import { aiHoldReasons, effectiveStatus } from "./shared/offer-status.js";
+import { aiHoldReasons, effectiveStatus, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { openPromises, resolvePromise, PROMISE_WINDOW_HOURS } from "./shared/promise-resolver.js";
 import { threadHealth } from "./shared/thread-health.js";
 import { sameStreet } from "./shared/us-address.js";
@@ -130,6 +130,8 @@ export async function driveOpenPromises({ client = null, locationId, saved = {},
         if (v.move === "send_paper" && !sendsEnabled) { row.status = "skipped"; row.reason = "sends are off on the broker"; continue; }
         const waiting = await waitingReason({ store, locationId, contactId: p.contactId });
         if (waiting) { row.status = "waiting"; row.reason = waiting; continue; }
+        // Nobody has checked the number and they don't have it: unclaimed, so it goes once someone has.
+        if (await numberWaits({ client, store, locationId, saved, contactId: p.contactId, offer: offers.find((o) => o.id === v.offerId) })) { row.status = "waiting"; row.reason = WAITS_FOR_PERSON_LINE; continue; }
       }
       // Claimed first, keyed on the promise: a second broker or the next tick
       // can never float or start it twice.

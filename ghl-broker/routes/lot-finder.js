@@ -1,4 +1,4 @@
-// routes/lot-finder.js — Autopilot → Lots: the luxury teardown lane's front
+// routes/lot-finder.js — Luxury → Lot finder: the luxury teardown lane's front
 // end (ghl-broker/lot-finder.js, rules in shared/lot-finder.js).
 //
 //   GET  /api/lot-finder                 settings, counts per pocket, switches, last run

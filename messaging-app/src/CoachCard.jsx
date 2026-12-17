@@ -2,8 +2,7 @@
 // should pick up from the drafts you edited, dismissed or answered yourself.
 //
 // Nothing on this card has happened yet. A proposal changes the bot only when
-// you press Apply, and Revert takes exactly that change back. The card keeps
-// its own state so Today doesn't have to know about it.
+// you press Apply, and Revert takes exactly that change back.
 
 import React, { useEffect, useRef, useState } from "react";
 import { COACH_KIND_LABEL } from "@shared/coach.js";
@@ -21,8 +20,8 @@ export function ProposalBody({ p }) {
   if (p.kind === "example") {
     return (
       <div className="mt-1.5 space-y-1 text-sm">
-        <div className="text-slate-500"><span className="text-xs font-semibold uppercase tracking-wide text-slate-400">They said</span> {p.theySaid}</div>
-        <div className="text-slate-800"><span className="text-xs font-semibold uppercase tracking-wide text-slate-400">You said</span> {p.weSay}</div>
+        <div className="text-slate-500"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">They said</span> {p.theySaid}</div>
+        <div className="text-slate-800"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">You said</span> {p.weSay}</div>
       </div>
     );
   }
@@ -66,8 +65,8 @@ export function ProposalRow({ p, canFile, onDone }) {
     <li className="py-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <Pill small label={COACH_KIND_LABEL[p.kind] || p.kind} cls={KIND_CLS[p.kind]} />
-        {p.party && p.party !== "any" && <span className="text-xs text-slate-400">{p.party}{p.intent ? ` · ${p.intent.replace(/_/g, " ")}` : ""}</span>}
-        {p.replaces && <span className="text-xs text-slate-400">replaces an existing one</span>}
+        {p.party && p.party !== "any" && <span className="text-xs text-slate-500">{p.party}{p.intent ? ` · ${p.intent.replace(/_/g, " ")}` : ""}</span>}
+        {p.replaces && <span className="text-xs text-slate-500">replaces an existing one</span>}
       </div>
       <ProposalBody p={p} />
       <div className="mt-1 text-xs text-slate-500">Why: {p.why}{p.evidence?.length ? ` · from ${p.evidence.length} draft${p.evidence.length === 1 ? "" : "s"}` : ""}</div>
@@ -82,13 +81,13 @@ export function ProposalRow({ p, canFile, onDone }) {
           {preview.rows.length === 0 && <div className="text-slate-500">The drafts this came from are gone, so there is nothing to replay.</div>}
           {preview.rows.map((r) => (
             <dl key={r.draftId} className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1">
-              <dt className="text-slate-400">They said</dt><dd className="text-slate-600">{r.theySaid}</dd>
-              <dt className="text-slate-400">Without it</dt><dd className="text-slate-600">{r.before}</dd>
+              <dt className="text-slate-500">They said</dt><dd className="text-slate-600">{r.theySaid}</dd>
+              <dt className="text-slate-500">Without it</dt><dd className="text-slate-600">{r.before}</dd>
               <dt className="font-semibold text-slate-500">With it</dt><dd className="text-slate-900">{r.after}</dd>
-              {r.youSent && <><dt className="text-slate-400">You sent</dt><dd className="text-slate-600">{r.youSent}</dd></>}
+              {r.youSent && <><dt className="text-slate-500">You sent</dt><dd className="text-slate-600">{r.youSent}</dd></>}
             </dl>
           ))}
-          <div className="text-slate-400">{preview.note}</div>
+          <div className="text-slate-500">{preview.note}</div>
         </div>
       )}
       {p.issue?.url && <a href={p.issue.url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-blue-700 hover:underline">Issue #{p.issue.number}</a>}
@@ -106,7 +105,7 @@ export function ProposalRow({ p, canFile, onDone }) {
         )}
         {p.status === "open" && <button type="button" className={BTN} disabled={Boolean(busy)} onClick={() => act("reject")}>{busy === "reject" ? "…" : "Reject"}</button>}
         {p.status === "applied" && <button type="button" className={BTN} disabled={Boolean(busy)} onClick={() => act("revert")}>{busy === "revert" ? "Reverting…" : "Revert"}</button>}
-        {p.status === "applied" && <span className="text-xs text-slate-400">applied {when(p.appliedAt)}</span>}
+        {p.status === "applied" && <span className="text-xs text-slate-500">applied {when(p.appliedAt)}</span>}
         {error && <span className="text-xs text-red-700">{error}</span>}
       </div>
     </li>
@@ -136,20 +135,20 @@ export default function CoachCard() {
 // The card itself, given its data — what the tests render.
 export function CoachBody({ coach, error = "", running = false, onRun, onDone: load }) {
   const [showApplied, setShowApplied] = useState(false);
-  // Off and never run: it has nothing to say, so it takes no room on Today.
-  if (!coach) return error ? <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-red-700">Couldn't load what the coach learned — {error}</section> : null;
+  // Off and never run: it has nothing to say, so it takes no room.
+  if (!coach) return error ? <section className="text-sm text-red-700">Couldn't load what the coach learned — {error}</section> : null;
   if (!coach.enabled && !coach.last && !coach.open.length && !coach.applied.length) return null;
 
   const last = coach.last;
   const c = last?.counts;
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <h2 className="text-sm font-bold">Learned last night</h2>
-        <span className="flex items-center gap-2 text-[11px] text-slate-400">
+    <section className="border-t border-slate-100 pt-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold text-slate-800">Learned last night</h3>
+        <span className="flex items-center gap-2 text-xs text-slate-500">
           {last ? `${last.trigger === "daily" ? "ran" : "run by hand"} ${when(last.finishedAt)}` : coach.enabled ? `runs at ${coach.hour}:00 Pacific` : "switched off"}
           <button type="button" disabled={running} onClick={onRun}
-            className="rounded-md border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+            className="rounded-md border border-slate-300 px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
             {running ? "running…" : "Run now"}
           </button>
         </span>
@@ -162,13 +161,13 @@ export function CoachBody({ coach, error = "", running = false, onRun, onDone: l
           {last.skipped
             ? <>Nothing to learn from — nobody edited, dismissed, taught or broke anything.</>
             : <>Read <b>{c?.edits ?? 0}</b> edits · <b>{c?.dismissals ?? 0}</b> dismissals · <b>{c?.yours ?? 0}</b> you answered yourself · <b>{c?.rowFeedback ?? 0}</b> you taught it · <b>{c?.errors ?? 0}</b> errors. {last.summary}</>}
-          {last.dropped?.length ? <span className="text-slate-400"> · {last.dropped.length} idea{last.dropped.length === 1 ? "" : "s"} thrown out ({[...new Set(last.dropped.map((d) => d.reason))].slice(0, 2).join("; ")})</span> : null}
+          {last.dropped?.length ? <span className="text-slate-500"> · {last.dropped.length} idea{last.dropped.length === 1 ? "" : "s"} thrown out ({[...new Set(last.dropped.map((d) => d.reason))].slice(0, 2).join("; ")})</span> : null}
         </div>
       )}
 
       {coach.open.length
         ? <ul className="divide-y divide-slate-100">{coach.open.map((p) => <ProposalRow key={p.id} p={p} canFile={coach.canFile} onDone={load} />)}</ul>
-        : <div className="text-sm text-slate-400">Nothing waiting on you.</div>}
+        : <div className="text-sm text-slate-500">Nothing waiting on you.</div>}
 
       {coach.applied.length > 0 && (
         <div className="mt-3 border-t border-slate-100 pt-2">

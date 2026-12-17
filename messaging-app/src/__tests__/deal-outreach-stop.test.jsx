@@ -1,7 +1,9 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DealModal, InvestorSummary, resumedLine } from "../DealsView.jsx";
+import DealModal from "../DealModal.jsx";
+import { resumedLine } from "../deal-words.js";
+import { DispoCell } from "../DealsView.jsx";
 
 // 5232 S Yakima (2026-10-01): Matt wanted outreach on one deal stopped, from
 // the deal pane, and to see at a glance that it was.
@@ -9,23 +11,23 @@ const offer = (deal) => ({ id: "o1", address: "5232 South Yakima Avenue, Tacoma,
   deal: { stage: "under_contract", createdAt: "2026-10-02T00:50:55.610Z", investors: [], stageHistory: [], ...deal } });
 const render = (o) => renderToStaticMarkup(<DealModal offer={o} settings={{}} onClose={() => {}} onUpdated={() => {}} onRemoved={() => {}} />);
 
-test("a live deal offers Stop outreach and says nothing is stopped", () => {
+test("a live deal offers Stop texts and says nothing is stopped", () => {
   const html = render(offer({}));
-  expect(html).toContain("Stop outreach");
-  expect(html).not.toContain("Outreach stopped");
+  expect(html).toContain("Stop texts");
+  expect(html).not.toContain("Texts stopped");
 });
 
 test("a stopped deal says so on the pane, offers Resume, and the list row says it too", () => {
   const o = offer({ outreachStopped: { at: "2026-10-02T02:00:00.000Z", by: "you" } });
   const html = render(o);
-  expect(html).toContain("Resume outreach");
-  expect(html).toMatch(/Outreach stopped Oct \d+\./);
-  expect(html).toContain("Buyers already talking about it are still answered");
-  expect(renderToStaticMarkup(<InvestorSummary deal={o.deal} />)).toContain("outreach stopped");
+  expect(html).toContain("Resume texts");
+  expect(html).toMatch(/Texts stopped Oct \d+\./);
+  expect(html).toContain("Buyers already talking still get answers.");
+  expect(renderToStaticMarkup(<DispoCell deal={o.deal} />)).toContain("Texts stopped");
 });
 
 test("a closed deal has nothing to stop", () => {
-  expect(render(offer({ stage: "closed" }))).not.toContain("Stop outreach");
+  expect(render(offer({ stage: "closed" }))).not.toContain("Stop texts");
 });
 
 // 9311 12th Pl SE (2026-10-04): Matt stopped outreach right after making the
@@ -38,10 +40,10 @@ test("a stopped deal says Resume sends what it pulled back", () => {
 test("after Resume the pane says how many deal texts went back in the queue and who was left out", () => {
   expect(resumedLine(undefined)).toBe("");
   expect(resumedLine({ firstWave: false, queued: 14, drafted: 10, dropped: 1 }))
-    .toBe("Outreach is back on: 14 deal texts queued, starting about 10 minutes from now (sending hours only); 10 are waiting for your Send in the Companion window; 1 buyer left out: passed, unsubscribed or no longer a fit. The next wave counts from now.");
+    .toBe("Texts are back on: 14 deal texts queued, starting about 10 minutes from now (sending hours only); 10 are waiting for your Send in the side window for GoHighLevel; 1 buyer left out: passed, unsubscribed or no longer a fit.");
   expect(resumedLine({ firstWave: true, queued: 0, drafted: 3, dropped: 0, reason: "sends are off on the broker (CARD_SENDS_ENABLED)" }))
-    .toBe("First wave picked: 3 are waiting for your Send in the Companion window (sends are off on the broker (CARD_SENDS_ENABLED)). The next wave counts from now.");
+    .toBe("Buyers picked: 3 are waiting for your Send in the side window for GoHighLevel (sends are off on the broker (CARD_SENDS_ENABLED)).");
   expect(resumedLine({ firstWave: false, queued: 0, drafted: 0, dropped: 0 })).toMatch(/Nothing was waiting to go back out/);
   expect(resumedLine({ firstWave: false, queued: 0, drafted: 0, dropped: 0, reason: "a buyer committed to 9311 12th Pl SE" }))
-    .toBe("Outreach is back on, but nothing went back out: a buyer committed to 9311 12th Pl SE.");
+    .toBe("Texts are back on, but nothing went back out: a buyer committed to 9311 12th Pl SE.");
 });

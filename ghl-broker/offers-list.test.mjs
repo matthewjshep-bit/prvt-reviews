@@ -306,3 +306,40 @@ test("the Offers page's load is kept a minute, and an offer written shows on the
     server.close();
   }
 });
+
+// 2026-12-16 round 3 walk W5: Send in the offer form makes the letter first; closed without sending, the
+// row is priced and nothing went out, so the float timer texts our number by itself (pipeline.js
+// timerMoves; the same on origin/main). The row said "texts our number today" while sending was off on the
+// server and Automation said "Waits for you". The row now carries what that text really does, as the
+// Scheduled & sent tab reads it (follow-up-engine.js mechanismStatuses): goes by itself, or waits for you.
+test("a priced offer nobody sent says its number text waits for you when it can't go by itself", async () => {
+  const L = "loc-float-words";
+  const seedFloat = async (settings) => {
+    await store.saveOfferSettings(L, settings);
+    const made = await store.createOffer({ locationId: L, contactId: "c-float", address: "909 Test Ave, Testville, WA 98000", status: "new",
+      cashAmount: 300000, pdfUrl: "https://example.test/h.pdf",
+      autoUnderwrite: { jobId: "j-float", draftOnly: true, held: ["ready for your comps — you price it"], finishedAt: ago(6 * HOUR), publishedAt: ago(1 * HOUR) },
+      approved: { amount: 300000, at: ago(1 * HOUR), by: "publish" } });
+    await store.updateOffer(made.id, { ...made, createdAt: ago(6 * HOUR) });
+    return made.id;
+  };
+  const ai = (intents) => ({ conversationAi: { enabled: true,
+    driver: { timers: { enabled: true, floatAfterHours: 4, goneQuietDays: 14 }, daytime: { enabled: true } },
+    parties: { agent: { followUp: { enabled: true }, realmCheck: { enabled: true }, takeCheck: { enabled: true }, autoSend: { enabled: true, intents } } } } });
+  const next = async (sendsEnabled) => (await attachOfferListColumns({ store, locationId: L, offers: await store.listOffers(L, { limit: 50, lean: true }),
+    next: true, sendsEnabled, now: NOW })).find((o) => o.contactId === "c-float").nextFollowUp;
+
+  await seedFloat(ai(["realm_check", "take_check"]));
+  // Sending off on the server: the timer writes the text and it waits for you.
+  const off = await next(false);
+  assert.equal(off.kind, "float");
+  assert.equal(off.who, "machine", "who stays as the shared rule decided it: the check-in pulse and the plan read it");
+  assert.equal(off.waits, "drafts");
+  // Sending on and our number on the list that sends itself: it goes by itself, as before.
+  const on = await next(true);
+  assert.equal(on.kind, "float");
+  assert.equal(on.waits, undefined);
+  // Sending on, but our number isn't on the list: it waits for you.
+  await store.saveOfferSettings(L, ai(["offer_nudge"]));
+  assert.equal((await next(true)).waits, "drafts");
+});

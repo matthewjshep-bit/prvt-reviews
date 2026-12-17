@@ -1,29 +1,31 @@
-// LaneBreakerStrip — one line per machine lane the lane breaker stopped
-// (ghl-broker/lane-breaker.js, 2026-11-23): its texts came back
-// carrier-blocked (30007) or STOPped, so its queued texts went back to drafts
+// LaneBreakerStrip — on Automation: the kinds of automatic text that stopped
+// themselves (ghl-broker/lane-breaker.js, 2026-11-23). Their texts came back
+// carrier-blocked (30007) or STOPped, so the queued ones went back to drafts
 // and nothing more of that kind sends by itself. "Let it send again" is
-// Matt's one click: the lane is judged afresh from then, and texts it held in
-// the last four days go back on their clock across the machine's day (older
-// ones stay drafts for a hand Send). The click itself sends nothing.
+// Matt's one click: the kind is judged afresh from then, and texts it held in
+// the last four days go back on the schedule across the machine's day (older
+// ones stay drafts for a hand Send). The click itself sends nothing. The page
+// a stop holds up says so in one line and links here (Notice.jsx).
 //
-// Held machine texts (2026-12-10 audit UX10-F2, ARC-04): ten or more texts
-// the machine started, held for one reason, are one line here too (48 lot
-// owner first texts sat held for "a greeting with no name" and nothing on
-// the page said so), and a stopped lane's line says how many of its held
-// texts are too old to go back on the clock. Counts only; nothing to click.
-// Shows nothing while no lane is stopped and nothing is held in bulk.
+// A homeowner's texts are paused by hand (lotFinder.focus), and this isn't
+// where that is undone: a stopped owner kind shows no button meanwhile.
+//
+// Ten or more automatic texts held for one reason are one line here too
+// (2026-12-10 audit UX10-F2, ARC-04). Counts only; nothing to click. Shows
+// nothing while no kind is stopped and nothing is held in bulk.
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { getLaneBreaker, clearLaneBreaker, getHeldDrafts } from "./api.js";
 import { BTN, ago } from "./ui.jsx";
-import { heldLines, heldLine, heldStaleNote } from "@shared/lane-breaker.js";
+import { heldLines, heldLine, heldStaleNote, laneLabel, lanePage, tripReason } from "@shared/lane-breaker.js";
 
 /** tripLine(trip) → the strip's words for one stopped lane. Counts only. */
 export function tripLine(t = {}) {
-  const why = String(t.why || "").trim();
+  const why = tripReason(t);
   const held = Number(t.held) || 0;
   const queued = held ? ` ${held === 1 ? "1 queued text" : `${held} queued texts`} went back to drafts.` : "";
-  return `${t.label || "A lane"} stopped${why ? `: ${why}` : ""}.${queued}`;
+  const name = t.kind ? laneLabel(t.kind) : t.label || "a kind of text";
+  return `${name[0].toUpperCase()}${name.slice(1)} stopped${why ? `: ${why}` : ""}.${queued}`;
 }
 
 const texts = (n) => (n === 1 ? "1 text" : `${n} texts`);
@@ -34,8 +36,8 @@ export function clearedLine(r = {}) {
   const back = Math.min(Number(r.rescheduled) || 0, released);
   const waiting = released - back;
   const parts = [];
-  if (back) parts.push(`${texts(back)} ${back === 1 ? "is" : "are"} back on the clock`);
-  if (waiting) parts.push(`${texts(waiting)} ${waiting === 1 ? "waits" : "wait"} for your Send in the offer pane or the Companion window`);
+  if (back) parts.push(`${texts(back)} ${back === 1 ? "is" : "are"} back on the schedule`);
+  if (waiting) parts.push(`${texts(waiting)} ${waiting === 1 ? "stays a draft until you send it" : "stay drafts until you send them"}`);
   return parts.length ? `${parts.join("; ")}.` : "Cleared.";
 }
 
@@ -55,17 +57,41 @@ export function HeldLines({ groups = [] }) {
   ));
 }
 
+/** <StoppedLane trip held ownersPaused busy onClear /> — one stopped kind: why, when, and the button that lets it go. */
+export function StoppedLane({ trip: t, held = null, ownersPaused = false, busy = false, onClear }) {
+  const paused = ownersPaused && lanePage(t.kind) === "luxury";
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span className="min-w-0 flex-1 basis-64">
+        {tripLine(t)} {laneStaleNote(held, t.kind)}{t.at ? ` Stopped ${ago(t.at)}.` : ""}
+        {paused && " Texts to homeowners are paused, so this stays stopped."}
+      </span>
+      {!paused && (
+        <button type="button" className={BTN} disabled={busy} onClick={() => onClear(t.kind)}>
+          {busy ? "Starting…" : "Let it send again"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function LaneBreakerStrip() {
   const [trips, setTrips] = useState([]);
   const [held, setHeld] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(true);
+  const [ownersPaused, setOwnersPaused] = useState(false);
   const [done, setDone] = useState("");
 
   useEffect(() => {
     let live = true;
-    getLaneBreaker().then((r) => { if (!live) return; setTrips(Array.isArray(r?.trips) ? r.trips : []); setEnabled(r?.enabled !== false); }).catch(() => {});
+    getLaneBreaker().then((r) => {
+      if (!live) return;
+      setTrips(Array.isArray(r?.trips) ? r.trips : []);
+      setEnabled(r?.enabled !== false);
+      setOwnersPaused(Boolean(r?.ownersPaused));
+    }).catch(() => {});
     getHeldDrafts().then((r) => { if (live) setHeld(r?.held || null); }).catch(() => {});
     return () => { live = false; };
   }, []);
@@ -81,30 +107,25 @@ export default function LaneBreakerStrip() {
       setTrips((ts) => ts.filter((t) => t.kind !== kind));
       setDone(clearedLine(r));
     } catch (e) {
-      setError(e.message || "couldn't clear it");
+      setError(e.message || "couldn't start it again");
     } finally {
       setBusy("");
     }
   };
 
   return (
-    <div role="status" className="mb-3 space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-      <details><summary className="font-semibold">{trips.length ? trips.length+" outreach pause"+(trips.length===1?"":"s")+" · "+trips.map(t=>tripLine(t).split(":")[0]).join(", ") : "Outreach holds"} · Details</summary>
-      {trips.map((t) => (
-        <div key={t.kind} className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold">Lane breaker</span>
-          <span className="min-w-0 flex-1">{tripLine(t)} {laneStaleNote(held, t.kind)} {t.at ? <span className="text-amber-700">({ago(t.at)})</span> : null}</span>
-          <button type="button" className={BTN} disabled={busy === t.kind} onClick={() => clear(t.kind)}
-            title="The lane may send by itself again. Texts it held in the last four days go back on their clock; older ones wait for your Send in the offer pane or the Companion window. Nothing is sent by this click.">
-            {busy === t.kind ? "Clearing…" : "Let it send again"}
-          </button>
-        </div>
-      ))}
+    <section aria-label="Stopped itself" className="mb-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+      {trips.length > 0 && <>
+        <h2 className="font-semibold">Stopped itself</h2>
+        {trips.map((t) => <StoppedLane key={t.kind} trip={t} held={held} ownersPaused={ownersPaused} busy={busy === t.kind} onClear={clear} />)}
+        <p className="text-xs text-amber-800">
+          Letting one send again puts the texts held in the last 4 days back on the schedule. Older ones stay drafts. Nothing goes out the moment you press it.
+          {!enabled && " The check that stops them is switched off, so nothing new will be stopped."}
+        </p>
+      </>}
       <HeldLines groups={bulk} />
-      {!enabled && trips.length > 0 && <div className="text-xs text-amber-700">The lane breaker is switched off, so nothing new is being held; these lanes stay stopped until you let them go.</div>}
-      </details>
-      {done && <div className="text-xs text-amber-800">{done}</div>}
-      {error && <div className="text-xs text-red-700">{error}</div>}
-    </div>
+      {done && <p role="status" className="text-xs">{done}</p>}
+      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    </section>
   );
 }

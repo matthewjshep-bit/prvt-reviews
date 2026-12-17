@@ -20,7 +20,7 @@
 // and nobody called back (counterCallRows in needs-matt.js).
 //
 // What it leaves alone: homeowners on luxury lots (their replies are drafts
-// Matt works from Autopilot → Lots), buyers, calls they asked for (GHL's
+// Matt works from Luxury → Lot finder), buyers, calls they asked for (GHL's
 // dialer), small talk and opt-outs.
 //
 // Pure: what a draft is, never when. The waits, the age limit and "he answered
