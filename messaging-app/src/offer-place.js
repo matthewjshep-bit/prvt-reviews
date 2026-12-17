@@ -19,7 +19,7 @@
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
 import { floatedAt, offerStage, sendWorked, wasSent } from "@shared/offer-stage.js";
-import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
+import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
 import { houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
 import { heldLine, needLabel, needWhy, passesLine } from "./needs-view.js";
@@ -106,6 +106,17 @@ function sendStep(o, ctx) {
 export const theirNumber = (o) => (effectiveStatus(o) === "countered" ? Math.round(Number(o.counter?.amount) || 0) : 0);
 
 /* ---------- what a person must do ---------- */
+
+/**
+ * passesBySelf(o) → whether the Needs Matt clock can pass this house: a draft
+ * nothing went out on, that nobody has started pricing. The runner re-reads
+ * the offer and checks the same (ghl-broker/needs-matt.js passUnpriced); the
+ * list's passAt is worked out from the item alone and doesn't know.
+ */
+export const passesBySelf = (o) => Boolean(o) && !o.deal && effectiveStatus(o) === "draft"
+  && !(o.sends || []).length && !floatedAt(o) && !startedByPerson(o);
+/** passAtOf(need, o) → the item's pass time when this house can pass by itself, else null. */
+export const passAtOf = (n, o) => (n?.passAt && passesBySelf(o) ? n.passAt : null);
 
 const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // the order itself is byNeed, below
 
@@ -195,10 +206,12 @@ const needAsk = (n, o = null, ctx = {}) => {
   // There is a price on it, and it hasn't gone out: not "Price it" again, and
   // no terms on a number nobody has checked.
   else if (o && !numberOut(o) && hasNumber(o) && (n.kind === "price" || (label === "Send terms" && unseenNumber(o, ctx.settings)))) ({ label, action } = sendStep(o, ctx));
-  const passSoon = n.passAt && ms(n.passAt) - clock(ctx) < DAY_MS;
+  // Only a house the clock can pass says so, or ranks as passing.
+  const passAt = passAtOf(n, o);
+  const passSoon = passAt && ms(passAt) - clock(ctx) < DAY_MS;
   // The row names the house, so its reason doesn't have to.
   const street = String(o?.address || "").split(",")[0].trim();
-  return { label, action, why: street ? needWhy(n).replace(` on ${street}`, "") : needWhy(n), since: ms(n.at) ?? ms(n.landedAt), passAt: n.passAt || null,
+  return { label, action, why: street ? needWhy(n).replace(` on ${street}`, "") : needWhy(n), since: ms(n.at) ?? ms(n.landedAt), passAt,
     rank: n.kind === "yes" || (o && yesOn(o)) ? RANK.yes : passSoon ? RANK.passing : RANK.waiting };
 };
 // Their words, then why ours didn't go (`note`); with no words, just the why.

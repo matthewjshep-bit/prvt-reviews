@@ -91,6 +91,9 @@ export default function ContactPane({
   const [signingId, setSigningId] = useState(null);
   const signing = Boolean(shown) && !shown.deal && signingId === shown.id;
   const price = draftButton(shown, settings);
+  // The page's item is about its row's house: a yes on it doesn't make
+  // another of theirs, picked beside it, ready to sign.
+  const yes = saidYes(shown, !rowOfferId || shown?.id === rowOfferId ? need : null);
   return (
     <section aria-label={label} className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white ${className}`}>
       <div className="shrink-0 space-y-2 border-b border-slate-200 px-4 py-3">
@@ -101,7 +104,7 @@ export default function ContactPane({
         <div className="flex flex-wrap items-center gap-1.5">
           {price && <button type="button" className={BTN_PRIMARY} onClick={() => pane.edit(shown)} title={price.title}><Pencil size={13} /> {price.label}</button>}
           {lead}
-          {saidYes(shown, need) && !signing && (
+          {yes && !signing && (
             <button type="button" className={BTN} onClick={() => setSigningId(shown.id)} title="Both sides signed: make it a deal. It says what starts first."><FileSignature size={13} /> Mark under contract</button>
           )}
           {saidTheyBuy && !adding && (

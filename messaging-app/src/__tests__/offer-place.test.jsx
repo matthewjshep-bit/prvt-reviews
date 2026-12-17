@@ -236,7 +236,38 @@ test("a held reply the list hasn't caught up with still shows, once for the agen
 
 test("an agent who already has our number is owed an answer, not a price", () => {
   const { rows } = placed([out({ id: "named", contactId: "a", address: "12 Elm St, Kent, WA" })], [{ contactId: "a", kind: "price", offerId: "named", why: "They named 600K on 12 Elm St: price it or pass", passAt: inDays(2) }]);
-  expect(nextStep(rows[0], ctx)).toMatchObject({ label: "Reply", action: "reply", why: "They named 600K", passes: "Passes automatically Thu 10am" });
+  expect(nextStep(rows[0], ctx)).toMatchObject({ label: "Reply", action: "reply", why: "They named 600K", passes: "" });
+});
+
+// 2026-12-16 review: a sent house read "Passes automatically soon" and sat
+// above people who had waited longer. The clock only passes a draft nothing
+// went out on and nobody started pricing (ghl-broker/needs-matt.js passUnpriced).
+test("only an unsent, unpriced draft says it passes by itself; an offer that went out waits its turn", () => {
+  const due = { kind: "price", why: "They named 600K", at: ago(2), passAt: ago(1) };
+  const { rows } = placed([
+    out({ id: "went-out", contactId: "a", address: "12 Elm St, Kent, WA" }),
+    out({ id: "texted", contactId: "b", address: "4 Oak Ave, Kent, WA", status: "new", sends: [], floatSentAt: ago(3) }),
+    row({ id: "priced-draft", contactId: "c", status: "draft", address: "1 Birch Ln, Kent, WA" }),
+    row({ id: "unpriced-draft", contactId: "d", status: "draft", cashAmount: 0, address: "3 Fir St, Kent, WA" }),
+    out({ id: "waited-longer", contactId: "e", address: "9 Pine Rd, Kent, WA" }),
+  ], [
+    { ...due, contactId: "a", offerId: "went-out" }, { ...due, contactId: "b", offerId: "texted" },
+    { ...due, contactId: "c", offerId: "priced-draft" }, { ...due, contactId: "d", offerId: "unpriced-draft" },
+    { contactId: "e", kind: "paper", offerId: "waited-longer", why: "They asked for proof of funds", at: ago(15) },
+    { ...due, contactId: "f", offerId: "not-in-the-book", address: "77 New St, Kent, WA" },
+  ]);
+  const step = (id) => nextStep(rows.find((o) => o.id === id), ctx);
+  for (const id of ["went-out", "texted", "priced-draft"]) {
+    expect(step(id).passes, id).toBe("");
+    expect(askOf(rows.find((o) => o.id === id), ctx).passAt, id).toBe(null);
+  }
+  expect(step("unpriced-draft").passes).toBe("Passes automatically soon");
+  const order = rows.filter((o) => placeOf(o, ctx) === "needs").sort(orderOf("needs", ctx)).map((o) => o.id);
+  expect(order[0]).toBe("unpriced-draft");
+  expect(order.indexOf("waited-longer")).toBeLessThan(order.indexOf("went-out"));
+  // A line about no offer in the book can't say what the clock will do.
+  const { people } = placed([], [{ ...due, contactId: "f", offerId: "not-in-the-book", address: "77 New St, Kent, WA" }]);
+  expect(people[0].ask.passAt).toBe(null);
 });
 
 // 2026-12-16: a fresh "they're writing it up" sat 24th of 38, under every older question.

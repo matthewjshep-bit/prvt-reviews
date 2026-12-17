@@ -9,6 +9,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import OfferPane from "../OfferPane.jsx";
 import { OfferPanelBody } from "../OfferPanel.jsx";
+import { NeedsMattLine } from "../PaneParts.jsx";
 import { UnderContractConfirm } from "../UnderContract.jsx";
 import { DeleteOfferConfirm } from "../DeleteOffer.jsx";
 import { StatusPill, statusItems } from "../ui.jsx";
@@ -54,6 +55,18 @@ test("the open offer says why it needs you from its own row, and when it passes 
   expect(pane(sent({ heldReply: { contactId: "c1", reason: "repeats us", text: "Any update?" } }))).toContain("it says something we already sent them");
 });
 
+test("an open offer that already went out never says it passes by itself, whatever the list item says", () => {
+  const due = { kind: "price", why: "They named 600K on 12 Elm St: price it or pass", passAt: "2030-01-03T08:00:00Z" };
+  expect(pane(sent(), { need: due })).not.toMatch(/Passes automatically|passes automatically/);
+  expect(pane(sent({ status: "new", sends: [], floatSentAt: "2026-12-01T00:00:00Z" }), { need: due })).not.toMatch(/Passes automatically/);
+  expect(pane(draft({ cashAmount: 280000 }), { need: due })).not.toMatch(/Passes automatically/);
+  expect(pane(draft(), { need: due })).toMatch(/Passes automatically .+ unless you price it/);
+  // The companion has no list row: the GHL card's item, against the offer open beside it.
+  const card = { key: "needsMatt", status: "open", needsMatt: due };
+  expect(renderToStaticMarkup(<NeedsMattLine contactId="c1" party="agent" card={card} offer={sent()} />)).not.toMatch(/Passes automatically/);
+  expect(renderToStaticMarkup(<NeedsMattLine contactId="c1" party="agent" card={card} offer={draft()} />)).toMatch(/Passes automatically .+ unless you price it/);
+});
+
 test("a yes leads with the terms and has a Mark under contract button; an offer still out has neither", () => {
   const yes = buttons(pane(sent(), { need: { kind: "yes", reason: "writing_up", why: "They're writing it up" } }));
   expect(yes).toContain("Send terms");
@@ -67,6 +80,27 @@ test("a yes leads with the terms and has a Mark under contract button; an offer 
   expect(saidYes(draft(), { kind: "yes" })).toBe(false);
   expect(saidYes(sent({ deal: { stage: "under_contract" } }), { kind: "yes" })).toBe(false);
   expect(saidYes(sent({ status: "we_passed", agreed: { amount: 410000, at: "2026-12-10T00:00:00Z" } }))).toBe(false);
+});
+
+// 2026-12-16 review: with another of the agent's houses picked in the pane,
+// the row's yes put "Send terms" and "Mark under contract" on that house,
+// even one long passed on.
+test("the row's yes puts Send terms and Mark under contract on its own house, never on another one picked in the pane", () => {
+  const yes = { kind: "yes", reason: "writing_up", why: "They're writing it up on 12 Elm St" };
+  const row = sent();
+  const picked = (other) => buttons(renderToStaticMarkup(<OfferPane offer={row} need={yes}
+    bodies={{ offer: other, siblings: [row, other], thread: { messages: [], more: false }, coach: { proposals: [], taught: [] }, timeline: null, drafts: [], sendsEnabled: false }} />));
+  const gone = picked(sent({ id: "o2", address: "8 Ash Ct, Renton, WA", status: "unavailable", cashAmount: null }));
+  expect(gone).not.toContain("Send terms");
+  expect(gone).not.toContain("Mark under contract");
+  const live = picked(sent({ id: "o3", address: "4 Oak Ave, Renton, WA" }));
+  expect(live).not.toContain("Send terms");
+  expect(live).not.toContain("Mark under contract");
+  // One they agreed a price on still can be marked, on its own say-so.
+  expect(picked(sent({ id: "o4", address: "9 Pine Rd, Renton, WA", agreed: { amount: 410000, at: "2026-12-10T00:00:00Z", via: "acceptance" } }))).toContain("Mark under contract");
+  // A house that's gone never gets it, whatever the list says.
+  expect(saidYes(sent({ status: "unavailable" }), yes)).toBe(false);
+  expect(saidYes(sent({ status: "we_passed" }), yes)).toBe(false);
 });
 
 test("before a house is marked under contract, it says buyers will be texted when deal texts are on", () => {

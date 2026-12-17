@@ -25,6 +25,7 @@ import { annotateCurrent } from "@shared/current-offer.js";
 import { BTN, Menu, StatusMenu, ago, passNoteLine } from "./ui.jsx";
 import { heldLine, needWhy, passesLine } from "./needs-view.js";
 import { draftButton } from "./pane-model.js";
+import { passAtOf } from "./offer-place.js";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { getContactTimeline, getGhlCard, ghlContactUrl, setGhlCardStage, setOfferStatus } from "./api.js";
@@ -222,12 +223,15 @@ export function GhlStageMenu({ contactId, party, card = undefined }) {
  * by itself. The list's row already carries it, so it shows at once and
  * without GHL (2026-12-16); where there is no row (the companion), it comes
  * from the same GHL read as the stage pill.
- *   need  the row's own (offer.needsMatt)
+ *   need  the row's own (offer.needsMatt), its pass time already checked
+ *         against the row (OfferPane.jsx)
+ *   offer the offer open in the pane: with one open, a card's item only
+ *         says it passes when this house can (offer-place.js passAtOf)
  *   held  the bot's reply waiting on this person (offer.heldReply): why it
  *         didn't go, when nothing else says why the row is here
  *   card  tests only: the card as GET /api/dashboard/ghl/card answers
  */
-export function NeedsMattLine({ contactId, party, need: rows = null, held = null, card = undefined }) {
+export function NeedsMattLine({ contactId, party, need: rows = null, held = null, card = undefined, offer = null }) {
   const on = Boolean(contactId) && party !== "investor";
   const loaded = useLoad(on && card === undefined ? ghlCardKey(contactId) : null, () => getGhlCard(contactId), { maxAgeMs: 120000 });
   if (!on) return null;
@@ -238,11 +242,13 @@ export function NeedsMattLine({ contactId, party, need: rows = null, held = null
   if (!need?.why) return <p className="mt-0.5 text-xs text-slate-500">Nothing open for you on file: what needed you is done, or the card was moved here by hand.</p>;
   const why = needWhy(need);
   const landed = /waited/.test(why) ? "" : ago(need.at || need.landedAt);   // since when, as the row counts it
+  // A card's item names no house: with one open that can't pass, it doesn't say so.
+  const passAt = need === rows || !offer ? need.passAt : passAtOf(need, offer);
   return (
     <p className="mt-1 text-sm leading-snug text-rose-800">
       <span className="font-semibold">Needs you:</span> {why}
       {landed ? <span className="text-slate-600"> · {landed}</span> : null}
-      {need.passAt ? <span className="text-slate-600"> · {passesLine(need.passAt)} unless you price it</span> : null}
+      {passAt ? <span className="text-slate-600"> · {passesLine(passAt)} unless you price it</span> : null}
     </p>
   );
 }
@@ -258,7 +264,7 @@ export function PaneHeading({ item, targets, pane, fallback = "", need = null, h
           ? <><ContactLink contactId={targets.contactId} name={name} party={targets.party} className="font-bold">{name}</ContactLink>{street ? <span> · {street}</span> : null}<GhlStageMenu contactId={targets.contactId} party={targets.party} /></>
           : (fallback || street || name || "Untitled")}
       </h2>
-      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} need={need} held={held} /> : null}
+      {targets.contactId && name ? <NeedsMattLine contactId={targets.contactId} party={targets.party} need={need} held={held} offer={pane.side.offer || null} /> : null}
     </>
   );
 }

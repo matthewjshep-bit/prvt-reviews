@@ -21,6 +21,7 @@ import ContactPane from "./ContactPane.jsx";
 import { forget, useLoad } from "./work-data.js";
 import { rowTargets } from "./work-queue.js";
 import { offerPaneItem } from "./offers-split.js";
+import { passAtOf } from "./offer-place.js";
 
 export const draftsKey = (contactId) => (contactId ? `drafts-of:${contactId}` : null);
 export const loadDrafts = (contactId) => () => getReplyDrafts({ contactId });
@@ -44,7 +45,12 @@ export default function OfferPane({ offer, need = offer.needsMatt || null, onDet
   const pane = usePane({ item, targets, bodies, onDone: done });
   const convo = { item, targets, sendsEnabled: Boolean(data?.sendsEnabled), serverOffsetMs, onDone: done, fb: pane.fb, taught: pane.coach?.taught || [], bot: pane.timeline?.bot || null };
   const shown = pane.side.offer || offer;
-  const yes = saidYes(shown, need);
+  // The row's item is about the row's house: its pass time only when that
+  // house can pass by itself, and its yes and "Send terms" only while that
+  // house is the one open (another of theirs can be picked beside it).
+  const rowNeed = need?.passAt && !passAtOf(need, offer) ? { ...need, passAt: null } : need;
+  const ownNeed = shown.id === offer.id ? rowNeed : null;
+  const yes = saidYes(shown, ownNeed);
   const [enriching, setEnriching] = useState(false);
   const [deletingId, setDeletingId] = useState(null);   // the offer "Delete this offer…" asked about
   const deleted = (o) => {
@@ -59,11 +65,11 @@ export default function OfferPane({ offer, need = offer.needsMatt || null, onDet
         // Below laptop width the page around it may not set a height: never taller than the screen, so the thread scrolls and the reply box stays.
         className="flex-1 max-lg:max-h-[calc(100dvh-8rem)]"
         onStatusChanged={onStatusChanged} onDeal={onDeal} settings={settings} bodies={bodies} onDone={done}
-        need={need} held={offer.heldReply || null}
+        need={rowNeed} held={offer.heldReply || null}
         // Not beside "Check the price" or "Price this house": Send is in the form they open.
         lead={offer.contactId && !draftButton(shown, settings) && (
           <button type="button" className={yes ? BTN_PRIMARY : BTN} onClick={() => onSend?.(shown)} title="Text or email the offer documents">
-            <Send size={13} /> {sendLabel(need)}
+            <Send size={13} /> {sendLabel(ownNeed)}
           </button>
         )}
         moreItems={[
