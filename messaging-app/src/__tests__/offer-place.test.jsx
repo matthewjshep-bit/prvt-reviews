@@ -397,3 +397,44 @@ test("a number we only texted counts as out: they have it", () => {
   expect(numberOut(row({ status: "new" }))).toBe(false);
   expect(numberOut(row({ status: "draft", floatSentAt: ago(1) }))).toBe(false);
 });
+
+// 2026-12-16 walk (W1): an agent whose earlier answer from us never reached
+// them sent a new house. The old item went on the new house, which read
+// "Call or reply" and never showed Price it.
+test("an agent's older item doesn't hide Price it on a house they sent after it", () => {
+  const bare = { autoUnderwrite: { jobId: "j9", draftOnly: true, held: ["ready for your comps — you price it"], message: "3 bed, needs a roof" } };
+  const book = [
+    row({ id: "old", contactId: "a", status: "we_passed", address: "12 Elm St, Kent, WA", createdAt: ago(20) }),
+    row({ id: "new-house", contactId: "a", status: "draft", cashAmount: 0, address: "4 Oak Ave, Kent, WA", createdAt: ago(0.2), ...bare }),
+  ];
+  const undelivered = { contactId: "a", kind: "paper", rowKind: "undelivered", offerId: null, address: null, why: "Your answer didn't reach them (the carrier blocked it): call or email", at: ago(1), name: "Agent A" };
+  const { rows, people } = placed(book, [undelivered]);
+  const house = rows.find((o) => o.id === "new-house");
+  expect(house.needsMatt).toBeUndefined();
+  expect(statusWord(house, ctx).label).toBe("Needs a price");
+  expect(nextStep(house, ctx)).toMatchObject({ label: "Price it", action: "price" });
+  // The call is still asked for, once, on its own line.
+  expect(people).toHaveLength(1);
+  expect(people[0]).toMatchObject({ contactId: "a", ask: { label: "Call or reply" } });
+  // A price item with no house named still goes on the one waiting for our number.
+  const priced = placed(book, [{ ...undelivered, kind: "price", rowKind: "price_it", why: "Price it: the agent has waited 5 hours for our number" }]);
+  expect(priced.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
+  expect(priced.people).toEqual([]);
+});
+
+// Same walk: with nothing else open for that agent, the new house sat under
+// Not sent yet until the Needs Matt list was read again (every 15 minutes),
+// and not at all while the agent had another item on it.
+test("a house an agent sent us waits in Needs you for its price, even before the list names it", () => {
+  const bare = { autoUnderwrite: { jobId: "j9", draftOnly: true, held: ["ready for your comps — you price it"] } };
+  const sent = row({ id: "sent-house", status: "draft", cashAmount: 0, createdAt: ago(0.1), ...bare });
+  expect(placeOf(sent, ctx)).toBe("needs");
+  expect(nextStep(sent, ctx)).toMatchObject({ label: "Price it", action: "price" });
+  expect(askOf(sent, ctx).why).toMatch(/sent us this house/i);
+  // One you started yourself, or one you've priced, is yours to finish: Not sent yet.
+  expect(placeOf(row({ status: "draft", cashAmount: 0 }), ctx)).toBe("notsent");
+  expect(placeOf({ ...sent, cashAmount: 250000, approved: { amount: 250000, at: ago(0), by: "operator" } }, ctx)).toBe("notsent");
+  // Passed on, or untouched for two weeks: not on Needs you.
+  expect(placeOf({ ...sent, status: "we_passed" }, ctx)).toBe("done");
+  expect(placeOf({ ...sent, createdAt: ago(30), updatedAt: ago(30) }, ctx)).toBe("notsent");
+});

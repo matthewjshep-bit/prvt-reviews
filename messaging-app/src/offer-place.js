@@ -6,7 +6,8 @@
 // the only thing that decides:
 //
 //   Needs you     a person must act: GHL's Needs Matt list, a reply the bot is
-//                 holding, a yes with no deal, a live offer that is stuck
+//                 holding, a yes with no deal, a live offer that is stuck, a
+//                 house an agent sent that waits for its price
 //   Not sent yet  our number hasn't gone out
 //   Active        our number is out and the follow-up is automatic
 //   Done          passed, gone, or nobody answered
@@ -19,7 +20,7 @@
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
 import { floatedAt, offerStage, sendWorked, wasSent } from "@shared/offer-stage.js";
-import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
+import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isDraftOnly, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
 import { annotateCurrent, houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
 import { heldLine, needLabel, needWhy, passesLine } from "./needs-view.js";
@@ -120,6 +121,15 @@ export const passAtOf = (n, o) => (n?.passAt && passesBySelf(o) ? n.passAt : nul
 
 const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // the order itself is byNeed, below
 
+// A house an agent sent us that the app wrote up bare for a person to price
+// (automatic pricing off, draft-only, or the address alone), with no price on
+// it yet. Only a person can price it, so it is on Needs you from the moment
+// it lands: the Needs Matt list names it only at its next read, and never
+// while the agent has another item on it. One untouched for two weeks has
+// folded away under Not sent yet (isRecent), and stays there.
+const sentToPrice = (o, now) => effectiveStatus(o) === "draft" && !hasNumber(o) && !floatedAt(o)
+  && (isDraftOnly(o) || isSkeleton(o)) && isRecent(o, { now });
+
 // The house number a hold names, in words: "we texted 500K on 2026-11-24 after
 // this offer's $567,480.72 — re-quote it…" is the broker's own sentence.
 function letterWhy(reason = "") {
@@ -185,6 +195,7 @@ export function askOf(o, ctx = {}) {
   if (o.heldReply) return { ...replyAsk(o.heldReply), ...(yesOn(o) ? { rank: RANK.yes } : {}) };
   if (effectiveStatus(o) === "accepted") return { label: "Mark under contract", action: "deal", why: "They accepted and it isn't a deal yet", since: ms(o.statusAt), rank: RANK.yes };
   if (over(o)) return null;
+  if (sentToPrice(o, now)) return { label: "Price it", action: "price", why: "They sent us this house, and it waits for your price", since: ms(o.createdAt), rank: RANK.waiting };
   const letter = letterAsk(o);
   if (letter) return { ...letter, rank: RANK.ours };
   if (!numberOut(o) && effectiveStatus(o) === "new" && isHot(o)) {
@@ -384,8 +395,11 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
     if (row?.supersededBy) row = byId.get(row.supersededBy.id) || null;
     row = row || at(n.contactId, n.address);
     if (!row && !n.address) {
-      // A price they're waiting on is about a house our number hasn't gone out on.
-      const open = list(n.contactId).filter((o) => !o.deal && !over(o) && (n.kind !== "price" || !numberOut(o)));
+      // A price they're waiting on is about a house our number hasn't gone
+      // out on. Anything else (a yes, the terms, an answer that didn't reach
+      // them) is about a house we've priced: never one still waiting for its
+      // price, which may have come in after the item (2026-12-16 walk).
+      const open = list(n.contactId).filter((o) => !o.deal && !over(o) && (n.kind === "price" ? !numberOut(o) : numberOut(o) || hasNumber(o)));
       if (open.length === 1) row = open[0];
       else if (!open.length && list(n.contactId).some((o) => LIVE_DEAL.has(o.deal?.stage))) continue;
     }

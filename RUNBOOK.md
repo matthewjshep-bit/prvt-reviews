@@ -3714,7 +3714,7 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
 
 | Tab | What's in it | Order |
 |---|---|---|
-| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | anyone who said yes, then a house that passes by itself within a day, then whoever has waited longest, then the loose ends (`byNeed`) |
+| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, a house an agent sent that the app wrote up bare for you to price (no price on it, last 14 days), and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | anyone who said yes, then a house that passes by itself within a day, then whoever has waited longest, then the loose ends (`byNeed`) |
 | **Not sent yet** | our number hasn't gone out, by letter or by text (`wasSent`) | newest first |
 | **Active** | they have our number and the next step is automatic, or yours on a later day | hot, countered, sent, then the soonest step |
 | **Done** | They passed, We passed, No longer available, No reply | newest first |
@@ -3726,7 +3726,10 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
 - **Nothing waiting on a person is missing.** `needsYou` puts each item once:
   on the house it names, else on the agent's only open offer, else on a line
   of the person's own, whose button opens the conversation (or the form, when
-  we know the house). An item on a live deal is the Deals page's.
+  we know the house). An item on a live deal is the Deals page's. Only a price
+  item goes on a house with no price yet: a yes, the terms or an answer that
+  didn't reach them is about a house we priced, so a new house they sent keeps
+  its own **Price it** (2026-12-16 walk).
 - **A row** is the house and the person, our number ("They want $655,000"
   under it on a counter), one status word (Needs a price, Check the price,
   Priced, Sent, Hot, Countered, or how it ended), and one next step: a button
