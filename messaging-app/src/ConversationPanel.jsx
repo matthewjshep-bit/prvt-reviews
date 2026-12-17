@@ -16,7 +16,7 @@ import React, { useEffect, useState } from "react";
 import { ExternalLink, RefreshCw, Send } from "lucide-react";
 import { getContactThread, ghlContactUrl, sendHandReply } from "./api.js";
 import { PartyPill } from "./ConversationOutbox.jsx";
-import { DraftComposer } from "./Composer.jsx";
+import { DraftComposer, sendOffLine } from "./Composer.jsx";
 import { PaneFeedback } from "./RowFeedback.jsx";
 import { ThreadBox, lastInboundAt } from "./ThreadView.jsx";
 import { BTN_PRIMARY } from "./ui.jsx";
@@ -43,7 +43,7 @@ export function previewNote(r) {
   const how = o ? optOutVia(o) : "";
   const who = !o ? "" : o.via === "maybe" ? "They may have opted out (a reply of theirs waits for you)"
     : `They opted out${how && how !== "opted out" ? ` (${how})` : ""}`;
-  return `Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.${who ? ` ${who}: your own text would still go to them.` : ""}`;
+  return `${sendOffLine(false)}${who ? ` ${who}: your own text would still go to them.` : ""}`;
 }
 
 /** The reply box when the bot has nothing drafted. */

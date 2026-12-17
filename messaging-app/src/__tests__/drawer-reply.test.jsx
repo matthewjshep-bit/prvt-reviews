@@ -11,6 +11,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ContactRecordBody, DrawerReplyBody, DRAWER_REPLY_ID, PlaceLink } from "../ContactDrawer.jsx";
 import { previewNote } from "../ConversationPanel.jsx";
+import { sendOffLine } from "../Composer.jsx";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; vi.restoreAllMocks(); });
@@ -50,9 +51,19 @@ test("the drawer's plain box sends through the same hand-reply route as the work
 });
 
 test("a preview to someone who opted out says they did, and that your own text would still go", () => {
-  expect(previewNote({ dryRun: true })).toBe("Previewed only — set CARD_SENDS_ENABLED=true on the broker to send.");
+  expect(previewNote({ dryRun: true })).toBe("Sending is turned off, so nothing went out.");
   expect(previewNote({ dryRun: true, optedOut: { via: "sms_dnd", at: null } }))
-    .toBe("Previewed only — set CARD_SENDS_ENABLED=true on the broker to send. They opted out (texted STOP): your own text would still go to them.");
+    .toBe("Sending is turned off, so nothing went out. They opted out (texted STOP): your own text would still go to them.");
+});
+
+// 2026-12-16 walk (W8): Send with sending off said "set CARD_SENDS_ENABLED=true on the broker".
+test("Send with sending off says in plain words that nothing went out, the send window's words, not a server setting", () => {
+  expect(sendOffLine(false)).toBe("Sending is turned off, so nothing went out.");
+  expect(sendOffLine(true)).toBe("Nothing went out. Try again.");
+  for (const file of ["Composer.jsx", "ConversationPanel.jsx"]) {
+    const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+    expect(src, file).not.toMatch(/CARD_SENDS_ENABLED=true/);
+  }
 });
 
 // 2026-12-10 review of PR #40. Words invented.

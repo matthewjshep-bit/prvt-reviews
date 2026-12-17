@@ -30,6 +30,13 @@ import { UnderContractConfirm } from "./UnderContract.jsx";
 export const draftReason = (fb) => (fb?.category && isWordFeedback(fb.category) ? { code: fb.category, note: String(fb.note || "").trim() } : null);
 
 /**
+ * sendOffLine(sendsEnabled) → what the box says when Send came back as a
+ * preview: in the send window's words (SendModal.jsx), not the server's
+ * switch. With sending on, the preview was a hiccup: try again.
+ */
+export const sendOffLine = (sendsEnabled) => (sendsEnabled ? "Nothing went out. Try again." : "Sending is turned off, so nothing went out.");
+
+/**
  * <DraftComposer draft offerId sendsEnabled serverOffsetMs onDone textareaId lastInboundAt fb holdNote />
  *   lastInboundAt  when they last wrote (from the thread), so a draft older than that says so
  *   fb             useRowFeedback(…) of this row, or null
@@ -159,7 +166,7 @@ export function DraftComposer({ draft: d, sendsEnabled, serverOffsetMs = 0, onDo
         </span>
         {error && <span className="text-xs text-red-700">{error}</span>}
         {preview && !error && (
-          <span className="text-xs text-amber-700">Previewed only — {sendsEnabled ? "try again" : "set CARD_SENDS_ENABLED=true on the broker to send"}</span>
+          <span className="text-xs text-amber-700">{sendOffLine(sendsEnabled)}</span>
         )}
         {!preview && !error && (d.actions || []).some((a) => a.status !== "pending" && a.status !== "failed") && (
           <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><Check size={11} /> suggestions applied</span>
