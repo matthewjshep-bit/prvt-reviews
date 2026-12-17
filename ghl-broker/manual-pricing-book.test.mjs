@@ -172,7 +172,7 @@ test("a number Matt typed straight into GHL was forgotten once 60 more messages 
 // the app's, with a comma after it, and the reader passed over it. The next
 // reply was told the house had no number yet, where before it was told ours.
 test("a round number Matt typed by hand with a comma after it read as if the agent had no number from us", async () => {
-  for (const words of ["Repairs look heavy. On 2210 Quarry we could do 375, if the seller can get there.", "On 2210 Quarry we'd get to 375 I think"]) {
+  for (const words of ["Repairs look heavy. On 2210 Quarry we could do 375, if the seller can get there.", "On 2210 Quarry we'd get to 375 I think", "Is 2210 Quarry still available? If the seller would look at something around 375 I'm still game to have you write it up."]) {
     for (const status of ["draft", "new"]) {
       const rows = [app({ status }), other()];
       const transcript = `[2026-12-04 18:00] US sms: ${words}`;
@@ -183,6 +183,23 @@ test("a round number Matt typed by hand with a comma after it read as if the age
       assert.deepEqual(now.claims, was.claims, `${status}: ${words}`);
       assert.ok(!now.amounts.includes(367500), `${status}: the app's own number still isn't one to say: nobody approved it and they were told 375`);
     }
+  }
+});
+
+// The reader above took any 3-4 digit figure after "at" or "around" with a
+// comma or an "I" after it as a price, so a time to call, or a house number,
+// read as a number we gave, and the bot was told the app's own number.
+test("a time Matt texted to call, like 'at 430,', read as a number the agent had from us", async () => {
+  for (const words of [
+    "Can I call you at 430, I have a quick question on 2210 Quarry",
+    "On 2210 Quarry, I'll be around 330, I think",
+    "Free to talk at 415, I can call then about 2210 Quarry",
+    "2210 Quarry looks good. I could be there at 1015, I think",
+    "Can I call you at 430, I have a question on the offer for 2210 Quarry",
+    "I can fit you in at 430, I think, to go over the offer on 2210 Quarry",
+    "Got your info from a recent flip at 925 I St NE, any interest in 2210 Quarry?",
+  ]) {
+    for (const status of ["draft", "new"]) hides(await read([app({ status }), other()], { transcript: `[2026-12-04 18:00] US sms: ${words}` }), `${status}: ${words}`);
   }
 });
 
