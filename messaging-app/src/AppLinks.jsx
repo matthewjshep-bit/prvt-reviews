@@ -5,6 +5,7 @@ import React from "react";
 import { offerEditorUrl } from "./api.js";
 import { useOpenContact } from "./ContactLink.jsx";
 import { appHref } from "./links.js";
+import { pathForLane } from "./app-nav.js";
 
 const LINK = "text-blue-700 underline-offset-2 hover:underline";
 const plain = (e) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button);
@@ -12,7 +13,7 @@ const plain = (e) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.but
 /** Another page of the console. `go` is the shell's. */
 export function PageLink({ go, lane = "agents", view, className = "", children, ...rest }) {
   const onClick = (e) => { if (go && plain(e)) { e.preventDefault(); go({ lane, view }); } };
-  return <a href={appHref("/", view)} onClick={onClick} className={`font-semibold ${LINK} ${className}`} {...rest}>{children}</a>;
+  return <a href={appHref(pathForLane(lane), view)} onClick={onClick} className={`font-semibold ${LINK} ${className}`} {...rest}>{children}</a>;
 }
 
 /** One offer, opened over this page where the shell can; its own tab where it can't. */

@@ -284,3 +284,24 @@ test("the Automation page shows a kind of text that stopped itself, and counts w
   assert.equal(after.scheduled, before.scheduled + 1);
   await store.saveOfferSettings(LOC, saved);
 });
+
+// 2026-12-16 review: Automation said "19 replies waiting for you" and linked
+// to Offers, which lists agents only (18). The 19th was a lot owner's reply,
+// on Luxury; a buyer's is on its deal. Each is counted where it lives.
+test("Automation counts the replies Offers lists, and says how many wait on Deals and Luxury", async () => {
+  const before = await get("/api/dashboard/autopilot");
+  const draft = { locationId: LOC, intent: "question", channel: "sms", body: "ok", status: "draft" };
+  const made = [
+    await store.createReplyDraft({ ...draft, id: "lane-agent", contactId: "agent-l1", party: "agent" }),
+    await store.createReplyDraft({ ...draft, id: "lane-buyer", contactId: "buyer-l1", party: "investor" }),
+    await store.createReplyDraft({ ...draft, id: "lane-owner", contactId: "owner-l1", party: "agent", partySource: "lot_owner" }),
+    await store.createReplyDraft({ ...draft, id: "lane-machine", contactId: "agent-l2", party: "agent", outbound: { kind: "offer_nudge" } }),
+  ];
+  try {
+    const after = await get("/api/dashboard/autopilot");
+    assert.equal(after.replies, before.replies + 1, "only the agent's reply is on Offers");
+    assert.deepEqual(after.repliesElsewhere, { deals: (before.repliesElsewhere?.deals ?? 0) + 1, luxury: (before.repliesElsewhere?.luxury ?? 0) + 1 });
+  } finally {
+    for (const d of made) await store.updateReplyDraft(d.id, { ...d, status: "dismissed" });
+  }
+});

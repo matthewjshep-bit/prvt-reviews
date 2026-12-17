@@ -87,7 +87,6 @@ import { LAST_ACTIVITY_TYPES, INBOUND_EVENT_TYPES as LAST_IN_TYPES } from "../sh
 import { normalizeLineTargets, lineJobs, errorsByArea } from "../shared/line.js";
 import { jobSwitches } from "../job-switches.js";
 import { laneHoldsFor } from "../lane-breaker.js";
-import { heldSummary } from "../shared/lane-breaker.js";
 import { normalizeGhlStages } from "../shared/ghl-stages.js";
 import { agentRoster } from "../agent-pulse.js";
 import { loadTierOne, passTierOne, kickTierOne, addTierOne } from "../tier-one.js";
@@ -543,17 +542,26 @@ export default function createDashboardRouter({ resolveLocation, conversationDep
     try {
       const { locationId } = resolveLocation(req);
       const gradSince = new Date(Date.now() - GRADUATION.windowDays * DAY_MS).toISOString();
-      const [saved, recentDrafts, scheduled, held] = await Promise.all([
+      // Replies held for a person, counted where each kind is worked
+      // (2026-12-16 review): an agent's on Offers (heldRepliesFor), a
+      // buyer's on its deal (party investor, either lane), a lot owner's on
+      // Luxury. A machine-started draft is no reply.
+      const answers = { status: "draft", answersOnly: true };
+      const count = (opts) => store.countReplyDrafts(locationId, { ...answers, ...opts }).catch(() => null);
+      const [saved, recentDrafts, scheduled, replies, buyerReplies, ownerReplies] = await Promise.all([
         store.getOfferSettings(locationId).catch(() => null),
         store.listReplyDrafts(locationId, { since: gradSince, limit: GRADUATION_READ_LIMIT }).catch(() => []),
         store.countReplyDrafts(locationId, { status: "scheduled" }).catch(() => null),
-        store.heldDraftGroups(locationId).catch(() => null),
+        count({ messageLane: "agents", exceptParty: "investor" }),
+        count({ party: "investor" }),
+        count({ messageLane: "luxury", exceptParty: "investor" }),
       ]);
       const config = conversationConfig(saved || {});
       const trips = await laneHoldsFor({ store, locationId, saved: saved || {} });
       res.json({
         ok: true, autopilot: autopilotFor({ saved, config, recentDrafts, trips }), conversationEnabled: config.enabled,
-        sendsEnabled: CARD_SENDS_ENABLED, scheduled, replies: held ? heldSummary(held).replies : null,
+        sendsEnabled: CARD_SENDS_ENABLED, scheduled, replies,
+        repliesElsewhere: buyerReplies == null || ownerReplies == null ? null : { deals: buyerReplies, luxury: ownerReplies },
         dailyMax: config.autoSend?.machineDailyMax || 0,
       });
     } catch (err) { fail(res, err); }
