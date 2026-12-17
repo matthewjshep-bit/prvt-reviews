@@ -15,13 +15,17 @@ export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.j
  * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals, heldReplies, dealsWaiting }) → { offers, deals, byDeal }
  *
  * The header's two chips:
- *   offers   the number on Offers → Needs you, as that page reported it
- *            (`reported.offers`). Until it has opened this session, what the
- *            two lists alone say: everyone on Needs Matt plus everyone whose
- *            reply is held, each person once. Never a read of the whole book.
- *   deals    live deals waiting on you, each once: one an item marks
- *            (`dealIds`), one a buyer's reply is held on (`heldBuyerDeals`),
- *            one whose next step is yours (`dealsWaiting`)
+ *   offers   the number on Offers → Needs you (`reported.offers`: the shell
+ *            counts it from the book Offers last read and the live lists,
+ *            offer-place.js offersNeedCount). Until it has opened this
+ *            session, what the two lists alone say: everyone on Needs Matt
+ *            plus everyone whose reply is held, each person once. Never a
+ *            read of the whole book.
+ *   deals    while Deals is open, its own Needs you number (`reported.deals`),
+ *            so a deal you just dealt with leaves the chip with its row.
+ *            Otherwise live deals waiting on you, each once: one an item
+ *            marks (`dealIds`), one a buyer's reply is held on
+ *            (`heldBuyerDeals`), one whose next step is yours (`dealsWaiting`)
  *   byDeal   `deals` counts deals; false from a broker that doesn't send the
  *            deal ids, where it's items on a deal plus held buyers
  */
@@ -33,7 +37,7 @@ export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, h
   const offers = reported?.offers ?? people.size;
   const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where?.deals || Array.isArray(n.dealIds));
   const ids = new Set([...list.flatMap((n) => n.dealIds || []), ...(heldBuyerDeals || []), ...(dealsWaiting || [])]);
-  const deals = byDeal ? ids.size : Math.max(ids.size, list.filter((n) => n.where?.deals).length + (Number(heldBuyers) > 0 ? Number(heldBuyers) : 0));
+  const deals = reported?.deals ?? (byDeal ? ids.size : Math.max(ids.size, list.filter((n) => n.where?.deals).length + (Number(heldBuyers) > 0 ? Number(heldBuyers) : 0)));
   return { offers, deals, byDeal };
 }
 

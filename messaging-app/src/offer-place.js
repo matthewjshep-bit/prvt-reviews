@@ -20,7 +20,7 @@
 
 import { floatedAt, offerStage, sendWorked, wasSent } from "@shared/offer-stage.js";
 import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
-import { houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
+import { annotateCurrent, houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
 import { heldLine, needLabel, needWhy, passesLine } from "./needs-view.js";
 
@@ -418,6 +418,23 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
     else person(h.contactId, h.name, h.address, replyAsk(h));
   }
   return { rows: marks.size ? rows.map((o) => (marks.has(o.id) ? { ...o, ...marks.get(o.id) } : o)) : rows, people };
+}
+
+/**
+ * offersNeedCount(offers, needs, heldReplies, { only, replied, now, settings }) → number | null
+ *
+ * How many lines Offers → Needs you has: the header's Offers chip. `offers` is
+ * the book as the Offers page last read it (null until it has); the two lists
+ * and `replied` are the shell's live ones, so the chip moves with every read
+ * of them on any page, not just while Offers is open. `only` narrows the book
+ * to the page's lane, as the page does.
+ */
+export function offersNeedCount(offers, needs = [], heldReplies = [], { only = null, replied = new Map(), now = Date.now(), settings = null } = {}) {
+  if (!Array.isArray(offers)) return null;
+  const scoped = annotateCurrent(typeof only === "function" ? offers.filter(only) : offers);
+  const { rows, people } = needsYou(scoped, needs, heldReplies, { replied, now });
+  const ctx = { now, settings };
+  return rows.filter((o) => placeOf(o, ctx) === "needs").length + people.length;
 }
 
 /* ---------- what you just did ---------- */

@@ -123,6 +123,15 @@ test("the header counts everyone who needs a person from the lists themselves, e
   expect(shellNeedCounts()).toEqual({ offers: 0, deals: 0, byDeal: false });
 });
 
+// 2026-12-16 review: on Deals, "Going ahead" took the row off the page's
+// Needs you filter (1) while the chip still said 2 until the next poll.
+test("while Deals is open, its chip is the page's own Needs you number", () => {
+  const listed = shellNeedCounts([], { heldBuyerDeals: ["deal-1"], dealsWaiting: ["deal-1", "deal-2"] });
+  expect(listed.deals).toBe(2);
+  expect(shellNeedCounts([], { reported: { offers: null, deals: 1 }, heldBuyerDeals: ["deal-1"], dealsWaiting: ["deal-1", "deal-2"] }).deals).toBe(1);
+  expect(shellNeedCounts([], { reported: { offers: null, deals: 0 }, dealsWaiting: ["deal-2"] }).deals).toBe(0);
+});
+
 test("once Offers has opened, its chip is the Needs you tab's own number", () => {
   expect(shellNeedCounts(placed, { reported: { offers: 7, deals: null }, heldReplies: held }).offers).toBe(7);
   expect(shellNeedCounts(placed, { reported: { offers: 0, deals: null }, heldReplies: held }).offers).toBe(0);

@@ -47,6 +47,8 @@ import { COMPANION_LABEL, MORE, PILLS, activePill, documentTitle, historyUrl, is
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
 import { dealsChipTitle, offersChipTitle, shellNeedCounts } from "./needs-view.js";
+import { offersNeedCount } from "./offer-place.js";
+import { onReplied, repliesHere } from "./offer-sync.js";
 
 // A page that moved (links.js movedTo): the GHL menu links still say
 // /autopilot, /reports, /agents, /dispo and /dashboard. A forced mode is its
@@ -239,22 +241,42 @@ export default function OfferApp() {
 
   // Who is on GHL's Needs Matt stage (needs-view.js): one cursor read on load
   // and a light re-read now and then while the tab shows. The pages put the
-  // reason on each row. The header's chips are counted here from the list
-  // itself (it says where each item lands, 2026-12-10), so they read the same
-  // on every page; `needCounts` is what a mounted page reported, used only
-  // while the broker doesn't say where yet.
+  // reason on each row. The header's chips read the same on every page and
+  // move with every read (2026-12-16 review: the Offers chip froze at the
+  // number Offers last reported):
+  //   Offers  counted here the way Offers → Needs you counts, from the book
+  //           Offers last read (kept when it closes, patched by the editor's
+  //           saves) and the live lists and replies (offersNeedCount). Until
+  //           Offers has opened, from the lists alone.
+  //   Deals   the Deals page's own Needs you number while it is open; else
+  //           the list's. Leaving Deals after changing a deal re-reads the
+  //           list at once, so what you dealt with doesn't come back.
   const shell = !LEGACY_NAV && !IS_COMPANION;
   const [needs, setNeeds] = useState([]);
   const [held, setHeld] = useState({ heldBuyers: 0, heldBuyerDeals: null, heldReplies: [], dealsWaiting: [] });
   const heldBuyers = held.heldBuyers;
-  const [needCounts, setNeedCounts] = useState({ offers: null, deals: null }); // null: that page hasn't said yet
+  const [dealNeeds, setDealNeeds] = useState(null); // the open Deals page's count; null when it isn't open
+  const [offersBook, setOffersBook] = useState(null); // the agents' book as Offers last read it
+  const [replied, setReplied] = useState(repliesHere);
+  useEffect(() => onReplied(() => setReplied(repliesHere())), []);
   const [needsFocus, setNeedsFocus] = useState(null); // "offers" | "deals": filter that page to them once
-  const loadNeeds = () => getNeedsMatt().then((r) => { setNeeds(r.needs); setHeld({ heldBuyers: r.heldBuyers, heldBuyerDeals: r.heldBuyerDeals, heldReplies: r.heldReplies || [], dealsWaiting: r.dealsWaiting || [] }); }).catch(() => { /* the rows just carry no reason */ });
-  const chips = shellNeedCounts(needs, { reported: needCounts, ...held });
+  const loadNeeds = ({ fresh = false } = {}) => getNeedsMatt({ fresh }).then((r) => { setNeeds(r.needs); setHeld({ heldBuyers: r.heldBuyers, heldBuyerDeals: r.heldBuyerDeals, heldReplies: r.heldReplies || [], dealsWaiting: r.dealsWaiting || [] }); }).catch(() => { /* the rows just carry no reason */ });
+  const offersNeeds = React.useMemo(() => offersNeedCount(offersBook, needs, held.heldReplies, { only: laneFilter("agents", isLuxuryLot), replied, settings }),
+    [offersBook, needs, held.heldReplies, replied, settings]);
+  const chips = shellNeedCounts(needs, { reported: { offers: offersNeeds, deals: view === "deals" ? dealNeeds : null }, ...held });
   useEffect(() => { if (shell) loadNeeds(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useLightPoll(loadNeeds, { enabled: shell });
-  const reportNeeds = React.useCallback((counts) => setNeedCounts((cur) => ({ ...cur, ...counts })), []);
-  const reportDealNeeds = React.useCallback((n) => setNeedCounts((cur) => ({ ...cur, deals: n })), []);
+  const reportBook = React.useCallback((book) => setOffersBook(book), []);
+  const reportDealNeeds = React.useCallback((n) => setDealNeeds(n), []);
+  const dealsChanged = React.useRef(false);
+  const dealChanged = React.useCallback(() => { dealsChanged.current = true; }, []);
+  useEffect(() => {
+    if (view === "deals") return;
+    setDealNeeds(null);
+    if (dealsChanged.current && shell) { dealsChanged.current = false; loadNeeds({ fresh: true }); }
+  }, [view]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // The editor saved or sent one of the book's offers: the chip goes by it now.
+  const patchBook = (o) => setOffersBook((book) => (book && o?.id && book.some((r) => r.id === o.id) ? book.map((r) => (r.id === o.id ? { ...r, ...o } : r)) : book));
   const needsFocused = React.useCallback(() => setNeedsFocus(null), []);
   // Owners who answered a lot text (OwnersAnswered.jsx): read here so the
   // Luxury pill can count them; again each time Luxury opens.
@@ -420,7 +442,7 @@ export default function OfferApp() {
             // A save in place keeps the same id, so the key doesn't change and
             // the form isn't remounted — this only re-points `restore` at the
             // saved row, which is what the Offer details popout reads.
-            onOfferSaved={(o) => setEditing((cur) => (cur && cur.id === o.id ? o : cur))}
+            onOfferSaved={(o) => { setEditing((cur) => (cur && cur.id === o.id ? o : cur)); patchBook(o); }}
             onDeal={openDeal}
             // On the Luxury page a new offer starts as a luxury lot, priced by the lot.
             startLane={lane === "luxury" ? "luxury" : ""}
@@ -437,13 +459,13 @@ export default function OfferApp() {
             onNew={(contactId) => blankForm({ contactId })}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []} heldReplies={lane === "agents" ? held.heldReplies : []}
-            onNeedsCount={lane === "agents" ? reportNeeds : null}
+            onBook={lane === "agents" ? reportBook : null}
             focusNeeds={lane === "agents" && needsFocus === "offers"} onNeedsFocused={needsFocused} />
         )}
         {view === "deals" && (
           <DealsView settings={settings} only={only} onEdit={editOffer}
             focus={dealFocus} onFocused={() => setDealFocus(null)}
-            needs={needs} onNeedsCount={reportDealNeeds}
+            needs={needs} onNeedsCount={reportDealNeeds} onDealChanged={dealChanged}
             focusNeeds={needsFocus === "deals"} onNeedsFocused={needsFocused} />
         )}
         {view === "book" && <BuyersPage />}

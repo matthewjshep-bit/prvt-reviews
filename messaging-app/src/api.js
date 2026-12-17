@@ -685,8 +685,9 @@ export const getDashboardAudit = () => fetch(`${API_BASE}/api/dashboard/audit?${
 // those deals' ids (null from a broker that doesn't send them). heldReplies are
 // agents' texts whose drafted answer waits for a person, dealsWaiting the live
 // deals whose next step is a person's.
-export const getNeedsMatt = () =>
-  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}`).then(j).then((r) => {
+// `fresh`: skip the broker's minute-long memo (after you changed a deal).
+export const getNeedsMatt = ({ fresh = false } = {}) =>
+  fetch(`${API_BASE}/api/dashboard/needs-matt?${locq()}${fresh ? "&fresh=1" : ""}`).then(j).then((r) => {
     const list = (v) => (Array.isArray(v) ? v : []);
     return { needs: list(r.needs), heldBuyers: Number(r.heldBuyers) || 0, heldBuyerDeals: Array.isArray(r.heldBuyerDeals) ? r.heldBuyerDeals : null,
       heldReplies: list(r.heldReplies), dealsWaiting: list(r.dealsWaiting) };

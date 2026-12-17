@@ -77,13 +77,15 @@ const samePerson = (a, b) => (a.contactId ? a.contactId === b.contactId : !b.con
  * <OffersHistory … />
  *   only          narrows the book to one lane (shared/asset-type.js isLuxuryLot)
  *   needs, heldReplies   who is waiting on a person (api.js getNeedsMatt; OfferApp reads it once)
- *   onNeedsCount({ offers })   how many lines Needs you has: the header's chip says the same number
+ *   onBook(offers) the book as read, each time it changes: the header counts its
+ *                 Offers chip from it the way Needs you does (offer-place.js
+ *                 offersNeedCount), and keeps it after the page closes
  *   focusNeeds    opens Needs you once (the header's chip was pressed)
  *   sellerView, leads, owners, ownersMore, reloadSellers   the Luxury page's sellers
  *   initialOffers a book handed in (the tests' static render); the page loads its own
  */
 export default function OffersHistory({ sellerView = false, leads = [], owners = [], ownersMore = 0, reloadSellers = null, onNew = null, onDeal, settings: appSettings = null, only = null,
-  needs = [], heldReplies = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
+  needs = [], heldReplies = [], onBook = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   const contacts = useOpenContact();
   const [allLuxury, setAllLuxury] = useState(false);
   const [offers, setOffers] = useState(initialOffers);
@@ -153,7 +155,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needsCount = book ? book.needs.length : null;
-  useEffect(() => { if (needsCount != null) onNeedsCount?.({ offers: needsCount }); }, [needsCount]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (offers) onBook?.(offers); }, [offers]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needle = q.trim();
   const view = sellerView ? ALL.key : tab || (needsCount === 0 ? "active" : "needs");

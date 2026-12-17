@@ -2,7 +2,7 @@
 // one next step, and who needs a person (offer-place.js). Names invented.
 import { test, expect } from "vitest";
 import { annotateCurrent } from "@shared/current-offer.js";
-import { ALL, TABS, askOf, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed, doneSince } from "../offer-place.js";
+import { ALL, TABS, askOf, isRecent, matches, needsYou, nextStep, numberOut, orderOf, placeOf, statusWord, tabFromKey, theirNumber, whenText, byNeed, doneSince, offersNeedCount } from "../offer-place.js";
 import { draftButton } from "../pane-model.js";
 
 // Tuesday 2026-12-15, 10am Pacific.
@@ -295,6 +295,41 @@ test("Not sent yet and Done read newest first; Active reads hot, countered, then
   expect(ids("done", [row({ id: "before", status: "passed", statusAt: ago(5) }), row({ id: "today", status: "we_passed", statusAt: ago(0) })])).toEqual(["today", "before"]);
   const at = (d) => ({ nextFollowUp: { who: "machine", kind: "offer_nudge", at: inDays(d) } });
   expect(ids("active", [out({ id: "late", ...at(5) }), out({ id: "soon", ...at(1) }), out({ id: "counter", status: "countered", ...at(9) }), out({ id: "hot", hot: { at: ago(1), by: "operator" }, ...at(8) })])).toEqual(["hot", "counter", "soon", "late"]);
+});
+
+/* ---------- the header's Offers chip ---------- */
+
+// 2026-12-16 review: the chip froze at the number Offers last reported, so a
+// yes that came in while you were on Deals or in the editor didn't move it.
+test("the Offers chip is the Needs you count, and moves with the list and what you did on any page", () => {
+  const readAt = ago(0.01);
+  const book = [
+    out({ id: "elm", contactId: "a", address: "12 Elm St, Kent, WA" }),
+    row({ id: "birch", contactId: "b", status: "draft", cashAmount: 0, address: "1 Birch Ln, Kent, WA" }),
+    out({ id: "stuck", contactId: "c", nextFollowUp: { kind: "none", at: null } }),   // the lists don't know this one
+    out({ id: "fir", contactId: "d", address: "3 Fir St, Kent, WA" }),
+    row({ id: "lot", contactId: "e", status: "draft", cashAmount: 0, lane: "luxury" }),
+  ];
+  const needs = [
+    { contactId: "a", kind: "paper", offerId: "elm", why: "They asked for proof of funds", at: ago(2), readAt },
+    { contactId: "b", kind: "price", offerId: "birch", why: "Price it", at: ago(1), readAt },
+    { contactId: "no-offer", kind: "price", why: "Price it on 77 New St", address: "77 New St, Kent, WA", readAt },
+  ];
+  const held = [{ draftId: "r1", contactId: "d", address: null, at: ago(1), text: "Is it still available?" }];
+  const only = (o) => o.lane !== "luxury";
+  const count = (list = needs, more = {}) => offersNeedCount(book, list, held, { only, now: NOW, ...more });
+  // What Offers → Needs you lists: rows plus lines about no single offer.
+  const { rows, people } = needsYou(annotateCurrent(book.filter(only)), needs, held, { now: NOW });
+  expect(count()).toBe(rows.filter((o) => placeOf(o, ctx) === "needs").length + people.length);
+  expect(count()).toBe(5);
+  // A new yes read by the poll, wherever you are.
+  expect(count([...needs, { contactId: "f", kind: "yes", why: "They said yes", readAt }])).toBe(6);
+  // You answered the agent with the held reply, from any page.
+  expect(count(needs, { replied: new Map([["d", { at: NOW - 1000, sent: true }]]) })).toBe(4);
+  // You sent our number on the house they were waiting on (the editor's save patches the book).
+  const sentNow = book.map((o) => (o.id === "birch" ? { ...o, status: "sent", cashAmount: 300000, sends: [{ ts: new Date(NOW - 1000).toISOString(), results: { sms: { ok: true } } }] } : o));
+  expect(offersNeedCount(sentNow, needs, held, { only, now: NOW })).toBe(4);
+  expect(offersNeedCount(null, needs, held, { only, now: NOW })).toBe(null);
 });
 
 /* ---------- what you just did ---------- */

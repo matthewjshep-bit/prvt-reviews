@@ -266,8 +266,9 @@ export function FellThroughDeals({ rows, onOpen }) {
 // same from ?deal_id= and ?confirm=1.
 // `needs`: GHL's Needs Matt list (OfferApp; needs-view.js). `onNeedsCount`
 // hears how many deals wait on you, and `focusNeeds` asks once for just those
-// (the header's Deals count).
-export default function DealsView({ settings, onEdit, only = null, focus = null, onFocused = null, needs = [], onNeedsCount = null, focusNeeds = false, onNeedsFocused = null }) {
+// (the header's Deals count). `onDealChanged` hears that a deal changed here,
+// so the header re-reads the list when you leave.
+export default function DealsView({ settings, onEdit, only = null, focus = null, onFocused = null, needs = [], onNeedsCount = null, onDealChanged = null, focusNeeds = false, onNeedsFocused = null }) {
   const [deals, setDeals] = useState(null);
   const [tab, setTab] = useState("active");
   const [lane, setLane] = useState("all"); // all | agent | luxury
@@ -316,10 +317,12 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
   // A route answers with the offer as stored; the list's own count of buyers
   // reached (deal.sends) rides along until the next load.
   const patchDeal = (updated) => {
+    onDealChanged?.();
     setDeals((list) => (list || []).map((o) => (o.id === updated.id ? withSends(updated, o) : o)));
     setAssigning((o) => (o && o.id === updated.id ? updated : o));
   };
   const dropDeal = (id) => {
+    onDealChanged?.();
     setDeals((list) => (list || []).filter((o) => o.id !== id));
     setOpen(null);
   };
@@ -396,7 +399,7 @@ export default function DealsView({ settings, onEdit, only = null, focus = null,
           heldDrafts={steps.get(selected.id)?.held || []}
           sendsEnabled={Boolean(openDrafts?.sendsEnabled)}
           serverOffsetMs={serverOffsetMs}
-          onDraftDone={loadDrafts} />
+          onDraftDone={() => { onDealChanged?.(); loadDrafts(); }} />
       )}
       {dataroom && <DataroomModal offer={dataroom} onClose={() => setDataroom(null)} />}
       {enriching && (
