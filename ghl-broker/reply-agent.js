@@ -3701,6 +3701,16 @@ async function olderThread(client, locationId, contactId, { maxCallTranscripts =
 }
 /** uncheckedNumber(...) → true when this text would be the first the agent hears of a number nobody checked. */
 const uncheckedNumber = async (args) => SAYS_OUR_NUMBER.has(args.kind) && Boolean(await numberWaits(args));
+/**
+ * startWaitsForYou({ client, store, locationId, saved, contactId, kind, offer }) → boolean
+ *
+ * Would startProactive refuse this machine text with waitsForYou? A runner
+ * that claims a text for good before it starts it (a price drop, a rung of a
+ * ladder) asks this first and claims nothing, so the text goes on a later run
+ * once someone has checked the number, rather than never. False, with nothing
+ * read, while the app prices houses or a person stands behind the number.
+ */
+export const startWaitsForYou = ({ kind, ...args }) => uncheckedNumber({ ...args, kind, measured: NUMBER_FLOATS.has(kind) });
 
 export async function startProactive({
   client, locationId, saved, store, contactId, kind = "realm_check",
@@ -3721,7 +3731,7 @@ export async function startProactive({
   if (!contactId) return { skipped: "there is nobody to send it to", job: null };
   // Our number or our read of the house, and nobody here has checked it: it
   // isn't said until someone does. A person pressing Float has.
-  if (!checked && await uncheckedNumber({ client, store, locationId, saved, contactId, kind, offer, measured: NUMBER_FLOATS.has(kind) })) {
+  if (!checked && await startWaitsForYou({ client, store, locationId, saved, contactId, kind, offer })) {
     return { skipped: `${String(offer.address || "this house").split(",")[0].trim()}: ${WAITS_FOR_PERSON_LINE}`, waitsForYou: true, job: null };
   }
 

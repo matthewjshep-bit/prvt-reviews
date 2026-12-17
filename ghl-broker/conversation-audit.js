@@ -14,7 +14,7 @@ import { auditConversations, auditDedupeKey, quietHolds, markCarried, seenMap, o
 import { isAutoReply } from "./shared/brush-offs.js";
 import { botEventsByContact } from "./bot-hold.js";
 import { mergeEvents } from "./shared/bot-hold.js";
-import { effectiveStatus, OPEN_STATUSES, dealIsOver } from "./shared/offer-status.js";
+import { effectiveStatus, OPEN_STATUSES, dealIsOver, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
 import { buildPipeline } from "./shared/pipeline.js";
 import { conversationConfig, startReply as defaultStartReply, RA_TAGS, INBOUND_RECEIVED, listJobs as listReplyJobs } from "./reply-agent.js";
 import { answersInbound } from "./shared/follow-up.js";
@@ -23,7 +23,7 @@ import { startFollowUpSweep as defaultStartFollowUpSweep } from "./follow-up-swe
 import { recordEvent } from "./contact-record.js";
 import { workHour } from "./outreach-sweep.js";
 import { nextSendTime } from "./conversation-scheduler.js";
-import { startProactive as defaultStartProactive } from "./reply-agent.js";
+import { startProactive as defaultStartProactive, startWaitsForYou } from "./reply-agent.js";
 import { sweepHeldUnderwrites } from "./held-underwrites.js";
 import { liveDealHold } from "./conversation-context.js";
 import { threadHealth, STOP_LABEL } from "./shared/thread-health.js";
@@ -327,6 +327,13 @@ export async function runConversationAudit({ client, locationId, saved = {}, sto
       if (MACHINE_TEXT_REMEDIES.has(a.type)) {
         const waiting = await waitingReason({ store, locationId, contactId: f.contactId });
         if (waiting) { row.status = "skipped"; row.reason = waiting; continue; }
+      }
+      // A nudge at our number, nobody has checked it and they were never given
+      // it (manual pricing): startProactive would refuse it after the claim.
+      // Unclaimed, so a later pass can nudge once someone has.
+      if (a.type === "nudge_offer") {
+        const offer = await offerFor(f);
+        if (offer && await startWaitsForYou({ client, store, locationId, saved, contactId: f.contactId, kind: "offer_nudge", offer })) { row.status = "skipped"; row.reason = WAITS_FOR_PERSON_LINE; continue; }
       }
       // Everything that ends in a text is claimed first, so a second audit
       // the same night — or the morning sweep — starts nothing twice.
