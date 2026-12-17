@@ -26,6 +26,7 @@ import { CHANNEL_LABELS } from "./SendModal.jsx";
 import { AttachWarning, ChecksLine, CurrentPill, PaperHeldBanner, StagePill, StatusMenu, StatusPill } from "./ui.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent } from "@shared/current-offer.js";
+import { modeWords } from "./page-words.js";
 
 const CARD = "rounded-xl border border-slate-200 bg-white p-3.5";
 const CARD_LABEL = "text-[11px] font-bold uppercase tracking-wider text-slate-500";
@@ -85,7 +86,7 @@ export function AiProvenance({ offer }) {
           uw.conditionSource === "ai" ? "photo scan" : "$/sqft"}`}
       />
       <Row label="Photos scanned" value={uw.photosAnalyzed ?? 0} />
-      {uw.mode && <Row label="Priced by" value={UNDERWRITE_MODES.find((m) => m.key === uw.mode)?.label || uw.mode} />}
+      {uw.mode && <Row label="Priced by" value={modeWords(UNDERWRITE_MODES.find((m) => m.key === uw.mode) || { label: uw.mode }).label} />}
       {uw.dryRun && <Row label="Mode" value="dry run" />}
 
       {(uw.brickedArv || uw.brickedAsIs) && (

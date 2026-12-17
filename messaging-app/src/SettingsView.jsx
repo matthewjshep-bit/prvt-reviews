@@ -33,6 +33,7 @@ import SaveBar from "./SaveBar.jsx";
 import { appHref } from "./links.js";
 import { applyEdits, same } from "./settings-changes.js";
 import { BTN } from "./ui.jsx";
+import { pageWords } from "./page-words.js";
 
 // A single-product deploy (VITE_APP_MODE) has no Settings page of its own, so
 // its one page carries the keys it needs.
@@ -201,9 +202,9 @@ function BuyerPulseSamples() {
           {state.previews.map((p) => (
             <li key={p.contactId} className="rounded-lg border border-slate-200 p-2 text-sm">
               <div className="text-xs text-slate-500">{p.name || p.contactId} · {groupWord[p.group] || p.group}{p.clues?.lastHouse?.street ? ` · last house ${p.clues.lastHouse.street}` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}</div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>
@@ -233,9 +234,9 @@ function AgentPulseSamples() {
           {state.previews.map((p) => (
             <li key={p.contactId} className="rounded-lg border border-slate-200 p-2 text-sm">
               <div className="text-xs text-slate-500">{p.name || p.contactId} · {p.segment} · {PULSE_REASON_WORDS[p.reason] || p.reason}{p.street ? ` (${p.street})` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}</div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>
@@ -267,9 +268,9 @@ function FirstTextSamples() {
           {state.previews.map((p) => (
             <li key={p.agentKey} className="rounded-lg border border-slate-200 p-2 text-sm">
               <div className="text-xs text-slate-500">{p.name || p.agentKey}{p.street ? ` · ${p.street}` : ""}{p.county ? ` · ${p.county} County` : ""}{p.chars ? ` · ${p.chars} chars + GoHighLevel's two lines` : ""}</div>
-              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {p.skipped}</div>
+              {p.skipped ? <div className="text-xs text-amber-700">Wouldn't be drafted: {pageWords(p.skipped)}</div>
                 : <div className="mt-1 whitespace-pre-wrap text-slate-800">{p.reply}<span className="text-slate-400">{"\n"}Thanks, Matt{"\n"}No worries if not can stop</span></div>}
-              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {(p.flags || []).join("; ")}</div> : null}
+              {p.held ? <div className="mt-1 text-xs text-amber-700">Would wait for you: {pageWords((p.flags || []).join("; "))}</div> : null}
             </li>
           ))}
         </ul>

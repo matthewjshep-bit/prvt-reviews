@@ -9,6 +9,8 @@
 //
 // Pure, so the words and the counts are tested without the page.
 
+import { pageWords } from "./page-words.js";
+
 export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.js";
 
 /**
@@ -97,7 +99,7 @@ const HOLD_WORDS = [
  * One the list doesn't know says only that it wants a person.
  */
 export function holdWords(reason = "") {
-  return HOLD_WORDS.find(([rx]) => rx.test(String(reason || "")))?.[1] || "it wants a person to read it first";
+  return HOLD_WORDS.find(([rx]) => rx.test(pageWords(reason)))?.[1] || "it wants a person to read it first";
 }
 /** The whole line, on the row and in the open offer. */
 export const heldLine = (h) => `The bot wrote a reply but didn't send it: ${holdWords(h?.reason)}.`;
@@ -108,7 +110,7 @@ const sentence = (s) => { const t = String(s || "").trim(); return t && t[0].toU
  * the house, and "price it" or "send the terms" beside a button that says so.
  */
 export function needWhy(n) {
-  const why = String(n?.why || "").trim();
+  const why = pageWords(n?.why).trim();
   if (!why) return "On GoHighLevel's Needs Matt list";
   const held = /^Their text(?: on [^:]*)? is held for you: (.*)$/.exec(why);
   if (held) return heldLine({ reason: held[1] });

@@ -26,6 +26,7 @@ import {
 import { needLabel, needTitle, passWhen } from "./needs-view.js";
 import { letterHeldLine } from "./pane-model.js";
 import { statusWord } from "./offer-place.js";
+import { pageWords } from "./page-words.js";
 
 /* ---------- button class strings ---------- */
 // Hoisted rather than repeated inline, the same way SendModal.jsx does it.
@@ -266,7 +267,7 @@ export function statusItems(offer, onSelect) {
 // bot's note to them (shared/pass-note.js), or why there isn't one.
 export function passNoteLine(r) {
   if (r?.passNote?.started) return `The bot tells them in ${PASS_NOTE_WAIT_MIN} minutes unless you text them first.`;
-  if (r?.passNote?.skipped) return `No note to them: ${r.passNote.skipped}.`;
+  if (r?.passNote?.skipped) return `No note to them: ${pageWords(r.passNote.skipped)}.`;
   return "";
 }
 

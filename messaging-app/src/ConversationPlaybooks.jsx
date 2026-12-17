@@ -16,6 +16,7 @@ import { isVcard } from "@shared/contact-card.js";
 import { contactCardUrl, sampleComposedCheckIns, getCheckInReport } from "./api.js";
 import VoiceNote from "./VoiceNote.jsx";
 import { appHref } from "./links.js";
+import { pageWords } from "./page-words.js";
 
 // What the pages call each kind of person. PARTY_LABEL stays "Investor": the
 // bot's prompts and the broker's reasons use it.
@@ -806,12 +807,12 @@ export function CheckInComposerFields({ config, patch }) {
             <div key={p.contactId} className="grid gap-2 rounded-lg border border-slate-200 p-2 text-sm sm:grid-cols-2">
               <div>
                 <div className={LABEL_CLS}>Today's text</div>
-                <p>{p.skipped ? <span className="text-slate-500">{p.skipped}</span> : p.reply}</p>
+                <p>{p.skipped ? <span className="text-slate-500">{pageWords(p.skipped)}</span> : p.reply}</p>
               </div>
               <div>
                 <div className={LABEL_CLS}>The composer's{p.composed?.hook ? ` (${p.composed.hook.replace(/_/g, " ")})` : ""}</div>
-                <p>{p.composed ? (p.composed.reply || <span className="text-slate-500">{p.composed.skipped || "nothing"}</span>) : <span className="text-slate-500">not one it writes</span>}</p>
-                {p.composed?.held && <p className="mt-1 text-xs text-amber-700">Would wait: {(p.composed.flags || []).slice(0, 2).join("; ")}</p>}
+                <p>{p.composed ? (p.composed.reply || <span className="text-slate-500">{pageWords(p.composed.skipped) || "nothing"}</span>) : <span className="text-slate-500">not one it writes</span>}</p>
+                {p.composed?.held && <p className="mt-1 text-xs text-amber-700">Would wait: {pageWords((p.composed.flags || []).slice(0, 2).join("; "))}</p>}
               </div>
             </div>
           ))}

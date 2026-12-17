@@ -42,6 +42,7 @@ import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js"
 import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, savedRehab, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
 import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
 import { onOfferChanged } from "./offer-sync.js";
+import { modeWords } from "./page-words.js";
 
 // Pick the best address from a contact's custom fields: prefer a
 // "…address…short…" key (the Property Address Short Hand field), then any
@@ -395,7 +396,7 @@ export function StepBadge({ n }) {
 function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, setPriceOverride, feeOverride, setFeeOverride, uwOverrides, setUw, settings, fmtTyped }) {
   const modeToggle = (
     <div className="inline-flex flex-wrap rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
-      {UNDERWRITE_MODES.map((m) => (
+      {UNDERWRITE_MODES.map(modeWords).map((m) => (
         <button key={m.key} type="button" onClick={() => setUnderwriteMode(m.key)} title={m.hint}
           className={`rounded-md px-3 py-1.5 ${underwriteMode === m.key ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
           {m.label}

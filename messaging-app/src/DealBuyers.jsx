@@ -21,6 +21,7 @@ import MatchInvestorsModal from "./MatchInvestorsModal.jsx";
 import WalkthroughCard, { RsvpMenu } from "./WalkthroughCard.jsx";
 import { DraftComposer } from "./Composer.jsx";
 import { BTN, BTN_ICON, BTN_PRIMARY, HeldBuyerPill, Menu } from "./ui.jsx";
+import { pageWords } from "./page-words.js";
 
 const STATUS_DOT = {
   evaluating: "bg-blue-500",
@@ -70,7 +71,7 @@ export function BuyerMoney({ fact = null, committed = false, proofOnFile = false
 // the outbox's, gates and all.
 function HeldBuyerReply({ draft: d, sendsEnabled, serverOffsetMs, onDone }) {
   const said = String(d.inbound || "").replace(/\s+/g, " ").trim();
-  const why = String(d.autoSend?.reason || "").replace(/^needs a person:\s*/i, "").trim();
+  const why = pageWords(d.autoSend?.reason).replace(/^needs a person:\s*/i, "").trim();
   return (
     <div className="mt-2 rounded-lg border border-rose-200 bg-white">
       {(said || why) && (
