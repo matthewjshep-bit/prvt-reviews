@@ -451,3 +451,56 @@ test("a priced offer nobody sent says the bot's number text waits for you when i
   // Nothing is written at all: Send is yours.
   expect(nextStep(priced({ waits: "off" }), ctx)).toMatchObject({ who: "you", label: "Send" });
 });
+
+// 2026-12-16 walk (N1): an agent's answer from us never reached them, and that
+// item named no house. They sent a new house, we priced it, and the item moved
+// onto it. When they countered on it, the row and the open offer kept "Call or
+// reply" and the old reason, the counter didn't show, and the bot's held
+// answer to it was dropped.
+test("an older item that names no house never hides a counter, a held reply or a yes on a house of theirs, and still shows on its own line", () => {
+  const old = row({ id: "old", contactId: "a", status: "we_passed", address: "12 Elm St, Kent, WA", createdAt: ago(20) });
+  const priced = row({ id: "new-house", contactId: "a", status: "draft", cashAmount: 320000, address: "4 Oak Ave, Kent, WA", createdAt: ago(0.5) });
+  const undelivered = { contactId: "a", kind: "paper", rowKind: "undelivered", offerId: null, address: null, why: "Your answer didn't reach them (the carrier blocked it): call or email", at: ago(1), name: "Agent A" };
+  const counter = { draftId: "r1", contactId: "a", name: "Agent A", address: "4 Oak Ave, Kent, WA", at: ago(0.1), text: "Seller would do 380 on Oak.", reason: "their 380K vs our unsent 320K on 4 Oak Ave: float ours or pass" };
+
+  // Before the counter, the call goes on their one priced house, as it always has.
+  const before = placed([old, priced], [undelivered]);
+  expect(before.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
+  expect(before.people).toEqual([]);
+
+  // The counter is on its house, with Reply and their words; the call is a line of its own.
+  const after = placed([old, priced], [undelivered], [counter]);
+  const house = after.rows.find((o) => o.id === "new-house");
+  expect(house.needsMatt).toBeUndefined();
+  expect(house.heldReply).toBe(counter);
+  expect(nextStep(house, ctx)).toMatchObject({ who: "you", label: "Reply", action: "reply", why: "They wrote: “Seller would do 380 on Oak.”" });
+  expect(after.people).toHaveLength(1);
+  expect(after.people[0]).toMatchObject({ contactId: "a", ask: { label: "Call or reply", why: "Your answer didn't reach them (the carrier blocked it): call or email" } });
+  expect(offersNeedCount([old, priced], [undelivered], [counter], { now: NOW })).toBe(2);
+
+  // A held reply that names no house goes on their one open house the same way.
+  const bare = placed([old, priced], [undelivered], [{ ...counter, address: null }]);
+  expect(bare.rows.find((o) => o.id === "new-house").heldReply).toBeTruthy();
+  expect(bare.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
+
+  // A held reply on one house of an agent with several still shows beside their call.
+  const oak2 = out({ id: "oak2", contactId: "a", address: "9 Pine Rd, Kent, WA" });
+  const several = placed([old, priced, oak2], [undelivered], [counter]);
+  expect(several.rows.find((o) => o.id === "new-house").heldReply).toBe(counter);
+  expect(several.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
+
+  // A yes on their house keeps Mark under contract; the call is its own line.
+  const yes = out({ id: "yes-house", contactId: "a", address: "4 Oak Ave, Kent, WA", status: "accepted", statusAt: ago(0.2) });
+  const withYes = placed([old, yes], [undelivered]);
+  expect(withYes.rows.find((o) => o.id === "yes-house").needsMatt).toBeUndefined();
+  expect(nextStep(withYes.rows.find((o) => o.id === "yes-house"), ctx)).toMatchObject({ label: "Mark under contract", action: "deal" });
+  expect(withYes.people.map((p) => p.ask.label)).toEqual(["Call or reply"]);
+
+  // The item is the held reply itself: one line says both, as before.
+  const sameDraft = { ...undelivered, rowKind: "draft_waiting", reason: "held_reply", why: "Their text is held for you: counter is a person's call" };
+  const one = placed([old, priced], [sameDraft], [{ ...counter, address: null }]);
+  expect(one.rows.find((o) => o.id === "new-house").needsMatt).toBeTruthy();
+  expect(one.rows.find((o) => o.id === "new-house").heldReply).toBeUndefined();
+  expect(one.people).toEqual([]);
+});
+

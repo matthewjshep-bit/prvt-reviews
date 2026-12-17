@@ -3758,7 +3758,13 @@ Derived on read: no stored status, GHL card, follow-up or send changes.
   we know the house). An item on a live deal is the Deals page's. Only a price
   item goes on a house with no price yet: a yes, the terms or an answer that
   didn't reach them is about a house we priced, so a new house they sent keeps
-  its own **Price it** (2026-12-16 walk).
+  its own **Price it** (2026-12-16 walk). Nor does an item that names no house
+  go on one that waits on something of its own (a reply of theirs the bot is
+  holding, a yes, a letter that didn't go, a late follow-up): that house keeps
+  its own line, a counter shows there with **Reply**, and the item is a line of
+  the person's own. A price item on a house waiting for its price, a yes on a
+  yes, and an item that is the held reply itself still go on the house, one
+  line for both (2026-12-16 walk, N1).
 - **A row** is the house and the person, our number ("They want $655,000"
   under it on a counter, "Agreed $322,000" once a price is agreed), one status word (Needs a price, Check the price,
   Priced, Sent, Hot, Countered, or how it ended), and one next step: a button

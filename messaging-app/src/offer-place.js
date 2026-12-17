@@ -372,8 +372,10 @@ const LIVE_DEAL = new Set(["under_contract", "buyer_found", "assigned"]);
  *
  * The house is the one the item names. With none named, it goes on the agent's
  * only open offer, and an agent with several gets a line of their own: guessing
- * a house would put their words on the wrong one. An item on a live deal is the
- * Deals page's.
+ * a house would put their words on the wrong one. Nor does it go on a house
+ * that waits on something of its own (a held reply, a yes, a letter, a follow-up
+ * that's late): that house keeps its own line and the item gets a line of its
+ * own (2026-12-16 walk, N1). An item on a live deal is the Deals page's.
  */
 export function needsYou(rows = [], needs = [], heldReplies = [], { replied = new Map(), now = Date.now() } = {}) {
   const mine = new Map();
@@ -397,6 +399,35 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
     people.push({ contactId, name: name || list(contactId).find((o) => o.contactName)?.contactName || "", address: address || "", houses: open.length, ask });
   };
 
+  // Their replies the bot is holding. A row can say one is held when the list
+  // hasn't caught up.
+  const told = new Set((heldReplies || []).map((h) => h?.contactId));
+  const fromRows = rows.filter((o) => o.contactId && !o.supersededBy && !o.deal && o.nextFollowUp?.kind === "reply_owed" && !o.nextFollowUp.stale && !told.has(o.contactId))
+    .map((o) => ({ contactId: o.contactId, name: o.contactName, address: null, at: o.nextFollowUp.at, text: "", reason: "" }));
+  const held = [...(heldReplies || []), ...fromRows].filter((h) => h?.contactId && !heldDone(h, replied.get(h.contactId), now));
+  // The house a held reply is about: the one it names, else their only open one.
+  const heldHouse = (h) => {
+    const here = at(h.contactId, h.address);
+    if (here || h.address) return here;
+    const open = list(h.contactId).filter((o) => !o.deal && !over(o));
+    return open.length === 1 ? open[0] : null;
+  };
+  const heldOn = new Set(held.map(heldHouse).filter((o) => o && !o.deal).map((o) => o.id));
+  // Whether a house waits on something of its own that an item naming no house
+  // would hide: a reply of theirs held on it, or its own ask. Not when the item
+  // is the same thing: a price on a house waiting for its price, a yes on a yes,
+  // or the held reply itself (an item made from a held draft).
+  const waitsOnItsOwn = (o, n) => {
+    if (n.kind !== "price" && n.rowKind !== "draft_waiting" && heldOn.has(o.id)) return true;
+    const own = askOf({ ...o, needsMatt: null, heldReply: null }, { now });
+    if (!own) return false;
+    if (n.kind === "price") return own.action !== "price" && own.action !== "send";
+    return !(n.kind === "yes" && own.rank === RANK.yes);
+  };
+  // People whose line came from an item naming no house: it never hides a
+  // reply held on a house of theirs.
+  const noHouse = new Set();
+
   for (const n of needs || []) {
     if (!n?.contactId || !n.kind || listed.has(n.contactId)) continue;
     let row = n.offerId ? byId.get(n.offerId) || null : null;
@@ -408,36 +439,33 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
       // them) is about a house we've priced: never one still waiting for its
       // price, which may have come in after the item (2026-12-16 walk).
       const open = list(n.contactId).filter((o) => !o.deal && !over(o) && (n.kind === "price" ? !numberOut(o) : numberOut(o) || hasNumber(o)));
-      if (open.length === 1) row = open[0];
+      if (open.length === 1 && !waitsOnItsOwn(open[0], n)) row = open[0];
       else if (!open.length && list(n.contactId).some((o) => LIVE_DEAL.has(o.deal?.stage))) continue;
     }
     if (LIVE_DEAL.has(row?.deal?.stage)) continue;
     if (doneSince(n, row, replied.get(n.contactId), now)) continue;
     listed.add(n.contactId);
     if (row && !row.deal) marks.set(row.id, { needsMatt: n });
-    else person(n.contactId, n.name, n.address, needAsk(n));
+    else {
+      if (!row && !n.address) noHouse.add(n.contactId);
+      person(n.contactId, n.name, n.address, needAsk(n));
+    }
   }
 
-  // A row can say a reply is held when the list above hasn't caught up.
-  const told = new Set((heldReplies || []).map((h) => h?.contactId));
-  const fromRows = rows.filter((o) => o.contactId && !o.supersededBy && !o.deal && o.nextFollowUp?.kind === "reply_owed" && !o.nextFollowUp.stale && !told.has(o.contactId))
-    .map((o) => ({ contactId: o.contactId, name: o.contactName, address: null, at: o.nextFollowUp.at, text: "", reason: "" }));
-  for (const h of [...(heldReplies || []), ...fromRows]) {
-    if (!h?.contactId || heldDone(h, replied.get(h.contactId), now)) continue;
-    const here = at(h.contactId, h.address);
-    if (here && !here.deal) {
+  for (const h of held) {
+    const house = heldHouse(h);
+    if (house && !house.deal) {
       // The same house as their Needs Matt item: one line says both.
-      if (marks.has(here.id)) continue;
-      if (listed.has(h.contactId) && people.some((p) => p.contactId === h.contactId)) continue;
-      marks.set(here.id, { heldReply: h });
+      if (marks.has(house.id)) continue;
+      // Their own line says it, unless that line is about no house.
+      if (listed.has(h.contactId) && (!h.address || people.some((p) => p.contactId === h.contactId)) && !noHouse.has(h.contactId)) continue;
+      marks.set(house.id, { heldReply: h });
       listed.add(h.contactId);
       continue;
     }
     if (listed.has(h.contactId)) continue;
     listed.add(h.contactId);
-    const open = list(h.contactId).filter((o) => !o.deal && !over(o));
-    if (!h.address && open.length === 1) marks.set(open[0].id, { heldReply: h });
-    else person(h.contactId, h.name, h.address, replyAsk(h));
+    person(h.contactId, h.name, h.address, replyAsk(h));
   }
   return { rows: marks.size ? rows.map((o) => (marks.has(o.id) ? { ...o, ...marks.get(o.id) } : o)) : rows, people };
 }
