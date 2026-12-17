@@ -264,7 +264,8 @@ out, so the float timer texts our number by itself `floatAfterHours` after it
 was priced (`timerMoves`; the same on main). That text goes by itself only when
 sending is on and our number is on the list that sends itself (the
 `mechanismStatuses` float, the same read as Scheduled & sent). Otherwise the
-Offers row says "Automatic · writes our number today, waits for you"
+Offers row keeps its button (Review and send, or Send) and says "Not sent. The
+bot writes our number in a text today, and that text waits for you to send it."
 (`markFloatWaits` in `offers-list.js` marks the row; who sends it is not
 changed), and Automation's "Texts a price that has sat unsent" says Waits for
 you, as "Texts our number before the written offer" does (2026-12-16 walk).

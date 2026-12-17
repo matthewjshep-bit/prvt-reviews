@@ -447,7 +447,8 @@ test("a priced offer nobody sent says the bot's number text waits for you when i
   const priced = (next) => row({ status: "new", pdfUrl: "x.pdf", approved: { amount: 300000, at: ago(0.1), by: "publish" }, ...AI,
     nextFollowUp: { who: "machine", kind: "float", label: "Float our number", at: inDays(0.05), ...next } });
   expect(nextStep(priced({}), ctx)).toMatchObject({ who: "auto", text: "Automatic · texts our number today" });
-  expect(nextStep(priced({ waits: "drafts" }), ctx)).toMatchObject({ who: "auto", text: "Automatic · writes our number today, waits for you" });
+  // Written and waiting for you: Send stays yours (2026-12-16 walk, N2).
+  expect(nextStep(priced({ waits: "drafts" }), ctx)).toMatchObject({ who: "you", label: "Send", why: "Not sent. The bot writes our number in a text today, and that text waits for you to send it." });
   // Nothing is written at all: Send is yours.
   expect(nextStep(priced({ waits: "off" }), ctx)).toMatchObject({ who: "you", label: "Send" });
 });
@@ -504,3 +505,20 @@ test("an older item that names no house never hides a counter, a held reply or a
   expect(one.people).toEqual([]);
 });
 
+// 2026-12-16 walk (N2): a house priced by hand, its send window closed without
+// sending, read "Priced · Automatic · writes our number tomorrow, waits for
+// you" with no button: Automatic and waits for you at once, and nothing to press.
+test("a priced house nobody sent whose number text would wait for you keeps its button, and says plainly what happens", () => {
+  const float = { who: "machine", kind: "float", label: "Float our number", at: inDays(1), waits: "drafts", waitsWhy: "sending is off" };
+  // Published with no letter yet: the form makes it.
+  const byHand = nextStep(row({ status: "new", cashAmount: 300000, pdfUrl: null, nextFollowUp: float }), ctx);
+  expect(byHand).toMatchObject({ who: "you", label: "Review and send", action: "price" });
+  expect(byHand.why).toBe("Not sent. The bot writes our number in a text tomorrow, and that text waits for you to send it.");
+  expect(byHand.why).not.toMatch(/Automatic/);
+  // With its letter, the button is Send, as on any priced row: it opens the send window you closed.
+  const written = nextStep(row({ status: "new", pdfUrl: "x.pdf", approved: { amount: 300000, at: ago(0.1), by: "operator" }, nextFollowUp: { ...float, at: inDays(0.05) } }), ctx);
+  expect(written).toMatchObject({ who: "you", label: "Send", action: "send", why: "Not sent. The bot writes our number in a text today, and that text waits for you to send it." });
+  expect(nextStep(row({ status: "new", cashAmount: 300000, pdfUrl: null, nextFollowUp: { ...float, at: inDays(3) } }), ctx).why).toBe("Not sent. The bot writes our number in a text on Fri, and that text waits for you to send it.");
+  // The bot's own text that goes by itself is still Automatic.
+  expect(nextStep(row({ status: "new", nextFollowUp: { ...float, waits: undefined } }), ctx)).toMatchObject({ who: "auto", text: "Automatic · texts our number tomorrow" });
+});

@@ -312,11 +312,19 @@ function automaticText(o, now) {
   if (at == null) return null;
   const when = lower(whenText(n.at, now));
   if (n.who === "you") return { text: `You · follow up ${when}`, title };
-  // The float's text can't go by itself (sending is off, or our number isn't on
-  // the list that sends itself): the server says so (offers-list.js
-  // markFloatWaits), and the row says what Automation says (2026-12-16, W5).
-  if (n.kind === "float" && n.waits === "drafts") return { text: `Automatic · writes our number ${at < now ? "today" : when}, waits for you`, title: [title, n.waitsWhy].filter(Boolean).join(" · ") };
+  if (floatWaits(n)) return { text: floatWaitsLine(n, now), title: [title, n.waitsWhy].filter(Boolean).join(" · ") };
   return { text: `Automatic · ${AUTO_WORDS[n.kind] || "follow-up"} ${at < now ? "today" : when}`, title };
+}
+
+// The float's text can't go by itself (sending is off, or our number isn't on
+// the list that sends itself): the server says so (offers-list.js
+// markFloatWaits). The bot writes it and it waits for you, so the row says
+// that, keeps its button, and never says Automatic (2026-12-16 walks W5, N2).
+const floatWaits = (n) => n?.kind === "float" && n.who === "machine" && n.waits === "drafts" && !n.stale && ms(n.at) != null;
+function floatWaitsLine(n, now) {
+  const at = ms(n.at);
+  const day = at < now ? "today" : lower(whenText(n.at, now));
+  return `Not sent. The bot writes our number in a text ${/^(today|tomorrow)$/.test(day) ? day : `on ${day}`}, and that text waits for you to send it.`;
 }
 // "Today" mid-sentence; a weekday or a month keeps its capital.
 const lower = (s) => s.replace(/^(Today|Tomorrow|Overdue)/, (w) => w.toLowerCase());
@@ -345,6 +353,9 @@ export function nextStep(o, ctx = {}) {
   const { label, action } = sendStep(o, ctx);
   if (word === "check") return step(label, action);
   const n = o.nextFollowUp;
+  // A float that waits for you once written: Send is still yours, and the row
+  // says what happens if you don't.
+  if (floatWaits(n)) return { ...step(label, action), why: floatWaitsLine(n, now), title: n.waitsWhy || "" };
   // A float nothing will write (offers-list.js markFloatWaits): Send is yours.
   const writes = !(n?.kind === "float" && n.waits === "off");
   if (n?.who === "machine" && writes && (n.stale || ms(n.at) > now || n.kind === "queued")) return { who: "auto", ...automaticText(o, now) };
