@@ -39,7 +39,7 @@ import OfferDetailModal, { RehabScope } from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
-import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, savedRehab, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
 import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
 import { onOfferChanged } from "./offer-sync.js";
 
@@ -952,8 +952,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   const [scope, setScope] = useState(snap?.scope || fromOffer?.scope || []); // applied rehab line items
   const [saveWarnings, setSaveWarnings] = useState([]);
   // Offers from before 2026-12-16 may carry an itemized rehab (`scope`) and the
-  // photo notes and level behind it. Nothing here edits them; both go back with
-  // every save, or the offer would lose its scope PDF.
+  // photo notes and level behind it. Nothing here edits them; the scope and the
+  // notes go back with every save, or the offer would lose its scope PDF. The
+  // level doesn't (savedRehab): nothing shows it, and buyers would hear it.
   const rehabStateRef = useRef(snap?.rehab || null);
   const compsStateRef = useRef(snap?.comps || null);
   // The buyer-view checks (shared/underwrite-checks.js) when switched on in
@@ -1266,7 +1267,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     mode, contact, newContact, inputs, subjectSqft, subjectInfo, assetPick, scope, underwriteMode, feeOverride, uwOverrides, letterTerms, offerExpires,
     // How it's priced, and the income or land deal when it isn't comps.
     model: uwModel, underwrite: uwBody || null,
-    rehab: rehabStateRef.current,
+    // The old light / medium / heavy level goes: nothing here shows it (savedRehab).
+    rehab: savedRehab(rehabStateRef.current),
     comps: compsStateRef.current,
     // The buyer-view checks' record: the Comps pane's ARV half and the saved
     // rehab half, as one — what a retry reads to keep removals removed.

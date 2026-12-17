@@ -36,6 +36,21 @@ export function namesAHouse(address) {
 export const hasPaper = (row) => Boolean(row && (row.pdfUrl || row.documents));
 
 /**
+ * savedRehab(state) → the rehab record a save sends back. An offer priced with
+ * the old Rehab pane carries the light / medium / heavy level it picked
+ * (bucket, bucketAmount). Nothing here shows or changes it any more, and buyer
+ * texts and the buyer bot still describe the work by it (shared/blast-text.js
+ * pickedRehabLevel), so a save drops it; the photo notes, the contingency and
+ * the checks stay (2026-12-16, review #8). Nothing left is null.
+ */
+export function savedRehab(state) {
+  if (!state || typeof state !== "object") return null;
+  if (!("bucket" in state) && !("bucketAmount" in state)) return state;
+  const { bucket: _level, bucketAmount: _amount, ...rest } = state;
+  return Object.keys(rest).length ? rest : null;
+}
+
+/**
  * restoredSnap(restore) → the form copy a row reopens from: a draft's own
  * workspace, an offer's snapshot, or — for a row the bot moved past draft
  * before anyone priced it (countered, passed, we passed), which has no paper

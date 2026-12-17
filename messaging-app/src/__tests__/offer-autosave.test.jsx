@@ -387,3 +387,19 @@ test("a row the bot moved past draft opens on its draft workspace, not a blank f
   expect(restoredSnap({ id: "r3", status: "draft", draft })).toBe(draft);
   expect(restoredSnap(null)).toBe(null);
 });
+
+// 2026-12-16 review #8: an offer priced with the old Rehab pane kept its light / medium / heavy level
+// through every save, though nothing on screen shows or changes it any more, and buyers still heard it
+// after the repairs were retyped. A save from the form drops it; the photo notes and checks stay.
+test("the old light, medium or heavy level is dropped when the offer saves, so buyers don't hear a level nobody can see", async () => {
+  const { savedRehab } = await import("../offer-autosave.js");
+  const { pickedRehabLevel } = await import("@shared/blast-text.js");
+  const old = { bucket: "heavy", bucketAmount: "100,000", listing: { notes: "roof" }, aiResult: { items: [] }, contingency: 10, checks: { removed: [] } };
+  const kept = savedRehab(old);
+  expect(kept).toEqual({ listing: { notes: "roof" }, aiResult: { items: [] }, contingency: 10, checks: { removed: [] } });
+  expect(pickedRehabLevel({ snapshot: { rehab: kept } })).toBe("");
+  expect(savedRehab({ bucket: "light", bucketAmount: "25,000" })).toBe(null);
+  expect(savedRehab(null)).toBe(null);
+  const none = { listing: { notes: "x" } };
+  expect(savedRehab(none)).toBe(none);
+});
