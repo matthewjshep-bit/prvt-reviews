@@ -1010,7 +1010,9 @@ business-line carve-out in the text, and the TCPA's autodialer rules apply to
 any cell. **Matt lifted the old "no cold texts to builders" rule on
 2026-12-17** ("get rid of that rule") and accepts that risk: a builder found
 off the county deeds or a permit can get a hand-sent text about a real lot,
-one at a time from the app, with "let me know, if not can stop" on the end.
+one at a time from the app. Don't write a stop line into it: GHL adds "No
+worries if not can stop" to the first text a contact ever gets by itself, and
+a hand-typed one comes out doubled (12-17).
 That is not a mass text: the luxury lane's no-check-in rule below still
 stands, and an opted-out or do-not-disturb contact is never texted. Calling the
 L&I business line or emailing the company (their sites and LinkedIn name
