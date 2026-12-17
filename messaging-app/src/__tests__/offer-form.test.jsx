@@ -150,3 +150,19 @@ test("the two lookups that cost money say so beside the button", async () => {
   expect(html).toContain("Look up ARV and repairs (Bricked.ai, paid lookup)");
   expect(html).toMatch(/Load comps<\/button><span[^>]*>Paid lookup<\/span>/);
 });
+
+// 2026-12-16 round 3 walk W10: the text to the agent said "about 70% of the 560" while the form said
+// "~75% of ARV" for the same $300,000. Both are right: the form's 75% is before our fee comes out, and the
+// text never shows our fee (offer plus repairs over ARV). The form now says what the agent will read.
+test("the offer form says the same percentage of ARV the text to the agent will", async () => {
+  const Form = (await import("../NewOffer.jsx")).default;
+  const where = "41 Maple St, Tacoma, WA 98402";
+  const draft = { id: "d8", status: "draft", contactId: "c1", address: where,
+    draft: { mode: "existing", underwriteMode: "mao", inputs: { address: where, arv: "560,000", repairs: "90,000" } } };
+  const html = renderToStaticMarkup(<Form settings={{ maoPctOfArv: 75, wholesaleFee: 30000 }} restore={draft} />);
+  expect(html).toContain("~75% of ARV");
+  expect(html).toContain("The text to the agent says about 70% of ARV, less the work");
+  // With the pricing math left out of texts in Settings, there is nothing to match.
+  expect(renderToStaticMarkup(<Form settings={{ maoPctOfArv: 75, wholesaleFee: 30000, showPricingMath: false }} restore={draft} />))
+    .not.toContain("The text to the agent says");
+});

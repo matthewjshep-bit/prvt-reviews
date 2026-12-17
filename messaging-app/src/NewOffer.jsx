@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronDown, ChevronUp, ExternalLink, FileText, Layers, Loader2, Maximize2, Plus, RotateCcw, Save, Search, Send, Trash2, X } from "lucide-react";
 import { flipMargin } from "@shared/flip-margin.js";
 import { autoPricingOn, calculateOffers, DEFAULT_OFFER_SETTINGS, fmtMoney, UNDERWRITE_MODES } from "@shared/offer-calc.js";
+import { mathSentence, offerMath } from "@shared/offer-breakdown.js";
 import { buyerCeiling } from "@shared/post-mortem.js";
 import { checksFor, combineChecks } from "@shared/underwrite-checks.js";
 import { ASSET_TYPE_LABELS, MH_LAND, MH_LAND_LABELS, assetFromHomeType } from "@shared/asset-type.js";
@@ -416,6 +417,12 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
     );
   }
   const { cash } = calc.offers;
+  // The percentage the send window's text gives the agent (shared/offer-breakdown.js
+  // mathSentence): our offer plus repairs over the ARV, never our fee. The stack's
+  // own percentage is before the fee, so the two differed with nothing saying why
+  // (2026-12-16, review W10). Null when the text carries no math.
+  const sayMath = calc.settings?.showPricingMath === false ? null : offerMath({ calc });
+  const said = sayMath && mathSentence(sayMath) ? sayMath.pctOfArv : null;
   // Every leg of the carry, spelled out on hover — the number moved a long way
   // when it stopped being a flat guess, so it has to be inspectable.
   const hd = cash.holdingDetail;
@@ -567,6 +574,11 @@ function OfferCards({ calc, underwriteMode, setUnderwriteMode, priceOverride, se
               <Row label={cash.mode === "mao" ? "Repairs" : "Repair adjustment"} value={`− ${fmtMoney(cash.repairAdjustment)}`} />
               {feeRow}
             </>
+          )}
+          {said != null && (
+            <div className="!mt-2 border-t border-amber-200 pt-2 text-xs text-slate-600">
+              The text to the agent says about {said}% of ARV, less the work: our offer plus repairs, without our fee.
+            </div>
           )}
         </div>
       </div>
