@@ -158,7 +158,7 @@ function BrickedButton({ address, onApply }) {
       <button type="button" disabled={!typed} title={typed ? "Bricked.ai's ARV, as-is value and repairs for this address. Uses one lookup on your Bricked plan." : "Type the property address first"}
         className="text-xs font-medium text-blue-700 underline hover:text-blue-900 disabled:cursor-not-allowed disabled:text-slate-500 disabled:no-underline"
         onClick={() => { setOpen(true); setError(""); }}>
-        Look up ARV and repairs (Bricked.ai)
+        Look up ARV and repairs (Bricked.ai, paid lookup)
       </button>
     );
   }
@@ -173,7 +173,7 @@ function BrickedButton({ address, onApply }) {
           {busy ? "Asking Bricked…" : "Look it up"}
         </button>
         <button type="button" className="rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-white" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-        <span className="text-slate-600">Uses one lookup on your Bricked plan.</span>
+        <span className="text-slate-600">Uses one paid lookup on your Bricked plan.</span>
       </div>
       {error && <div className="mt-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-red-700">{error}</div>}
     </div>

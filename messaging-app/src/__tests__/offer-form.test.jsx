@@ -141,3 +141,12 @@ describe("the cash offer before an ARV", () => {
     expect(renderToStaticMarkup(<Form settings={{ autoPricing: { enabled: true } }} restore={priceIt()} />)).toMatch(/>Cash offer</);
   });
 });
+
+// 2026-12-16 round 3 walk W9: "Look up ARV and repairs (Bricked.ai)" and "Load comps" each spend a paid
+// lookup, and nothing on screen said so.
+test("the two lookups that cost money say so beside the button", async () => {
+  const Form = (await import("../NewOffer.jsx")).default;
+  const html = renderToStaticMarkup(<Form settings={{ __secrets: { brickedApiKey: { set: true } } }} initialAddress="41 Maple St, Tacoma, WA 98402" />);
+  expect(html).toContain("Look up ARV and repairs (Bricked.ai, paid lookup)");
+  expect(html).toMatch(/Load comps<\/button><span[^>]*>Paid lookup<\/span>/);
+});

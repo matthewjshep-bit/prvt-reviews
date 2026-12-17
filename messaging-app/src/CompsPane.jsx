@@ -512,10 +512,12 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
             value={subjectSqft}
             onChange={(e) => setSubjectSqft(e.target.value.replace(/[^\d,]/g, ""))}
           />
-          <button type="button" onClick={load} disabled={loading}
+          <button type="button" onClick={load} disabled={loading} title="Searches Zillow's recent sales near the house. Each load is a paid lookup."
             className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-40 hover:bg-blue-700">
             {loading ? <Loader2 size={14} className="animate-spin" /> : <MapPin size={14} />} Load comps
           </button>
+          {/* Each load costs (Apify's Zillow search, 2026-12-16 review W9). */}
+          <span className="text-xs text-slate-500">Paid lookup</span>
         </div>
       </div>
 
@@ -902,7 +904,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
 
       {!state && !captured.length && !error && (
         <p className="text-sm text-slate-600">
-          Press Load comps to see nearby sales and a suggested ARV, or type your own ARV above.
+          Press Load comps (a paid lookup) to see nearby sales and a suggested ARV, or type your own ARV above.
         </p>
       )}
     </div>
