@@ -158,7 +158,7 @@ import { mergeAccess, accessFor } from "../shared/deal-access.js";
 import { normalizeChecklist, applyChecklistEdit, addChecklistItem, tickByDoc, tickById, GATES } from "../shared/deal-checklist.js";
 // A deal keeps its deadlines and records who bought it (2026-11-09).
 import { promoteDates, checklistForTerms, pacificYmd } from "../shared/deal-checklist.js";
-import { reopenAfterBackOut, BUYER_BACKED_OUT } from "../shared/offer-status.js";
+import { appNumberUnchecked, reopenAfterBackOut, revisionMovedNumber, BUYER_BACKED_OUT } from "../shared/offer-status.js";
 import { normalizeDealOutcome, normalizeBuyerRead } from "../shared/post-mortem.js";
 import { writtenTerms } from "../shared/offer-calc.js";
 import { psaTermsPrefill, PSA_EARNEST_DUE, normalizePsaEarnestDue } from "../shared/wa-psa-template.js";
@@ -2636,8 +2636,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         // Lessons calibrates the underwriter on when a person moved them
         // (shared/calibration.js, 2026-10-15).
         revisions: reviseLedger(existing, fresh, { ts: created.toISOString(), by: revisedBy, live: Boolean(body.live) }),
-        ...(revisedBy === "you" ? { approved: { amount: Math.round(Number(fresh.cashAmount) || 0), at: created.toISOString(), by: "revise" } } : {}),
       };
+      // Only a person's revision approves the number. While a number the app
+      // made waits for a person ("Check the price", appNumberUnchecked), a save
+      // that left the price, the ARV and the repairs where they were (a letter
+      // term, the itemized list removed) is not that person: it doesn't
+      // approve. With automatic pricing on, no row waits, so this is as before.
+      const keptAppNumber = appNumberUnchecked(existing, saved) && !revisionMovedNumber(offer.revisions.at(-1));
+      if (revisedBy === "you" && !keptAppNumber) offer.approved = { amount: Math.round(Number(fresh.cashAmount) || 0), at: created.toISOString(), by: "revise" };
       await store.updateOffer(offer.id, offer);
     } else if (promote) {
       // The draft's own row, now with paper. Its form copy goes: from here
