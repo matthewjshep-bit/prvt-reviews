@@ -36,6 +36,19 @@ export function namesAHouse(address) {
 export const hasPaper = (row) => Boolean(row && (row.pdfUrl || row.documents));
 
 /**
+ * restoredSnap(restore) → the form copy a row reopens from: a draft's own
+ * workspace, an offer's snapshot, or — for a row the bot moved past draft
+ * before anyone priced it (countered, passed, we passed), which has no paper
+ * and no snapshot — its draft workspace. That row opened blank, and the first
+ * edit saved the blank over its address and comps (2026-12-16, review #9).
+ */
+export function restoredSnap(restore) {
+  if (!restore) return null;
+  if (restore.status === "draft") return restore.draft || null;
+  return restore.snapshot || (hasPaper(restore) ? null : restore.draft || null);
+}
+
+/**
  * saveKindFor({ row, letterChanged }) → "draft" | "live" | "workspace"
  *   row            the row the form is on, or null for a blank form
  *   letterChanged  a figure, a term, the address — something the letter prints

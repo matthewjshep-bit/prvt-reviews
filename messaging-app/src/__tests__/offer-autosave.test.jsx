@@ -365,3 +365,25 @@ test("an engine draft whose ARV is likely high never opens above our own comps A
   const lower = { ...ENGINE_DRAFT, draft: { ...ENGINE_DRAFT.draft, engine: { ...ENGINE_DRAFT.draft.engine, arv: 455000, triage: "over_theirs" } } };
   expect(restoredInputs({ restore: lower, snap: lower.draft }).arv).toBe("455,000");
 });
+
+// 2026-12-16 review #9: the bot moves a row past draft (countered, passed, we passed) before anyone
+// priced it, so it has only its draft workspace. It opened as a blank form, and the first edit saved
+// the blank over its address, comps and facts. Houses invented.
+test("a row the bot moved past draft opens on its draft workspace, not a blank form", async () => {
+  const { restoredSnap } = await import("../offer-autosave.js");
+  const draft = { inputs: { address: "61 Kestrel Run, Kent, WA 98030", arv: "500,000", repairs: "150,000", askingPrice: "420,000" }, comps: { selected: ["c1"] }, subjectSqft: 1950 };
+  for (const status of ["countered", "passed", "we_passed", "unavailable"]) {
+    const row = { id: "r1", status, address: draft.inputs.address, draft };
+    const snap = restoredSnap(row);
+    expect(snap, status).toBe(draft);
+    const inputs = restoredInputs({ restore: row, snap });
+    expect(inputs.address, status).toBe("61 Kestrel Run, Kent, WA 98030");
+    expect(inputs.arv, status).toBe("500,000");
+  }
+  // A row with paper opens on its snapshot, or on its calc when it has none.
+  const sent = { id: "r2", status: "sent", pdfUrl: "https://x/l.pdf", snapshot: { inputs: { address: "x" } }, draft };
+  expect(restoredSnap(sent)).toBe(sent.snapshot);
+  expect(restoredSnap({ ...sent, snapshot: undefined })).toBe(null);
+  expect(restoredSnap({ id: "r3", status: "draft", draft })).toBe(draft);
+  expect(restoredSnap(null)).toBe(null);
+});

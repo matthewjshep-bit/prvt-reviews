@@ -2304,6 +2304,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // This form's row already has paper (Send made it the offer, here or in
       // another window): it's no longer a draft to save over. Hand it back.
       if (mine && !wasDraft) return res.json({ ok: true, offer: mine, stale: true });
+      // A save with no address never blanks the house a row already has: a
+      // form that opened empty (a row the bot moved past draft, 2026-12-16)
+      // would write its blank over the address, comps and facts. The row is
+      // handed back as it is; what's typed saves once the address is there.
+      if (mine && String(mine.address || "").trim() && !String(record.address || "").trim()) return res.json({ ok: true, offer: mine, kept: "address" });
       const there = await houseRow({ locationId, contactId: record.contactId, address: record.address, exceptId: wasDraft ? id : null });
       // This form's draft was already on this house, and the house has a
       // second row (two held auto-underwrites, a draft beside a sent offer):

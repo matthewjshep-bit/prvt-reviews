@@ -39,7 +39,7 @@ import OfferDetailModal, { RehabScope } from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
-import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
 import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
 import { onOfferChanged } from "./offer-sync.js";
 
@@ -769,7 +769,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // form snapshot (drafts in .draft, created offers in .snapshot) so the
   // comps workspace and rehab scope come back exactly as they were; very old
   // offers without a snapshot fall back to deriving inputs from the calc.
-  const snap = restore?.status === "draft" ? restore.draft : restore?.snapshot || null;
+  // A row past draft with no paper (the bot moved it on before anyone priced
+  // it) reopens from its draft workspace (restoredSnap).
+  const snap = restoredSnap(restore);
   // The row this form is on. It starts as `restore` and moves with every save:
   // the first one makes the row, Send turns the draft into the offer on it.
   const [row, setRow] = useState(restore || null);

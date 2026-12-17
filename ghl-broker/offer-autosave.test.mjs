@@ -481,4 +481,25 @@ test("a Delete this draft left on screen after Send can't delete the offer it be
   assert.equal(await store.getOffer(draft.json.offer.id), null);
 });
 
+// 2026-12-16 review #9: a row the bot moved past draft opened blank, and one
+// edit saved the blank form over its address, comps and facts.
+test("a draft save with no address never blanks the house a row already had", async () => {
+  const address = "903 Larkspur Ct, Tacoma, WA 98404";
+  const d = await req("POST", "/api/offers/draft", draftBody(address, { comps: { selected: ["c1"] }, subjectSqft: 1950 }));
+  const id = d.json.offer.id;
+  const row = await store.getOffer(id);
+  Object.assign(row, { status: "countered", statusHistory: [{ status: "countered", ts: new Date().toISOString() }] });
+  await store.updateOffer(id, row);
+
+  const blank = await req("POST", "/api/offers/draft", { id, keep: true,
+    draft: { inputs: { address: "", arv: "", repairs: "" }, contact: { id: "contact-1", name: "Dana Reyes" }, letterTerms: [{ label: "Inspection Period", value: "10 days" }] } });
+  assert.equal(blank.status, 200, JSON.stringify(blank.json).slice(0, 300));
+  const after = await store.getOffer(id);
+  assert.equal(after.address, address, "the address stays");
+  assert.equal(after.draft.inputs.address, address);
+  assert.deepEqual(after.draft.comps, { selected: ["c1"] }, "the comps stay");
+  assert.equal(after.draft.subjectSqft, 1950);
+  assert.equal(after.status, "countered");
+});
+
 test.after(() => { server.close(); cardServer.close(); });
