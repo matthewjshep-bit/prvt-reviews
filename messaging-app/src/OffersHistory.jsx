@@ -41,7 +41,7 @@ import { onOfferChanged, onReplied, repliesHere } from "./offer-sync.js";
 import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
 import { useLightPoll } from "./light-poll.js";
 import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
-import { ALL, FRESH_DAYS, TABS, askOf, byNeed, isRecent, matches, needsYou, orderOf, placeOf, statusWord } from "./offer-place.js";
+import { ALL, FRESH_DAYS, TABS, askOf, byNeed, isRecent, matches, needsYou, negotiating, orderOf, placeOf, statusWord } from "./offer-place.js";
 import { ListHead, OfferRow, PeopleFound, PersonRow } from "./OfferList.jsx";
 import { BTN, BTN_PRIMARY, EmptyState, ErrorBar, SearchInput, SkeletonRows, compareBy, passNoteLine } from "./ui.jsx";
 import "./offers-list.css";
@@ -60,6 +60,7 @@ const SORTS = {
 
 const NOTHING = {
   needs: ["Nothing needs you right now.", "active", "See active offers"],
+  negotiating: ["No offer is hot or countered right now.", "active", "See active offers"],
   notsent: ["Every offer you've priced has gone out."],
   active: ["No offer is out with an agent right now.", "notsent", "See what isn't sent yet"],
   done: ["No offer has finished yet."],
@@ -67,7 +68,7 @@ const NOTHING = {
 };
 
 // Search results: what's still open first, then finished, deals and replaced ones.
-const FOUND_ORDER = ["needs", "active", "notsent", "done"];
+const FOUND_ORDER = ["needs", "negotiating", "active", "notsent", "done"];
 const foundRank = (place, o) => (place ? FOUND_ORDER.indexOf(place) : o.deal ? 4 : 5);
 
 const urlSlice = () => readTableParams(typeof window !== "undefined" ? window.location.search : "");
@@ -113,7 +114,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const settings = appSettings || ownSettings;
   const [slice] = useState(urlSlice);
   const [q, setQ] = useState(slice.q);
-  // null until you pick one: the page opens on Needs you, or Active when
+  // null until you pick one: the page opens on Needs you, then Negotiating, then Active when
   // nothing does. A tab in the URL wins, so a reload or Back keeps your place.
   const [tab, setTab] = useState(slice.tab);
   const [older, setOlder] = useState(slice.older);
@@ -150,6 +151,8 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
       rows, lines, asks,
       needs: [...lines.filter((l) => l.place === "needs"), ...asks].sort((a, b) => byNeed(a.ask, b.ask)),
       notsent: drafts.filter((l) => isRecent(l.offer, ctx)), older: drafts.filter((l) => !isRecent(l.offer, ctx)),
+      // Every hot or countered offer, the ones on Needs you too.
+      negotiating: lines.filter((l) => negotiating(l.offer)).sort((a, b) => orderOf("negotiating", ctx)(a.offer, b.offer)),
       active: of("active"), done: of("done"),
     };
   }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -158,7 +161,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   useEffect(() => { if (offers) onBook?.(offers); }, [offers]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needle = q.trim();
-  const view = sellerView ? ALL.key : tab || (needsCount === 0 ? "active" : "needs");
+  const view = sellerView ? ALL.key : tab || (needsCount !== 0 ? "needs" : book?.negotiating.length ? "negotiating" : "active");
   const listed = useMemo(() => {
     if (!book) return [];
     let lines;
