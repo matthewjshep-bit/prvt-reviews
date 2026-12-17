@@ -30,6 +30,13 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go,lane="a
     return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape)};
   },[show,change]);
   const paused=data && (!data.enabled || !data.sendsEnabled);
+  // In Automation's words (AutopilotCard): "Paused" is the person's own switch;
+  // the server's send switch is "Sending off". Automation counts every lane together.
+  const stopped=!data ? "" : !data.enabled ? "Paused" : !data.sendsEnabled ? "Sending off" : "";
+  const stoppedLine=!data ? "" : !data.enabled ? "Automatic texts are paused, so none of these go out." : "Sending is switched off on the server, so none of these go out.";
+  const noun=lane==="luxury"?"luxury texts":lane==="agents"?"agent texts":"texts";
+  const scheduledCount=data?.counts?.scheduled;
+  const chipTitle=scheduledCount==null ? undefined : `${scheduledCount.toLocaleString("en-US")} ${noun} scheduled to send by themselves.${lane==="all"?"":" Automation counts every lane together."}${stopped?` ${stoppedLine}`:""}`;
   // Homeowners' texts are paused by hand (lotFinder.focus), whatever else is on.
   const ownersPaused=lane==="luxury" && Boolean(data?.ownersPaused);
   const active=show==="scheduled";
@@ -42,10 +49,10 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go,lane="a
   const count=replies?data?.held?.replies:data?.counts?.[show];
   return <div className="sf-messages" ref={wrapper}>
     <div className="sf-tabs">
-      <button type="button" aria-expanded={!!show} onClick={()=>change(show?"":"scheduled")}>
+      <button type="button" aria-expanded={!!show} onClick={()=>change(show?"":"scheduled")} title={error||ownersPaused?undefined:chipTitle}>
         <Clock size={15} aria-hidden="true"/>
-        {ownersPaused?"Owner texts paused":<>Scheduled <b>{error?"—":data?.counts?.scheduled?.toLocaleString("en-US")??"…"}</b></>}
-        {!error && !ownersPaused && (paused ? <span>Paused</span> : data?.next && <span>Next {when(data.next,data.now)}</span>)}
+        {ownersPaused?"Owner texts paused":<>Scheduled {noun} <b>{error?"—":scheduledCount?.toLocaleString("en-US")??"…"}</b></>}
+        {!error && !ownersPaused && (paused ? <span>{stopped}</span> : data?.next && <span>Next {when(data.next,data.now)}</span>)}
       </button>
     </div>
     {show && <section className="sf-preview" aria-label={laneName}>
@@ -59,7 +66,7 @@ export function Preview({data,show,change,refresh,error,busy,offset=0,go,lane="a
         <button type="button" aria-pressed={!active} onClick={()=>change("draft")}>Held drafts <b>{data?.counts?.draft?.toLocaleString("en-US")??"—"}</b></button>
       </div>
       {error ? <p role="alert">Couldn't read the messages. Press refresh to try again.</p> : !ready ? <p role="status">Loading messages…</p> : <>
-        <p>{active ? ownersPaused ? "Texts to homeowners are paused. None go out until Matt turns them back on." : paused ? "Sending is paused, so none of these go out." : "These send by themselves after a last check. Open a person to stop or change theirs." : "The app wrote these and is holding them. Open a person to edit, send or dismiss theirs."}</p>
+        <p>{active ? ownersPaused ? "Texts to homeowners are paused. None go out until Matt turns them back on." : paused ? stoppedLine : "These send by themselves after a last check. Open a person to stop or change theirs." : "The app wrote these and is holding them. Open a person to edit, send or dismiss theirs."}</p>
         {!active && <div className="sf-tabs mt-2" role="group" aria-label="Filter held drafts">
           <button type="button" aria-pressed={!replies} onClick={()=>change("draft")}>All held</button>
           <button type="button" aria-pressed={replies && !filtered} onClick={()=>{setSignalsOnly(false);change("replies")}}>Replies to people {data.held?.replies??data.replies}</button>

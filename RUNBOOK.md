@@ -1031,7 +1031,11 @@ all read a page's name from it.
   where **Let it send again** is. While homeowners' texts are paused Luxury
   says nothing about a stopped owner text, and Automation shows no button for it.
 - **Scheduled** on Offers and Luxury (`MessagePreview.jsx`) is the next
-  automatic messages; the drafts the app is holding are a tab inside it.
+  automatic messages; the drafts the app is holding are a tab inside it. It
+  counts its own page's lane ("Scheduled agent texts 13"; Automation counts
+  every lane together) and says why none go out in Automation's words:
+  **Paused** when automatic texts are paused, **Sending off** when sending is
+  switched off on the server (`CARD_SENDS_ENABLED`).
 - Older sections here say **Today** or **the Desk** for a row that needs a
   person: that screen went on 2026-10-20, and such a row is on Offers → Needs
   you, on its deal, or in GHL's Manual Actions ("No Today: who owns what").

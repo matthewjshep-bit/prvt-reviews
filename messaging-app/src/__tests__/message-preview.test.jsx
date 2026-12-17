@@ -40,8 +40,25 @@ it("says owner texts are paused instead of promising a next send",()=>{
   expect(html).toContain("Owner texts paused");
   expect(html).not.toContain("5:10 PM");
   expect(render({lane:"luxury",show:"scheduled",data:{...data,ownersPaused:true}})).toContain("None go out until Matt turns them back on");
-  expect(render({lane:"agents",data:{...data,ownersPaused:true}})).toContain("Scheduled <b>23</b>");
+  expect(render({lane:"agents",data:{...data,ownersPaused:true}})).toContain("Scheduled agent texts <b>23</b>");
 });
+// 2026-12-16 walk (W7): the chip read "Scheduled 13 · Paused" while Automation
+// said "Automatic texts are on · 432 scheduled". "Paused" meant the server's
+// send switch, and 13 was the agents' lane only.
+it("says which texts it counts and why none go out, in Automation's words",()=>{
+  const chip=(props)=>render({lane:"agents",...props}).replace(/<section[\s\S]*$/,"");
+  expect(chip({})).toContain("Scheduled agent texts <b>23</b>");
+  expect(render({lane:"luxury"})).toContain("Scheduled luxury texts <b>23</b>");
+  expect(chip({})).toContain("Automation counts every lane together");
+  const off=chip({data:{...data,sendsEnabled:false}});
+  expect(off).toContain("Sending off");
+  expect(off).not.toContain("Paused");
+  expect(render({lane:"agents",show:"scheduled",data:{...data,sendsEnabled:false}})).toContain("Sending is switched off on the server, so none of these go out.");
+  const paused=chip({data:{...data,enabled:false}});
+  expect(paused).toContain("Paused");
+  expect(render({lane:"agents",show:"scheduled",data:{...data,enabled:false}})).toContain("Automatic texts are paused, so none of these go out.");
+});
+
 it("counts only replies in the filtered draft list",()=>{
   const html=render({show:"replies",data:{...data,show:"replies",held:{replies:4,machine:114}}});
   expect(html).toContain("Replies to people 4");
