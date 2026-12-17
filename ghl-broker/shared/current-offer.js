@@ -803,24 +803,21 @@ const BARE_RX = new RegExp(`(?<![\\w.,$#-])(\\$\\d{3}|\\d{6,7})${NOT_MONEY_AFTER
 // A rough number with a comma or an "I" after it, which the shorthand reader
 // passes over: "we could do 375, if the seller can get there", "we'd get to
 // 375 I think" (a round number Matt typed by hand above the app's, 2026-11
-// replay). Any number of ours it could be, not only the book's. Only when its
-// sentence talks money ("the seller", "get to", "as-is") and names no time to
-// call or meet: "can I call you at 430, I have a question" and "I'll be around
-// 330, I think" are times, and "at 925 I St" is a house.
+// replay). Any number of ours it could be, not only the book's. Left out: a
+// figure that is itself a time, "at" or "around" right after a word to call,
+// talk, meet, be there or fit you in ("can I call you at 430, I have a
+// question", "I'll be around 330, I think"), or before am, pm or o'clock; and
+// a house number before a street ("at 925 I St"). The rest of the sentence
+// doesn't matter: "we'd be at 375, I can send it over today" and "I'd be
+// around 260, I think" are prices.
 const CUE_SHORT_RX = /(\b(?:at|to|for|do|of|around|about|pay|paying|offer|go|be|near|up\s+to)\s+)(\d{2,4})(?=,\s|\s+I\b(?!\s+(?:st|street|ave|avenue|pl|place|way|rd|road|dr|drive|ct|court|ln|lane)\b))/gi;
-const PRICE_TALK_RX = /\$|\b\d+k\b|\b\d{2,3}0s\b|\b(?:offers?|offered|offering|numbers?|price[ds]?|pricing|sellers?|cash|pay|paying|paid|close|closing|as-?is|rehab|repairs?|arv|ballpark|realm|asking|listed|net|counter(?:ed)?|budget|margin|room|fit|nowhere near|underwrit\w*|formal|write it up|contract|purchase|get there|get to|go to|go up to|up to|come (?:in|up|down) (?:at|to)|closer to|make it work|land(?:ing)?)\b/i;
-const TIME_TALK_RX = /\b(?:call|calls|calling|talk|chat|speak|meet|free|tomorrow|today|tonight|morning|afternoon|evening|noon|o'?clock|be there|see you|swing by|stop by|come by|showing|walk-?through|tour|fit (?:you|them|it) in)\b|\d\s?[ap]\.?m\b/i;
-function sentenceAt(text, at) {
-  const line = /[^\n]*$/.exec(text.slice(0, at))[0];
-  const from = Math.max(0, ...[...line.matchAll(/[.!?]\s/g)].map((m) => m.index + 1));
-  const rest = text.slice(at), to = rest.search(/[.!?](?=\s|$)|\n/);
-  return line.slice(from) + (to < 0 ? rest : rest.slice(0, to));
-}
-const priceTalk = (s) => PRICE_TALK_RX.test(s) && !TIME_TALK_RX.test(s);
+const TIME_BEFORE_RX = /\b(?:call(?:s|ing)?|talk(?:s|ing)?|chat|speak|meet(?:ing)?|free|be (?:there|by|over)|(?:swing|stop|come|drop) by|fit (?:you|them|him|her|it|us|me) in|i(?:['’]ll| will) be)(?:\s+(?:you|them|him|her|me|us))?\s+$/i;
+const CLOCK_AFTER_RX = /^\s*,?\s*(?:[ap]\.?m\b|o['’]?clock\b)/i;
+const aTime = (text, cue, at, end) => (/^(?:at|around)\s/i.test(cue) && TIME_BEFORE_RX.test(/[^\n]*$/.exec(text.slice(0, at))[0])) || CLOCK_AFTER_RX.test(text.slice(end));
 function writtenOut(transcript, amount) {
   const full = (n) => Math.round(n).toLocaleString("en-US");
   const ifOurs = (whole, n) => (nearly(n, amount) ? full(n) : whole);
-  const ifPrice = (whole, cue, n, at, text) => (!/^(?:19|20)\d\d$/.test(n) && n * 1000 >= amount * 0.4 && n * 1000 <= amount * 3 && priceTalk(sentenceAt(text, at)) ? `${cue}${full(n * 1000)}` : whole);
+  const ifPrice = (whole, cue, n, at, text) => (!/^(?:19|20)\d\d$/.test(n) && n * 1000 >= amount * 0.4 && n * 1000 <= amount * 3 && !aTime(text, cue, at, at + whole.length) ? `${cue}${full(n * 1000)}` : whole);
   return String(transcript || "")
     .replace(CUE_SHORT_RX, ifPrice)
     .replace(/(?<![\w.,$])\$?(\d{1,2}(?:\.\d{1,4})?) ?(?:mm?|mill?|million)\b/gi, (_, n) => full(Number(n) * 1e6))
