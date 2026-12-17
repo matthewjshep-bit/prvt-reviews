@@ -1033,6 +1033,11 @@ all read a page's name from it.
   Automation → Bot replies, Buyers, Automation → Agent texts,
   Buyer texts and On & off, Luxury → Lot finder, Reports → Activity and
   Results, and Automation → Scheduled & sent.
+- Controls that went on 2026-12-16, which an older section may still name:
+  the Offers table with its bulk bar and Full table, the Underwrites strip and
+  its Retry, the editor's Auto-underwrite and Rehab pane (checklist, photo
+  scan, Light / Medium / Heavy), the Single family only toggle on Deals, and
+  the Line page's cards. Where a section names one, it says what it did then.
 - **Bot replies** asks before a page change drops edits nobody saved.
 - The Luxury chip counts the sellers who need something from us today
   (`sellersWaiting`, `shared/seller-leads.js`): talk to them, make an offer,
@@ -1099,8 +1104,8 @@ while it is on. Read it through `autoPricingOn(saved)` / `machineMayPrice(saved,
 
 **While it is off:**
 
-- Every way into `startUnderwrite` (a text, the GHL webhook, the queue, a run a deploy killed, Tier 1, Retry, "Underwrite
-  anyway") ends as one "Price it" row: the agent, the address, their words, their asking price, and what they said it's
+- Every way into `startUnderwrite` (a text, the GHL webhook, the queue, a run a deploy killed, Tier 1, the retry route
+  `/automations/underwrite/retry`, which no screen calls since 2026-12-16) ends as one "Price it" row: the agent, the address, their words, their asking price, and what they said it's
   worth and needs (`autoUnderwrite.theirArv`, `theirRepairs`, `theirAsk`, never in the form's own fields). No comps, photo scan,
   Bricked or model call, no cap spent, no key needed. A house already on the list keeps its one row ("already on your
   list to price"). With no address in the text or on the contact it is still asked for. Only the offer form's own lookup and
@@ -1549,7 +1554,7 @@ Settings → Advanced → Automatic pricing → "When an agent names a house" �
     (15%) of the ARV. The house triages "unknown" and stays a draft.
   - Why: the 2026-11-04 backtest priced a Des Moines rental's $2,900 a month as its list price and
     capped the walk-away at $2,500.
-- **Operator runs** (Re-run, Retry, the editor) and the backtest still run the full machine as before.
+- **Operator runs** (the retry route) and the backtest still run the full machine as before. The Offers strip's Retry and the editor's Auto-underwrite were the last buttons for one, and both went on 2026-12-16: no screen starts a run now.
 - Test: `ghl-broker/engine-mode.test.mjs`.
 
 **Backtest, 2026-11-04** (54 houses with Matt's ARV and another reference, run quietly on prod's comps
@@ -1627,7 +1632,7 @@ code from before the listing-description fix; scratchpad `scripts/analyze-backte
 - It saves a held draft: the agent, the address, the listing's facts and the list price. The reason is `DRAFT_ONLY_HOLD` ("ready for your comps…", `isDraftOnly` in shared/offer-status.js).
 - `autoUnderwrite` carries `draftOnly` and a `subjectLine`.
 - No comps are bought, no photo scan runs, no offer is made, and nothing floats.
-- A run a person starts is still the full machine: Re-run, Retry and Underwrite anyway go through `/automations/underwrite/retry` with `full: true`, and the editor's Auto-underwrite is a fill run.
+- A run a person starts is still the full machine: `/automations/underwrite/retry` runs with `full: true`. No screen calls it since 2026-12-16, when the Offers strip's Retry went; Re-run and Underwrite anyway are gone too, and so is the editor's Auto-underwrite (it was a fill run).
 
 **Today.** The draft is a **Price it** row (`price_it`, severity now, under Needs you): the listing line, what they said, then **Price it** (opens the editor) and **Pass** (we_passed).
 - Saving the priced draft publishes it, which approves the number (`approved.by = "publish"`).
@@ -2286,7 +2291,7 @@ The data was stored and nothing read it.
   whose only number of theirs was such a counter is left out and counted as
   `counterAtOrUnder`. A sale under ours still counts in `atOrUnder`. On the
   12-10 book: 84 rows → 79, median gap 25.2% → 25.9%, 5 set aside.
-- **Shown.** Lessons → *Houses we lost and what they went for*: the summary
+- **Shown.** Reports → Results, the fold *Houses we lost and what they sold for* (on the Lessons page, as *…what they went for*, until 2026-12-16): the summary
   line, by month and by grade, the engine lines (its walk-away, the houses it
   priced that never went out, the counters set aside), then one row per
   house closest first (offer id link, our number, theirs, gap, source, the
@@ -4681,8 +4686,9 @@ event with what we had said, and the nightly coach reads it as
 **Two other rows now say why and offer the fix.** "Priced, not floated" shows
 why the float didn't go (`offer.proactive.skipped = { kind, reason, at }`,
 written by `onOfferCreated`, cleared when a float does go). "Underwrites that
-failed" offers Retry (the strip's own retry, while the run is in memory) and
-Open what loaded when the run saved a draft.
+failed" offered Retry and Open what loaded; that strip and its Retry went on
+2026-12-16. A failed run is an event on the contact's timeline and a Slack
+line (`underwrite_failed`), and a draft it saved is on Offers like any other.
 
 **Today's read is local.** `heldTriageForPromises` (promise-sweep.js) runs the
 held triage from the contact's timeline and drafts only. GHL is not asked, so
@@ -5880,7 +5886,7 @@ do and i expect the app to do everything else". The live Desk had 15 Call and
     The exceptions (`KEEP_FOR_A_PERSON`) still wait: floats, a promised
     number, a price drop, the first text.
   - Held underwrites:
-    - Not single-family: passed after 24h, unless you pressed Underwrite anyway.
+    - Not single-family: passed after 24h, unless someone priced it first in the offer form (no screen offers Underwrite anyway now).
     - Rural (2 acres or more): passed at the next check, with no 24h wait.
     - A town we've never priced in and that isn't on the map
       (`knownCitiesFrom`; the city comes from `parseUsAddress`): passed,
@@ -6506,7 +6512,7 @@ on 9/27. Matt: "we passed is like we intentionally said no".
 chased. It ranks lowest and carries no GHL tag, so a sold house never puts
 the agent in a "they passed" workflow. The funnel counts it on its own
 (`unavailable`, in "dead of sent"). The Offers column reads "No longer
-available — no follow-up". The bulk bar and the status menu can set it. The
+available — no follow-up". The status menu sets it, one offer at a time (the bulk bar went with the table on 2026-12-16). The
 agent check-in may name it as how a house ended ("it sold").
 
 **Who sets it.**
@@ -6524,8 +6530,8 @@ agent check-in may name it as how a house ended ("it sold").
   they passed on whose check-in they're answering, never on a house we passed
   on. It stops whatever the machine had queued about the house. `we_passed`
   still can't be set by a reply.
-- A person, from the status menu or the bulk bar. That also stops queued
-  machine texts.
+- A person, from the status menu. That also stops queued
+  machine texts. (The bulk bar that set several at once went on 2026-12-16.)
 
 **Not changed.** The price watch's own "went pending/sold" read still writes
 `listing_off_market` and stops check-ins; it doesn't set the status.
@@ -8957,8 +8963,8 @@ last night's leaks used to reach nobody. Now:
 `underwrite_failed`, written by `auto-underwrite.js recordRun` with
 `data.jobId`. `underwrite_started` is written only past the skeleton and
 draft-only stops (a run that will price). A draft hold carries
-`data.draftOnly`, and Slack skips it. The Offers "Underwrites" strip hides
-those rows too, so its Retry (a full paid run) can't be pressed on a draft. Runs are in memory, so these are what the timeline and Slack
+`data.draftOnly`, and Slack skips it. The Offers "Underwrites" strip, which hid
+those rows so its Retry (a full paid run) couldn't be pressed on a draft, went on 2026-12-16. Runs are in memory, so these are what the timeline and Slack
 read. Dry runs and form fills leave none.
 
 **Hot.** Hot is read from the deal-history note "hot — close to a contract"
@@ -10105,7 +10111,7 @@ county parcel read is. The worker reads the same database; the GHL reads
 on Postgres and plans in-process on the JSON file (tests, a laptop) or with
 `AGENT_PULSE_IN_PROCESS=1`. A plan that runs out of room, stalls or throws
 fails on its own: the run records the error on the cursor (`error`,
-`failed`), the Offers strip and `GET /api/outreach/pulse` show it, and the
+`failed`), `GET /api/outreach/pulse` shows it (the Offers strip that also did is gone), and the
 gate tries again later. Nothing falls back to planning in the broker.
 
 Over the pipe `seats: Infinity` (no daily cap) goes as `"all"`
@@ -10129,7 +10135,7 @@ since:
   (`fitWorkerHeap`: the cgroup limit less the broker's resident memory less
   160 MB headroom, no more than 320 MB; 64 MB on 12-01 let the container be killed before the child was). Under 128 MB the plan does not start
   and the run fails with "not enough memory for the check-in plan: the broker
-  holds X MB of Y MB" on the cursor, where the Offers strip reads it. A
+  holds X MB of Y MB" on the cursor, where `GET /api/outreach/pulse` reads it. A
   child the container kills takes the broker with it; a plan that can't fit
   must say so instead.
 - The root line (`GET /`) now ends `mem=<rss>/<limit>MB` (`containerMemory`),
@@ -11056,6 +11062,10 @@ template turned 200k of repairs on an 849k ARV into a word. Now:
   pane's Quick estimate (`snapshot.rehab.bucket`, Light / Medium / Heavy,
   `pickedRehabLevel`). With none picked, the text says nothing about the work,
   because "rehab about 200k" already says it. The "needs work" fallback is gone too.
+- The Rehab pane went on 2026-12-16, so nobody can pick or see a level any more.
+  Saving an older offer drops the one it carried (`savedRehab` in
+  `offer-autosave.js`), so buyers don't hear a level nobody can change. One
+  only stays on an offer nobody has saved since.
 - The kind of house, septic and "incl. systems" stay. They are facts from the
   record.
 - The bot's deal line carries the same words as `in our words: heavy rehab,
@@ -12200,8 +12210,8 @@ Matt: "filter out rural properties when we reach out to agents, these are harder
 
 - **The rule.** `shared/asset-type.js` is the one definition: `isRuralLot` is true from `RURAL_LOT_SQFT` (2 × 43,560 sqft) up. `ruralHold` returns `rural — it sits on N acres (we buy houses on under 2 acres)`. A house with no lot on record goes ahead, the same way an untyped house does.
 - **Outreach.** `ingestCohort` (routes/outreach.js) drops listings whose RentCast `lotSize` is rural from the qualifying pool, and says so in the pull's warnings. An agent whose only qualifying listing is rural is excluded, and a rural listing is never the hook. `listingCount` still counts the agent's whole book. `pickAgentsToImport` also refuses a stored row whose `hook.lotSize` is rural, which covers pulls made before the filter.
-- **Underwrite.** Rural is held at the same point as `kindHold`, right after the subject lookup and before comps or photos are bought. Underwrite anyway (`anyKind`) and form fills skip it.
-- **Pass.** `triageHeldUnderwrite` retires a rural hold to `we_passed` at the next check, with no 24h wait. The held sweep then sends `kind_pass` with `why: "rural"`: "we can't do rural — our buyers want houses on under 2 acres", and an ask for fixers in town. On the Desk the card reads "Rural: address" (Underwrite anyway / Pass on it). Tier 1 flags it `rural` (sure), and the morning auto-kick takes it off.
+- **Underwrite.** Rural is held at the same point as `kindHold`, right after the subject lookup and before comps or photos are bought. An `anyKind` run (the retry route; its Underwrite anyway button is gone) and form fills skip it.
+- **Pass.** `triageHeldUnderwrite` retires a rural hold to `we_passed` at the next check, with no 24h wait. The held sweep then sends `kind_pass` with `why: "rural"`: "we can't do rural — our buyers want houses on under 2 acres", and an ask for fixers in town. The Desk card that read "Rural: address" (Underwrite anyway / Pass on it) is gone: no screen offers Underwrite anyway now. Tier 1 flags it `rural` (sure), and the morning auto-kick takes it off.
 - **Bot.** `agentFocusRule` tells the agent bot that we don't buy rural houses, acreage, farms or ranches. When an agent says 2+ acres, the bot says no kindly and doesn't promise numbers. A rural house we priced on purpose is named by `pricedOutsideFocus`, and lean rows carry `subjectLotSqft` for that in both store backends.
 
 ### No mobile or manufactured homes (2026-10-13)
@@ -12209,7 +12219,7 @@ Matt: "filter out rural properties when we reach out to agents, these are harder
 Matt: "can we not do manufactured homes as a rule now, lets decline if someone asks if we do them."
 
 - **The rule.** `NEVER_BUY_KINDS = ["manufactured"]` in `shared/asset-type.js`. `normalizeFocusKinds` strips it, so it can't be ticked back on in Settings (the checkbox is gone). `kindHold` holds a mobile home as `not our kind of house — a mobile home (we don't buy mobile or manufactured homes)` whatever `focusKinds` says. `MOBILE_HOLD` matches it, and the older "(single-family only right now)" wording too.
-- **Pass.** Like rural, `triageHeldUnderwrite` retires a mobile-home hold to `we_passed` at the next check, with no 24h wait. The held sweep sends `kind_pass` with `why: "manufactured"`: "it's a mobile or manufactured home, and we don't buy those", plus an ask for single-family fixers. Underwrite anyway before then still prices it.
+- **Pass.** Like rural, `triageHeldUnderwrite` retires a mobile-home hold to `we_passed` at the next check, with no 24h wait. The held sweep sends `kind_pass` with `why: "manufactured"`: "it's a mobile or manufactured home, and we don't buy those", plus an ask for single-family fixers. An `anyKind` run before then still prices it (no screen offers Underwrite anyway now).
 - **Bot.** `agentFocusRule` has a MOBILE HOMES paragraph. If an agent asks whether we buy them, or brings one, the bot says no plainly and kindly, never "maybe" or "send it over", and asks for single-family fixers. A mobile home we priced on purpose is still named by `pricedOutsideFocus`.
 - **Outreach.** `ingestCohort` drops `Manufactured` listings whatever type was asked for, with a "no mobile homes: dropped N of M" warning. `pickAgentsToImport` refuses a `Manufactured` hook. `normalizeOutreachAutopilot` drops the type, and the Settings and Agent Outreach pickers no longer offer it.
 - **Unchanged.** Selling a mobile home we already hold: the buyer side, `pickWave({ manufactured })`, the mobile-home buyer tags and the Deals modal kind picker.
@@ -12223,16 +12233,16 @@ Matt: focus the app on single-family residences. Multi-family stays a kind an of
   - It runs right after the subject's Zillow lookup, before the comps and the photo scan are bought.
   - Any `homeType` outside the focus is held as `not our kind of house — a townhouse (single-family only right now)`.
   - A house Zillow can't type goes ahead.
-  - A run started from the offer form (`fill`) skips the hold. So does an `anyKind` run, which is what "Underwrite anyway" starts.
+  - A run started from the offer form (`fill`) skips the hold. So does an `anyKind` run, which is what "Underwrite anyway" started (that button is gone; the retry route still takes `anyKind`).
 - **Today:**
-  - The held draft shows as "Not single-family: <address>" with **Pass on it** (drop) and **Underwrite anyway**. That button starts the auto-underwrite again (`POST /automations/underwrite/retry` with `anyKind: true` and `replaceOfferId` set to the held draft). It skips only the kind hold. Every other gate and dedupe still applies, and the result replaces the held draft. The run prices the row's house: like a run from the offer form, it skips the listing-link and thread-referee checks that can move an ordinary run to whatever house the thread moved on to (`addressSource: "anyway"`).
+  - The held draft used to show as "Not single-family: <address>" with **Pass on it** (drop) and **Underwrite anyway**. No screen offers either now: the draft is on Offers like any other, to price in the form or pass on. The button started the auto-underwrite again (`POST /automations/underwrite/retry` with `anyKind: true` and `replaceOfferId` set to the held draft). It skips only the kind hold. Every other gate and dedupe still applies, and the result replaces the held draft. The run prices the row's house: like a run from the offer form, it skips the listing-link and thread-referee checks that can move an ordinary run to whatever house the thread moved on to (`addressSource: "anyway"`).
   - The nightly triage calls it a person's call (`shared/held-underwrites.js`) and retires it after 14 quiet days like any hold. Nobody is asked for numbers on it.
 - **The agent bot** reads `agentFocusRule` beside its other rules: we buy single-family houses only. A house that is plainly a condo, townhouse, mobile home or multi-family gets a kind no (land came off that list 2026-12-10: the buy box asks the lot size instead, and `lane-holds.js` holds a no) and an ask for single-family fixers, never "let me run numbers". The exception is a house outside the focus that we chose to price (`pricedOutsideFocus` in `conversation-context.js`: its current offer has a number and the house isn't passed, withdrawn or gone). The rule names it, and the bot talks numbers on it like any other house.
 - **Outreach:** the autopilot's default types are `Single Family` only (`DEFAULT_PROPERTY_TYPES`). The live setting was already that. So does the Agent list on Agent texts.
 - **Seeing it:**
   - A **Single family** chip on Offers (removed 2026-10-07: single family is the kind of house, not a stage of an offer; non-SFR rows keep their pill).
-  - A **Single family only** toggle on Deals.
-  - On Line, a **Single family vs other kinds** card: the funnel by kind, with houses nobody typed in their own column (`kindStats` in `shared/line.js`, built on `funnelBy` in `shared/off-market.js`).
+  - A **Single family only** toggle on Deals (removed 2026-12-16 with the Deals rework).
+  - On Line, a **Single family vs other kinds** card (removed 2026-12-16: Reports → Results doesn't draw it). `kindStats` in `shared/line.js`, built on `funnelBy` in `shared/off-market.js`, still computes the funnel by kind.
   - Lean list rows carry the kind: stored on the offer, else Zillow's `homeType`. Postgres returns `subjectHomeType` in the lean SQL for that, so older offers sort into it with no backfill.
 
 ## The buyer page (the dataroom) on screen
