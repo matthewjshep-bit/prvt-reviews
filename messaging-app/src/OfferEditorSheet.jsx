@@ -12,6 +12,7 @@ import { ExternalLink, Loader2, X } from "lucide-react";
 import { offerEditorUrl } from "./api.js";
 import { dealHref } from "./links.js";
 import { DeleteOfferConfirm } from "./DeleteOffer.jsx";
+import { isBareDraft } from "./pane-model.js";
 
 const NewOffer = lazy(() => import("./NewOffer.jsx"));
 
@@ -26,6 +27,9 @@ const NewOffer = lazy(() => import("./NewOffer.jsx"));
 export default function OfferEditorSheet({ offer, settings, contactId = null, address = "", onClose, onSaved, onOpenOffer, onDeal = null }) {
   const panel = useRef(null);
   const [deleting, setDeleting] = useState(false);
+  // The row the editor is on, as it is now: Send turns the draft into the
+  // offer on the same row, and the delete has to follow (review #6).
+  const [row, setRow] = useState(offer || null);
   const opener = useRef(typeof document !== "undefined" ? document.activeElement : null);
   useEffect(() => {
     panel.current?.focus();
@@ -44,17 +48,8 @@ export default function OfferEditorSheet({ offer, settings, contactId = null, ad
     <div className="fixed inset-0 z-30 flex justify-end bg-black/30" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={offer ? `Offer on ${offer.address || "this house"}` : "New offer"}
         className="flex h-full w-full max-w-[1400px] flex-col bg-slate-50 shadow-2xl outline-none sm:w-[92vw]">
-        <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-slate-900">{offer ? offer.address || "Offer" : "New offer"}</h2>
-          {offer?.status === "draft" && <button type="button" onClick={() => setDeleting(true)} className="text-xs text-slate-500 hover:text-red-700">Delete this draft…</button>}
-          <a href={tabHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800">
-            Open in a tab <ExternalLink size={11} />
-          </a>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label="Close the offer" title="Close (Esc)">
-            <X size={16} />
-          </button>
-        </div>
-        {deleting && <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-2.5"><DeleteOfferConfirm offer={offer} onClose={() => setDeleting(false)} onDeleted={onClose} /></div>}
+        <SheetHeader opened={offer} row={row} tabHref={tabHref} onDelete={() => setDeleting(true)} onClose={onClose} />
+        {deleting && isBareDraft(row) && <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-2.5"><DeleteOfferConfirm offer={row} onClose={() => setDeleting(false)} onDeleted={onClose} /></div>}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
           {!settings ? (
             <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading your settings…</div>
@@ -62,11 +57,34 @@ export default function OfferEditorSheet({ offer, settings, contactId = null, ad
             <Suspense fallback={<div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Opening the offer…</div>}>
               <NewOffer key={offer?.id || "new"} settings={settings} restore={offer} initialContactId={offer ? undefined : contactId || undefined}
                 initialAddress={offer ? undefined : address || undefined} onSettingsSaved={() => {}} onOpenOffer={onOpenOffer} onOfferSaved={onSaved}
+                onRowChange={setRow}
                 onDeal={onDeal || ((x, extra) => { window.location.href = dealHref(x, extra); })} />
             </Suspense>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * <SheetHeader opened row tabHref onDelete onClose />
+ *   opened  the offer the sheet was opened on (null: a new one)
+ *   row     the editor's row as it is now. "Delete this draft…" shows only
+ *           while that is still a bare draft: never once Send has made it the
+ *           offer, with its letter and sends.
+ */
+export function SheetHeader({ opened, row, tabHref = "", onDelete, onClose }) {
+  return (
+    <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
+      <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-slate-900">{opened ? opened.address || "Offer" : "New offer"}</h2>
+      {opened && isBareDraft(row) && <button type="button" onClick={onDelete} className="text-xs text-slate-500 hover:text-red-700">Delete this draft…</button>}
+      <a href={tabHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800">
+        Open in a tab <ExternalLink size={11} />
+      </a>
+      <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label="Close the offer" title="Close (Esc)">
+        <X size={16} />
+      </button>
     </div>
   );
 }

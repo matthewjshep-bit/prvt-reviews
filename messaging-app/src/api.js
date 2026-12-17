@@ -431,8 +431,11 @@ export const getHoldText = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}/hold?${locq()}`).then(j);
 export const getOffer = (id) =>
   fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}`).then(j).then((r) => r.offer);
-export const deleteOffer = (id) =>
-  fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}`, { method: "DELETE" }).then(j);
+// A draft deletes as it is. Anything past draft (a letter, sends, a deal)
+// only with { offer: true }, which the offer's own "Delete this offer…" says:
+// the broker refuses a draft's delete that reaches an offer (2026-12-16).
+export const deleteOffer = (id, { offer = false } = {}) =>
+  fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}?${locq()}${offer ? "&kind=offer" : ""}`, { method: "DELETE" }).then(j);
 // Record an offer outcome. "accepted" promotes to a deal server-side and comes
 // back with `promoted: true` — the caller navigates to the Deals tab.
 // "Hot" rides the same menu as status but is its own axis (offerHeat), so the

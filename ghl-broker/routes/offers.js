@@ -3036,6 +3036,15 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const { locationId } = resolveLocation(req);
       const offer = await store.getOffer(req.params.id);
       if (!offer || offer.locationId !== locationId) return res.status(404).json({ error: "offer not found" });
+      // A draft deletes on its own say-so. Anything else — an offer with a
+      // letter, sends, a deal — only when the caller says it means the offer
+      // (?kind=offer, the offer's own "Delete this offer…"). A "Delete this
+      // draft…" still on screen after Send made the draft an offer is refused
+      // here instead of taking the offer with it (2026-12-16).
+      const isDraft = offer.status === "draft" && !offer.pdfUrl && !(offer.sends || []).length && !offer.deal;
+      if (!isDraft && req.query.kind !== "offer") {
+        return res.status(409).json({ error: "This isn't a draft any more: it's an offer. Delete it from the offer's own menu if you mean to." });
+      }
       // Video bytes live in R2, which the store can't reach: clear them here
       // before the rows go, or every deleted deal leaves its walkthrough behind.
       for (const v of await store.listOfferVideos(offer.id)) {

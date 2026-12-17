@@ -740,7 +740,8 @@ function FigureNotice({ field, typed, saved, rooms, unpinning, onFollow }) {
 }
 
 /**
- * <NewOffer settings restore? initialContactId? initialAddress? onOfferSaved onOpenOffer onDeal />
+ * <NewOffer settings restore? initialContactId? initialAddress? onOfferSaved onRowChange? onOpenOffer onDeal />
+ *   onRowChange      (row) the row the form is on, each time it changes
  *   restore          the draft or offer to edit; absent starts a new one
  *   initialAddress   a full address to start a new one on (a pane row's house)
  *
@@ -763,7 +764,7 @@ export default function NewOffer(props) {
   );
 }
 
-function OfferEditor({ settings, initialContactId, initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onDeal, openedNote = "", onSwap, startLane = "" }) {
+function OfferEditor({ settings, initialContactId, initialAddress = "", restore, onSettingsSaved, onOpenOffer, onOfferSaved, onRowChange, onDeal, openedNote = "", onSwap, startLane = "" }) {
   // `restore` reopens a saved draft or an existing offer. Both carry a full
   // form snapshot (drafts in .draft, created offers in .snapshot) so the
   // comps workspace and rehab scope come back exactly as they were; very old
@@ -775,6 +776,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   const rowRef = useRef(row);
   rowRef.current = row;
   useEffect(() => { if (restore?.id && restore.id === rowRef.current?.id) setRow(restore); }, [restore]);
+  // The host (the editor sheet) follows the row as it is now: a draft, or the
+  // offer Send made of it.
+  useEffect(() => { onRowChange?.(row); }, [row]);   // eslint-disable-line react-hooks/exhaustive-deps
   const fromOffer = row && row.status !== "draft" ? row : null;
   // On a deal the contract is the letter's price (the live save pins it).
   const dealPrice = fromOffer?.deal ? Math.round(Number(fromOffer.deal.contractPrice) || 0) : 0;

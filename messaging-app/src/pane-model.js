@@ -39,12 +39,13 @@ export function draftButton(offer, settings = null) {
 
 /**
  * saidYes(offer, need) → whether they've said yes on this house: the price is
- * agreed, or the row is on Needs you as a yes. Never a draft (nothing went
- * out) or a deal (it's done).
+ * agreed, or the row is on Needs you as a yes. `need` is about this house
+ * only: the pane passes none for another house picked beside it. Never a
+ * draft (nothing went out), a deal (it's done), or a house that's gone.
  */
 export function saidYes(offer, need = null) {
-  if (!offer || offer.deal || offer.status === "draft") return false;
-  return need?.kind === "yes" || (Boolean(priceAgreed(offer)) && !DEAD_STATUSES.has(effectiveStatus(offer)));
+  if (!offer || offer.deal || offer.status === "draft" || DEAD_STATUSES.has(effectiveStatus(offer))) return false;
+  return need?.kind === "yes" || Boolean(priceAgreed(offer));
 }
 
 /** "Send terms" when what they're waiting for is the paper, as the row says it, else "Send offer" (the reply box has its own Send). */
@@ -67,11 +68,18 @@ export function underContractLines(offer, settings = null) {
   return lines;
 }
 
+/**
+ * isBareDraft(row) → a draft with nothing out yet: no letter, no sends, no
+ * deal. Only that is deleted as a draft; anything else is the offer, and the
+ * delete has to say it means one (api.js deleteOffer { offer: true }).
+ */
+export const isBareDraft = (o) => Boolean(o) && o.status === "draft" && !o.pdfUrl && !(o.sends || []).length && !o.deal;
+
 /** deleteLines(offer) → { title, text } for the delete confirm. A live deal says so first. */
 export function deleteLines(offer) {
   const where = street(offer);
   if (offer?.deal) return { title: `Delete the deal on ${where}?`, text: "This is a deal, not just an offer: its price, dates, buyers and documents go too. You can't undo it." };
-  if (offer?.status === "draft") return { title: `Delete the draft on ${where}?`, text: "Its numbers and comps go with it. You can't undo it." };
+  if (isBareDraft(offer)) return { title: `Delete the draft on ${where}?`, text: "Its numbers and comps go with it. You can't undo it." };
   return { title: `Delete the offer on ${where}?`, text: "Its letter and documents go with it. You can't undo it. To close it and keep the record, use Status instead." };
 }
 

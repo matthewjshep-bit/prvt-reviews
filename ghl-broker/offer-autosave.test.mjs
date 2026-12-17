@@ -457,4 +457,28 @@ test("with automatic pricing on, fixing a term approves the number on the letter
   } finally { await store.saveOfferSettings(LOC, was || {}); }
 });
 
+// 2026-12-16: the editor sheet kept saying "Delete this draft…" after Send
+// had made the draft an offer, and its delete took the offer, letter and
+// sends with it. Delete only removes what isn't a draft when the caller says
+// it means the offer (the offer's own "Delete this offer…").
+test("a Delete this draft left on screen after Send can't delete the offer it became", async () => {
+  const address = "2290 Thistle Bank Rd, Tacoma, WA 98406";
+  const d = await req("POST", "/api/offers/draft", draftBody(address));
+  const id = d.json.offer.id;
+  const sent = await req("POST", `/api/offers/${id}/publish`, { form: { contactId: "contact-1", inputs: inputsAt(address), settings: SETTINGS } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.json).slice(0, 300));
+
+  const stale = await req("DELETE", `/api/offers/${id}`);
+  assert.equal(stale.status, 409, "a draft's delete doesn't reach an offer");
+  assert.ok(await store.getOffer(id), "the offer and its letter are still there");
+
+  const meant = await req("DELETE", `/api/offers/${id}?kind=offer`);
+  assert.equal(meant.status, 200, "the offer's own Delete this offer still works");
+  assert.equal(await store.getOffer(id), null);
+
+  const draft = await req("POST", "/api/offers/draft", draftBody("18 Bracken Row, Tacoma, WA 98406"));
+  assert.equal((await req("DELETE", `/api/offers/${draft.json.offer.id}`)).status, 200, "a draft deletes as before");
+  assert.equal(await store.getOffer(draft.json.offer.id), null);
+});
+
 test.after(() => { server.close(); cardServer.close(); });

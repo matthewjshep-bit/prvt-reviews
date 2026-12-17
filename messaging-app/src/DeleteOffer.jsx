@@ -7,7 +7,7 @@ import React, { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { deleteOffer } from "./api.js";
 import { announceOffer } from "./offer-sync.js";
-import { deleteLines } from "./pane-model.js";
+import { deleteLines, isBareDraft } from "./pane-model.js";
 import { BTN, BTN_DANGER } from "./ui.jsx";
 
 /** <DeleteOfferConfirm offer onDeleted onClose /> */
@@ -18,7 +18,9 @@ export function DeleteOfferConfirm({ offer, onDeleted, onClose }) {
   async function remove() {
     setBusy(true); setError("");
     try {
-      await deleteOffer(offer.id);
+      // What the confirm said is what it asks for: a draft's delete can't
+      // take an offer the row has become since (the broker refuses it).
+      await deleteOffer(offer.id, { offer: !isBareDraft(offer) });
       announceOffer({ id: offer.id, contactId: offer.contactId, deleted: true });
       onDeleted?.(offer);
     } catch (e) { setError(e.message || "It wasn't deleted."); setBusy(false); }
