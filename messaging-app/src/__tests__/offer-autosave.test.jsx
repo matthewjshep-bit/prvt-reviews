@@ -366,6 +366,13 @@ test("an engine draft whose ARV is likely high never opens above our own comps A
   expect(restoredInputs({ restore: lower, snap: lower.draft }).arv).toBe("455,000");
 });
 
+// 2026-12-15: opening a seller's passed lot offer from Luxury → Sellers showed an empty address box.
+test("a reopened offer with no address in its form copy still opens on its house", () => {
+  expect(restoredInputs({ restore: { id: "x", status: "passed", address: "9 Fir Ln, Medina, WA 98039" } }).address).toBe("9 Fir Ln, Medina, WA 98039");
+  expect(restoredInputs({ restore: { id: "x", status: "draft", address: "9 Fir Ln", draft: { inputs: { address: "12 Typed St" } } }, snap: { inputs: { address: "12 Typed St" } } }).address).toBe("12 Typed St");
+  expect(restoredInputs({}).address).toBe("");
+});
+
 // 2026-12-16 review #9: the bot moves a row past draft (countered, passed, we passed) before anyone
 // priced it, so it has only its draft workspace. It opened as a blank form, and the first edit saved
 // the blank over its address, comps and facts. Houses invented.

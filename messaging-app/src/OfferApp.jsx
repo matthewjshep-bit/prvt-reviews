@@ -148,6 +148,7 @@ export default function OfferApp() {
   const here = React.useRef(route);   // the page showing now, for the callbacks below
   const [initialContactId, setInitialContactId] = useState(START.formContactId);
   const [initialAddress, setInitialAddress] = useState("");
+  const [initialContactName, setInitialContactName] = useState("");   // known already by the page that started the offer
   const [editing, setEditing] = useState(null); // draft/offer being reopened in the form
   // The deal to open when the Deals view mounts (2026-11-23): a promote lands
   // on the new deal to confirm its fee, dates and kind, not on the list.
@@ -189,9 +190,10 @@ export default function OfferApp() {
     setEditing(o);
     go({ lane: at || undefined, view: "new", set: { offer_id: o?.id || "", contact_id: "" } });
   }, [go]);
-  const blankForm = React.useCallback(({ contactId = "", address = "", lane: at = null } = {}) => {
+  const blankForm = React.useCallback(({ contactId = "", name = "", address = "", lane: at = null } = {}) => {
     setEditing(null);
     setInitialContactId(contactId || "");
+    setInitialContactName(name || "");
     setInitialAddress(address || "");
     setFormNonce((n) => n + 1);
     go({ lane: at || undefined, view: "new", set: { offer_id: "", contact_id: contactId || "" } });
@@ -431,6 +433,7 @@ export default function OfferApp() {
             key={editing?.id || `blank-${formNonce}`}
             settings={settings}
             initialContactId={initialContactId}
+            initialContactName={initialContactName}
             initialAddress={initialAddress}
             restore={editing}
             onReset={resetForm}
@@ -456,7 +459,7 @@ export default function OfferApp() {
           <OffersHistory desk sellerView={lane==="luxury"} key={`${lane}-${offerNonce}`}
             leads={lane === "luxury" ? answered.leads : []} owners={lane === "luxury" ? answered.owners : []}
             ownersMore={lane === "luxury" ? answered.more : 0} reloadSellers={answered.reload}
-            onNew={(contactId) => blankForm({ contactId })}
+            onNew={(contactId, name = "") => blankForm({ contactId, name })}
             onDeal={openDeal} settings={settings} only={only}
             needs={lane === "agents" ? needs : []} heldReplies={lane === "agents" ? held.heldReplies : []}
             onBook={lane === "agents" ? reportBook : null}
