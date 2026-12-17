@@ -13,16 +13,34 @@ import { pageWords } from "./page-words.js";
 
 export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.js";
 
+// What on GHL's Needs Matt list is still on Offers → Needs you (Matt,
+// 2026-12-17: "the bot is inaccurately flagging a bunch of stuff that doesn't
+// actually need me … keep it super simple"). Three things only:
+//   they said yes            every "yes" item: approve the number, writing it
+//                            up, quoting our terms back
+//   our answer didn't go out the carrier blocked it (undelivered): a call or
+//                            an email is his
+//   proof of funds or paper  proof of funds, the paper asked for, terms they
+//                            sent that we owe a call on, paper to sign, a
+//                            pre-contract warning, a hand-off only he can do
+// The rest (held bot replies, a price the agent waits on, a land or close-out
+// hold, a call about a counter, a promise) stays on the broker's list, and
+// its offer sits in its own tab. The broker's list, its GHL stage and its
+// auto-pass clock are unchanged.
+const KEPT_PAPER = new Set(["proof_of_funds", "paper_ask", "terms_call", "undelivered", "paper_to_sign", "pre_contract", "handoff"]);
+/** keepsNeed(n) → whether a Needs Matt item is on Offers → Needs you. */
+export const keepsNeed = (n) => n?.kind === "yes" || (n?.kind === "paper" && (KEPT_PAPER.has(n.reason) || KEPT_PAPER.has(n.rowKind)));
+
 /**
- * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals, heldReplies, dealsWaiting }) → { offers, deals, byDeal }
+ * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals, dealsWaiting }) → { offers, deals, byDeal }
  *
  * The header's two chips:
  *   offers   the number on Offers → Needs you (`reported.offers`: the shell
  *            counts it from the book Offers last read and the live lists,
  *            offer-place.js offersNeedCount). Until it has opened this
- *            session, what the two lists alone say: everyone on Needs Matt
- *            plus everyone whose reply is held, each person once. Never a
- *            read of the whole book.
+ *            session, what the list alone says: everyone with an item still
+ *            on Needs you (keepsNeed), each person once. A held reply is
+ *            not one (2026-12-17). Never a read of the whole book.
  *   deals    while Deals is open, its own Needs you number (`reported.deals`),
  *            so a deal you just dealt with leaves the chip with its row.
  *            Otherwise live deals waiting on you, each once: one an item
@@ -31,11 +49,11 @@ export { attachNeeds, needsCounts, heldBuyerDrafts } from "@shared/needs-where.j
  *   byDeal   `deals` counts deals; false from a broker that doesn't send the
  *            deal ids, where it's items on a deal plus held buyers
  */
-export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null, heldReplies = [], dealsWaiting = [] } = {}) {
+export function shellNeedCounts(needs = [], { reported = null, heldBuyers = 0, heldBuyerDeals = null, dealsWaiting = [] } = {}) {
   const list = (needs || []).filter((n) => n?.contactId && n.kind);
   // An item whose only place is a live deal is the Deals page's.
-  const here = list.filter((n) => !n.where || n.where.offers || !n.where.deals);
-  const people = new Set([...here, ...(heldReplies || [])].map((x) => x?.contactId).filter(Boolean));
+  const here = list.filter((n) => (!n.where || n.where.offers || !n.where.deals) && keepsNeed(n));
+  const people = new Set(here.map((x) => x?.contactId).filter(Boolean));
   const offers = reported?.offers ?? people.size;
   const byDeal = Array.isArray(heldBuyerDeals) && list.every((n) => !n.where?.deals || Array.isArray(n.dealIds));
   const ids = new Set([...list.flatMap((n) => n.dealIds || []), ...(heldBuyerDeals || []), ...(dealsWaiting || [])]);

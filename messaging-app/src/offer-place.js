@@ -5,9 +5,10 @@
 // "what needs me" (2026-12-16 audit). It has five tabs now, and this module is
 // the only thing that decides:
 //
-//   Needs you     a person must act: GHL's Needs Matt list, a reply the bot is
-//                 holding, a yes with no deal, a live offer that is stuck, a
-//                 house an agent sent that waits for its price
+//   Needs you     only what truly needs Matt (2026-12-17): they said yes, our
+//                 offer didn't go out, or they need proof of funds or paper.
+//                 A reply the bot holds, a house waiting for its price and a
+//                 follow-up that's stuck sit in their own tabs
 //   Negotiating   hot or countered: the deals we're talking price on (Matt,
 //                 2026-12-17). One that also needs you is on Needs you too,
 //                 the only row on two tabs, so every hot deal is in one place
@@ -24,10 +25,10 @@
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
 import { floatedAt, offerStage, offerStageAt, sendWorked, wasSent } from "@shared/offer-stage.js";
-import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isDraftOnly, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
+import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
 import { annotateCurrent, houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
-import { heldLine, needLabel, needWhy, passesLine } from "./needs-view.js";
+import { keepsNeed, needLabel, needWhy, passesLine } from "./needs-view.js";
 
 const DAY_MS = 86400000;
 const TZ = "America/Los_Angeles";
@@ -60,10 +61,6 @@ export function whenText(at, now = Date.now(), { withTime = false } = {}) {
   return `${new Date(t).toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" })}${time}`;
 }
 
-const daysText = (from, now) => {
-  const d = Math.floor((now - from) / DAY_MS);
-  return d < 1 ? "since today" : `${d} day${d === 1 ? "" : "s"}`;
-};
 
 /* ---------- facts about one offer ---------- */
 
@@ -127,15 +124,6 @@ export const passAtOf = (n, o) => (n?.passAt && passesBySelf(o) ? n.passAt : nul
 
 const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // the order itself is byNeed, below
 
-// A house an agent sent us that the app wrote up bare for a person to price
-// (automatic pricing off, draft-only, or the address alone), with no price on
-// it yet. Only a person can price it, so it is on Needs you from the moment
-// it lands: the Needs Matt list names it only at its next read, and never
-// while the agent has another item on it. One untouched for two weeks has
-// folded away under Not sent yet (isRecent), and stays there.
-const sentToPrice = (o, now) => effectiveStatus(o) === "draft" && !hasNumber(o) && !floatedAt(o)
-  && (isDraftOnly(o) || isSkeleton(o)) && isRecent(o, { now });
-
 // The house number a hold names, in words: "we texted 500K on 2026-11-24 after
 // this offer's $567,480.72 — re-quote it…" is the broker's own sentence.
 function letterWhy(reason = "") {
@@ -163,52 +151,27 @@ function letterAsk(o) {
   return { label: "Send", action: hasPaper(o) ? "send" : "price", why: `The letter didn't go by itself: ${gave.reason || "it needs a look"}`, since: ms(gave.at) };
 }
 
-const OWED = {
-  promise: ["Reply", "We said we'd get back to them"],
-  checkin_due: ["Follow up", "They asked us to check back"],
-};
-
-// Our number is out and nothing is going to happen by itself.
-function followUpAsk(o, now) {
-  const n = o.nextFollowUp;
-  // A reply held on their thread is placed once per person (needsYou below).
-  if (!numberOut(o) || !n || n.stale || n.kind === "reply_owed") return null;
-  const at = ms(n.at);
-  const follow = (why, label = "Follow up") => ({ label, action: "reply", why, since: at });
-  if (n.kind === "verify_nudge") return follow("We can't tell if the last text reached them");
-  if (n.kind === "none") return follow(n.reason ? `Nothing is scheduled: ${n.reason}` : "Nothing is scheduled to follow up");
-  if (n.who === "you" && (at == null || pacificDay(at) <= pacificDay(now))) {
-    const [label, why] = OWED[n.kind] || ["Follow up", "The next text is yours to send"];
-    return follow(why, label);
-  }
-  if (n.who === "machine" && at != null && at < now - DAY_MS) return follow(`Stuck: the automatic text is ${daysText(at, now)} late`);
-  return null;
-}
-
 /**
  * askOf(o, ctx) → { label, action, why, since, passAt, rank } | null
  *
- * What a person must do on this offer. `action` is what the button opens:
- * "price" the editor, "send" the Send window, "reply" the conversation with
- * the cursor in the box, "open" the offer beside it, "deal" the under-contract
- * step. None of them sends or approves by itself. First match wins.
- *   o.needsMatt, o.heldReply   put there by needsYou()
- *   rank                       where it reads in Needs you (byNeed)
+ * What only a person can do on this offer (Matt, 2026-12-17: three things):
+ *   they said yes             an item of GHL's Needs Matt list that is still
+ *                             on Needs you (needs-view.js keepsNeed), or an
+ *                             acceptance that isn't a deal yet
+ *   our offer didn't go out   a letter on hold because our numbers disagree,
+ *                             or a send that reached them on no channel
+ *   proof of funds or paper   a kept Needs Matt item
+ * `action` is what the button opens: "price" the editor, "send" the Send
+ * window, "reply" the conversation with the cursor in the box, "open" the
+ * offer beside it, "deal" the under-contract step. None of them sends or
+ * approves by itself. `rank` is where it reads in Needs you (byNeed).
  */
 export function askOf(o, ctx = {}) {
-  const now = clock(ctx);
-  if (o.needsMatt) return needAsk(o.needsMatt, o, ctx);
-  if (o.heldReply) return { ...replyAsk(o.heldReply), ...(yesOn(o) ? { rank: RANK.yes } : {}) };
+  if (o.needsMatt && keepsNeed(o.needsMatt)) return needAsk(o.needsMatt, o, ctx);
   if (effectiveStatus(o) === "accepted") return { label: "Mark under contract", action: "deal", why: "They accepted and it isn't a deal yet", since: ms(o.statusAt), rank: RANK.yes };
   if (over(o)) return null;
-  if (sentToPrice(o, now)) return { label: "Price it", action: "price", why: "They sent us this house, and it waits for your price", since: ms(o.createdAt), rank: RANK.waiting };
   const letter = letterAsk(o);
-  if (letter) return { ...letter, rank: RANK.ours };
-  if (!numberOut(o) && effectiveStatus(o) === "new" && isHot(o)) {
-    return { ...sendStep(o, ctx), why: `Hot, and our number hasn't gone out: ${offerHeat(o)?.reason || "they're close to a yes"}`, since: ms(offerHeat(o)?.at), rank: yesOn(o) ? RANK.yes : RANK.waiting };
-  }
-  const follow = followUpAsk(o, now);
-  return follow && { ...follow, rank: OWED[o.nextFollowUp.kind] ? RANK.waiting : RANK.ours };
+  return letter ? { ...letter, rank: RANK.ours } : null;
 }
 
 // They've said yes on this house: a price is agreed, or they're writing it up.
@@ -231,24 +194,24 @@ const needAsk = (n, o = null, ctx = {}) => {
   return { label, action, why: street ? needWhy(n).replace(` on ${street}`, "") : needWhy(n), since: ms(n.at) ?? ms(n.landedAt), passAt,
     rank: n.kind === "yes" || (o && yesOn(o)) ? RANK.yes : passSoon ? RANK.passing : RANK.waiting };
 };
-// Their words, then why ours didn't go (`note`); with no words, just the why.
-const replyAsk = (h) => ({ label: "Reply", action: "reply", why: h.text ? `They wrote: “${h.text}”` : heldLine(h), note: h.text ? heldLine(h) : "", title: h.reason || "", since: ms(h.at), rank: RANK.waiting });
 
 /* ---------- the tabs ---------- */
 
 /**
  * negotiating(o) → whether we're talking price on it: hot or countered (the
- * old page's Hot and Countered chips, its Negotiating view), not a deal, not
- * replaced, not over. Whether it also needs you doesn't matter here.
+ * old page's Hot and Countered chips, its Negotiating view), our number out,
+ * not a deal, not replaced, not over. Whether it also needs you doesn't matter here.
  */
 export function negotiating(o) {
-  if (!o || o.supersededBy || o.deal) return false;
+  // Our number is in front of them: a starred house we haven't sent waits on
+  // Not sent yet, at the top.
+  if (!o || o.supersededBy || o.deal || !numberOut(o)) return false;
   const sub = offerStage(o).sub;
   return sub === "hot" || sub === "countered";
 }
 
 export const TABS = [
-  { key: "needs", label: "Needs you", hint: "Only a person can do these. Anyone who said yes is first, then a house about to pass by itself, then whoever has waited longest." },
+  { key: "needs", label: "Needs you", hint: "Only you can do these: they said yes, our offer didn't go out, or they need proof of funds or paper. Anyone who said yes is first." },
   { key: "negotiating", label: "Negotiating", hint: "Hot or countered: the deals we're talking price on. Hot first, newest news first. One that needs you is on Needs you too, with the same button." },
   { key: "notsent", label: "Not sent yet", hint: "Our number hasn't gone out. Newest first." },
   { key: "active", label: "Active", hint: "They have our number. Follow-up goes by itself. A counter or a hot one moves to Negotiating, and anything that needs you moves to Needs you." },
@@ -370,7 +333,9 @@ export function nextStep(o, ctx = {}) {
   if (place === "active" || place === "negotiating") return { who: "auto", ...(automaticText(o, now) || { text: "", title: "" }) };
   const step = (label, action) => ({ who: "you", label, action, why: "", title: "", passes: "" });
   const word = statusWord(o, ctx).key;
-  if (word === "needs_price") return step("Price it", "price");
+  // A house waiting for its price: no "the agent has waited", but the day the
+  // runner passes it by itself, when it will (needsYou keeps that on the row).
+  if (word === "needs_price") return { ...step("Price it", "price"), passes: passesLine(o.passAt && passesBySelf(o) ? o.passAt : null, now) };
   const { label, action } = sendStep(o, ctx);
   if (word === "check") return step(label, action);
   const n = o.nextFollowUp;
@@ -392,22 +357,28 @@ const LIVE_DEAL = new Set(["under_contract", "buyer_found", "assigned"]);
  *
  * Puts each thing waiting on a person in one place, once.
  *   rows         the book, annotated by current-offer.js
- *   needs        GHL's Needs Matt list (one item per agent)
- *   heldReplies  agents' texts whose drafted answer is held for a person
+ *   needs        GHL's Needs Matt list (one item per agent). Only the items
+ *                still on Needs you are placed (needs-view.js keepsNeed: they
+ *                said yes, our answer didn't go out, proof of funds or paper)
+ *   heldReplies  agents' texts whose drafted answer is held for a person. Not
+ *                placed since 2026-12-17 (Matt: "we don't need this"): the
+ *                offer sits in its own tab, and the draft is in its
+ *                conversation and under Automation → Bot replies
  *   replied      who you answered just now (offer-sync.js repliesHere): what
- *                that settled is left out at once (doneSince, heldDone)
+ *                that settled is left out at once (doneSince)
  *
- *   rows    → the same rows; the one an item is about carries `needsMatt` or
- *             `heldReply`
+ *   rows    → the same rows; the one an item is about carries `needsMatt`, and
+ *             a house on the auto-pass clock carries its `passAt` (Not sent
+ *             yet says when it passes by itself)
  *   people  → the items about no single offer, one line per person:
  *             { contactId, name, address, houses, ask }
  *
  * The house is the one the item names. With none named, it goes on the agent's
  * only open offer, and an agent with several gets a line of their own: guessing
  * a house would put their words on the wrong one. Nor does it go on a house
- * that waits on something of its own (a held reply, a yes, a letter, a follow-up
- * that's late): that house keeps its own line and the item gets a line of its
- * own (2026-12-16 walk, N1). An item on a live deal is the Deals page's.
+ * that waits on something of its own (a yes, a letter): that house keeps its
+ * own line and the item gets a line of its own (2026-12-16 walk, N1). An item
+ * on a live deal is the Deals page's.
  */
 export function needsYou(rows = [], needs = [], heldReplies = [], { replied = new Map(), now = Date.now() } = {}) {
   const mine = new Map();
@@ -426,78 +397,47 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
     const key = address ? houseKey(address) : "";
     return key ? list(contactId).find((o) => houseKey(o.address || "") === key) || null : null;
   };
+  const named = (n) => {
+    let row = n.offerId ? byId.get(n.offerId) || null : null;
+    if (row?.supersededBy) row = byId.get(row.supersededBy.id) || null;
+    return row || at(n.contactId, n.address);
+  };
+  const mark = (row, add) => marks.set(row.id, { ...marks.get(row.id), ...add });
   const person = (contactId, name, address, ask) => {
     const open = list(contactId).filter((o) => !o.deal && !over(o));
     people.push({ contactId, name: name || list(contactId).find((o) => o.contactName)?.contactName || "", address: address || "", houses: open.length, ask });
   };
 
-  // Their replies the bot is holding. A row can say one is held when the list
-  // hasn't caught up.
-  const told = new Set((heldReplies || []).map((h) => h?.contactId));
-  const fromRows = rows.filter((o) => o.contactId && !o.supersededBy && !o.deal && o.nextFollowUp?.kind === "reply_owed" && !o.nextFollowUp.stale && !told.has(o.contactId))
-    .map((o) => ({ contactId: o.contactId, name: o.contactName, address: null, at: o.nextFollowUp.at, text: "", reason: "" }));
-  const held = [...(heldReplies || []), ...fromRows].filter((h) => h?.contactId && !heldDone(h, replied.get(h.contactId), now));
-  // The house a held reply is about: the one it names, else their only open one.
-  const heldHouse = (h) => {
-    const here = at(h.contactId, h.address);
-    if (here || h.address) return here;
-    const open = list(h.contactId).filter((o) => !o.deal && !over(o));
-    return open.length === 1 ? open[0] : null;
-  };
-  const heldOn = new Set(held.map(heldHouse).filter((o) => o && !o.deal).map((o) => o.id));
+  // A house waiting for its price isn't on Needs you, but the runner still
+  // passes it by itself after three working days: its row keeps that day.
+  for (const n of needs || []) {
+    if (n?.kind !== "price" || !n.passAt || !n.contactId) continue;
+    const row = named(n);
+    if (row && !row.deal && passesBySelf(row)) mark(row, { passAt: n.passAt });
+  }
+
   // Whether a house waits on something of its own that an item naming no house
-  // would hide: a reply of theirs held on it, or its own ask. Not when the item
-  // is the same thing: a price on a house waiting for its price, a yes on a yes,
-  // or the held reply itself (an item made from a held draft).
+  // would hide. Not when the item is the same thing: a yes on a yes.
   const waitsOnItsOwn = (o, n) => {
-    if (n.kind !== "price" && n.rowKind !== "draft_waiting" && heldOn.has(o.id)) return true;
-    const own = askOf({ ...o, needsMatt: null, heldReply: null }, { now });
-    if (!own) return false;
-    if (n.kind === "price") return own.action !== "price" && own.action !== "send";
-    return !(n.kind === "yes" && own.rank === RANK.yes);
+    const own = askOf({ ...o, needsMatt: null }, { now });
+    return Boolean(own) && !(n.kind === "yes" && own.rank === RANK.yes);
   };
-  // People whose line came from an item naming no house: it never hides a
-  // reply held on a house of theirs.
-  const noHouse = new Set();
 
   for (const n of needs || []) {
-    if (!n?.contactId || !n.kind || listed.has(n.contactId)) continue;
-    let row = n.offerId ? byId.get(n.offerId) || null : null;
-    if (row?.supersededBy) row = byId.get(row.supersededBy.id) || null;
-    row = row || at(n.contactId, n.address);
+    if (!n?.contactId || !n.kind || !keepsNeed(n) || listed.has(n.contactId)) continue;
+    let row = named(n);
     if (!row && !n.address) {
-      // A price they're waiting on is about a house our number hasn't gone
-      // out on. Anything else (a yes, the terms, an answer that didn't reach
-      // them) is about a house we've priced: never one still waiting for its
-      // price, which may have come in after the item (2026-12-16 walk).
-      const open = list(n.contactId).filter((o) => !o.deal && !over(o) && (n.kind === "price" ? !numberOut(o) : numberOut(o) || hasNumber(o)));
+      // A yes, the terms, an answer that didn't reach them: about a house
+      // we've priced, never one still waiting for its price (2026-12-16 walk).
+      const open = list(n.contactId).filter((o) => !o.deal && !over(o) && (numberOut(o) || hasNumber(o)));
       if (open.length === 1 && !waitsOnItsOwn(open[0], n)) row = open[0];
       else if (!open.length && list(n.contactId).some((o) => LIVE_DEAL.has(o.deal?.stage))) continue;
     }
     if (LIVE_DEAL.has(row?.deal?.stage)) continue;
     if (doneSince(n, row, replied.get(n.contactId), now)) continue;
     listed.add(n.contactId);
-    if (row && !row.deal) marks.set(row.id, { needsMatt: n });
-    else {
-      if (!row && !n.address) noHouse.add(n.contactId);
-      person(n.contactId, n.name, n.address, needAsk(n));
-    }
-  }
-
-  for (const h of held) {
-    const house = heldHouse(h);
-    if (house && !house.deal) {
-      // The same house as their Needs Matt item: one line says both.
-      if (marks.has(house.id)) continue;
-      // Their own line says it, unless that line is about no house.
-      if (listed.has(h.contactId) && (!h.address || people.some((p) => p.contactId === h.contactId)) && !noHouse.has(h.contactId)) continue;
-      marks.set(house.id, { heldReply: h });
-      listed.add(h.contactId);
-      continue;
-    }
-    if (listed.has(h.contactId)) continue;
-    listed.add(h.contactId);
-    person(h.contactId, h.name, h.address, replyAsk(h));
+    if (row && !row.deal) mark(row, { needsMatt: n });
+    else person(n.contactId, n.name, n.address, needAsk(n));
   }
   return { rows: marks.size ? rows.map((o) => (marks.has(o.id) ? { ...o, ...marks.get(o.id) } : o)) : rows, people };
 }
@@ -526,7 +466,6 @@ export function offersNeedCount(offers, needs = [], heldReplies = [], { only = n
 // list was read is taken off here, and the next read is believed over this.
 // Nothing is stored, and a list that still has it after that puts it back.
 const NEED_CATCHES_UP_MS = 30 * 60000;   // for a broker that doesn't say when it read the list
-const HELD_CATCHES_UP_MS = 5 * 60000;
 
 /**
  * doneSince(need, row, reply, now) → whether you dealt with this item after the
@@ -545,8 +484,6 @@ export function doneSince(n, o, reply = null, now = Date.now()) {
   if (n.kind === "price" && !(o && numberOut(o))) return false;
   return Boolean(reply?.sent) && since(reply.at);
 }
-// A held reply you sent or dismissed. A text of theirs that came after has its own.
-const heldDone = (h, reply, now) => Boolean(reply) && now - reply.at < HELD_CATCHES_UP_MS && !((ms(h.at) ?? 0) > reply.at);
 
 /* ---------- the order ---------- */
 
@@ -555,8 +492,9 @@ const asc = (a, b) => (a ?? Infinity) - (b ?? Infinity) || 0;
  * The order Needs you reads in:
  *   1. anyone who said yes: accepted, agreed our price, or writing it up
  *   2. a house that passes by itself within a day, soonest first
- *   3. everyone else waiting on us, whoever has waited longest first
- *   4. our own loose ends: a letter that didn't go, nothing scheduled
+ *   3. everyone else waiting on us (proof of funds, paper, an answer that
+ *      didn't reach them), whoever has waited longest first
+ *   4. our own letter that didn't go
  * Within 1 and 4, longest waiting first too.
  */
 export const byNeed = (a, b) => a.rank - b.rank || (a.rank === RANK.passing ? asc(ms(a.passAt), ms(b.passAt)) : asc(a.since, b.since));

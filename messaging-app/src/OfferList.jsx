@@ -18,13 +18,6 @@ const day = (iso) => {
   const t = Date.parse(iso || "");
   return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles", ...(Date.now() - t > 300 * 86400000 ? { year: "numeric" } : {}) }) : "";
 };
-const waited = (since, now = Date.now()) => {
-  const days = Math.floor((now - since) / 86400000);
-  return !Number.isFinite(since) || days < 1 ? "" : `waiting ${days} day${days === 1 ? "" : "s"}`;
-};
-
-// "waiting 3 days", unless the reason under it says how long already.
-const waitLine = (ask) => (ask && !/waited/.test(ask.why) ? waited(ask.since) : "");
 const own = (e) => e.stopPropagation();   // the button's press isn't the row's
 
 /** What the agent gave us to price from: their words, and the figures on the draft. */
@@ -55,7 +48,7 @@ export function OfferRow({ offer: o, ctx, onOpen, onAct, onStar = null, busy = f
         <span className="sf-star-spot">{onStar && <StarButton offer={o} onToggle={onStar} busy={starBusy} />}</span>
         <button type="button" className="sf-open" data-offer-row={o.id} aria-busy={busy || undefined}>
           <strong>{street}</strong> <span className="sf-locality">{city.join(",").trim()}</span>
-          <small>{[o.contactName || "No contact", waitLine(ask) || day(o.createdAt)].filter(Boolean).join(" · ")}</small>
+          <small>{[o.contactName || "No contact", day(o.createdAt)].filter(Boolean).join(" · ")}</small>
         </button>
       </span>
       <span className="sf-money">
@@ -90,7 +83,7 @@ export function PersonRow({ person: p, onOpen, onAct }) {
         <span className="sf-star-spot" />
         <button type="button" className="sf-open" data-person-row={p.contactId}>
           <strong>{name}</strong>
-          <small>{[street || (p.houses > 1 ? `${p.houses} open offers` : p.houses === 1 ? "1 open offer" : "No open offer"), waitLine(p.ask)].filter(Boolean).join(" · ")}</small>
+          <small>{[street || (p.houses > 1 ? `${p.houses} open offers` : p.houses === 1 ? "1 open offer" : "No open offer")].filter(Boolean).join(" · ")}</small>
         </button>
       </span>
       <span className="sf-why"><span title={p.ask.title || undefined}>{p.ask.why}</span>{p.ask.note && <span className="sf-given">{p.ask.note}</span>}</span>

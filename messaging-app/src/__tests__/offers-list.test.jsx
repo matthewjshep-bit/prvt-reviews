@@ -18,7 +18,11 @@ const book = [
   { id: "deal", contactId: "d", contactName: "Pat Quill", address: "7 Cedar Ct, Kent, WA 98030", cashAmount: 200000, status: "accepted", deal: { stage: "under_contract" }, createdAt: ago(20) },
   { id: "done", contactId: "e", contactName: "Sam Lee", address: "3 Fir St, Kent, WA 98030", cashAmount: 200000, status: "passed", createdAt: ago(20) },
 ];
-const needs = [{ contactId: "c", kind: "price", offerId: "birch", why: "Price it on 1 Birch Ln: the agent has waited 6 days for our number", passAt: ahead(2), landedAt: ago(4) }];
+const needs = [
+  { contactId: "c", kind: "price", offerId: "birch", why: "Price it on 1 Birch Ln: the agent has waited 6 days for our number", passAt: ahead(2), landedAt: ago(4) },
+  { contactId: "a", kind: "paper", reason: "proof_of_funds", offerId: "elm", why: "They asked for proof of funds on 12 Elm St", at: ago(1) },
+  { contactId: "z", kind: "paper", rowKind: "undelivered", name: "Ana Frost", why: "Your answer didn't reach them (the carrier blocked it): call or email", at: ago(2) },
+];
 const held = [{ draftId: "x", contactId: "z", name: "Ana Frost", address: null, at: ago(2), text: "Do you buy condos?" }];
 const render = (props = {}) => renderToStaticMarkup(<OffersHistory initialOffers={book} onDeal={() => {}} {...props} />);
 const shown = (html) => [...html.matchAll(/data-(?:offer|person)-row="([^"]+)"/g)].map((m) => m[1]);
@@ -27,19 +31,33 @@ const at = (search, fn) => {
   try { return fn(); } finally { delete globalThis.window; }
 };
 
-test("the page opens on what needs you, each with a reason, one button and the day it passes by itself", () => {
+// 2026-12-17, Matt: Needs you is only what truly needs him. A held bot reply
+// and a house waiting for its price were most of it, and aren't on it now.
+test("the page opens on what needs you, each with a reason and one button; a held bot reply and a house waiting for its price are not there", () => {
   const html = render({ needs, heldReplies: held });
-  expect(shown(html)).toEqual(["birch", "z"]);
+  expect(shown(html).sort()).toEqual(["elm", "z"]);
   expect(html).toMatch(/aria-pressed="true"[^>]*>Needs you <b>2<\/b>/);
-  expect(html).toContain("The agent has waited 6 days for our number");
-  expect(html).toContain('aria-label="Price it: 1 Birch Ln"');
-  expect(html).toContain("Passes automatically ");
-  expect(html).toContain("They wrote: “Do you buy condos?”");
-  expect(html).toContain('aria-label="Reply: Ana Frost"');
+  expect(html).toContain("They asked for proof of funds");
+  expect(html).toContain('aria-label="Call or reply: Ana Frost"');
+  expect(html).not.toContain("Do you buy condos?");
+  expect(html).not.toMatch(/waited/i);
+  // The house waiting for its price is on Not sent yet, with its button and the day it passes by itself.
+  const notsent = at("?filter=notsent", () => render({ needs, heldReplies: held }));
+  expect(shown(notsent)).toEqual(["birch"]);
+  expect(notsent).toContain('aria-label="Price it: 1 Birch Ln"');
+  expect(notsent).toContain("Passes automatically ");
+  expect(notsent).not.toMatch(/waited/i);
+});
+
+// Same day, Matt: "the agent has waited X days" was annoying. A row says who and when, not how long.
+test("a row on Needs you never says how long anyone has been waiting", () => {
+  const html = render({ needs, heldReplies: held });
+  expect(html).not.toMatch(/waiting \d+ days?/);
+  expect(html).toMatch(/Dana Rowe · [A-Z][a-z]{2} \d{1,2}</);   // the offer's date, as on every other tab
 });
 
 test("a house waiting on a price shows what the agent gave us to price it from", () => {
-  const html = render({ needs });
+  const html = at("?filter=notsent", () => render({ needs }));
   expect(html).toContain("Asking $370K · ARV $491K · Repairs $128K · They said: “Seller wants a quick close”");
 });
 
@@ -71,11 +89,11 @@ test("with nothing waiting it opens on Negotiating, or on Active when nothing is
 });
 
 test("a countered offer that needs you is on Needs you and on Negotiating, so every deal we're negotiating is in one place", () => {
-  const stuck = book.map((o) => (o.id === "oak" ? { ...o, nextFollowUp: { kind: "none", at: null } } : o));
-  const needsTab = render({ initialOffers: stuck });
+  const yes = [{ contactId: "b", kind: "yes", reason: "writing_up", offerId: "oak", why: "They're writing it up on 4 Oak Ave", at: ago(0.1) }];
+  const needsTab = render({ needs: yes });
   expect(needsTab).toMatch(/aria-pressed="true"[^>]*>Needs you <b>1<\/b>/);
   expect(shown(needsTab)).toEqual(["oak"]);
-  const neg = at("?filter=negotiating", () => render({ initialOffers: stuck }));
+  const neg = at("?filter=negotiating", () => render({ needs: yes }));
   expect(shown(neg)).toEqual(["oak"]);
   expect(neg).toContain("sf-act");   // its button is on this tab too
   expect(neg).toMatch(/aria-pressed="true"[^>]*>Negotiating <b>1<\/b>/);
@@ -148,9 +166,14 @@ test("a starred offer sits at the top of its tab", () => {
   expect(shown(at("?filter=notsent", () => render({ initialOffers: drafts })))).toEqual(["old1", "new1"]);
 });
 
-test("starring a priced offer that hasn't gone out puts it on Needs you, to send: Hot has always done that", () => {
-  const priced = [{ id: "p1", contactId: "p", address: "2 Pine Pl, Kent, WA 98030", cashAmount: 250000, status: "new", createdAt: ago(1), pdfUrl: "x.pdf", hot: { at: ago(0), by: "operator" } }];
-  const html = render({ initialOffers: priced });
-  expect(html).toMatch(/aria-pressed="true"[^>]*>Needs you <b>1<\/b>/);
-  expect(html).toContain("Hot, and our number hasn&#x27;t gone out");
+// 2026-12-17, Matt: a star marks what deserves his focus; it doesn't put a house on Needs you.
+test("starring a priced offer that hasn't gone out puts it at the top of Not sent yet, not on Needs you", () => {
+  const priced = [
+    { id: "p0", contactId: "o", address: "6 Elm Ct, Kent, WA 98030", cashAmount: 260000, status: "new", createdAt: ago(0.5), pdfUrl: "x.pdf" },
+    { id: "p1", contactId: "p", address: "2 Pine Pl, Kent, WA 98030", cashAmount: 250000, status: "new", createdAt: ago(1), pdfUrl: "x.pdf", hot: { at: ago(0), by: "operator" } },
+  ];
+  const html = at("?filter=notsent", () => render({ initialOffers: priced }));
+  expect(html).toContain("Needs you <b>0</b>");
+  expect(shown(html)).toEqual(["p1", "p0"]);
+  expect(html).toContain('aria-label="Send: 2 Pine Pl"');
 });

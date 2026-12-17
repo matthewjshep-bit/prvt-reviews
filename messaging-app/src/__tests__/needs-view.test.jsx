@@ -108,7 +108,7 @@ const placed = [
   { contactId: "a-row", kind: "yes", why: "They agreed on 12 Elm St", where: { offers: true, deals: false }, name: "Dana Rowe" },
   { contactId: "a-row2", kind: "price", why: "Price it on 9 Pine Rd", where: { offers: true, deals: false }, name: "Kim Hale" },
   { contactId: "a-deal", kind: "paper", why: "Paperwork to sign", where: { offers: false, deals: true }, name: "Lee Marsh" },
-  { contactId: "a-none", kind: "paper", why: "Your answer didn't reach them", where: { offers: false, deals: false }, name: "Pat Quill" },
+  { contactId: "a-none", kind: "paper", rowKind: "undelivered", why: "Your answer didn't reach them", where: { offers: false, deals: false }, name: "Pat Quill" },
   { contactId: "a-none2", kind: "price", why: "A draft waits on your number", where: { offers: false, deals: false }, name: "" },
 ];
 
@@ -116,9 +116,9 @@ const held = [{ contactId: "r-1", name: "Ana Frost" }, { contactId: "a-row", nam
 
 test("the header counts everyone who needs a person from the lists themselves, each once, until Offers has opened", () => {
   const c = shellNeedCounts(placed, { reported: { offers: null, deals: null }, heldBuyers: 2, heldReplies: held });
-  expect(c.offers).toBe(5);          // 4 not on a live deal + 1 held reply; Dana is on both and counts once
+  expect(c.offers).toBe(2);          // the yes and the answer that didn't reach them; no price item, no held reply
   expect(c.deals).toBe(3);           // 1 on a live deal + 2 buyers' held replies
-  expect(offersChipTitle(c)).toBe("5 on Offers need a person: show them");
+  expect(offersChipTitle(c)).toBe("2 on Offers need a person: show them");
   expect(shellNeedCounts([], { heldBuyers: 1 }).deals).toBe(1);
   expect(shellNeedCounts()).toEqual({ offers: 0, deals: 0, byDeal: false });
 });
@@ -197,4 +197,17 @@ test("Deals reads buyers' held replies on their own, not from the outbox's cappe
   expect(urls[0]).toMatch(/[?&]answers=1(&|$)/);
   const src = fs.readFileSync(path.join(__dirname, "..", "DealsView.jsx"), "utf8");
   expect(src).toContain("getReplyDrafts(HELD_BUYER_READ)");
+});
+
+// 2026-12-17, Matt: Needs you holds only a yes, an offer that didn't go out, and proof of funds or paper.
+test("the Offers chip counts only what is still on Needs you, never a held bot reply or a price the agent waits on", () => {
+  const needs = [
+    { contactId: "y", kind: "yes", reason: "writing_up" },
+    { contactId: "f", kind: "paper", reason: "proof_of_funds" },
+    { contactId: "p", kind: "price", reason: "number_owed" },
+    { contactId: "h", kind: "paper", reason: "held_reply" },
+    { contactId: "l", kind: "paper", reason: "lane" },
+  ];
+  const held = [{ contactId: "q", reason: "needs a person: reads like a machine" }];
+  expect(shellNeedCounts(needs, { heldReplies: held }).offers).toBe(2);
 });
