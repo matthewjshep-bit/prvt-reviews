@@ -955,7 +955,8 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
   // Offers from before 2026-12-16 may carry an itemized rehab (`scope`) and the
   // photo notes and level behind it. Nothing here edits them; the scope and the
   // notes go back with every save, or the offer would lose its scope PDF. The
-  // level doesn't (savedRehab): nothing shows it, and buyers would hear it.
+  // level goes once the repairs are retyped (savedRehab): nothing shows it,
+  // and buyers would hear it.
   const rehabStateRef = useRef(snap?.rehab || null);
   const compsStateRef = useRef(snap?.comps || null);
   // The buyer-view checks (shared/underwrite-checks.js) when switched on in
@@ -1268,8 +1269,9 @@ function OfferEditor({ settings, initialContactId, initialAddress = "", restore,
     mode, contact, newContact, inputs, subjectSqft, subjectInfo, assetPick, scope, underwriteMode, feeOverride, uwOverrides, letterTerms, offerExpires,
     // How it's priced, and the income or land deal when it isn't comps.
     model: uwModel, underwrite: uwBody || null,
-    // The old light / medium / heavy level goes: nothing here shows it (savedRehab).
-    rehab: savedRehab(rehabStateRef.current),
+    // The old light / medium / heavy level goes once the repairs are retyped:
+    // nothing here shows it (savedRehab).
+    rehab: savedRehab(rehabStateRef.current, inputs.repairs),
     comps: compsStateRef.current,
     // The buyer-view checks' record: the Comps pane's ARV half and the saved
     // rehab half, as one — what a retry reads to keep removals removed.

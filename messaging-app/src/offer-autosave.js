@@ -36,16 +36,22 @@ export function namesAHouse(address) {
 export const hasPaper = (row) => Boolean(row && (row.pdfUrl || row.documents));
 
 /**
- * savedRehab(state) → the rehab record a save sends back. An offer priced with
- * the old Rehab pane carries the light / medium / heavy level it picked
- * (bucket, bucketAmount). Nothing here shows or changes it any more, and buyer
- * texts and the buyer bot still describe the work by it (shared/blast-text.js
- * pickedRehabLevel), so a save drops it; the photo notes, the contingency and
- * the checks stay (2026-12-16, review #8). Nothing left is null.
+ * savedRehab(state, repairs) → the rehab record a save sends back. An offer
+ * priced with the old Rehab pane carries the light / medium / heavy level it
+ * picked (bucket, bucketAmount), and the pane set the repairs to that amount.
+ * Nothing here shows or changes the level any more, and buyer texts and the
+ * buyer bot still describe the work by it (shared/blast-text.js
+ * pickedRehabLevel). While the form's repairs are still the level's amount it
+ * still describes them and goes back as it was; once the repairs are retyped
+ * a save drops it. The photo notes, the contingency and the checks stay
+ * (2026-12-16, reviews #8 and round 3 B). Nothing left is null.
  */
-export function savedRehab(state) {
+const wholeDollars = (v) => Number(String(v ?? "").replace(/[^\d]/g, "")) || 0;
+export function savedRehab(state, repairs) {
   if (!state || typeof state !== "object") return null;
   if (!("bucket" in state) && !("bucketAmount" in state)) return state;
+  const level = wholeDollars(state.bucketAmount);
+  if (level > 0 && wholeDollars(repairs) === level) return state;
   const { bucket: _level, bucketAmount: _amount, ...rest } = state;
   return Object.keys(rest).length ? rest : null;
 }

@@ -395,11 +395,25 @@ test("the old light, medium or heavy level is dropped when the offer saves, so b
   const { savedRehab } = await import("../offer-autosave.js");
   const { pickedRehabLevel } = await import("@shared/blast-text.js");
   const old = { bucket: "heavy", bucketAmount: "100,000", listing: { notes: "roof" }, aiResult: { items: [] }, contingency: 10, checks: { removed: [] } };
-  const kept = savedRehab(old);
+  // The repairs were retyped: the level no longer describes them.
+  const kept = savedRehab(old, "120,000");
   expect(kept).toEqual({ listing: { notes: "roof" }, aiResult: { items: [] }, contingency: 10, checks: { removed: [] } });
   expect(pickedRehabLevel({ snapshot: { rehab: kept } })).toBe("");
-  expect(savedRehab({ bucket: "light", bucketAmount: "25,000" })).toBe(null);
-  expect(savedRehab(null)).toBe(null);
+  expect(savedRehab({ bucket: "light", bucketAmount: "25,000" }, "")).toBe(null);
+  expect(savedRehab(null, "25,000")).toBe(null);
   const none = { listing: { notes: "x" } };
-  expect(savedRehab(none)).toBe(none);
+  expect(savedRehab(none, "1")).toBe(none);
+});
+
+// 2026-12-16 round 3 review B: every save of an old offer dropped the level, even a letter-term
+// edit that left the repairs as the level set them, so buyer texts and the buyer bot lost a
+// "heavy" that still matched. It goes only when the repairs on the form are no longer the level's.
+test("an old offer keeps its heavy level when a save leaves the repairs the level set", async () => {
+  const { savedRehab } = await import("../offer-autosave.js");
+  const { pickedRehabLevel } = await import("@shared/blast-text.js");
+  const old = { bucket: "heavy", bucketAmount: "100,000", listing: { notes: "roof" }, contingency: 10 };
+  expect(savedRehab(old, "100,000")).toBe(old);
+  expect(savedRehab(old, 100000)).toBe(old);
+  expect(pickedRehabLevel({ snapshot: { rehab: savedRehab(old, "100,000") } })).toBe("heavy");
+  expect(pickedRehabLevel({ snapshot: { rehab: savedRehab({ bucket: "medium", bucketAmount: 55000 }, "55,000") } })).toBe("medium");
 });
