@@ -5,6 +5,8 @@
 //   GET  /api/lot-finder/owners          { pocketId?, status?, limit? } → owner rows
 //   GET  /api/lot-finder/answered        { fresh? } → { owners, more }: owners who answered with no lot offer yet (the Luxury page); a few-minute copy unless fresh=1
 //                                        and leads: the interested ones, with Matt's stage, number, day and note
+//   POST /api/lot-finder/sellers         { contactId? | name?, phone?, address?, stage?, note? } → a seller Matt adds by hand: their GHL
+//                                        contact found or made, then on the list. 409 when they're on it already or opted out
 //   POST /api/lot-finder/sellers/:contactId   { stage?, price?, followUpOn?, note?, street? } → Matt's mark on a seller lead
 //   POST /api/lot-finder/owners/:key/status   { status: skipped | do_not_contact | new }
 //   POST /api/lot-finder/suggest         { address, radiusMiles? } → the pocket's numbers off Zillow
@@ -22,7 +24,7 @@ import { store } from "../store.js";
 import { geocodeAddress } from "../geocode.js";
 import { normalizeLotFinder, normalizePocket, OWNER_STATUSES, milesApart } from "../shared/lot-finder.js";
 import { teardownSuggestions } from "../shared/lot-underwrite.js";
-import { startLotFinder, getLotFinderJob, scanPocketZillow, CURSOR_NAME, OWNER_SMS_ENABLED, traceKeyOf, propertyKeyOf, cachedAnsweredOwners, markSeller } from "../lot-finder.js";
+import { startLotFinder, getLotFinderJob, scanPocketZillow, CURSOR_NAME, OWNER_SMS_ENABLED, traceKeyOf, propertyKeyOf, cachedAnsweredOwners, markSeller, addSeller } from "../lot-finder.js";
 
 const fail = (res, err) => res.status(err?.http || 500).json({ error: err?.message || String(err) });
 const OUTREACH_IMPORTS_ENABLED = () => process.env.OUTREACH_IMPORTS_ENABLED === "true";
@@ -111,6 +113,17 @@ export default function createLotFinderRouter({ resolveLocation, getSettings = (
     try {
       const { locationId } = resolveLocation(req);
       res.json(await cachedAnsweredOwners({ store, locationId, fresh: req.query?.fresh === "1" }));
+    } catch (err) { fail(res, err); }
+  });
+
+  router.post("/sellers", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const saved = (await getSettings(locationId)) || {};
+      const { contactId, name, phone, address, stage, note } = req.body || {};
+      const r = await addSeller({ client, store, locationId, saved, body: { contactId, name, phone, address, stage, note }, deps });
+      if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+      res.json(r);
     } catch (err) { fail(res, err); }
   });
 

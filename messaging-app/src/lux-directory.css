@@ -40,6 +40,82 @@
   color: #08665f;
 }
 
+/* ---- Sellers: add one by hand ---- */
+.lx-addbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.lx-primary {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: #115e59;
+  color: white;
+  font-weight: 600;
+}
+.lx-primary:hover {
+  background: #0b4a46;
+}
+.lx-primary:disabled {
+  opacity: 0.5;
+}
+.lx-add {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  background: white;
+  border: 1px solid #d9e4e5;
+  border-radius: 12px;
+}
+.lx-addgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.lx-add label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #486269;
+}
+.lx-add label input,
+.lx-add label select {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 6px 9px;
+  border: 1px solid #d9e4e5;
+  border-radius: 8px;
+  background: white;
+  color: #25434a;
+  font-size: 14px;
+  font-weight: 400;
+}
+.lx-add .lx-error {
+  margin: 0;
+}
+.lx-addgo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.lx-addgo small {
+  margin: 0;
+}
+.lx-picked button {
+  margin-left: 10px;
+  color: #08665f;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* ---- Sellers: one table, grouped by stage ---- */
 .lx-table {
   background: white;
@@ -357,6 +433,11 @@
   border-block-start: 1px solid #dae6e5;
 }
 
+@media (max-width: 560px) {
+  .lx-addgrid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 900px) {
   .lx-head {
     display: none;

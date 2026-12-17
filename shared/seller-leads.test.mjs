@@ -31,6 +31,16 @@ const at = (m) => new Date(Date.UTC(2026, 11, 14, 12, m)).toISOString();
 const reply = (contactId, m, read, address = "4 Fern Way, Bellevue") => ({ contactId, type: "lot_owner_replied", at: at(m), address, data: { read } });
 const mark = (contactId, m, data) => ({ contactId, type: "lot_owner_stage", at: at(m), data });
 
+test("a seller added by hand needs a name, a phone or an address, and a whole phone number", async () => {
+  const { sellerEntry } = await import("./seller-leads.js");
+  const r = sellerEntry({ name: "  Robin  Sample Lee ", phone: "(206) 555-0142", address: "4 Fern Way, Medina, WA", stage: "talk", note: "met at the open house" });
+  assert.deepEqual(r.entry, { contactId: "", name: "Robin Sample Lee", firstName: "Robin", lastName: "Sample Lee", phone: "+12065550142", address: "4 Fern Way, Medina, WA",
+    patch: { stage: "talk", note: "met at the open house" } });
+  assert.deepEqual(sellerEntry({ address: "4 Fern Way" }).entry.patch, { stage: "new" }, "just the house is enough");
+  assert.equal(sellerEntry({ phone: "1-206-555-0142" }).entry.phone, "+12065550142");
+  for (const bad of [{}, { note: "x" }, { name: "Robin", phone: "555-0142" }, { name: "Robin", stage: "won" }, { name: "Robin", stage: "closed" }]) assert.equal(sellerEntry(bad).ok, false, JSON.stringify(bad));
+});
+
 test("a thank-you after 'send me an offer' leaves them a lead who asked for a price", () => {
   const { leads } = foldSellers([reply("a", 2, "unclear"), reply("a", 1, "price")]);
   assert.deepEqual(leads.map((l) => [l.contactId, l.read, l.stage, l.street, l.replies]), [["a", "price", "new", "4 Fern Way", 2]]);

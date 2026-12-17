@@ -114,6 +114,32 @@ export function sellerMark(patch = {}, prev = null) {
 }
 
 /**
+ * sellerEntry(body) → { ok: true, entry: { contactId, name, firstName, lastName, phone, address, patch } } | { ok: false, error }
+ *
+ * A seller Matt adds by hand (2026-12-15: "need a way to manually add
+ * sellers… to keep track of"): someone already in GHL (contactId), or a new
+ * person by name, phone or just the house. A phone is optional, but one that
+ * isn't a whole US number is refused: it is how a duplicate contact is caught.
+ */
+export function sellerEntry(body = {}) {
+  const word = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+  const contactId = word(body.contactId, 64);
+  const name = word(body.name, 120);
+  const address = word(body.address, 120);
+  const typed = word(body.phone, 40);
+  const d = typed.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (!contactId && typed && d.length !== 10) return { ok: false, error: "that phone number isn't 10 digits" };
+  if (!contactId && !name && !address && !typed) return { ok: false, error: "add a name, a phone or an address" };
+  const stage = body.stage || "new";
+  if (stage === "closed") return { ok: false, error: "pick a stage they're in now" };
+  const m = sellerMark({ stage, note: body.note || "" });
+  if (!m.ok) return m;
+  const [firstName = "", ...rest] = name.split(" ");
+  return { ok: true, entry: { contactId, name, firstName, lastName: rest.join(" "), phone: typed && d.length === 10 ? `+1${d}` : "", address,
+    patch: { stage: m.mark.stage, ...(m.mark.note ? { note: m.mark.note } : {}) } } };
+}
+
+/**
  * foldSellers(events) → { leads, marked }
  *
  *   leads   [{ contactId, at, street, replies, read, stage, price, priceAt, followUpOn, note, markedAt }]
