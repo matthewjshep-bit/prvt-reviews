@@ -20,6 +20,7 @@
 // openerKey, AI_COMPLAINT_RX and SENSITIVE_RX from here.
 
 import { QUALIFY_ASK_RX } from "./flip-read.js";
+import { asksFor } from "./asked-already.js";
 
 /**
  * VOICE_RULE — the one paragraph every machine prompt carries in place of its
@@ -71,6 +72,9 @@ export const TELLS = [
   ["next project house", /\bnext project house\b/i, "hard"],
   ["always looking", /\balways (?:looking|on the hunt)\b/i, "hard"],
   ["I'm an assistant", /\bI'?m an? (?:\w+ )?assistant\b/i, "hard"],
+  // "Text me off an iPhone so I know you're legit" got "Still real and still
+  // buying" (2026-12-23). That question is Matt's; the bot never claims it.
+  ["claims to be a person", /\bstill real\b|\bI(?:'?m| am) (?:a )?(?:real|actual) (?:person|human|guy)\b|\bI(?:'?m| am) (?:a )?human\b|\bnot an? (?:bot|robot|ai)\b|\breal person here\b/i, "hard"],
   ["my partner will", /\bmy partner will\b/i, "hard"],
   ["our team will", /\bour team will\b/i, "hard"],
   ["came across your listing", /\bcame across your listing\b/i, "soft"],
@@ -88,6 +92,10 @@ const SMS_TELLS = [
 // The stock opener Matt's own texts never start with (HUMAN in
 // ghl-broker/conversation-prompt.js bans them for replies too).
 const STOCK_OPENER_RX = /^\s*(?:got it|understood|perfect|appreciate it|good to know|sounds good|noted)\b/i;
+// Their answer filed back at them: "485k noted.", "Firm at 375, noted.",
+// "1.6 to 1.8m, got it.", "Got the address on this one." (12 of 243 replies
+// in the 2026-12-28 audit). Replies only.
+const READ_BACK_RX = /(?<!\bas )\bnoted\b|^(?=\S+ \S)(?:[^.?!,\n]|[.,](?=\d)){1,60},\s*got it\b|^\s*got (?:the|your) (?:address|number|price|details)\b/i;
 // "Hi," with no name after it.
 const BARE_GREETING_RX = /^\s*(?:hi|hey|hello)\s*[,.!]/i;
 // A blank nobody filled.
@@ -144,7 +152,10 @@ export const ASK_KINDS = new Set([...COLD_KINDS, ...CHECK_IN_KINDS, "outreach_em
 // What the later check-in branches steer by: their complaint that we sound
 // like a bot, and the news a check-in must never be breezy about. Never bare
 // "AI": an agent signs as "A.I." or writes "AI" for their initials.
-export const AI_COMPLAINT_RX = /\bare (?:you|u) (?:a |an )?(?:bot|robot|real person|human|ai)\b|\bis this (?:an? )?(?:ai|bot|robot|automated|real person)\b|\buse better ai\b|\bchat ?gpt\b|\bautomated (?:text|message|response)s?\b|\btotally ai\b|\bthis is ai\b/i;
+// 2026-12-28: "you are either 100% committed to your script or you are good
+// AI", "are you having AI generate texts for you?" and "am I talking to an AI
+// assistant" all went by it, and the bot answered them.
+export const AI_COMPLAINT_RX = /\b(?:talking|texting|chatting|speaking) (?:to|with) (?:an? )?(?:ai|bot|robot|machine)\b|\b(?:having|using|let(?:ting)?) (?:an? )?ai (?:to )?(?:generate|write|send|text|answer|respond|reply)\w*[^.?!]{0,20}\b(?:texts?|messages?|me|for you)\b|\byou(?:'re| are)[^.?!]{0,40}\b(?:(?:good|an?|just|probably) (?:ai|bot|robot)|(?:your|a|the) script)\b|\b(?:sounds?|feels?|seems?) (?:like (?:an? )?(?:ai|bot|robot|script)|scripted|automated|robotic)\b|\bare (?:you|u) (?:a |an )?(?:bot|robot|real person|human|ai)\b|\bis this (?:an? )?(?:ai|bot|robot|automated|real person)\b|\buse better ai\b|\bchat ?gpt\b|\bautomated (?:text|message|response)s?\b|\btotally ai\b|\bthis is ai\b/i;
 export const SENSITIVE_RX = /\b(?:surgery|hospital|cancer|chemo|passed away|funeral|died|death in the family|divorc(?:e|ing)|separat(?:ed|ion)|bankrupt(?:cy)?|foreclos(?:ure|ing)|behind on (?:payments|the mortgage)|lawsuit|sued|attorney|probate court|custody)\b/i;
 
 const norm = (s) => String(s || "").replace(/[‘’]/g, "'").replace(/[“”]/g, "\"");
@@ -280,6 +291,12 @@ export function voiceFlags({ text = "", channel = "sms", kind = "", prior = [], 
     add(key, level);
   }
   if (sms) for (const [key, rx] of SMS_TELLS) if (rx.test(t)) add(key);
+  if (reply && machine) {
+    if (READ_BACK_RX.test(t)) add("reads their answer back");
+    // "What's the seller looking to get, and how soon do they need to close?"
+    // is the line an agent answered with "100% committed to your script".
+    if (sms && !QUALIFY_ASK_RX.test(t) && asksFor(t).length > 1) add("two questions about the seller at once");
+  }
   if (STOCK_OPENER_RX.test(t)) add(`a stock opener ("${t.trim().match(STOCK_OPENER_RX)[0].trim()}")`);
   if (!reply && BARE_GREETING_RX.test(t)) add("a greeting with no name");
   if (LEFTOVER_RX.test(t)) add("a blank nobody filled");
@@ -303,6 +320,25 @@ export function voiceFlags({ text = "", channel = "sms", kind = "", prior = [], 
   const again = EVENT_KINDS.has(kind) ? "" : repeatsUs(t, list);
   if (again) add(`repeats us: ${again}`);
   return machine ? flags : flags.map((f) => ({ ...f, level: "soft" }));
+}
+
+const STOCK_LEAD_RX = /^\s*(?:[Gg]ot it|[Uu]nderstood|[Pp]erfect|[Aa]ppreciate it|[Gg]ood to know|[Ss]ounds good|[Nn]oted)(?:,\s+(?!Thanks|Thank)[A-Z][a-z'-]+(?=[.,!]))?\s*[,.!]+\s+(?=\S)/;
+/**
+ * trimStockOpener(text) → the reply without "Sounds good," or "Got it," on
+ * the front. 32 of 53 small-talk replies in the 2026-12-28 audit were written
+ * and never went, some of them for two words nobody needed. Only when at least three
+ * words are left and the opener stands on its own ("Sounds good on spring" doesn't).
+ */
+export function trimStockOpener(text = "") {
+  let out = String(text || "");
+  for (let i = 0; i < 2; i++) {
+    const m = STOCK_LEAD_RX.exec(out);
+    if (!m) break;
+    const rest = out.slice(m[0].length).trim();
+    if (rest.split(/\s+/).length < 3) break;
+    out = rest[0].toUpperCase() + rest.slice(1);
+  }
+  return out;
 }
 
 /** hardVoiceKeys(flags) → the keys of the hard flags. */

@@ -686,7 +686,7 @@ test("the first text on a listed house floats our read and asks only what the se
 test("when an agent brings us a house, the bot gets the address with a promise not to bother the seller, and asks the seller's side, never their rehab", () => {
   const sys = buildSystemPrompt({ config: null, party: "agent", channel: "sms" });
   assert.match(sys, /A HOUSE THEY BRING US[^]*won't approach, drive by or bother the seller/);
-  assert.match(sys, /Say we'll run the numbers, and ask the seller's situation and timing; never what it's worth fixed up or what the work would run/);
+  assert.match(sys, /Say we'll run the numbers, and ask one thing about the seller, their situation or their timing, whichever they haven't told you; never what it's worth fixed up or what the work would run/);
   assert.doesNotMatch(sys, /THEIR TAKE: get the agent's OWN read/, "the default playbook doesn't ask for it either");
   assert.doesNotMatch(buildSystemPrompt({ config: null, party: "investor", channel: "sms" }), /A HOUSE THEY BRING US/);
 });

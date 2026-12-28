@@ -4066,7 +4066,7 @@ test("a failed offer send on 'taking it to the seller' doesn't hold the thanks",
   for (let i = 0; i < 40 && job.status === "running"; i++) await settle();
   const d = await store.getReplyDraft(job.draftId);
   assert.ok(!(d.flags || []).some((f) => /offer didn't go out/.test(f)), JSON.stringify(d.flags));
-  assert.equal(d.reply, "Sounds good, let me know what they think.", "no claim the offer went when it didn't");
+  assert.equal(d.reply, "Let me know what they think.", "no claim the offer went when it didn't");
 });
 
 test("a book number said the way people text it ('1.144M' for 1,144,500) is not made up; a looser one still is", async () => {
@@ -7560,6 +7560,20 @@ test("an agent who calls the first-text house a 'cosmetic fixer' gets one questi
   assert.ok(!set || set.data?.qualifying === "ask", "the app's Tier 1 leaves it out while we ask");
 });
 
+test("when the bot's own reply already asks how rough the house is, its words go instead of the scripted question", async () => {
+  const own = "Cosmetic by whose standards, ha. Is it roof and systems too, or really just paint?";
+  const { d, uw } = await replyTo("Cosmetic fixer", { reply: own });
+  assert.equal(d.reply, own);
+  assert.equal(d.qualify.stage, "ask", "still our one question on the draft");
+  assert.equal(uw.length, 0, "and still no underwrite");
+});
+
+test("a good reply isn't left unsent because it opened on 'Sounds good'", async () => {
+  const { d } = await replyTo("I'll send you the list tomorrow", { intent: "question", address: "", reply: "Sounds good, whenever you get to it." });
+  assert.match(d.reply, /^Whenever you get to it\./);
+  assert.ok(!(d.flags || []).some((f) => /stock opener/.test(f)), JSON.stringify(d.flags));
+});
+
 test("an agent who volunteers that the foundation has settled gets underwritten right away", async () => {
   const { d, uw } = await replyTo("Post and block foundation, one corner has settled and the floors are uneven");
   assert.equal(uw.length, 1);
@@ -9451,11 +9465,11 @@ const daysAgo = (n) => new Date(NOW - n * 86400000).toISOString();
 test("a reply that says I'll get back to you today with a number on a house Matt hasn't priced is rewritten", async () => {
   const { d, calls } = await claimRun([
     onLarkspur("Thanks Rory, I'll get back to you today with a number on Larkspur."),
-    onLarkspur("Thanks Rory. What would the seller take, and how soon do they need to move?"),
+    onLarkspur("Thanks Rory. What would the seller take?"),
   ]);
   assert.equal(calls.length, 2, "one redraft");
   assert.match(calls[1].fix.join(" · "), /no number yet \(priced by hand\)/);
-  assert.equal(d.reply, "Thanks Rory. What would the seller take, and how soon do they need to move?");
+  assert.equal(d.reply, "Thanks Rory. What would the seller take?");
   assert.equal(d.status, "scheduled", d.autoSend.reason);
 });
 
@@ -9471,7 +9485,7 @@ test("the bot doesn't promise a number today on a house Matt is pricing, even af
 });
 
 test("a reply that asks what the seller would take on an unpriced house sends", async () => {
-  const { d, calls } = await claimRun([onLarkspur("What would the seller take on Larkspur, and how soon do they need to move?")]);
+  const { d, calls } = await claimRun([onLarkspur("What would the seller take on Larkspur?")]);
   assert.equal(calls.length, 1);
   assert.deepEqual(d.flags, []);
   assert.equal(d.status, "scheduled", d.autoSend.reason);

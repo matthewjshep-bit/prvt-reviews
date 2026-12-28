@@ -145,6 +145,7 @@ import { questionTopics } from "../shared/thread-read.js";
 import { normalizePricingV2 } from "../shared/price-engine.js";
 import { graduationReport, readSpan } from "../shared/graduation.js";
 import { storedReplyOutcomes } from "../reply-outcomes.js";
+import { voiceScore } from "../shared/voice-score.js";
 import { AUTONOMY_MODES, AUTONOMY_LABEL, AUTONOMY_GLOSS, AUTONOMY_DOES, applyAutonomy, detectAutonomy, autonomyTurnsDown, dialHeldReleasable } from "../shared/autonomy.js";
 import { nextSendTime, spreadAcrossDay, machineHours } from "../conversation-scheduler.js";
 import { machineWorkday } from "../shared/follow-up-engine.js";
@@ -7686,7 +7687,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // own window, which `outcomes.note` names. One cursor read, never the
       // drafts again.
       const outcomes = { on: Boolean(config.outcomes?.enabled), ...(kept || {}) };
-      res.json({ ok: true, days, span, drafts: lean, stats, graduation, outcomes });
+      res.json({ ok: true, days, span, drafts: lean, stats, graduation, outcomes, voice: voiceScore(rows) });
     } catch (err) { fail(res, err); }
   });
 

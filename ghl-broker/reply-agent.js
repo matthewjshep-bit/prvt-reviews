@@ -61,7 +61,7 @@ import { standardText, isShippedText } from "./shared/standard-texts.js";
 import { OUTREACH_NUDGE_WINDOW_DAYS } from "./shared/follow-up.js";
 // shared/voice.js's reader returns { text, at, channel } for the voice check; this file's own
 // ourLastTexts (below, the cold ladder's) returns plain text, so the voice one goes by voicePrior.
-import { voiceFlags, hardVoiceKeys, voiceLine, ourLastTexts as voicePrior, VOICE_LINE_RX, EVENT_KINDS as TIME_SET_KINDS } from "./shared/voice.js";
+import { voiceFlags, hardVoiceKeys, voiceLine, trimStockOpener, ourLastTexts as voicePrior, VOICE_LINE_RX, EVENT_KINDS as TIME_SET_KINDS } from "./shared/voice.js";
 import { buyerReplyFlags, dealRowFor, offersPackage, SITUATION_FLAG_RX, BUYER_HUMAN_ACTIVE_MIN, BUYER_HAND_LINK_MIN, handSentLink, buyerReferral, PACKAGE_INVITE_RX } from "./shared/buyer-reply.js";
 import { BOOKING_RETIRED, CALL_ASK_RETIRED, callWordsFlags, CALL_WORDS_FLAG_RX, callWanted, CALL_WANTED_EVENT } from "./shared/call-words.js";
 import { checkInPack, routeCheckIn, routesCheckIn, normalizeCheckInRoute, asksIfBot, onlyAsksIfBot, botAskFlags, BOT_ASK_REASON, goesBySaid, goesByOf,
@@ -84,7 +84,7 @@ import { evaluateCounterBand, evaluateAcceptance, evaluateInvestorBand, autoAcce
 import { houseGone, saysTurnkey, reopensOnTheirNumbers } from "./shared/held-underwrites.js";
 import { passedOnHouse, isTierOneAction, isLowerTierAction, isTierOneCardAction, TIER_ONE_OUT_EVENTS } from "./shared/tier-one.js";
 import { normalizeGhlStages, validAddress, sameRaisedHouse, namesOurHouse, OUR_TEXT_EVENT_TYPES } from "./shared/ghl-stages.js";
-import { qualifyStep, broughtStep, isPastWork, QUALIFY_ASK_RX, ourReplyPasses, pointsToThePhotos, photosPassReply, bankSaleIn, BANK_SALE_PASS, withCallAsk, withFixersAsk, CALL_ASK_RX, FIXERS_ASK_RX, asksTheirRehab } from "./shared/flip-read.js";
+import { qualifyStep, broughtStep, keepsOwnWords, isPastWork, QUALIFY_ASK_RX, ourReplyPasses, pointsToThePhotos, photosPassReply, bankSaleIn, BANK_SALE_PASS, withCallAsk, withFixersAsk, CALL_ASK_RX, FIXERS_ASK_RX, asksTheirRehab } from "./shared/flip-read.js";
 import { housesInText, normalizeMentionedHouses, addressAsk, asksForAddress, addressHint, HOUSE_LEAD_INTENTS, callWords, saidIn, referralMention, referralKey, hasHouseNumber, streetMentions } from "./shared/mentioned-houses.js";
 import { currentOffers, currentOfferFor, walkedAwayFrom, paperCheck, ourComeDown, ourMoveUp, machineRaise, machineCut, shorthandPrices, pricesWeName, valuesWeName, lastQuoteOnHouse, numberGiven, oursOnFile, holdNumber, floatRange, rangeWords, rangeLows, liveRange, namedInRange } from "./shared/current-offer.js";
 import { offerMath, compactMath, mathAllowedAmounts, mathFigures } from "./shared/offer-breakdown.js";
@@ -1396,6 +1396,14 @@ export async function confirmBookedSlot({ draft, guard, evaluate, redraft }) {
   const g2 = evaluate(next);
   return g2?.passed ? { draft: next, guard: g2 } : { draft, guard };
 }
+
+// "Sounds good, whenever you get to it" goes as "Whenever you get to it"
+// (shared/voice.js trimStockOpener). The gates then read what's left, unchanged.
+const unstock = (draft, config) => {
+  if (!draft?.reply || config?.checkIns?.lint === false) return draft;
+  const reply = trimStockOpener(draft.reply);
+  return reply === draft.reply ? draft : { ...draft, reply };
+};
 
 /**
  * redraftOnGate({ draft, gate, gateFor, config, redraft }) → { draft, gate }
@@ -5650,7 +5658,7 @@ async function runReply(job, ctx) {
       party, config, context: draftContext, channel: job.channel, booking: Boolean(bookingText),
       inboundKind: job.inboundKind || "text", call: job.call || null,
     };
-    draft = await deps.draft(replyArgs);
+    draft = unstock(await deps.draft(replyArgs), config);
   }
   const tentative = party === "agent" && !isCall && a.lane !== "owner"
     && conditionalPrice(draft.intent, job.originalMessage || job.message);
@@ -6059,7 +6067,8 @@ async function runReply(job, ctx) {
         reclassifiedFrom: draft.reclassifiedFrom || draft.intent,
         propertyAddress: draft.propertyAddress || qualify.address,
         needsHuman: false,
-        reply: qualify.reply,
+        // Its own words when they already do the job (flip-read.js keepsOwnWords).
+        reply: keepsOwnWords({ move: qualify.stage, reply: draft.reply }) ? draft.reply : qualify.reply,
         qualify: { stage: qualify.stage, address: qualify.address, why: qualify.why },
       };
       job.intent = draft.intent;
@@ -6480,7 +6489,7 @@ async function runReply(job, ctx) {
   // it. The same gates judge the rewrite: clean, it carries on as any clean
   // draft would; still caught, the first draft and its reasons stay for Matt.
   if (replyArgs && !a.hold?.held && !photosPass && !bankSalePass) {
-    const r = await redraftOnGate({ draft, gate, gateFor, config, redraft: (fix) => deps.draft({ ...replyArgs, fix }) });
+    const r = await redraftOnGate({ draft, gate, gateFor, config, redraft: async (fix) => unstock(await deps.draft({ ...replyArgs, fix }), config) });
     draft = r.draft; gate = r.gate;
   }
   // Our reply passes on the house (Matt, 2026-10-14). "Sounds mostly
