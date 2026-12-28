@@ -4446,9 +4446,9 @@ export function outboundDescriptor({ kind, offer, subject, saved, dossier, stanc
       // Matt's own openers as the voice (shared/outreach-opener.js).
       county: countyName(subject?.county), city: String(subject?.city || ""),
       // Matt's fixed first texts (mode "template", 2026-10-17), and the voice
-      // the model writes one in when it does (mode "ai", the turnkey and
-      // off-market seats).
-      templates: opener.examples,
+      // the model writes one in when it does (mode "ai"). A finished listing's
+      // agent gets one of the finished texts, when any are saved.
+      templates: opener.examples, finishedTemplates: opener.finishedExamples,
       examples: openerVoice(opener).map((x) => withHomeBlank(x).replace(/\{home\}/g, home)), variant: Number(subject?.variant) || 0,
       mode: opener.mode,
       // One real thing about the house for the text to notice.
@@ -4537,7 +4537,7 @@ function outboundSummary({ kind, offer, outbound }) {
       : outbound.offMarket
       ? `First text: their listing at ${where} (off the market lately, not said), does it need much work?`
       : outbound.turnkey
-        ? `First text: their listing at ${where} looks finished, asks whether they ever get ones that need work.`
+        ? `First text: their listing at ${where} looks finished, so it's about whether they have others that need work.`
         : `First text: saw their listing at ${where}, asks whether it needs much work.`;
     case "outreach_nudge": return `Follows up on our first text about ${where}${rung}.`;
     case "buyer_pulse":   return `Checks in between deals: are they buying right now, and ${outbound.buyBox ? "is their buy box still right" : "what is their buy box"}.`;

@@ -272,7 +272,7 @@ test("a turnkey seat whose first text a deploy lost is sent the turnkey text too
 
 test("a first text that went says which one it was: its variant, opening move, turnkey seat, length, and whether a person changed it", async () => {
   const L = "loc-first-text-plan";
-  const saved = { aiApiKey: "test-key", conversationAi: { enabled: true, parties: { agent: { outreach: { enabled: true } } } } };
+  const saved = { aiApiKey: "test-key", outreachAutopilot: { opener: { mode: "ai" } }, conversationAi: { enabled: true, parties: { agent: { outreach: { enabled: true } } } } };
   const client = { call: async (p) => (p === "/conversations/messages" ? { messageId: "m-plan" } : {}) };
   const reply = "Hi Dana, saw 3 Shine Ct in Kent and it looks pretty finished. Do you ever get ones that need a little work?";
   const subject = { address: "3 Shine Ct, Kent, WA", county: "King", city: "Kent", variant: 7, house: { yearBuilt: 1958, turnkey: true } };

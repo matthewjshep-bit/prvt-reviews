@@ -52,7 +52,7 @@ const MAX_ROWS = 25;
 
 // Which of Matt's fixed texts a set name is (shared/standard-texts.js standardText).
 export const TEMPLATE_SET_LABEL = {
-  opener: "First text", opener_default: "Plain first text", county_opener: "County first text", past_listing: "Recent-lister first text",
+  opener: "First text", opener_finished: "Finished-listing first text", opener_default: "Plain first text", county_opener: "County first text", past_listing: "Recent-lister first text",
   follow_up: "Follow-up", nudge: "Follow-up pool", check_in: "Check-in",
   checkin: "Check-in", checkin_cold: "Cold check-in", listing: "Listing check-in", listing_cold: "Cold listing check-in",
 };

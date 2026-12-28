@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_OPENER_EXAMPLES, DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_CHECK_IN_TEXTS, DEFAULT_HOME, DEFAULT_HOMES } from "./shared/outreach-opener.js";
 import {
-  pickAgentsToImport, normalizeOutreachAutopilot, isWorkday, workHour, runsLeftInMonth, pullQuery, startOutreachSweep, maybeStartOutreachSweep, getOutreachJob, _resetJobs, CURSOR_NAME, PAGES_CURSOR, STALE_RUN_MS, RETRY_GAP_MS, RETRY_WINDOW_HOURS, MAX_DAILY_TRIES, DEFAULT_MARKETS,
+  pickAgentsToImport, pickFinishedAgents, finishedSeats, normalizeOutreachAutopilot, isWorkday, workHour, runsLeftInMonth, pullQuery, startOutreachSweep, maybeStartOutreachSweep, getOutreachJob, _resetJobs, CURSOR_NAME, PAGES_CURSOR, STALE_RUN_MS, RETRY_GAP_MS, RETRY_WINDOW_HOURS, MAX_DAILY_TRIES, DEFAULT_MARKETS,
 } from "./outreach-sweep.js";
 
 const settle = () => new Promise((r) => setTimeout(r, 15));
@@ -12,7 +12,7 @@ const row = (k, doc = {}, extra = {}) => ({ agentKey: k, status: "new", contactI
 
 test("settings coerce to safe defaults", () => {
   assert.deepEqual(normalizeOutreachAutopilot(undefined), {
-    enabled: false, dailyCap: 12, hour: 10, days: "mon_fri", weekdaysOnly: true, markets: DEFAULT_MARKETS, firstTouch: "app", opener: { examples: DEFAULT_OPENER_EXAMPLES, followUps: DEFAULT_FOLLOW_UP_TEXTS, checkIns: DEFAULT_CHECK_IN_TEXTS, mode: "template", home: DEFAULT_HOME, homes: DEFAULT_HOMES },
+    enabled: false, dailyCap: 12, hour: 10, days: "mon_fri", weekdaysOnly: true, markets: DEFAULT_MARKETS, firstTouch: "app", opener: { examples: DEFAULT_OPENER_EXAMPLES, finishedExamples: [], followUps: DEFAULT_FOLLOW_UP_TEXTS, checkIns: DEFAULT_CHECK_IN_TEXTS, mode: "template", home: DEFAULT_HOME, homes: DEFAULT_HOMES },
     requireDistress: true, turnkeyShare: 0,
     workflowId: "", counties: [], followUpEnabled: false, followUpWorkflowId: "", followUpDays: 14, nudgeGhlCohort: false,
     minDaysOnMarket: 45, propertyTypes: ["Single Family"], maxYearBuilt: 0, reserveRequests: 2,
@@ -536,18 +536,16 @@ test("an agent whose hook is a manufactured home is not picked when outreach is 
   assert.deepEqual(pickAgentsToImport(rows, { cap: 10, propertyTypes: ["Single Family", "Manufactured"] }).map((r) => r.agentKey).sort(), ["house", "untyped"]);
 });
 
-test("a quarter of the day's first texts go to agents with turnkey listings — the off-market deals with buyers started on turnkey listings", () => {
-  const hard = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((k) => row(k));
-  const finished = ["t1", "t2", "t3", "t4"].map((k, i) => row(k, { turnkey: true, distressedCount: 0, listingCount: 1 + i, hook: { address: `${k} St`, score: 10, price: 500000, turnkey: true } }));
+test("finished-listing agents are picked on their own: the biggest book first, a phone, the price cap, never a new build", () => {
+  const finished = ["t1", "t2"].map((k, i) => row(k, { turnkey: true, distressedCount: 0, listingCount: 1 + i, hook: { address: `${k} St`, score: 10, price: 500000, yearBuilt: 1996, turnkey: true } }));
   const noPhone = row("t9", { turnkey: true, distressedCount: 0, phone: "", hook: { address: "x", price: 400000 } });
   const tooDear = row("t8", { turnkey: true, distressedCount: 0, hook: { address: "y", price: 2500000 } });
-  const rows = [...hard, ...finished, noPhone, tooDear];
-  const off = pickAgentsToImport(rows, { cap: 50 });
-  assert.ok(off.every((r) => !r.doc.turnkey), "share 0: distress only, as before");
-  const picked = pickAgentsToImport(rows, { cap: 50, turnkeyShare: 25, maxPrice: 1500000 }).map((r) => r.agentKey);
-  assert.deepEqual(picked.filter((k) => k.startsWith("t")), ["t4", "t3"], "the biggest book first; never more than the share (2 of 11)");
-  assert.equal(picked.indexOf("t4"), 3, "every fourth seat");
-  assert.ok(!picked.includes("t9") && !picked.includes("t8"), "a phone and the market's price cap still apply");
+  const newBuild = row("t7", { turnkey: true, distressedCount: 0, hook: { address: "z", price: 500000, yearBuilt: 2025 } });
+  const rows = [row("a"), ...finished, noPhone, tooDear, newBuild];
+  assert.deepEqual(pickAgentsToImport(rows, { cap: 50 }).map((r) => r.agentKey), ["a"], "the usual pick is distress only");
+  assert.deepEqual(pickFinishedAgents(rows, { maxPrice: 1500000, now: Date.parse("2026-12-28T18:00:00Z") }).map((r) => r.agentKey), ["t2", "t1"]);
+  assert.equal(finishedSeats(9, 25), 3, "3 of 12 is a quarter");
+  assert.equal(finishedSeats(0, 25), 0);
   assert.equal(normalizeOutreachAutopilot({}).turnkeyShare, 0, "ships at 0");
   assert.equal(normalizeOutreachAutopilot({ turnkeyShare: 250 }).turnkeyShare, 100);
   assert.equal(normalizeOutreachAutopilot({ turnkeyShare: "25" }).turnkeyShare, 25);
@@ -557,7 +555,7 @@ test("the pull keeps turnkey agents only when there are seats for them, and the 
   _resetJobs();
   const queries = [];
   const deps = { runPull: async (loc, client, q) => { queries.push(q); return { batchId: "b1", warnings: [] }; }, importAgents: async () => ({}) };
-  startOutreachSweep({ locationId: "loc-tk", client: {}, saved: { rentcastApiKey: "k", outreachAutopilot: { enabled: true, turnkeyShare: 25 } }, store: fakeStore([]), deps });
+  startOutreachSweep({ locationId: "loc-tk", client: {}, saved: { rentcastApiKey: "k", outreachAutopilot: { enabled: true, turnkeyShare: 25, opener: { finishedExamples: ["Hi {first}, nice one at {address}."] } } }, store: fakeStore([]), deps });
   await settle();
   assert.equal(queries[0]?.keepTurnkey, true);
   assert.equal(pullQuery(normalizeOutreachAutopilot({ turnkeyShare: 25 })).keepTurnkey, undefined, "not part of the query signature");

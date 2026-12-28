@@ -307,10 +307,12 @@ export const isShippedText = (template = "") => SHIPPED_TEXTS.has(String(templat
  *
  * The fixed text for a cold text to a listing agent, or null when the model
  * should write it: the mode is "ai", or it's a kind of text with something
- * real to say (a turnkey seat, a house they mentioned, a deal
+ * real to say (a house they mentioned, a deal
  * we closed together, Matt's 15).
  *
- *   outreach_open   outbound.mode "template"; one of outbound.templates
+ *   outreach_open   outbound.mode "template"; one of outbound.templates, or
+ *                   for a finished listing (outbound.turnkey) one of
+ *                   outbound.finishedTemplates when any are saved
  *   outreach_nudge  outbound.mode "template"; outbound.followUps[step], or
  *                   for a step with none, NUDGE_TEXTS from the
  *                   contact's variant plus the step; a repeat rung past the
@@ -343,7 +345,9 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
   // So is the check-in about a lead they said was coming (outbound.lead): one
   // line, whatever the mode, so the model's prompt stays as it was.
   const leadLine = kind === "agent_pulse" && o.lead && !o.forMatt && !LEAD_SKIP_REASONS.has(o.reason);
-  if (o.mode !== "template" && !(o.pastListing && (kind === "outreach_open" || kind === "outreach_nudge")) && !leadLine) return null;
+  // A finished listing's own first text is fixed in either mode too.
+  const finished = kind === "outreach_open" && o.turnkey === true && !o.pastListing && Array.isArray(o.finishedTemplates) && o.finishedTemplates.length > 0;
+  if (o.mode !== "template" && !finished && !(o.pastListing && (kind === "outreach_open" || kind === "outreach_nudge")) && !leadLine) return null;
   const P = poolsFor(pools);
   const values = {
     first: firstNameOf(goesBy) || firstNameOf(name),
@@ -372,8 +376,10 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
   const firstText = () => done("opener", pickFilled(Array.isArray(o.templates) ? o.templates : [], v, values));
   const plainFirst = () => done("opener_default", pickFilled(DEFAULT_OPENER_EXAMPLES, v, values));
   if (kind === "outreach_open") {
-    if (o.turnkey && !o.pastListing) return null;
-    return firstText() || plainFirst();
+    // An agent whose listing is already finished gets the text Matt saved for
+    // those (2026-12-28), and with none that fits, his first text like
+    // everyone else. Until then the model wrote one.
+    return (finished ? done("opener_finished", pickFilled(o.finishedTemplates, v, values)) : null) || firstText() || plainFirst();
   }
   if (kind === "outreach_nudge") {
     // A repeat rung (every 14 days after the last step) is a check-in, the

@@ -1766,14 +1766,14 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
               </label>
               {form.outreachAutopilot?.requireDistress !== false && (
                 <label className="col-span-2 block">
-                  <span className="mb-1 block text-xs font-semibold text-slate-600">Share of first texts to agents with turnkey listings</span>
+                  <span className="mb-1 block text-xs font-semibold text-slate-600">Share of new agents whose listings are already finished</span>
                   <span className="flex items-center gap-2">
                     <input type="number" min={0} max={100} className={`${INPUT_CLS} w-24`} value={form.outreachAutopilot?.turnkeyShare ?? 0}
                       onChange={(e) => setOutreachAuto("turnkeyShare")(e.target.value === "" ? 0 : Math.min(100, Math.max(0, Number(e.target.value) || 0)))} />
                     <span className="text-sm text-slate-500">%</span>
                   </span>
                   <span className="mt-1 block text-xs text-slate-500">
-                    The off-market deals with committed buyers started on turnkey listings: the agent said "it's turnkey", we asked about their other fixers, and they brought us their next house. This share of the day goes to those agents, and their first text leans on that ask. 0 = distressed listings only.
+                    The off-market deals with committed buyers started on turnkey listings: the agent said "it's turnkey", we asked about their other fixers, and they brought us their next house. At most this share of the day's new agents. They get their own first text (Agent texts → First text → Edit), and none are texted until one is saved there. 0 = distressed listings only.
                   </span>
                 </label>
               )}

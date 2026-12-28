@@ -55,7 +55,7 @@ const inFlight = new Set();
  */
 export function templateLabels(saved = {}) {
   const opener = normalizeOpener(saved?.outreachAutopilot?.opener);
-  const pools = [opener.examples, opener.followUps, opener.checkIns, DEFAULT_OPENER_EXAMPLES, DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_CHECK_IN_TEXTS,
+  const pools = [opener.examples, opener.finishedExamples, opener.followUps, opener.checkIns, DEFAULT_OPENER_EXAMPLES, DEFAULT_FOLLOW_UP_TEXTS, DEFAULT_CHECK_IN_TEXTS,
     NUDGE_TEXTS, CHECKIN_TEXTS, CHECKIN_COLD_TEXTS, LISTING_PING_TEXTS, LISTING_PING_COLD_TEXTS, PAST_LISTING_TEXTS, ...Object.values(COUNTY_OPENERS)];
   const templates = {};
   for (const list of pools) {

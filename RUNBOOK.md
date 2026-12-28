@@ -9458,10 +9458,31 @@ house came.
     (`keepTurnkey`, sent beside the query and not part of its signature, so
     the saved page places don't start over). They are flagged
     `doc.turnkey` / `hook.turnkey`.
-  - `pickAgentsToImport` weaves them in at the share, biggest book first,
-    never more than the share.
-  - Their opener is told the listing looks finished and leans on the
-    other-fixers line.
+  - **They need a first text of their own (2026-12-28).** Matt: "we might
+    have to have different intro text for these bc they arent distressed".
+    It is `outreachAutopilot.opener.finishedExamples`, edited at Agent texts →
+    First text → "When their listing is already finished". No default. Until
+    one is saved, `finishedShareOf` is 0 whatever the share says: none are
+    kept, read or texted, and a run with a share set warns about it. The
+    editor's Add button starts from `FINISHED_TEXT_SUGGESTION`, which nothing
+    sends unless he saves it. A blank that can't be filled (no town) falls
+    back to his usual first text. A sent one records
+    `standard.set: "opener_finished"`, its own line on the texts scoreboard.
+  - **They are seated after the listing check (fix, 2026-12-28).** The seats
+    were woven in before it, and it dropped every one of these agents for
+    "reads finished", so with `distressCheck` on the share could never text
+    anybody. Now `pickFinishedAgents` keeps them apart (a phone, the price cap,
+    never a new build, biggest book first) and `seatFinished` reads them after
+    the others with the lookups left in `distressCheck.perRun`: still for sale,
+    not a new build, not a bank's. An agent already picked on a listing that
+    needs work keeps that one. One whose remarks say it needs work after all
+    loses the flag and gets the usual first text. If the lookup fails, none of
+    them are texted and the day goes on.
+  - The share is of the agents the import really creates (25 = one for every
+    three others), so a day with few others has few of these. A finite
+    `dailyCap` holds their seats and still caps the day. A market's own
+    `turnkeyShare` (`outreachAutopilot.markets`) wins over the sweep's.
+    `last.finished` = { found, kept, checked, dropped, made }.
   - **The flag reaches the text (fix, 2026-10-15).** The funnel review found
     79 of 80 turnkey-seat agents asked "is this one a project?": the import
     and the lost-text retry wrote the hook out field by field and dropped
@@ -10662,7 +10683,8 @@ variant or contact id. The first-text set is `outreachAutopilot.opener.examples`
 `{county}`); `opener.mode` `"ai"` goes back to the model writing each one
 (the 10/16 "plain" voice). The nudge and check-in sets are in code;
 `outreachAutopilot.pulse.mode` `"ai"` goes back to the model for check-ins.
-The model still writes the turnkey and off-market seats, a check-in about a
+The model still writes the off-market seats (the turnkey seats have had
+their own saved text since 2026-12-28, see Turnkey seats), a check-in about a
 house they mentioned, the deal-thanks, the off-market listing ping and
 Matt's 15. A sent first text records `style: "standard"` and
 `standard: { set, index }` on the draft's outbound. The pass after a "too
@@ -10807,7 +10829,8 @@ nothing said so. Four changes:
   remarks say neither "needs work" nor "finished" keeps its agent picked: the
   first text already asks whether it needs much work. "Reads finished",
   pending or sold, built in the last ten years, bank-owned, not on Zillow and
-  no remarks are left out as before. The read is remembered unchanged
+  no remarks are left out as before (the turnkey seats are read on their own,
+  and keep "reads finished"). The read is remembered unchanged
   (`ok: false`, "nothing in the remarks…"), so switching the setting off
   needs no clean-up; while it is on, such a read is trusted only
   `SCREEN_KEEP_OK_DAYS` (3), like any listing we would text about.
