@@ -10648,7 +10648,9 @@ texts (since 10-26) and the recent listers' (since 11-09) went out over the
 saved one, with fewer replies; they are retired and kept only so the
 scoreboard can name them. A saved text with a blank we can't fill (no town)
 gives way to a default that needs only the address (`opener_default`). Day 2
-is follow-up 1 as saved, not one of eight.
+is follow-up 1 as saved, not one of eight. For a listing in the city we say
+we're in, "I'm in Seattle … around Seattle" goes as "I'm local … around
+Seattle" (Bend and Portland the same).
 
 **The texts are Matt's own (2026-10-17).** The first text, its 14-day
 follow-up (`outreach_nudge`) and the plain agent check-in are fixed texts in

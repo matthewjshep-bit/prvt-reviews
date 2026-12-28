@@ -240,7 +240,13 @@ function withoutFirst(t) {
  */
 export function fillTemplate(template = "", values = {}) {
   // With a city to say we're in, a "Seattle" typed into the text is that city.
-  const base = values.home ? withHomeBlank(template) : String(template || "");
+  const homed = values.home ? withHomeBlank(template) : String(template || "");
+  // A house in the city we say we're in: "I'm local … around Seattle", never
+  // "I'm in Seattle … around Seattle" (2026-12-28).
+  const same = (v) => String(v || "").trim().toLowerCase();
+  const base = values.home && same(values.home) === same(values.town) && /\{town\}/.test(homed)
+    ? homed.replace(/\bI(['’])m (?:(?:local |based )?(?:here )?in \{home\}|\{home\} based)/g, "I$1m local")
+    : homed;
   const t = values.first ? base.replace(/\s*\{first\}/g, ` ${values.first}`) : withoutFirst(base);
   let missing = false;
   const out = t.replace(/\{(\w+)\}/g, (_, k) => {

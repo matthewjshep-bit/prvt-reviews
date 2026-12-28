@@ -343,6 +343,21 @@ test("a Pierce agent gets Matt's saved first text like everyone else", () => {
   }
 });
 
+// 2026-12-28: "I'm in Seattle and looking for my next flip project around Seattle."
+test("a first text about a house in Seattle doesn't say Seattle twice", () => {
+  const saved = { outreachAutopilot: { opener: { examples: ["Hi {first}, came across your listing at {address}. I'm in Seattle and looking for my next flip project around {town}. Is this one a bit of a project?"] } } };
+  const text = (county, city, state, extra = saved) => standardText({ kind: "outreach_open", name: "Robin Agent", outbound: outboundDescriptor({ kind: "outreach_open", offer: null, saved: extra,
+    subject: { address: `9 Oak St, ${city}, ${state}`, county, city, house: { address: `9 Oak St, ${city}, ${state}`, county, city, state } } }) }).text;
+  assert.equal(text("King", "Seattle", "WA"), "Hi Robin, came across your listing at 9 Oak St. I'm local and looking for my next flip project around Seattle. Is this one a bit of a project?");
+  assert.match(text("King", "SEATTLE", "WA"), /I'm local and looking/);
+  assert.match(text("Deschutes", "Bend", "OR"), /I'm local and looking for my next flip project around Bend/);
+  assert.match(text("King", "Kent", "WA"), /I'm in Seattle and looking for my next flip project around Kent/);
+  assert.match(text("Deschutes", "Redmond", "OR"), /I'm in Bend and looking for my next flip project around Redmond/);
+  // A text that never names the town says the city once: left as written.
+  const once = { outreachAutopilot: { opener: { examples: ["Hi {first}, saw {address}. I'm in Seattle. Is it a project?"] } } };
+  assert.match(text("King", "Seattle", "WA", once), /I'm in Seattle\./);
+});
+
 test("a check-in with something real to say — a house they mentioned, a deal we closed, Matt's 15 — is still written for them", () => {
   const pulse = (subject) => outboundDescriptor({ kind: "agent_pulse", offer: null, saved: {}, subject: { reason: "general", ...subject } });
   for (const subject of [{ hook: { kind: "mentioned", street: "Birch St" } }, { reason: "deal_thanks" }, { forMatt: true }, { reason: "off_market_listing", listing: { street: "Elm" } }]) {

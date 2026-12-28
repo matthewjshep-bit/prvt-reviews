@@ -92,18 +92,21 @@ test("the model writing a first text is shown Matt's examples with the city fill
 // His live first text as saved in Settings: Seattle written in, not {home}.
 const LIVE = "Hi {first}, came across your listing at {address}. I'm in Seattle and looking for my next flip project around {town}. Is this one a bit of a project, or pretty turnkey? And if you've got other fixers on your radar, I'm all ears.";
 
+const liveText = ({ address, county, state, city }) => standardText({ kind: "outreach_open", name: "Brenda", contactId: "c-1",
+  outbound: outboundDescriptor({ kind: "outreach_open", offer: null, saved: saved({ examples: [LIVE] }), subject: { address, county, city, house: { address, county, state }, variant: 0 } }) })?.text;
+
 test("a Bend agent never reads Seattle from a first text Matt typed Seattle into", () => {
-  const outbound = outboundDescriptor({ kind: "outreach_open", offer: null, saved: saved({ examples: [LIVE] }),
-    subject: { address: "61 NW Wall St, Bend, OR 97703", county: "Deschutes", city: "Bend", house: { address: "61 NW Wall St, Bend, OR 97703", county: "Deschutes", state: "OR" }, variant: 0 } });
-  const text = standardText({ kind: "outreach_open", outbound, name: "Brenda", contactId: "c-1" })?.text;
-  assert.match(text, /I'm in Bend and looking for my next flip project around Bend\./);
-  assert.doesNotMatch(text, /Seattle/);
+  const near = liveText({ address: "61 SW 6th St, Redmond, OR 97756", county: "Deschutes", state: "OR", city: "Redmond" });
+  assert.match(near, /I'm in Bend and looking for my next flip project around Redmond\./);
+  // In Bend itself the city is said once (2026-12-28).
+  const inBend = liveText({ address: "61 NW Wall St, Bend, OR 97703", county: "Deschutes", state: "OR", city: "Bend" });
+  assert.match(inBend, /I'm local and looking for my next flip project around Bend\./);
+  for (const t of [near, inBend]) assert.doesNotMatch(t, /Seattle/);
 });
 
 test("a King County agent still reads Seattle from the same text", () => {
-  const outbound = outboundDescriptor({ kind: "outreach_open", offer: null, saved: saved({ examples: [LIVE] }),
-    subject: { address: "741 N 128th St, Seattle, WA 98133", county: "King", city: "Seattle", house: { address: "741 N 128th St, Seattle, WA 98133", county: "King", state: "WA" }, variant: 0 } });
-  assert.match(standardText({ kind: "outreach_open", outbound, name: "Brenda", contactId: "c-1" })?.text, /I'm in Seattle and/);
+  assert.match(liveText({ address: "9 Oak St, Kent, WA 98031", county: "King", state: "WA", city: "Kent" }), /I'm in Seattle and looking for my next flip project around Kent\./);
+  assert.match(liveText({ address: "741 N 128th St, Seattle, WA 98133", county: "King", state: "WA", city: "Seattle" }), /I'm local and looking for my next flip project around Seattle\./);
 });
 
 test("a follow-up or check-in Matt typed Seattle into says Bend to a Bend agent", () => {
