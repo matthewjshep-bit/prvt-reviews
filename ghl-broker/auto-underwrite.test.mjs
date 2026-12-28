@@ -938,9 +938,11 @@ test("a 5,100 sqft house carries a $300k scope; $546,500 still holds", () => {
 // whole ring by $/sqft and the priciest houses nearby became the evidence.
 
 // A 3/2, 1,400 sqft, 1968 subject; comps as the underwriter sees them after a
-// pull (distance known, coordinates irrelevant here).
+// pull (distance known, coordinates irrelevant here). Sold two months before
+// today, whatever today is: a fixed date ages out of "recent" and drops the score.
+const SOLD_LATELY = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
 const house = (id, over = {}) => ({
-  id, address: `${id} St`, price: 600000, sqft: 1400, beds: 3, baths: 2, yearBuilt: 1968, distance: 0.2, saleDate: "2026-06-01", ...over,
+  id, address: `${id} St`, price: 600000, sqft: 1400, beds: 3, baths: 2, yearBuilt: 1968, distance: 0.2, saleDate: SOLD_LATELY, ...over,
 });
 const ring = (comps) => nearbyComps({ compsData: { subject: SUBJECT, comps }, subjectFacts: SUBJECT });
 

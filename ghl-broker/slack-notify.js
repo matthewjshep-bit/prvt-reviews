@@ -328,7 +328,7 @@ export async function runSlackEvents({ store = defaultStore, locationId, client 
   }
   if (!dryRun) await patchCursor(store, locationId, CURSOR_NAME, { posted });
   if (!dryRun && dirty.size) {
-    threads = await syncStatuses({ store, locationId, token, threads, keys: [...dirty], out, paceMs });
+    threads = await syncStatuses({ store, locationId, token, threads, keys: [...dirty], out, paceMs, now });
     await patchCursor(store, locationId, CURSOR_NAME, { threads });
   }
   return done();
@@ -438,11 +438,11 @@ async function statusOf({ tk, th, store, locationId, offersOnHouse, raised = nul
  * Without reactions:write the Status line still moves and out.statusError
  * says what to add.
  */
-async function syncStatuses({ store, locationId, token, threads, keys, out, paceMs = 0, force = false }) {
+async function syncStatuses({ store, locationId, token, threads, keys, out, paceMs = 0, force = false, now = Date.now() }) {
   let next = { ...threads };
   let reactions = true;
   const offersOnHouse = houseReader({ store, locationId });
-  const raised = raisedReader({ store, locationId });
+  const raised = raisedReader({ store, locationId, now });
   for (const tk of keys) {
     const th = next[tk];
     if (!th?.ts || th.ts === "dry-run") continue;
@@ -528,7 +528,7 @@ export async function reconcileSlack({ store = defaultStore, locationId, saved =
     }
     return done();
   }
-  const next = await syncStatuses({ store, locationId, token, threads, keys, out, paceMs, force });
+  const next = await syncStatuses({ store, locationId, token, threads, keys, out, paceMs, force, now });
   await patchCursor(store, locationId, CURSOR_NAME, { threads: next });
   return done();
 }
