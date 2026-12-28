@@ -5,13 +5,15 @@ house has worked in Grok Bot without Zillow blocking it.
 
 1. **Deploy** the broker with the switch off. Nothing changes.
 2. **Make a connector key:** `openssl rand -hex 32`. Add it in Render as `GROK_CONNECTOR_KEY`.
-3. **Make the routine.** In the Bot's chat, ask for a routine called "Visual comps" with a webhook trigger, and paste the
-   instructions below. Open the routine (Bot name → Details). Its Webhook section shows the URL and the key. Put them in
-   Render as `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_KEY`.
+3. **Make the routine.** There is no API page in the app: the URL and key belong to one routine, and show only once it has a
+   webhook trigger. In the Bot's chat, ask for a routine called "Visual comps" with a webhook trigger, and paste the
+   instructions below. Then click the Bot's name at the top of the chat → **Details** → the routine. Its **Webhook** section has
+   **POST to** (the URL) and the key. Put them in Render as `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_KEY`.
 4. **Turn it on:** `VISUAL_UNDERWRITE_ENABLED=true` in Render, then deploy. The connector answers only while this is on, and
    houses agents name start going out from here, up to `VISUAL_UNDERWRITE_DAILY_CAP`. Set the cap to 1 for the first test.
-5. **Connect our app to the Bot** as a custom MCP server: `https://offers.shepflips.com/api/visual-underwrite/mcp`,
-   header `Authorization: Bearer <GROK_CONNECTOR_KEY>`. Enter the key in Grok's own secret field, never in the chat.
+5. **Connect our app to the Bot:** sidebar → **Connect apps** → **Add a custom connector** (at the bottom). Type
+   **Remote HTTPS**, Server URL `https://offers.shepflips.com/api/visual-underwrite/mcp`, and an HTTP header named
+   `Authorization` with the value `Bearer <GROK_CONNECTOR_KEY>`. Then **Add plugin**. Never paste the key in the chat.
 6. **Allow the three tools** (`get_job`, `submit_comp`, `finish_job`) without asking, under Custom Rules. Approvals raised by a
    webhook run expire after 30 minutes.
 7. **Test one house:** open its offer, Comps, "Visual comps" → Run.
