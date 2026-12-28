@@ -17,6 +17,8 @@ import createGatekeepersRouter from "./routes/gatekeepers.js";
 import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
 import createLotFinderRouter from "./routes/lot-finder.js";
 import createLuxuryRouter from "./routes/luxury.js";
+import createVisualUnderwriteRouter from "./routes/visual-underwrite.js";
+import { sweepVisualJobs } from "./visual-underwrite.js";
 import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
 import createDispoRouter from "./routes/dispo.js";
@@ -179,6 +181,8 @@ app.use("/api/gatekeepers", gatekeepersRouter);
 app.use("/api/lot-finder", createLotFinderRouter({ resolveLocation }));
 // The Luxury page's hand-picked seller and builder stages. Never sends.
 app.use("/api/luxury", createLuxuryRouter({ resolveLocation }));
+// Visual comps: Grok Bot's connector and the Comps pane's status line.
+app.use("/api/visual-underwrite", createVisualUnderwriteRouter({ resolveLocation }));
 // The lane breaker's strip on the Offers page: which lanes are stopped, and
 // Matt's one click to let one go again (lane-breaker.js). Never sends.
 app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation }));
@@ -409,6 +413,11 @@ const TICK_JOBS = [
   { area: "underwrite-restart", run: async ({ client, locationId }) => {
     const revived = await offersRouter.restartVanishedUnderwrites?.({ client, locationId });
     if (revived?.restarted) console.log(`underwrites restarted for ${locationId}: ${revived.restarted}`);
+  } },
+  // Visual comps that never came back, and checks a deploy killed. Sends nothing.
+  { area: "visual-underwrite", run: async ({ locationId }) => {
+    const r = await sweepVisualJobs({ store, locationId });
+    if (r.timedOut || r.checked) console.log(`visual comps for ${locationId}: ${r.timedOut} timed out, ${r.checked} checked again`);
   } },
   // The second wave: deals blasted once, nobody committed, the delay past.
   { area: "dispo-waves", run: async ({ client, locationId, saved }) => {

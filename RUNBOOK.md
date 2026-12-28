@@ -1152,6 +1152,25 @@ should load and contact search should return results.
 
 ## Auto-underwrite (inbound text → offer)
 
+### Visual comps: Grok Bot looks at the map (2026-12-28)
+
+An agent names a house → the underwrite run (`auto-underwrite.js`, just before 1a, so it also fires while automatic pricing
+is off) starts a visual job beside itself → the broker POSTs `{ job_id, address }` to a Grok Bot routine's webhook → the Bot
+calls back through the connector (`/api/visual-underwrite/mcp`: `get_job`, `submit_comp`, `finish_job`) → our code checks
+every comp → passed comps come out of `/comps/claim` as ticked violet pins, so they move the form's ARV. Nothing here
+prices, texts or offers, and the Bot is never told who the agent is or what they said.
+
+- **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
+  `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day.
+- **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
+  same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
+  "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
+- **Job statuses:** running → checking → `done` or `review`; or `blocked`, `failed`, `timed_out` (3 hours). One live job a house,
+  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for a day.
+- **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
+  you lean on a comp.
+- The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
+
 ### Automatic pricing: off, and you price every house (2026-12-16)
 
 `settings.autoPricing: { enabled }`, Settings → Advanced → Automatic pricing, top row. **No key saved means off.** It is the one
