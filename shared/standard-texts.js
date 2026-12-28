@@ -237,7 +237,13 @@ function withoutFirst(t) {
  */
 export function fillTemplate(template = "", values = {}) {
   // With a city to say we're in, a "Seattle" typed into the text is that city.
-  const base = values.home ? withHomeBlank(template) : String(template || "");
+  const homed = values.home ? withHomeBlank(template) : String(template || "");
+  // A house in the city we say we're in: "I'm local … around Seattle", never
+  // "I'm in Seattle … around Seattle" (2026-12-28).
+  const same = (v) => String(v || "").trim().toLowerCase();
+  const base = values.home && same(values.home) === same(values.town) && /\{town\}/.test(homed)
+    ? homed.replace(/\bI(['’])m (?:(?:local |based )?(?:here )?in \{home\}|\{home\} based)/g, "I$1m local")
+    : homed;
   const t = values.first ? base.replace(/\s*\{first\}/g, ` ${values.first}`) : withoutFirst(base);
   let missing = false;
   const out = t.replace(/\{(\w+)\}/g, (_, k) => {
@@ -298,6 +304,17 @@ export const SHIPPED_TEXTS = new Set([
 ]);
 /** isShippedText(template) → true for one of the app's own v2 texts, as written. */
 export const isShippedText = (template = "") => SHIPPED_TEXTS.has(String(template || ""));
+
+// A saved first text may say the listing "has been on for a while" (Matt,
+// 2026-12-28). True of a listing still up after this many days; for any other
+// (newer, age unknown, off the market) that sentence is left out.
+export const UP_A_WHILE_DAYS = 30;
+const UP_A_WHILE_RX = /\b(?:been|sitting)\b[^.?!]*\b(?:a\s*while|a long time)\b/i;
+/** withoutUpAWhile(text) → the text less any sentence saying the listing has been up a while. */
+export const withoutUpAWhile = (text = "") => {
+  const kept = String(text || "").split(/(?<=[.?!])\s+/).filter((x) => !UP_A_WHILE_RX.test(x)).join(" ");
+  return kept || String(text || "");
+};
 
 /**
  * standardText({ kind, outbound, name, contactId, prior, pools, shift }) → { text, set, index, template } | null
@@ -366,7 +383,14 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
   // then, which went out over the saved one: fewer replies, more STOPs. A
   // saved text with a blank we can't fill (no town) gives way to a default
   // that needs only the address.
-  const firstText = () => done("opener", pickFilled(Array.isArray(o.templates) ? o.templates : [], v, values));
+  // "Looks like the listing has been on for a while" only goes when it has.
+  const age = Number(o.listing?.dom ?? o.hookDom) || 0;
+  const upAWhile = age >= UP_A_WHILE_DAYS && !o.pastListing && !o.offMarket;
+  const firstText = () => {
+    const saved = Array.isArray(o.templates) ? o.templates : [];
+    const r = pickFilled(upAWhile ? saved : saved.map(withoutUpAWhile), v, values);
+    return done("opener", r && { ...r, template: saved[r.index] });
+  };
   const plainFirst = () => done("opener_default", pickFilled(DEFAULT_OPENER_EXAMPLES, v, values));
   if (kind === "outreach_open") {
     if (o.turnkey && !o.pastListing) return null;
