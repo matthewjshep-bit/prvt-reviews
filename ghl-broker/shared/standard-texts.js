@@ -34,7 +34,7 @@
 // Pure. ghl-broker/reply-agent.js uses standardText() in place of the model
 // for these kinds when the mode is "template".
 
-import { streetName, openerVariant, DEFAULT_FOLLOW_UP_TEXTS, LEGACY_DEFAULT_FOLLOW_UP_TEXTS, DAY_TWO_TEXTS, DEFAULT_CHECK_IN_TEXTS, DEFAULT_HOME, withHomeBlank, COLD_LAST_RUNG_TEXTS } from "./outreach-opener.js";
+import { streetName, openerVariant, DEFAULT_OPENER_EXAMPLES, DEFAULT_FOLLOW_UP_TEXTS, LEGACY_DEFAULT_FOLLOW_UP_TEXTS, DAY_TWO_TEXTS, DEFAULT_CHECK_IN_TEXTS, DEFAULT_HOME, withHomeBlank, COLD_LAST_RUNG_TEXTS } from "./outreach-opener.js";
 import { parseUsAddress } from "./us-address.js";
 import { pickVariant } from "./check-in.js";
 
@@ -158,7 +158,8 @@ const POOLS = {
 /** poolsFor("v1") → the fixed check-in texts of that version (v2 unless it says v1). */
 export const poolsFor = (version = "v2") => POOLS[version === "v1" ? "v1" : "v2"];
 
-// Pierce County's first text (2026-10-26, Matt: "switch the wording slightly
+// RETIRED 2026-12-28: sent to nobody, kept so the scoreboard can name the
+// texts already sent. Pierce County's first text (2026-10-26, Matt: "switch the wording slightly
 // only for pierce"). The same plain shape as the saved ones, without "I'm in
 // Seattle" or the "a bit of a project, or pretty turnkey?" either-or the
 // 10/26 STOP analysis flagged (3.4% opt-outs), and it names where we buy. It
@@ -173,12 +174,7 @@ export const COUNTY_OPENERS = {
   ],
 };
 
-/** countyOpener("Pierce") → Pierce's first texts, or null for a county that has none. */
-export function countyOpener(county = "") {
-  const k = String(county || "").split(",")[0].trim().replace(/\s+county$/i, "").toLowerCase();
-  return COUNTY_OPENERS[k] || null;
-}
-
+// RETIRED 2026-12-28, kept for the scoreboard like Pierce's above.
 // The first text to an agent whose listing came down lately, sold or not (the
 // recent listers, 2026-10-26, Matt: agents "who have active listings in the
 // last 60-90 days"). Never "came off the market" (Matt, 2026-10-20).
@@ -316,8 +312,7 @@ export const isShippedText = (template = "") => SHIPPED_TEXTS.has(String(templat
  *
  *   outreach_open   outbound.mode "template"; one of outbound.templates
  *   outreach_nudge  outbound.mode "template"; outbound.followUps[step], or
- *                   with the follow-ups never changed, a day-2 text picked
- *                   by the contact (2026-11-09), else NUDGE_TEXTS from the
+ *                   for a step with none, NUDGE_TEXTS from the
  *                   contact's variant plus the step; a repeat rung past the
  *                   last step, outbound.checkIns in turn (the last one
  *                   COLD_LAST_RUNG_TEXTS); none of the rungs names a house
@@ -368,15 +363,17 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
   const v = (o.variant != null ? Number(o.variant) || 0 : openerVariant(contactId, 997)) + Math.max(0, Math.round(Number(shift) || 0));
   const done = (set, r) => (r ? { text: r.text, set, index: r.index, template: r.template } : null);
   // No town on record: pickFilled moves on to the line that doesn't name one.
-  if (kind === "outreach_open" && o.pastListing) return done("past_listing", pickFilled(PAST_LISTING_TEXTS, v, values));
+  // Every first text is one of the saved ones (2026-12-28, Matt: "default to
+  // that one for firsts"), whatever the county and whether or not the listing
+  // is still up. Pierce and the recent listers had texts of their own until
+  // then, which went out over the saved one: fewer replies, more STOPs. A
+  // saved text with a blank we can't fill (no town) gives way to a default
+  // that needs only the address.
+  const firstText = () => done("opener", pickFilled(Array.isArray(o.templates) ? o.templates : [], v, values));
+  const plainFirst = () => done("opener_default", pickFilled(DEFAULT_OPENER_EXAMPLES, v, values));
   if (kind === "outreach_open") {
-    if (o.turnkey) return null;
-    // A county with first texts of its own (Pierce).
-    const own = countyOpener(o.county);
-    const mine = own ? pickFilled(own, v, values) : null;
-    if (mine) return done("county_opener", mine);
-    const ex = Array.isArray(o.templates) ? o.templates : [];
-    return done("opener", pickFilled(ex, v, values));
+    if (o.turnkey && !o.pastListing) return null;
+    return firstText() || plainFirst();
   }
   if (kind === "outreach_nudge") {
     // A repeat rung (every 14 days after the last step) is a check-in, the
@@ -420,14 +417,11 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
       const list = Array.isArray(o.checkIns) && o.checkIns.length ? o.checkIns : DEFAULT_CHECK_IN_TEXTS;
       return done("check_in", pickFilled(list, v + rung, values));
     }
-    // Follow-up 1 never changed (2026-11-09): day 2 is one of eight, picked
-    // by the contact, so a day's batch doesn't read alike. Pools "v1" reads
-    // the 10-26 texts for the slots never changed, one per step, as before.
+    // Day 2 is follow-up 1 as saved (2026-12-28). From 2026-11-09 it was one
+    // of eight (DAY_TWO_TEXTS): the first, "circling back on {address}", drew
+    // about twice the replies of the others. Pools "v1" reads the 10-26 texts
+    // for the slots never changed, one per step, as before.
     const list = Array.isArray(o.followUps) && o.followUps.length ? o.followUps : DEFAULT_FOLLOW_UP_TEXTS;
-    if (rung === 0 && list[0] === DEFAULT_FOLLOW_UP_TEXTS[0] && pools !== "v1") {
-      const day2 = pickFilled(DAY_TWO_TEXTS, v, values);
-      if (day2) return done("day_two", day2);
-    }
     const text = pools === "v1" && list[rung] != null && list[rung] === DEFAULT_FOLLOW_UP_TEXTS[rung] ? P.followUps[rung] : list[rung];
     const own = fillTemplate(text, values);
     if (own) return { text: own, set: "follow_up", index: rung, template: text };
@@ -453,10 +447,7 @@ export function standardText({ kind, outbound = {}, name = "", contactId = "", p
       // from us about it, so it reads as a new agent's first text does — not
       // "doesn't look like a fixer". Nothing to fill it with: the plain
       // check-in, which names no house.
-      const own = countyOpener(o.county);
-      const ex = Array.isArray(o.templates) ? o.templates : [];
-      return (own ? done("county_opener", pickFilled(own, v, values)) : null)
-        || done("opener", pickFilled(ex, v, values)) || done("checkin_cold", pickFilled(P.checkinCold, v, values));
+      return firstText() || plainFirst() || done("checkin_cold", pickFilled(P.checkinCold, v, values));
     }
     if (o.reason === "fresh_listing") {
       // The street name, never the house number, like the first text.

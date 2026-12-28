@@ -258,6 +258,11 @@ test("with the voice check off, a check-in that now repeats our last text still 
 
 /* ---------- our own word ---------- */
 
+// "After the new year" is said in the fall. Said in the last two weeks of
+// December it is under OUR_CHECK_BACK_MIN_DAYS, the conversation's next turn
+// and not a clock, so these texts carry a fall date and not today's.
+const IN_THE_FALL = "2026-11-09T18:00:00.000Z";
+
 test("an agent we told we'd check back in a couple months hears nothing for 60 days", async () => {
   const loc = "loc-our-word";
   _resetJobs();
@@ -282,7 +287,7 @@ test("an agent we told we'd check back in a couple months hears nothing for 60 d
   assert.equal(evaluateAgent(cadenceOnly, pulseCtx(NOW + 61 * DAY)).status, "due");
 
   // Matt's own text says the same thing: the same clock.
-  await notePromiseInHandText({ store, locationId: loc, contactId: "c-moss", text: "All good, I'll check back after the new year.", at: new Date(NOW).toISOString() });
+  await notePromiseInHandText({ store, locationId: loc, contactId: "c-moss", text: "All good, I'll check back after the new year.", at: IN_THE_FALL });
   const [hand] = await store.listContactEvents(loc, "c-moss", { types: ["checkin_requested"], limit: 5 });
   assert.equal(hand?.data?.ours, true);
   assert.match(hand.data.phrase, /new year/);
@@ -326,7 +331,7 @@ test("a buyer Matt tells he'll check back after the new year isn't filed as an a
   const loc = "loc-our-word-buyer";
   await recordEvent({ store, locationId: loc, contactId: "c-wren", party: "investor", type: "note", at: ago(3), source: "operator", data: { note: "buys in the north end" } });
   assert.equal((await store.getContactProfile(loc, "c-wren")).party, "investor");
-  await notePromiseInHandText({ store, locationId: loc, contactId: "c-wren", text: "No rush, I'll check back after the new year.", at: new Date(NOW).toISOString() });
+  await notePromiseInHandText({ store, locationId: loc, contactId: "c-wren", text: "No rush, I'll check back after the new year.", at: IN_THE_FALL });
   const profile = await store.getContactProfile(loc, "c-wren");
   assert.equal(profile.party, "investor", "still a buyer");
   assert.deepEqual(profile.facts?.checkinEvery || [], []);
