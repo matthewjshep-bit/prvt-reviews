@@ -116,14 +116,12 @@ const LEGACY = new Set([...LEGACY_DEFAULT_OPENER_EXAMPLES, ...PREVIOUS_DEFAULT_O
 // where "circling back on {address}" drew 34% replies and none. The second
 // names none, so it is also the spare when there's no address. A step with
 // no text of its own uses shared/standard-texts.js NUDGE_TEXTS.
-// 2026-11-09 (the voice audit, Matt: check-ins that read like him): day 2
-// is one of eight texts (DAY_TWO_TEXTS), each naming the house, one picked
-// per agent by the contact id (shared/standard-texts.js standardText), as
-// long as follow-up 1 is still the first of them. "circling back" stays in
-// that first one only, the one place it earned its keep (34% replies, no
-// STOPs); "TLC" and "on or off market" are gone. Follow-up 2 names no house,
-// so it is also the spare when there's no address. Pools "v1" goes back to
-// the two below (LEGACY_DEFAULT_FOLLOW_UP_TEXTS).
+// 2026-11-09 to 2026-12-28 day 2 was one of the eight below, one picked per
+// agent. The first, "circling back" on the house, drew about twice the
+// replies of the others, so it is follow-up 1 for everyone again; the rest are
+// kept so the scoreboard can name them. Follow-up 2 names no house, so it is
+// also the spare when there's no address. Pools "v1" goes back to
+// LEGACY_DEFAULT_FOLLOW_UP_TEXTS.
 export const DAY_TWO_TEXTS = [
   "Hey {first}, circling back on {address}. If it's not one for me, no worries. Got anything rougher?",
   "Hi {first}, if {address} is already in good shape, no worries. Got anything around {town} that isn't?",

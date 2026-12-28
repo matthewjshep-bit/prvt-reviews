@@ -10641,6 +10641,15 @@ could fall out of it. It now walks `checkin_requested` and `checkin_sent`
 whole, then reads texts and calls per contact only for a request that is
 due. A capped read that still decides a send sets `truncated` on the run.
 
+**One first text for everyone (2026-12-28).** Every first text is one of the
+saved ones (`outreachAutopilot.opener.examples`), in every county, whether the
+listing is up or came down lately, and on a focus county's ping. Pierce's own
+texts (since 10-26) and the recent listers' (since 11-09) went out over the
+saved one, with fewer replies; they are retired and kept only so the
+scoreboard can name them. A saved text with a blank we can't fill (no town)
+gives way to a default that needs only the address (`opener_default`). Day 2
+is follow-up 1 as saved, not one of eight.
+
 **The texts are Matt's own (2026-10-17).** The first text, its 14-day
 follow-up (`outreach_nudge`) and the plain agent check-in are fixed texts in
 his voice, filled in (`shared/standard-texts.js`), not written by the model:

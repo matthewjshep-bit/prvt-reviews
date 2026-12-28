@@ -54,7 +54,8 @@ test("the model still learns only short first texts: a long saved one isn't its 
   assert.deepEqual(openerVoice(normalizeOpener({ examples: [MATTS, short] })), [short]);
   const o = outboundDescriptor({ kind: "outreach_open", offer: null, saved: { outreachAutopilot: { opener: { examples: [MATTS] } } }, subject: { address: "1 Elm St, Kent, WA" } });
   assert.deepEqual(o.templates, [MATTS]);
-  assert.equal(standardText({ kind: "outreach_open", outbound: { ...o, county: "" }, name: "Dana" }), null, "no county to name: the model writes that one");
+  // A blank we can't fill: a default that needs only the address, never the model.
+  assert.equal(standardText({ kind: "outreach_open", outbound: { ...o, county: "" }, name: "Dana" }).set, "opener_default");
 });
 
 test("around the city, not the county: {{contact.city}} or {town} is the listing's town", async () => {

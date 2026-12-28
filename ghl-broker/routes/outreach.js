@@ -36,7 +36,7 @@ import { scrubMessage } from "../app-errors.js";
 import { scoreListing, medianPricePerSqft, distressSignals, meetsDistressRule, DISTRESS_RULES, OLD_HOUSE_YEAR, medianIndex, offMarketListings, OFF_MARKET_WITHIN_DAYS, recentListings, RECENT_LISTERS_DAYS } from "../outreach-score.js";
 import { zillowUrl } from "../shared/us-address.js";
 import { findCounty, listingInCounty } from "../shared/us-counties.js";
-import { countyName, firstTextHook } from "../shared/outreach-opener.js";
+import { countyName, firstTextHook, normalizeOpener } from "../shared/outreach-opener.js";
 import { isRuralLot, RURAL_LOT_ACRES } from "../shared/asset-type.js";
 import { previewProactive, machineRoomToday, conversationConfig } from "../reply-agent.js";
 import { runOptOutBackfill } from "../opt-out.js";
@@ -1713,7 +1713,7 @@ export default function createOutreachRouter({ resolveLocation, firstTouch = nul
       const noPhone = all.filter((x) => !(x.contactId || x.doc?.ghl?.contactId) && !x.doc?.phone).length;
       const samples = r.fresh.slice(0, 2).map((x) => {
         const hook = firstTextHook(x.doc, { county: r.key });
-        return standardText({ kind: "outreach_open", outbound: { mode: "template", pastListing: true, address: hook.address, city: hook.city },
+        return standardText({ kind: "outreach_open", outbound: { mode: "template", templates: normalizeOpener(saved.outreachAutopilot?.opener).examples, pastListing: true, address: hook.address, city: hook.city, county: hook.county },
           name: x.doc?.name || "", contactId: x.agentKey })?.text || "";
       }).filter(Boolean);
       res.json({ ok: true, ...r.stats, inBatch: all.length, alreadyInGhl: inGhl, noPhone, pickable: r.fresh.length, samples, warnings: r.warnings });

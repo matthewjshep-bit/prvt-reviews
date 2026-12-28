@@ -57,7 +57,7 @@ const { default: createOutreachRouter } = await import("./routes/outreach.js");
 const { recentListings } = await import("./outreach-score.js");
 const { outboundDescriptor } = await import("./reply-agent.js");
 const { firstTextHook } = await import("./shared/outreach-opener.js");
-const { standardText, PAST_LISTING_TEXTS } = await import("./shared/standard-texts.js");
+const { standardText } = await import("./shared/standard-texts.js");
 const { freshListingFor, normalizeAgentPulse } = await import("./shared/agent-pulse.js");
 const { startOutreachSweep, normalizeOutreachAutopilot, _resetJobs, PAGES_CURSOR } = await import("./outreach-sweep.js");
 
@@ -92,26 +92,21 @@ test("a Pierce agent whose 1962 listing sold last month is in the batch, with th
   assert.ok(listingRows.every((x) => x.doc.pastListing === true));
 });
 
-test("the first text asks about the listing we wrote about first, then for another one", () => {
+test("a recent lister gets the saved first text, not one of their own", () => {
   const doc = { brokerage: "Tacoma Realty", listingCount: 1, hook: { address: "1 Yakima Ave, Tacoma, WA 98405", county: "Pierce", city: "Tacoma", pastListing: true, removedDate: day(30) } };
   const hook = firstTextHook(doc);
   assert.equal(hook.pastListing, true);
-  const o = outboundDescriptor({ kind: "outreach_open", offer: null, saved: {}, subject: { address: hook.address, county: hook.county, city: hook.city, house: hook } });
+  const saved = { outreachAutopilot: { opener: { examples: ["Hi {first}, came across your listing at {address}, looking around {town}. Is this one a bit of a project?"] } } };
+  const o = outboundDescriptor({ kind: "outreach_open", offer: null, saved, subject: { address: hook.address, county: hook.county, city: hook.city, house: hook } });
   assert.equal(o.pastListing, true);
-  for (let variant = 0; variant < PAST_LISTING_TEXTS.length; variant++) {
-    const t = standardText({ kind: "outreach_open", outbound: { ...o, variant }, name: "Robin Lister" });
-    assert.equal(t.set, "past_listing");
-    assert.match(t.text, /^(Hi|Hey) Robin, /, t.text);
-    assert.match(t.text, /your listing at 1 Yakima Ave/, t.text);
-    assert.doesNotMatch(t.text, /came off|off the market|still hoping|you had/i, t.text);
-    assert.match(t.text, /good flip|need real work/i, "it asks about that listing");
-    assert.match(t.text, /\bor\b.*\banother\b/i, "and for another one if it isn't");
-    assert.equal((t.text.match(/\?/g) || []).length, 1, "one question");
+  for (const mode of ["template", "ai"]) for (let variant = 0; variant < 4; variant++) {
+    const t = standardText({ kind: "outreach_open", outbound: { ...o, mode, variant }, name: "Robin Lister" });
+    assert.equal(t.set, "opener");
+    assert.equal(t.text, "Hi Robin, came across your listing at 1 Yakima Ave, looking around Tacoma. Is this one a bit of a project?");
   }
-  const ai = standardText({ kind: "outreach_open", outbound: { ...o, mode: "ai", variant: 0 }, name: "Robin Lister" });
-  assert.equal(ai.set, "past_listing", "the model has no words for a house that's gone: the fixed text either way");
   const noTown = standardText({ kind: "outreach_open", outbound: { ...o, city: "", variant: 0 }, name: "Robin Lister" });
-  assert.match(noTown.text, /fix up houses locally/, "no town on record: the line that doesn't name one");
+  assert.equal(noTown.set, "opener_default", "no town on record: a default that names only the address");
+  assert.match(noTown.text, /your listing at 1 Yakima Ave/);
 });
 
 test("a recent lister's follow-up never asks whether that listing needs work", () => {
