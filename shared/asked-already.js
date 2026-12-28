@@ -37,11 +37,11 @@ const MONEY = String.raw`(?:\$\s?\d[\d,.]*\s?[kKmM]?|\b\d{3}\s?[kK]\b|\b\d{1,3},
 // Their number, not the list price: "listed at 525" is where they started, and
 // what the seller is hoping for is still worth asking.
 const WANTS = String.raw`(?:wants?|wanting|hoping|hopes?|takes?|accept|gets?|needs?|looking\s+(?:for|to\s+(?:get|net))|bottom(?:\s+line)?|firm\s+at|at\s+least|minimum|nets?|happy\s+with|go\s+for|sell\s+(?:for|at|it\s+for|(?:it|the\s+\w+)\s+for)|let\s+it\s+go\s+for|price\s+(?:around|of|is))`;
-const PRICE_SAID = new RegExp(String.raw`\b${WANTS}\s+(?:[\w'-]+\s+){0,5}?${MONEY}|${MONEY}\s*(?:is\s+)?(?:firm|minimum|or\s+better|(?:is\s+)?(?:the|their|his|her)\s+(?:number|bottom|floor)|would\s+(?:do|get)\s+it)\b|^\s*(?:probably\s+|maybe\s+|i'?d\s+say\s+)?(?:around|about|roughly|somewhere|in\s+the)\s+(?:the\s+|around\s+)?${MONEY}`, "i");
+const PRICE_SAID = new RegExp(String.raw`\b${WANTS}\s+(?:[\w'-]+\s+){0,5}?${MONEY}|${MONEY}\s*(?:is\s+)?(?:firm|minimum|or\s+better|(?:is\s+)?(?:the|their|his|her)\s+(?:number|bottom|floor)|would\s+(?:do|get)\s+it)\b|\bpurchase(?:\s+price)?\s+(?:is\s+)?(?:set\s+)?(?:at\s+)?${MONEY}|${MONEY}\s+purchase\b|^\s*(?:probably\s+|maybe\s+|i'?d\s+say\s+)?(?:around|about|roughly|somewhere|in\s+the)\s+(?:the\s+|around\s+)?${MONEY}`, "i");
 const NOT_THEIR_PRICE = /\b(?:won'?t|wouldn'?t|never|can'?t|could\s+(?:go|sell|get|be)|you(?:'d|\s+could|\s+can)|list(?:ed|ing)?|arv|value[ds]?|comps?|sold|appraised?|zestimate|owe[sd]?|payoff|mortgage|repairs?|rehab|worth|fixed\s+up|bought|paid|purchased|rent(?:s|ed)?|roof|budget|remodel|april|may|on\s+paper|more\s+than)\b/i;
 // A time beside what the seller does with it: "needs to close by the end of
 // January", "no rush". A time on its own is usually about something else.
-const A_TIME = String.raw`(?:asap|right\s+away|immediately|quick(?:ly)?|fast|(?:by|before|after|until|in|within|early|late|mid|end\s+of|beginning\s+of)\s+(?:the\s+)?(?:(?:end|middle|first)\s+of\s+(?:the\s+)?)?(?:next\s+(?:week|month|year)|week|month|year|spring|summer|fall|winter|holidays|new\s+year|january|february|march|april|may|june|july|august|september|october|november|december)|\d+[\s-]+(?:to\s+\d+\s+)?(?:day|week|month)s?)`;
+const A_TIME = String.raw`(?:asap|right\s+away|immediately|quick(?:ly)?|fast|(?:this|next)\s+(?:coming\s+)?(?:week|month|year)|(?:by|before|after|until|in|within|early|late|mid|end\s+of|beginning\s+of)\s+(?:the\s+)?(?:(?:end|middle|first)\s+of\s+(?:the\s+)?)?(?:next\s+(?:week|month|year)|week|month|year|spring|summer|fall|winter|holidays|new\s+year|january|february|march|april|may|june|july|august|september|october|november|december)|\d+[\s-]+(?:to\s+\d+\s+)?(?:day|week|month)s?)`;
 const SELLERS_MOVE = String.raw`(?:(?:needs?|wants?|has|have|hoping|looking|would\s+like|prefers?)\s+(?:it\s+)?(?:to\s+)?(?:be\s+)?(?:close[ds]?|closing|move|moved|be\s+out|out|sell|sold|gone|done))`;
 const TIMING_SAID = new RegExp(String.raw`\b${SELLERS_MOVE}\b[^.?!\n]{0,30}?\b${A_TIME}\b|\b(?:seller|owner|they|she|he)\b[^.?!\n]{0,30}\b(?:no|not\s+in\s+(?:a|any))\s+(?:rush|hurry)\b|^\s*no\s+(?:rush|hurry)\b[^.?!\n]{0,20}\b(?:on\s+their|seller|for\s+them)\b|\bflexible\s+on\s+(?:timing|close|closing|the\s+close|time)\b`, "i");
 const OCCUPANCY_SAID = /\b(?:it'?s|it\s+is|house\s+is|home\s+is|place\s+is|property\s+is|currently|sitting)\s+(?:\w+\s+){0,2}(?:vacant|empty|occupied|rented|tenant)\b|^\s*(?:vacant|empty|occupied)\b|\b(?:tenants?|seller|owner|family)\s+(?:is\s+|are\s+)?(?:still\s+|currently\s+)?(?:living|lives?)\s+(?:there|in\s+it)\b|\bnot\s+living\s+there\b|\bnobody\s+(?:lives|living)\b|\btenant[\s-]occupied\b/i;
@@ -114,6 +114,8 @@ export function turnsIn(transcript = "") {
 
 // How far back an answer still counts as the last word on it.
 export const ANSWER_DAYS = 21;
+// Told us before we ever asked: a short window, since nothing ties it to our question.
+const UNASKED_DAYS = 3;
 const WORDS = { price: "what the seller wants", work: "what it needs", timing: "the seller's timing", occupancy: "whether it's empty" };
 const newHouse = (t) => streetMentions(t).length > 0 || /https?:\/\/|\banother\s+(?:one|house|property|listing)\b|\b(?:new|different)\s+(?:one|house|property|listing)\b/i.test(t);
 
@@ -140,8 +142,7 @@ export function askedAlready({ reply = "", transcript = "", inbound = "", now = 
     if (out.has(kind)) continue;
     let asked = -1;
     turns.forEach((t, i) => { if (t.who === "us" && asksFor(t.text).includes(kind)) asked = i; });
-    if (asked < 0) continue;
-    const after = turns.slice(asked + 1);
+    const after = asked >= 0 ? turns.slice(asked + 1) : turns.filter((t) => now - Date.parse(t.at) <= UNASKED_DAYS * 86400000);
     const answeredAt = after.findIndex((t) => t.who === "them" && answersIn(t.text).includes(kind));
     if (answeredAt < 0) continue;
     if (after.slice(answeredAt).some((t) => newHouse(t.text))) continue;

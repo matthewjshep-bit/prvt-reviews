@@ -7073,6 +7073,40 @@ one check, and the later check-in branches import its words (`VOICE_RULE`,
   timeline note ("dropped, not sent: reads like a machine: …") or holds it on
   the Desk ("held: reads like a machine: …"); count them.
 
+### Replies that read like a form (the 2026-12-28 voice audit)
+
+Matt: the bot "needs to sound human, have some personality, humor", whoever it
+is talking to. Read against 243 replies it sent in ten days: 4% carried a light
+line, a third opened on a worn acknowledgement ("no worries", "makes sense",
+"appreciate"), and the pair "what's the seller looking to get, and how soon do
+they need to close?" is what one agent answered with "you are either 100%
+committed to your script or you are good AI".
+
+- **The scripted line gives way** (`keepsOwnWords`, `shared/flip-read.js`).
+  The qualify step swapped in a fixed question or pass whatever the model
+  wrote. The model's words now go when they already do that job: ask how rough
+  the house is, or pass and ask for the next one, with no number promised. The
+  stage, the underwrite hold and the gates are the same.
+- **Stock openers come off** (`trimStockOpener`, `shared/voice.js`). "Sounds
+  good, whenever you get to it" goes as "Whenever you get to it". The voice
+  check then reads what is left, unchanged. More replies pass, so more go by
+  themselves: 38 of 109 replies it caught in the audit window.
+- **New tells, replies only:** their answer filed back ("485k noted", "Got the
+  address"), the seller's price and timing asked in one text, and a claim to be
+  a real person ("still real"). Each earns the one rewrite, then waits.
+- **"You sound like AI" is heard in more words** (`AI_COMPLAINT_RX`): three out
+  of three real ones went by it and the bot answered them. They wait for Matt.
+- **Asked and answered** (`shared/asked-already.js`): "375k purchase" is a
+  price, "close this coming week" is a timing, and something they said in the
+  last 3 days counts even when we had never asked.
+- **The prompt:** answer this text and not its category; no checklist; a
+  holiday, an illness or a joke gets answered without a pitch behind it. The
+  "more" personality level covers buyers and builders as well as agents. A
+  homeowner gets warmth, and a joke only if they made one first.
+- **How it sounded** (`shared/voice-score.js`): a line per party on Automation
+  → Bot replies → History, counted on load from the drafts in the window. Counts
+  only. The light-touch count is a word list, so read it as a trend.
+
 ### Phone calls as an inbound
 
 A finished call runs the same pipeline a text does. Wiring, in GHL:

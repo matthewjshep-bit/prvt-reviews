@@ -12,6 +12,7 @@ import { Loader2, Power } from "lucide-react";
 import { INTENT_LABEL, normalizeConversationAi, starterConfig } from "@shared/conversation-ai.js";
 import { VERDICT_LABEL, readSpanNote } from "@shared/graduation.js";
 import { outcomeRows, promptLine } from "@shared/reply-outcomes.js";
+import { voiceScoreLine } from "@shared/voice-score.js";
 import { getConversationAi, getConversationHistory, getReplyDrafts, getSettings, listOffers, listWorkflows, saveConversationAi, setConversationEnabled } from "./api.js";
 import { autoAcceptCeiling } from "@shared/auto-accept.js";
 import { autoPricingOn, fmtMoney } from "@shared/offer-calc.js";
@@ -423,6 +424,10 @@ export function HistorySection({ history, days, setDays, onRefresh, onPromote, s
       )}
 
       <OutcomesNote outcomes={history.outcomes} />
+      {[["agent", "Agents"], ["investor", "Buyers"]].map(([k, label]) => {
+        const line = voiceScoreLine(history.voice?.[k], label);
+        return line ? <p key={k} className="mb-3 text-xs text-slate-500">How it sounded. {line}</p> : null;
+      })}
 
       {graduation && (
         <div className="mb-4 grid gap-3 lg:grid-cols-2">

@@ -196,9 +196,9 @@ export function saysRealWork(text = "", { agentRehab = 0 } = {}) {
 // 2026-11-09 (the voice audit): without the "Good to know." / "Appreciate
 // it." / "Helpful, thanks." openers HUMAN bans, which ran on every one.
 export const QUALIFY_ASKS = [
-  "Is it big-ticket stuff like roof, foundation or systems, or more paint and flooring? And what's got the seller selling?",
-  "Honest read, real repairs like roof, foundation or systems, or more of a refresh? And what's the seller's situation?",
-  "What's it actually need, the big stuff like roof or foundation, or mostly cosmetic? And what's the story with the seller?",
+  "How rough is it, the big stuff like roof or foundation, or mostly old carpet and paint? And what's got the seller moving?",
+  "Is this a real project, big-ticket stuff like roof or systems, or does it just need a refresh? And what's the seller's story?",
+  "What are we walking into, the big stuff like roof or foundation, or is it mostly just dated? And why's the seller selling?",
 ];
 // Our question in a thread, whichever wording went (or a hand-edited one
 // that kept its shape).
@@ -215,16 +215,16 @@ export const QUALIFY_ASK_RX = /\b(?:big[\s-]ticket\s+stuff|real\s+repairs\s+like
 // 2026-11-09: each ends on the question (Matt's 10-21 NEXT ONE rule), with
 // no stock opener and no "I'm all ears" or "I'd love a look".
 export const QUALIFY_PASSES = [
-  "Thanks for letting me know. Sounds a bit too nice for us. Got anything that needs real work, on or off-market?",
-  "Sounds lighter than what we usually go for. Any fixers on your radar, listed or off-market?",
-  "Thanks, that's not quite distressed enough for us. Anything coming that needs real work, on or off-market?",
+  "Sounds a bit too nice for us, which is a weird thing to complain about. Got anything that needs real work, on or off-market?",
+  "Too nice for me, I only know what to do with the rough ones. Got any other fixers coming up, listed or off-market?",
+  "Not quite distressed enough for us, but good for the seller. Anything coming that needs real work, on or off-market?",
 ];
 // After our pass, a house that still doesn't qualify (move "closed"): three,
 // in turn, so one agent never gets the same one twice. Until 2026-11-09 it
 // was "Appreciate it. Keep me in mind if anything rougher comes up." every
 // time, which asks nothing.
 export const QUALIFY_CLOSED = [
-  "Thanks for the straight answer. Sounds too clean for me. Got anything rougher on your end?",
+  "Still sounds too clean for me. Got anything rougher on your end?",
   "Sounds like that one's in good shape already. Anything coming that needs real work?",
   "That one's more finished than I go for. Any older ones on deck that need a lot?",
 ];
@@ -426,6 +426,29 @@ export function bankSaleIn(text = "") {
 
 // Matt's own words for it.
 export const BANK_SALE_PASS = "Hey, yeah, we don't like to touch those. We're going to pass on it.";
+
+// A question of ours about what shape the house is in.
+const SHAPE_Q_RX = /\b(?:how\s+rough|roof|foundation|systems|cosmetic|refresh|big[\s-]ticket|what\s+(?:does\s+it|'?s\s+it)\s+(?:actually\s+)?need|condition|shape)\b[^?]{0,120}\?/i;
+const NUMBER_PROMISE_RX = /\bunderwrit\w*|\brun(?:ning)?\s+(?:the|our|my|some|those)?\s*numbers\b|\bget\s+(?:back\s+to\s+you|you\s+a\s+number)\b|\bour\s+number\b|\boffer\b/i;
+const NEXT_HOUSE_Q_RX = /\b(?:any(?:thing|\s+(?:other|older|fixers?|ugly|rough\w*))?|got|have|other|another|else)\b[^?]{0,100}\?\s*$/i;
+/**
+ * keepsOwnWords({ move, reply }) → true when the model's reply already does
+ * the scripted line's job, so it goes instead.
+ *
+ * Until 2026-12-28 the script always won: an agent with a last-minute deal at
+ * 375 and a 575 resale got "Honest read, real repairs like roof, foundation or
+ * systems, or more of a refresh?", and "it depends on your highest and best
+ * use" got "Sounds too clean for me". The steps themselves don't change: no
+ * underwrite, no number, the same stage on the draft.
+ */
+export function keepsOwnWords({ move = "", reply = "" } = {}) {
+  const t = String(reply || "").trim();
+  if (!t || NUMBER_PROMISE_RX.test(t)) return false;
+  const questions = (t.match(/\?/g) || []).length;
+  if (move === "ask") return questions >= 1 && questions <= 2 && SHAPE_Q_RX.test(t) && !ourReplyPasses(t);
+  if (move === "pass" || move === "closed") return questions === 1 && ourReplyPasses(t) && NEXT_HOUSE_Q_RX.test(t);
+  return false;
+}
 
 /** photosPassReply({ variant, callAsk }) → our pass on it, asking for their other houses. */
 export function photosPassReply({ variant = 0, callAsk = false } = {}) {
