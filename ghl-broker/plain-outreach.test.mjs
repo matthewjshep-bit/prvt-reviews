@@ -358,6 +358,25 @@ test("a first text about a house in Seattle doesn't say Seattle twice", () => {
   assert.match(text("King", "Seattle", "WA", once), /I'm in Seattle\./);
 });
 
+// 2026-12-28, Matt's new first text: "Looks like the listing has been on for a while."
+test("only an agent whose listing has been up a month is told it's been on for a while", () => {
+  const saved = { outreachAutopilot: { opener: { examples: ["Hi {first}, came across your listing at {address}. I'm a local flipper and looking for my next project in {town}. Looks like the listing has been on for a while. Is this one a bit of a project, or pretty turnkey? And if you've got other fixers on your radar, I'm all ears."] } } };
+  const house = { address: "9 Oak St, Kent, WA 98031", county: "King", city: "Kent", state: "WA" };
+  const text = (hookDom, extra = {}) => standardText({ kind: "outreach_open", name: "Robin Agent",
+    outbound: outboundDescriptor({ kind: "outreach_open", offer: null, saved, subject: { ...house, hookDom, house: { ...house, ...extra } } }) }).text;
+  const withLine = "Hi Robin, came across your listing at 9 Oak St. I'm a local flipper and looking for my next project in Kent. Looks like the listing has been on for a while. Is this one a bit of a project, or pretty turnkey? And if you've got other fixers on your radar, I'm all ears.";
+  const without = withLine.replace(" Looks like the listing has been on for a while.", "");
+  assert.equal(text(30), withLine);
+  assert.equal(text(12), without);
+  assert.equal(text(0), without, "age unknown");
+  assert.equal(text(90, { pastListing: true }), without, "it came down");
+  assert.equal(text(90, { offMarket: true }), without);
+  const ping = (dom) => standardText({ kind: "agent_pulse", name: "Robin", outbound: outboundDescriptor({ kind: "agent_pulse", offer: null, saved,
+    subject: { reason: "fresh_listing", segment: "cold", address: house.address, listing: { street: "9 Oak St", ...house, dom, focus: true } } }) }).text;
+  assert.equal(ping(60), withLine);
+  assert.equal(ping(10), without);
+});
+
 test("a check-in with something real to say — a house they mentioned, a deal we closed, Matt's 15 — is still written for them", () => {
   const pulse = (subject) => outboundDescriptor({ kind: "agent_pulse", offer: null, saved: {}, subject: { reason: "general", ...subject } });
   for (const subject of [{ hook: { kind: "mentioned", street: "Birch St" } }, { reason: "deal_thanks" }, { forMatt: true }, { reason: "off_market_listing", listing: { street: "Elm" } }]) {

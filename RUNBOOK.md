@@ -10650,7 +10650,9 @@ scoreboard can name them. A saved text with a blank we can't fill (no town)
 gives way to a default that needs only the address (`opener_default`). Day 2
 is follow-up 1 as saved, not one of eight. For a listing in the city we say
 we're in, "I'm in Seattle … around Seattle" goes as "I'm local … around
-Seattle" (Bend and Portland the same).
+Seattle" (Bend and Portland the same). A sentence saying the listing has "been
+on for a while" goes only when it is still up and 30 or more days old
+(`UP_A_WHILE_DAYS`); otherwise that sentence is left out.
 
 **The texts are Matt's own (2026-10-17).** The first text, its 14-day
 follow-up (`outreach_nudge`) and the plain agent check-in are fixed texts in
