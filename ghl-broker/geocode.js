@@ -270,6 +270,14 @@ async function censusGeocode(q, want) {
   return null;
 }
 
+/** housesOnStreet("819 S Rose St, WA") → every house in the state on that line, with its town and ZIP. Throws when Census doesn't answer. */
+export async function housesOnStreet(q) {
+  const j = await getJson(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(q)}&benchmark=Public_AR_Current&format=json`, CENSUS_TIMEOUT);
+  if (!j?.result) throw new Error("Census didn't answer");
+  const want = parseUsAddress(q);
+  return (j.result.addressMatches || []).map((m) => m.matchedAddress).filter((m) => m && censusAgrees(want, m)).map(censusLabel);
+}
+
 // TIGER will reach for a neighbouring street when the one you asked for has no
 // range covering that number: "1234 NE 8th Street, Renton, WA" comes back as
 // "1234 N 8TH ST, RENTON, WA 98057", a different street in a different ZIP.

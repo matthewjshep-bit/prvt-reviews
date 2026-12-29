@@ -64,7 +64,7 @@ test("Grok gets the job and the address, never who the agent is", async () => {
   assert.equal(sent[0].init.headers.Authorization, "Bearer hook-key");
 });
 
-test("a house named twice at once is one run, and not again for a month", async () => {
+test("a house named twice at once is one run, and not again the same day", async () => {
   const l = loc();
   sent.length = 0;
   await Promise.all([start(l), start(l, { address: "14416 369th Avenue SE, Sultan, WA 98294" })]);
@@ -221,15 +221,14 @@ test("a number that isn't dollars is refused, one missing gives no offer, and a 
 const uwDraft = (locationId, address, over = {}) => store.createOffer({ locationId, contactId: "a1", address, status: "draft", cashAmount: null, draft: { address, inputs: {} },
   autoUnderwrite: { draftOnly: true, held: ["ready for your comps — you price it"] }, ...over });
 
-test("every unpriced draft an agent's house made is looked at, a few at a time, and the ones that aren't ours to price are not", async () => {
+test("every draft of an agent's house is looked at, a few at a time", async () => {
   const L = loc();
   for (const k of [1, 2, 3, 4]) await uwDraft(L, `${k}00 Birch St, Kent, WA 98031`);
-  await uwDraft(L, "500 Birch St, Kent, WA 98031", { asset: { type: "sfr", lane: "luxury" } });
-  await uwDraft(L, "600 Birch St, Kent, WA 98031", { cashAmount: 300000 });
+  await uwDraft(L, "500 Birch St, Kent, WA 98031", { underwriteModel: "lot" });
   await uwDraft(L, "700 Birch St, Kent, WA 98031", { status: "new" });
   await uwDraft(L, "Birch St, Kent, WA 98031");
   const old = await uwDraft(L, "800 Birch St, Kent, WA 98031");
-  await store.updateOffer(old.id, { ...old, createdAt: new Date(Date.now() - 30 * 86400000).toISOString() });
+  await store.updateOffer(old.id, { ...old, createdAt: new Date(Date.now() - 90 * 86400000).toISOString() });
   assert.deepEqual(await startMissingVisuals({ store, locationId: L, deps }), { started: 3, fed: 0, waiting: 1 });
   assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 0, "three are open");
   const [j, ...rest] = await store.listVisualJobs(L, {});
@@ -307,6 +306,52 @@ test("one block stopped every house for a day; now one house tries again in an h
   assert.match((await next(6)).skipped, /paused/, "then the day");
   now += 5 * 3600000;
   assert.equal((await next(6)).job.status, "running");
+});
+
+test("a priced draft, one started by hand and a luxury lot were never looked at; now they are, and their own numbers stay", async (t) => {
+  const s = await serve(t);
+  const L = loc();
+  await store.saveOfferSettings(L, FORMULA);
+  const rows = [
+    await uwDraft(L, "10 Alder St, Kent, WA 98031", { cashAmount: 300000 }),
+    await uwDraft(L, "20 Alder St, Kent, WA 98031", { autoUnderwrite: undefined, contactId: null, draft: { letterTerms: [], inputs: { arv: "480,000" } } }),
+    await uwDraft(L, "30 Alder St, Kent, WA 98031", { asset: { type: "sfr", lane: "luxury" } }),
+  ];
+  const before = await Promise.all(rows.map((r) => store.getOffer(r.id)));
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 3);
+  for (const j of await store.listVisualJobs(L, {})) await finish(s, j);
+  await startMissingVisuals({ store, locationId: L, deps });
+  assert.deepEqual(await Promise.all(rows.map((r) => store.getOffer(r.id))), before);
+});
+
+test("a house that came up again was never looked at twice; a new draft days later gets a fresh look", async () => {
+  const L = loc();
+  let now = Date.now();
+  const at = { ...deps, now: () => now };
+  const go = () => startMissingVisuals({ store, locationId: L, deps: at });
+  await uwDraft(L, HOUSE);
+  assert.equal((await go()).started, 1);
+  const [j] = await store.listVisualJobs(L, {});
+  await store.moveVisualJob(j.id, ["running"], "review", { numbers: { arv: 500000, rehab: 80000, notes: "" } });
+  now += 5 * 86400000;
+  assert.equal((await go()).started, 0, "the same draft isn't run every few days");
+  const again = await uwDraft(L, HOUSE, { contactId: "a2" });
+  await store.updateOffer(again.id, { ...again, createdAt: new Date(now).toISOString() });
+  assert.deepEqual(await go(), { started: 1, fed: 1, waiting: 0 }, "the old numbers now, a new look on the way");
+});
+
+test("a street with no town sat there unlooked at; the town is filled in and it goes", async () => {
+  const L = loc();
+  const o = await uwDraft(L, "819 S Rose St");
+  const stuck = await uwDraft(L, "362 Garfield");
+  const mine = await uwDraft(L, "7 Main St", { draft: { letterTerms: [], inputs: { address: "7 Main St", arv: "480,000" } } });
+  const full = { "819 S Rose St": "819 S Rose St, Seattle, WA 98108", "7 Main St": "7 Main St, Kent, WA 98032" };
+  const r = await startMissingVisuals({ store, locationId: L, deps: { ...deps, completeHouse: async (x) => full[x.address] || "" } });
+  assert.equal(r.started, 1);
+  const now = await store.getOffer(o.id);
+  assert.deepEqual([now.address, now.draft.inputs.address, now.autoUnderwrite.typedAddress], [full["819 S Rose St"], full["819 S Rose St"], "819 S Rose St"]);
+  assert.equal((await store.getOffer(stuck.id)).address, "362 Garfield");
+  assert.equal((await store.getOffer(mine.id)).address, "7 Main St", "a form you've started isn't edited under you");
 });
 
 test("a comp down the road read as a mile away because the form's map point was off", async (t) => {
