@@ -227,6 +227,36 @@ test("an agent we told we're passing gets an offer only when a person presses Se
   assert.equal((await store.getOffer(bare.id)).status, "we_passed");
 });
 
+test("a bot reply nobody sent held the offer for days; only one about to leave holds it now", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof", { status: "scheduled", sentAt: null });
+  await drafted();
+  assert.match((await go()).rows[0].why, /on its way/);
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof", { status: "draft", sentAt: null });
+  await drafted();
+  assert.equal((await go()).sent, 1);
+});
+
+test("an offer that was stopped goes when a person names it, once, and never by itself", async () => {
+  await fresh(ON);
+  who = { tags: ["agent"], dnd: true };
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  await go();
+  assert.ok((await store.getOffer(d.id)).grokOffer.stopped);
+  mock.timers.tick(HOUR);
+  assert.equal((await go({ ids: [d.id] })).sent, 0, "still opted out");
+  assert.ok((await store.getOffer(d.id)).grokOffer.stopped);
+  who = { tags: ["agent"] };
+  assert.equal((await go()).sent, 0);
+  assert.equal((await go({ ids: [d.id] })).sent, 1);
+  const o = await store.getOffer(d.id);
+  assert.deepEqual([o.status, o.grokOffer.stopped], ["sent", undefined]);
+  await go({ ids: [d.id] });
+  assert.equal(texts().length, 1);
+});
+
 test("a dry run lists what would go and sends nothing", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof");
@@ -378,5 +408,5 @@ test("a house that already has an offer, or one we passed on, is left alone", ()
   for (const status of ["sent", "we_passed", "unavailable", "new"]) assert.match(threadHold({ drafts, offer, book: [{ id: "o", address: "2210 Quarry Ave N, Shoreline", status }] }).why, /already/);
   assert.equal(threadHold({ drafts, offer, book: [{ id: "o", address: "99 Quarry Ave N, Shoreline, WA", status: "sent" }] }), null);
   assert.match(threadHold({ drafts: [{ ...drafts[0], inbound: "2210 is a tear down, sell to a builder" }], offer }).why, /land/);
-  assert.equal(threadHold({ drafts: [{ ...drafts[0], status: "draft" }], offer }).wait, true);
+  assert.equal(threadHold({ drafts: [{ ...drafts[0], status: "scheduled" }], offer }).wait, true);
 });

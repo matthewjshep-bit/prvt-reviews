@@ -572,7 +572,7 @@ test("a hold names the number it rounded from, so a goodbye said before the roun
 test("we wrote their asking price back to them with \"noted\", and our own lower offer was held as if we had offered it", () => {
   const offer = { id: "n1", contactId: "a", address: "2210 Quarry Ave S, Kent, WA 98032", cashAmount: 340000, createdAt: "2026-12-23T18:39:00Z" };
   const at = (text) => `[2026-12-23 18:41] THEM sms: 485k\n[2026-12-23 18:43] US sms: ${text}`;
-  for (const text of ["485k noted. How soon does the seller need to close?", "Firm at 485k, noted. Is it vacant?", "$485,000 noted"]) {
+  for (const text of ["485k noted. How soon does the seller need to close?", "Firm at 485k, noted. Is it vacant?", "$485,000 noted", "485k all-in makes sense. How soon does the seller need to close?", "485k helps, good to know."]) {
     assert.equal(ourMoveUp(offer, at(text)), null, text);
     assert.equal(paperCheck({ offer, offers: [offer], transcript: at(text) }).ok, true, text);
   }
@@ -580,4 +580,5 @@ test("we wrote their asking price back to them with \"noted\", and our own lower
   // Ours is still ours.
   assert.equal(ourMoveUp(offer, at("We can do 485k.")).amount, 485000);
   assert.equal(ourMoveUp(offer, at("485k noted, we can do 450k.")).amount, 450000);
+  assert.equal(ourMoveUp(offer, at("485k makes sense for us.")).amount, 485000);
 });

@@ -442,7 +442,8 @@ const priceMoney = (text) => { const lows = rangeLows(text); return [...String(t
 // Their price written back to them: "485k noted" (2026-12-29) held our own
 // 339,375 as though we had offered 485. Read out of the thread's quotes only;
 // pricesWeName, which the reply gate asks about the bot's words, still sees it.
-const ECHO_RX = /\$?\b\d[\d,]*(?:\.\d+)?\s?[kKmM]?\b\s*,?\s+(?:is\s+)?noted\b/gi;
+// So did "500k all-in makes sense" (same day), but "300k makes sense for us" is ours.
+const ECHO_RX = /\$?\b\d[\d,]*(?:\.\d+)?\s?[kKmM]?\b\s*,?\s+(?:all[\s-]in\s+)?(?:is\s+noted|noted|helps|makes\s+sense)\b(?!\s+(?:for|to|on|at)\s+(?:us|me|our|my)\b)/gi;
 const withoutEcho = (text) => text.replace(ECHO_RX, "noted");
 
 /**
