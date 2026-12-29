@@ -212,3 +212,9 @@ test("a reply that names a number we've since changed says so, and Send needs a 
   expect(open(requoted)).toContain("an old number of ours");
   expect(open(sent({ cashAmount: 300000 }))).not.toContain("an old number of ours");
 });
+
+test("the pane shows the formula's number on Grok's read as unchecked, and drops it once you price it", () => {
+  const o = draft({ draft: { inputs: { arv: 0, repairs: 0 }, grok: { arv: 500000, rehab: 60000, offer: 275000 } } });
+  expect(draftFigures(o)).toEqual({ arv: 500000, repairs: 60000, asking: 0, ours: 0, formula: 275000 });
+  expect(draftFigures({ ...o, draft: { ...o.draft, grokApplied: true, inputs: { arv: "480,000", repairs: "60,000" } } }).formula).toBe(undefined);
+});

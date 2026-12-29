@@ -7,6 +7,7 @@
 // distance comes from our own geocoder, not from the agent.
 
 import { milesBetween, YEAR_PLACEHOLDER_AT_OR_BEFORE } from "./comp-match.js";
+import { calculateOffers } from "./offer-calc.js";
 import { acrossBetween, barrierName } from "./same-side.js";
 import { addressKey, parseUsAddress } from "./us-address.js";
 
@@ -38,6 +39,28 @@ const facts = (raw = {}) => ({
 });
 
 export const normalizeSubject = (raw) => facts(raw && typeof raw === "object" ? raw : {});
+
+/**
+ * normalizeVisualNumbers({ arv, rehab, rehab_notes }) → { numbers } | { error }
+ *
+ * The Bot's value fixed up and repair cost. Either may be missing (null). A
+ * number too small to be dollars ("450" for 450k) is refused, never guessed at.
+ */
+export function normalizeVisualNumbers(raw = {}) {
+  const given = (v) => v != null && v !== "";
+  const arv = given(raw.arv) ? Math.round(num(raw.arv, 50e6) || 0) : null;
+  const zero = given(raw.rehab) && Number(String(raw.rehab).replace(/[$,\s]/g, "")) === 0;
+  const rehab = !given(raw.rehab) ? null : zero ? 0 : Math.round(num(raw.rehab, 20e6) || 0) || NaN;
+  if (arv !== null && arv < 20000) return { error: "arv must be whole dollars, like 450000" };
+  if (rehab !== null && !(rehab === 0 || rehab >= 500)) return { error: "rehab must be whole dollars, like 60000 (0 only if it needs no work)" };
+  return { numbers: { arv, rehab, notes: text(raw.rehab_notes, 600) } };
+}
+
+/** The offer the saved formula gives on those numbers, or null without both. The Bot never sets the offer. */
+export function visualOffer({ address = "", arv = null, rehab = null, askingPrice = 0, settings = {} } = {}) {
+  if (!(arv > 0) || rehab == null) return null;
+  return Math.round(calculateOffers({ address, arv, repairs: rehab, askingPrice }, settings || {}).offers.cash.amount);
+}
 
 // A real calendar day, or "": "2026-02-31" is not one.
 const dayOf = (v) => {

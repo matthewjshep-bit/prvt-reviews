@@ -5,14 +5,17 @@
 // Never who the agent is or what they said. Back: the connector in
 // routes/visual-underwrite.js. Our code re-checks every comp
 // (shared/visual-underwrite.js) and only passed ones reach the Comps pane.
-// Nothing here prices, texts or offers. Off unless VISUAL_UNDERWRITE_ENABLED=true.
+// Its ARV and rehab go on the house's unpriced draft (feedOffer), where the offer
+// form opens on them and the saved formula gives the number. Nothing here texts,
+// sends or approves a price. Off unless VISUAL_UNDERWRITE_ENABLED=true.
 
 import { fetchBarriers } from "./site-context.js";
 import { geocodeAddress } from "./geocode.js";
 import { recordError } from "./app-errors.js";
 import { barrierLines } from "./shared/same-side.js";
-import { addressKey, parseUsAddress } from "./shared/us-address.js";
-import { checkVisualComp, latestComps, normalizeSubject, visualVerdict } from "./shared/visual-underwrite.js";
+import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
+import { startedByPerson } from "./shared/offer-status.js";
+import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict } from "./shared/visual-underwrite.js";
 
 const HOUR = 3600 * 1000;
 export const RUN_LIMIT_MS = 3 * HOUR;         // no finish by then: timed_out
@@ -73,10 +76,43 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   return { job: await store.getVisualJob(job.id) };
 }
 
+/**
+ * feedOffer({ store, job }) → how many drafts took the numbers
+ *
+ * The Bot's ARV and rehab, on this house's draft as `draft.grok`. Only a draft
+ * nobody and nothing has priced: a person's numbers are never written over, and
+ * a luxury lot isn't priced this way. cashAmount stays empty, so everything that
+ * texts still sees a house with no price until a person saves one.
+ */
+export async function feedOffer({ store, job }) {
+  const n = job?.doc?.numbers;
+  if (!n || (!(n.arv > 0) && n.rehab == null)) return 0;
+  const settings = (await store.getOfferSettings(job.locationId)) || {};
+  const rows = await store.listOffers(job.locationId, { contactId: job.contactId || null, limit: 5000, lean: true });
+  const here = rows.filter((o) => o.status === "draft" && o.address
+    && (addressKey(o.address) === job.addressKey || (job.contactId && oneAgentsHouse(o.address, job.address))));
+  const has = (v) => (Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0) > 0;
+  let fed = 0;
+  for (const row of here) {
+    // The form may be saving this draft right now: write only over the copy we read.
+    for (let i = 0; i < 3; i++) {
+      const was = structuredClone(await store.getOffer(row.id));
+      const d = was?.draft;
+      if (!d || was.status !== "draft" || startedByPerson(was) || d.engine || d.grok?.jobId === job.id
+        || was.asset?.lane === "luxury" || was.underwriteModel || has(d.inputs?.arv) || has(d.inputs?.repairs)) break;
+      const offer = visualOffer({ address: was.address, arv: n.arv, rehab: n.rehab, askingPrice: d.inputs?.askingPrice, settings });
+      const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString() };
+      if (await store.replaceReviewDraft(was, { ...was, draft: { ...d, grok } })) { fed++; break; }
+    }
+  }
+  return fed;
+}
+
 /** Every comp against the rules, then the job's verdict. Safe to run twice. */
 export async function checkVisualJob({ store, id, deps = {} }) {
   const job = await store.getVisualJob(id);
   if (job?.status !== "checking") return job;
+  await feedOffer({ store, job }).catch((err) => recordError(store, { locationId: job.locationId, area: "visual-underwrite", err }));
   const geocode = deps.geocode || geocodeAddress;
   const exact = async (a) => {
     const g = await geocode(a, { minPrecision: "address" }).catch(() => null);

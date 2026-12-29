@@ -72,7 +72,7 @@ const MATCH_CLS = {
 // a hand-ticked chip mean the same thing.
 const ADJ_PRESETS = SITE_PRESETS;
 
-export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "" }) {
+export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "", figures = null, onVisualNumbers = null }) {
   const [state, setState] = useState(initialState?.result || null); // { subject:{lat,lng}, info, comps, estimate, enabled }
   // The buyer-view checks (shared/underwrite-checks.js), when switched on in
   // Settings: the street around the house (OpenStreetMap), today's listings
@@ -552,7 +552,7 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
       )}
 
       <VisualCompsLine address={address} lat={state?.subject?.lat} lng={state?.subject?.lng}
-        onArrived={() => claimNow.current()} />
+        onArrived={() => claimNow.current()} figures={figures} onNumbers={onVisualNumbers} />
 
       {/* Captured comps stand on their own: you can build an ARV entirely from
           Zillow grabs without ever loading the provider's comps (or having a

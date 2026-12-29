@@ -154,3 +154,65 @@ test("a check a deploy killed is done again", async () => {
   assert.equal((await sweepVisualJobs({ store, locationId: l, deps: { ...deps, now: () => Date.now() + 11 * 60000 } })).checked, 1);
   assert.equal((await store.getVisualJob(job.id)).status, "review");
 });
+
+/* ---- its ARV and rehab go on the offer ---- */
+const FORMULA = { underwriteMode: "mao", maoPctOfArv: 70, wholesaleFee: 15000 };
+const draftRow = (locationId, over = {}) => store.createOffer({ locationId, status: "draft", contactId: "agent-secret", address: HOUSE, cashAmount: null,
+  autoUnderwrite: { held: ["ready for your comps"] }, draft: { cashPreview: null, inputs: { address: HOUSE, arv: 0, repairs: 0, askingPrice: 300000 } }, ...over });
+const finish = async (s, job, over = {}) => {
+  const r = await s.call("finish_job", { job_id: job.id, status: "done", map_views: 6, subject, arv: 500000, rehab: 60000, rehab_notes: "Kitchen, roof", ...over });
+  await s.settled();
+  return r;
+};
+
+test("the Bot's ARV and rehab land on the unpriced draft, and our formula answers with the offer", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const row = await draftRow(l);
+  const { job } = await start(l);
+  assert.equal((await finish(s, job)).out.offer, 275000); // 70% of 500k, less 60k and the 15k fee
+  const o = await store.getOffer(row.id);
+  assert.deepEqual([o.draft.grok.arv, o.draft.grok.rehab, o.draft.grok.offer, o.draft.grok.notes], [500000, 60000, 275000, "Kitchen, roof"]);
+  assert.equal(o.status, "draft");
+  assert.equal(o.cashAmount, null, "nothing that texts sees a price until a person saves one");
+  const page = await (await fetch(`${s.base}?location_id=${l}&address=${encodeURIComponent(HOUSE)}`)).json();
+  assert.equal(page.job.numbers.offer, 275000);
+});
+
+test("a draft someone has priced, a luxury lot, a sent offer and another agent's draft are left alone", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const rows = await Promise.all([
+    draftRow(l, { cashAmount: 250000 }),
+    draftRow(l, { draft: { letterTerms: [], inputs: { address: HOUSE, arv: "480,000", repairs: "" } } }),
+    draftRow(l, { asset: { type: "sfr", lane: "luxury" } }),
+    draftRow(l, { status: "sent" }),
+    draftRow(l, { contactId: "someone-else" }),
+    draftRow(l, { address: "9 Oak St, Sultan, WA 98294" }),
+  ]);
+  const { job } = await start(l);
+  await finish(s, job);
+  for (const r of rows) assert.equal((await store.getOffer(r.id)).draft.grok, undefined);
+});
+
+test("a number that isn't dollars is refused, one missing gives no offer, and a block feeds nothing", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const row = await draftRow(l);
+  const { job } = await start(l);
+  assert.match((await finish(s, job, { arv: 500 })).out, /whole dollars/);
+  assert.match((await finish(s, job, { rehab: 60 })).out, /whole dollars/);
+  const half = (await finish(s, job, { rehab: undefined })).out;
+  assert.equal(half.offer, null);
+  assert.match(half.note, /both/);
+  assert.equal((await store.getOffer(row.id)).draft.grok.offer, null);
+
+  const l2 = loc();
+  const row2 = await draftRow(l2);
+  const b = await start(l2);
+  await s.call("finish_job", { job_id: b.job.id, status: "blocked", arv: 500000, rehab: 60000 });
+  assert.equal((await store.getOffer(row2.id)).draft.grok, undefined);
+});

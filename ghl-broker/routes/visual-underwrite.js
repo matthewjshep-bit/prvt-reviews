@@ -14,7 +14,7 @@ import express from "express";
 import { store as liveStore } from "../store.js";
 import { recordError } from "../app-errors.js";
 import { addressKey } from "../shared/us-address.js";
-import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, visualLine } from "../shared/visual-underwrite.js";
+import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, visualLine, visualOffer } from "../shared/visual-underwrite.js";
 import { checkVisualJob, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -34,9 +34,12 @@ export const TOOLS = [
     sold_price: n, sold_date: { ...str, description: "YYYY-MM-DD" }, ...FACTS,
     decision: { ...str, enum: VISUAL_DECISIONS }, reason: { ...str, description: "The visible fact behind the decision" }, notes: str,
   }, ["job_id", "address", "url", "decision", "reason"], WRITES),
-  tool("finish_job", "End the job. Use blocked the moment any site shows a CAPTCHA, login wall or access denial.", {
+  tool("finish_job", "End the job. With done, send your ARV and rehab estimate: the answer is the offer our formula gives on them. Report that number as the offer, not one of your own. Use blocked the moment any site shows a CAPTCHA, login wall or access denial.", {
     job_id: str, status: { ...str, enum: ["done", "blocked", "failed"] }, map_views: { ...n, description: "How many map views you checked" },
     subject: { type: "object", description: "The house's own facts from its listing", properties: FACTS, additionalProperties: false }, reason: str,
+    arv: { ...n, description: "What the house is worth fixed up, in whole dollars, from the comps you kept" },
+    rehab: { ...n, description: "Your repair estimate in whole dollars; 0 only if it needs no work" },
+    rehab_notes: { ...str, description: "What the photos show that the repair number covers" },
   }, ["job_id", "status"], WRITES),
 ];
 
@@ -48,6 +51,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const no = (msg) => Object.assign(new Error(msg), { toolError: true });
 const publicJob = (j) => j && ({
   id: j.id, address: j.address, status: j.status, reason: j.doc.reason || "", counts: j.doc.counts || null, createdAt: j.createdAt,
+  numbers: j.doc.numbers ? { ...j.doc.numbers, offer: j.doc.offer ?? null } : null,
   line: visualLine({ status: j.status, counts: j.doc.counts, reason: j.doc.reason }),
   comps: ["done", "review"].includes(j.status)
     ? (j.doc.comps || []).map((c) => ({ address: c.address, url: c.url, price: c.price, saleDate: c.saleDate, verdict: c.verdict, reason: c.reason,
@@ -99,14 +103,21 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       if (saved == null) throw no(job.status === "running" ? "this job has all the comps it can hold" : `this job is ${job.status}`);
       return { ok: true, saved };
     },
-    async finish_job({ job_id, status, subject, map_views, reason }) {
+    async finish_job({ job_id, status, subject, map_views, reason, arv, rehab, rehab_notes }) {
       const job = await jobFor(job_id);
       const why = String(reason || "").replace(/\s+/g, " ").trim().slice(0, 200);
       if (!["done", "blocked", "failed"].includes(status)) throw no("status must be done, blocked or failed");
+      let numbers = null, offer = null;
+      if (status === "done") {
+        const r = normalizeVisualNumbers({ arv, rehab, rehab_notes });
+        if (r.error) throw no(r.error);
+        if (r.numbers.arv || r.numbers.rehab != null) numbers = r.numbers;
+        if (numbers) offer = visualOffer({ address: job.address, ...numbers, settings: await store.getOfferSettings(job.locationId) });
+      }
       const moved = status === "done"
-        ? await store.moveVisualJob(job.id, ["running"], "checking", { subject: normalizeSubject(subject), mapViews: Math.max(0, Math.floor(Number(map_views)) || 0) })
+        ? await store.moveVisualJob(job.id, ["running"], "checking", { subject: normalizeSubject(subject), mapViews: Math.max(0, Math.floor(Number(map_views)) || 0), ...(numbers ? { numbers, offer } : {}) })
         : await store.moveVisualJob(job.id, ["running"], status, { reason: why });
-      if (!moved) return { ok: true, status: job.status, note: "already finished" };
+      if (!moved) return { ok: true, status: job.status, note: "already finished", offer: job.doc.offer ?? null };
       console.log(`visual comps ${job.id}: ${moved.status}`);
       // Placing the comps on the map takes a while; the Bot isn't kept waiting,
       // and the 15-minute tick redoes a check that dies.
@@ -114,7 +125,7 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
         const p = checkVisualJob({ store, id: job.id, deps }).catch((err) => recordError(store, { locationId: job.locationId, area: "visual-underwrite", err }));
         deps.onCheck?.(p);
       }
-      return { ok: true, status: moved.status };
+      return { ok: true, status: moved.status, ...(status === "done" ? { offer, ...(offer == null ? { note: "no offer: it needs both arv and rehab" } : {}) } : {}) };
     },
   };
 

@@ -1157,8 +1157,14 @@ should load and contact search should return results.
 An agent names a house → the underwrite run (`auto-underwrite.js`, just before 1a, so it also fires while automatic pricing
 is off) starts a visual job beside itself → the broker POSTs `{ job_id, address }` to a Grok Bot routine's webhook → the Bot
 calls back through the connector (`/api/visual-underwrite/mcp`: `get_job`, `submit_comp`, `finish_job`) → our code checks
-every comp → passed comps come out of `/comps/claim` as ticked violet pins, so they move the form's ARV. Nothing here
-prices, texts or offers, and the Bot is never told who the agent is or what they said.
+every comp → passed comps come out of `/comps/claim` as ticked violet pins. Nothing here texts, sends or approves a price, and
+the Bot is never told who the agent is or what they said.
+
+**Its ARV and rehab feed the offer.** `finish_job` takes `arv`, `rehab` and `rehab_notes`, runs them through the saved offer
+formula (`calculateOffers`) and answers the Bot with the offer. `feedOffer` puts them on the house's draft as `draft.grok`: the
+offer form opens on them, and the pane says "$X from Grok's numbers, not checked". Only an unpriced draft takes them: never one
+a person has priced, a luxury lot, or a sent offer. The draft's `cashAmount` stays empty until a person saves the form, so the
+bot and the follow-ups still see a house with no price, whether or not automatic pricing is on.
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
   `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day.
