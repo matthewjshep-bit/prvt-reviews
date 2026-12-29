@@ -1162,14 +1162,14 @@ the Bot is never told who the agent is or what they said.
 
 **Its ARV and rehab feed the offer.** `finish_job` takes `arv`, `rehab` and `rehab_notes`, runs them through the saved offer
 formula (`calculateOffers`) and answers the Bot with the offer. `feedOffer` puts them on the house's draft as `draft.grok`: the
-offer form opens on them, and the pane says "$X from Grok's numbers, not checked". Only an unpriced draft takes them: never one
-a person has priced, a luxury lot, or a sent offer. The draft's `cashAmount` stays empty until a person saves the form or `grokOffers` sends it, so the
+offer form opens on them, and the pane says "$X from Grok's numbers, not checked". A draft with an old price the app made takes them too, and the offer goes on
+Grok's; never one a person has priced or started, a luxury lot, or a sent offer. The draft's `cashAmount` stays empty until a person saves the form or `grokOffers` sends it, so the
 bot and the follow-ups still see a house with no price, whether or not automatic pricing is on.
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
   `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day, 200 at most (a word or a blank is 0).
 - **Every house, not just the ones the run reaches** (`startMissingVisuals`, every tick): each draft of the last 60 days, newest
-  first, 3 open at a time. Drafts a person priced or started and luxury lots get the run too, but nothing is written on them:
+  first, 3 open at a time; when one ends the next starts. Drafts a person priced or started and luxury lots get the run too, but nothing is written on them:
   the form shows Grok's numbers beside theirs. A house that comes up again on a new draft gets a fresh look (not twice in a
   day). A run that died is tried again after 6 hours, 3 tries a month. Skips income and land models. The daily cap and the
   pause after a block still hold.

@@ -15,7 +15,7 @@ import { store as liveStore } from "../store.js";
 import { recordError } from "../app-errors.js";
 import { addressKey } from "../shared/us-address.js";
 import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, visualLine, visualOffer } from "../shared/visual-underwrite.js";
-import { checkVisualJob, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
+import { checkVisualJob, startMissingVisuals, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const str = { type: "string" };
@@ -124,10 +124,11 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       console.log(`visual comps ${job.id}: ${moved.status}`);
       // Placing the comps on the map takes a while; the Bot isn't kept waiting,
       // and the 15-minute tick redoes a check that dies.
-      if (status === "done") {
-        const p = checkVisualJob({ store, id: job.id, deps }).catch((err) => recordError(store, { locationId: job.locationId, area: "visual-underwrite", err }));
-        deps.onCheck?.(p);
-      }
+      // Then the next house starts, without waiting for the tick.
+      const p = (status === "done" ? checkVisualJob({ store, id: job.id, deps }) : Promise.resolve())
+        .then(() => (deps.startNext ? startMissingVisuals({ store, locationId: job.locationId, deps }) : null))
+        .catch((err) => recordError(store, { locationId: job.locationId, area: "visual-underwrite", err }));
+      deps.onCheck?.(p);
       return { ok: true, status: moved.status, ...(status === "done" ? { offer, ...(offer == null ? { note: "no offer: it needs both arv and rehab" } : {}) } : {}) };
     },
   };

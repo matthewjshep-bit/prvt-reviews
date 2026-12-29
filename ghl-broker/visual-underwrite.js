@@ -109,9 +109,9 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
 /**
  * feedOffer({ store, job }) → how many drafts took the numbers
  *
- * The Bot's ARV and rehab, on this house's draft as `draft.grok`. Only a draft
- * nobody and nothing has priced: a person's numbers are never written over, and
- * a luxury lot isn't priced this way. cashAmount stays empty, so everything that
+ * The Bot's ARV and rehab, on this house's draft as `draft.grok`. Never on one a
+ * person has priced or started, and a luxury lot isn't priced this way. An old price
+ * the app made stays where it is, and the offer goes on Grok's (Matt, 2026-12-29). cashAmount stays empty, so everything that
  * texts still sees a house with no price until a person saves one.
  */
 export async function feedOffer({ store, job }) {
@@ -121,7 +121,6 @@ export async function feedOffer({ store, job }) {
   const rows = await store.listOffers(job.locationId, { contactId: job.contactId || null, limit: 5000, lean: true });
   const here = rows.filter((o) => (o.status === "draft" || closedForQuiet(o) || toldWePass(o)) && o.address
     && (addressKey(o.address) === job.addressKey || (job.contactId && oneAgentsHouse(o.address, job.address))));
-  const has = (v) => (Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0) > 0;
   let fed = 0;
   for (const row of here) {
     // The form may be saving this draft right now: write only over the copy we read.
@@ -129,8 +128,8 @@ export async function feedOffer({ store, job }) {
       const was = structuredClone(await store.getOffer(row.id));
       const d = was?.draft;
       const quiet = closedForQuiet(was) || toldWePass(was);
-      if (!d || (was.status !== "draft" && !quiet) || startedByPerson(was) || d.engine || (d.grok?.jobId === job.id && (d.grok.rehab != null || n.rehab == null))
-        || was.asset?.lane === "luxury" || was.underwriteModel || has(d.inputs?.arv) || has(d.inputs?.repairs)) break;
+      if (!d || (was.status !== "draft" && !quiet) || startedByPerson({ ...was, status: "draft" }) || (d.grok?.jobId === job.id && (d.grok.rehab != null || n.rehab == null))
+        || was.asset?.lane === "luxury" || was.underwriteModel) break;
       const offer = visualOffer({ address: was.address, arv: n.arv, rehab: n.rehab, askingPrice: d.inputs?.askingPrice, settings });
       const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString(), ...(n.rehabFrom ? { rehabFrom: n.rehabFrom } : {}) };
       const next = { ...was, draft: { ...d, grok } };
@@ -153,7 +152,13 @@ export async function feedOffer({ store, job }) {
  * So does one whose agent we told we're passing: its number goes on another-look.js's list, for a person to send.
  * Not an income or land model. The daily cap and a block's pause hold here too.
  */
-export async function startMissingVisuals({ store, locationId, deps = {} }) {
+export async function startMissingVisuals(o) {
+  if (sweeping.has(o.locationId)) return { started: 0, fed: 0, waiting: 0 };
+  sweeping.add(o.locationId);
+  try { return await startMissing(o); } finally { sweeping.delete(o.locationId); }
+}
+const sweeping = new Set(); // the tick and a run that just ended can both ask for the next one
+async function startMissing({ store, locationId, deps = {} }) {
   const out = { started: 0, fed: 0, waiting: 0 };
   if (!visualReady(deps.config || visualConfig())) return out;
   const now = (deps.now || Date.now)();

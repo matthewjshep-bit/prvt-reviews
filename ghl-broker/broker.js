@@ -184,7 +184,7 @@ app.use("/api/lot-finder", createLotFinderRouter({ resolveLocation }));
 // The Luxury page's hand-picked seller and builder stages. Never sends.
 app.use("/api/luxury", createLuxuryRouter({ resolveLocation }));
 // Visual comps: Grok Bot's connector and the Comps pane's status line.
-app.use("/api/visual-underwrite", createVisualUnderwriteRouter({ resolveLocation }));
+app.use("/api/visual-underwrite", createVisualUnderwriteRouter({ resolveLocation, deps: { startNext: true } }));
 // The lane breaker's strip on the Offers page: which lanes are stopped, and
 // Matt's one click to let one go again (lane-breaker.js). Never sends.
 app.use("/api/lane-breaker", createLaneBreakerRouter({ resolveLocation }));

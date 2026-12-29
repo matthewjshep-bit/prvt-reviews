@@ -440,3 +440,27 @@ test("a house we told the agent we're passing on is priced too, and stays closed
   const now = await store.getOffer(o.id);
   assert.deepEqual([now.status, now.draft.grok.arv, now.passNote.status], ["we_passed", 500000, "sent"]);
 });
+
+test("an old price the app made kept Grok's number off the house; a person's still does", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const old = await draftRow(l, { draft: { engine: { arv: 640000 }, inputs: { address: HOUSE, arv: 640000, repairs: 100000 } } });
+  const mine = await draftRow(l, { contactId: "agent-secret", draft: { letterTerms: [], inputs: { address: HOUSE, arv: "480,000" } } });
+  const told = await draftRow(l, { status: "we_passed", retired: { by: "held-sweep", reason: "held 14 days and nothing since" }, passNote: { status: "sent" }, draft: { letterTerms: [], inputs: { address: HOUSE, arv: "480,000" } } });
+  const { job } = await start(l);
+  await finish(s, job);
+  const o = await store.getOffer(old.id);
+  assert.deepEqual([o.draft.grok.arv, o.draft.inputs.arv], [500000, 640000]);
+  for (const x of [mine, told]) assert.equal((await store.getOffer(x.id)).draft.grok, undefined);
+});
+
+test("Grok sat idle until the next tick; now the next house starts when one ends", async (t) => {
+  const s = await serve(t, { startNext: true });
+  const l = loc();
+  await uwDraft(l, "100 Birch St, Kent, WA 98031");
+  const { job } = await start(l);
+  await finish(s, job);
+  const jobs = await store.listVisualJobs(l, {});
+  assert.deepEqual(jobs.map((j) => j.address).filter((a) => a.startsWith("100 ")), ["100 Birch St, Kent, WA 98031"]);
+});
