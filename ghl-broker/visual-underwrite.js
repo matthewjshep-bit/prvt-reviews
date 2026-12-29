@@ -27,6 +27,7 @@ export const MAX_TRIES = 3;                   // a month, for one house, by itse
 export const RETRY_AFTER_MS = 6 * HOUR;
 export const LOOK_BACK_MS = 14 * 24 * HOUR;   // drafts older than this aren't started by themselves
 export const AT_ONCE = 3;                     // runs the sweep keeps open: the site sees one person browsing, not a crowd
+const LIVE = new Set(["queued", "running", "checking"]);
 const DIED = new Set(["failed", "timed_out", "blocked"]);
 
 export function visualConfig(env = process.env) {
@@ -61,6 +62,8 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   if (!byHand && here) return { skipped: "already looked at", job: here };
   if (!byHand && recent.some((j) => j.status === "blocked" && now - Date.parse(j.updatedAt) < BLOCK_PAUSE_MS)) return { skipped: "paused a day after a site blocked the browser" };
   if (recent.filter((j) => now - Date.parse(j.createdAt) < 24 * HOUR).length >= cfg.dailyCap) return { skipped: `daily cap reached (${cfg.dailyCap})` };
+
+  if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= AT_ONCE) return { skipped: `${AT_ONCE} already open` }; // the sweep starts it when one is done
 
   const { job, created } = await store.createVisualJob({ locationId, address, addressKey: key, contactId, offerId, doc: { lat, lng, comps: [] } });
   if (!created) return { skipped: "already looking", job };
@@ -130,7 +133,7 @@ export async function startMissingVisuals({ store, locationId, deps = {} }) {
   if (!visualReady(deps.config || visualConfig())) return out;
   const now = (deps.now || Date.now)();
   const jobs = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
-  let open = jobs.filter((j) => ["queued", "running", "checking"].includes(j.status)).length;
+  let open = jobs.filter((j) => LIVE.has(j.status)).length;
   const rows = (await store.listOffers(locationId, { limit: 2000, lean: true }))
     .filter((o) => effectiveStatus(o) === "draft" && o.contactId && o.autoUnderwrite && !o.deal && !(Number(o.cashAmount) > 0) && !o.underwriteModel && o.asset?.lane !== "luxury"
       && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS)
@@ -147,7 +150,7 @@ export async function startMissingVisuals({ store, locationId, deps = {} }) {
     if (startedByPerson(await store.getOffer(o.id))) continue;
     const r = await startVisualUnderwrite({ store, locationId, address: o.address, contactId: o.contactId, offerId: o.id, deps });
     if (r.job && !r.skipped) { out.started++; open++; }
-    else if (/cap reached|paused/.test(r.skipped || "")) { out.waiting++; break; }
+    else if (/cap reached|paused|already open/.test(r.skipped || "")) { out.waiting++; break; }
   }
   return out;
 }
