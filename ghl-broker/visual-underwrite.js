@@ -40,6 +40,13 @@ export function visualConfig(env = process.env) {
     dailyCap: Math.min(200, Math.max(0, Math.floor(Number(env.VISUAL_UNDERWRITE_DAILY_CAP ?? 5)) || 0)),
   };
 }
+// A block pauses the runs that start themselves for a day, or until a run a person
+// started AFTER it comes back with comps: then the site is letting the Bot in again.
+const blockHolds = (jobs, now) => {
+  const at = Math.max(0, ...jobs.filter((j) => j.status === "blocked").map((j) => Date.parse(j.updatedAt)));
+  return now - at < BLOCK_PAUSE_MS
+    && !jobs.some((j) => ["done", "review"].includes(j.status) && j.doc?.comps?.length && Date.parse(j.createdAt) > at);
+};
 export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhookKey && c.connectorKey.length >= 24);
 
 /**
@@ -60,7 +67,7 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   const tries = recent.filter((j) => j.addressKey === key);
   const here = tries.find((j) => !DIED.has(j.status)) || (tries.length >= MAX_TRIES ? tries[0] : null);
   if (!byHand && here) return { skipped: "already looked at", job: here };
-  if (!byHand && recent.some((j) => j.status === "blocked" && now - Date.parse(j.updatedAt) < BLOCK_PAUSE_MS)) return { skipped: "paused a day after a site blocked the browser" };
+  if (!byHand && blockHolds(recent, now)) return { skipped: "paused a day after a site blocked the browser" };
   if (recent.filter((j) => now - Date.parse(j.createdAt) < 24 * HOUR).length >= cfg.dailyCap) return { skipped: `daily cap reached (${cfg.dailyCap})` };
 
   if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= AT_ONCE) return { skipped: `${AT_ONCE} already open` }; // the sweep starts it when one is done

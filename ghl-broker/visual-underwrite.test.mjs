@@ -265,6 +265,25 @@ test("a run that died is tried again later, three times in all, and never while 
   assert.equal(await go(), 0, "three tries");
 });
 
+test("a person's run got through after a block, and the rest still waited out the day", async () => {
+  const L = loc();
+  let now = Date.now();
+  const at = { ...deps, now: () => now };
+  const next = (n, over = {}) => start(L, { address: `${n} Elm St, Kent, WA 98031`, deps: at, ...over });
+  const end = async (r, status, comps = []) => { await new Promise((s) => setTimeout(s, 5)); await store.moveVisualJob(r.job.id, ["running"], status, { comps }); await new Promise((s) => setTimeout(s, 5)); };
+  const [hit, beside] = [await next(1), await next(2)];
+  await end(hit, "blocked");
+  await end(beside, "review", [comp]);
+  assert.match((await next(3)).skipped, /blocked/, "a run already open when the block came proves nothing");
+  await end(await next(4, { byHand: true }), "review");
+  assert.match((await next(3)).skipped, /blocked/, "nor does one that found no comps");
+  await end(await next(5, { byHand: true }), "review", [comp]);
+  const on = await next(3);
+  assert.equal(on.job.status, "running");
+  await end(on, "blocked");
+  assert.match((await next(6)).skipped, /blocked/, "a new block pauses them again");
+});
+
 test("a comp down the road read as a mile away because the form's map point was off", async (t) => {
   const L = loc();
   const { call, settled } = await serve(t);

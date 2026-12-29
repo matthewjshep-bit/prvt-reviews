@@ -1176,7 +1176,8 @@ bot and the follow-ups still see a house with no price, whether or not automatic
   same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
 - **Job statuses:** running → checking → `done` or `review`; or `blocked`, `failed`, `timed_out` (3 hours). One live job a house,
-  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for a day.
+  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for a day,
+  or until a run a person starts after the block comes back with comps.
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
