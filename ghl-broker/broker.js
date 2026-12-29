@@ -18,7 +18,8 @@ import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
 import createLotFinderRouter from "./routes/lot-finder.js";
 import createLuxuryRouter from "./routes/luxury.js";
 import createVisualUnderwriteRouter from "./routes/visual-underwrite.js";
-import { sweepVisualJobs } from "./visual-underwrite.js";
+import { sweepVisualJobs, startMissingVisuals } from "./visual-underwrite.js";
+import { maybeSweepHouses } from "./house-net.js";
 import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
 import createDispoRouter from "./routes/dispo.js";
@@ -414,10 +415,17 @@ const TICK_JOBS = [
     const revived = await offersRouter.restartVanishedUnderwrites?.({ client, locationId });
     if (revived?.restarted) console.log(`underwrites restarted for ${locationId}: ${revived.restarted}`);
   } },
-  // Visual comps that never came back, and checks a deploy killed. Sends nothing.
+  // A house an agent named that never got its row (house-net.js). Sends nothing.
+  { area: "house-net", run: async ({ client, locationId, saved }) => {
+    await maybeSweepHouses({ client, locationId, saved, store, log: console.log, deps: { logHouse: (h) => offersRouter.logHouse({ client, locationId, saved, ...h }) } });
+  } },
+  // Visual comps that never came back, checks a deploy killed, and drafts nobody
+  // has looked at yet. Sends nothing.
   { area: "visual-underwrite", run: async ({ locationId }) => {
     const r = await sweepVisualJobs({ store, locationId });
     if (r.timedOut || r.checked) console.log(`visual comps for ${locationId}: ${r.timedOut} timed out, ${r.checked} checked again`);
+    const s = await startMissingVisuals({ store, locationId });
+    if (s.started || s.fed) console.log(`visual comps for ${locationId}: ${s.started} started, ${s.fed} draft(s) given a look we had, ${s.waiting} waiting`);
   } },
   // The second wave: deals blasted once, nobody committed, the delay past.
   { area: "dispo-waves", run: async ({ client, locationId, saved }) => {

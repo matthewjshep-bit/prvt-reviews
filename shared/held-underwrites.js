@@ -36,7 +36,7 @@
 
 import { addressKey, sameStreet, parseUsAddress, completeAddress } from "./us-address.js";
 import { propertyDossier } from "./contact-record.js";
-import { aiHoldReasons, effectiveStatus, DEAD_STATUSES, saidYes, DRAFT_ONLY_HOLD, DRAFT_ONLY_RX } from "./offer-status.js";
+import { aiHoldReasons, effectiveStatus, DEAD_STATUSES, saidYes, isLogOnly, DRAFT_ONLY_HOLD, DRAFT_ONLY_RX } from "./offer-status.js";
 import { KIND_HOLD, MOBILE_HOLD, RURAL_HOLD } from "./asset-type.js";
 import { LOT_HOLD } from "./lot-finder.js";
 import { pricedByHand } from "./underwrite-model.js";
@@ -267,6 +267,13 @@ const CLOSED_OPP = /^(lost|abandoned|abandon)$/i;
  */
 export function triageHeldUnderwrite(args = {}) {
   const t = triageCore(args);
+  // Kept for you, not pursued in the thread: it can close by itself like any
+  // other, and nobody is asked or told anything about it.
+  if (isLogOnly(args.offer)) {
+    if (t.action === "drop") return t;
+    if (t.action === "retire") { const { passNote: _quiet, ...rest } = t; return rest; }
+    return { ...t, action: "yours", needs: [], reason: "they named it and the conversation moved on — yours to look at" };
+  }
   // 2026-10-14: houses we'd told the agent we'd price were closed out here
   // quietly, and the agent who was waiting on us never heard. A close the
   // sweep makes by itself (stale, no answer, turnkey), on a house we owe a

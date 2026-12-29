@@ -278,11 +278,12 @@ const EXECUTORS = {
       // Set when a held underwrite is being re-run on new information: the new
       // run replaces that draft instead of standing down behind it.
       ...(action?.replaceOfferId ? { replaceOfferId: action.replaceOfferId } : {}),
+      ...(action?.logOnly ? { logOnly: true } : {}),
     });
     if (r?.skipped === ALREADY_LISTED) return r.skipped;
     if (r?.skipped) throw new Error(r.skipped);
-    if (r?.job?.manual) return "added to your list to price";
-    if (r?.deduped) return "underwrite already running on it";
+    if (r?.deduped) return "already being added";
+    if (r?.job?.manual) return action?.logOnly ? "logged for you to look at" : "added to your list to price";
     if (r?.queued) return `underwrite queued (#${r.position}) — ${r.reason}; it starts when the cap resets`;
     return `underwrite started${r?.job?.dryRun ? " (dry run)" : ""}`;
   },

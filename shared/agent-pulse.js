@@ -39,7 +39,7 @@
 //
 // Pure. The runner (ghl-broker/agent-pulse.js) reads; this decides.
 
-import { effectiveStatus, OPEN_STATUSES, DEAD_STATUSES, dealIsOver, priceAgreed } from "./offer-status.js";
+import { effectiveStatus, OPEN_STATUSES, DEAD_STATUSES, dealIsOver, priceAgreed, isLogOnly } from "./offer-status.js";
 import { threadTimes, staleHeld, leadCheckInPending, isUndatedLead } from "./follow-up.js";
 import { nextFollowUp } from "./next-follow-up.js";
 import { IRRITATED_RX, PERSON_HAS_IT_DAYS, HAND_REPLY_EVENT, HOUSE_OVER_REASONS, threadHealth } from "./thread-health.js";
@@ -412,6 +412,7 @@ export function offerOwner({ offers = [], drafts: allDrafts = [], events = [], c
     // A held underwrite on a house they gave us: we owe them a number, and
     // the nightly triage (held-underwrites) asks or retires it within 14 days.
     if (o.status === "draft") {
+      if (isLogOnly(o)) continue; // nobody is waiting on us for it
       if (now - (ms(o.createdAt) ?? 0) < 14 * DAY_MS) return "a held underwrite";
       continue;
     }

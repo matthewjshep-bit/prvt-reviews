@@ -1168,6 +1168,10 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
   `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day, 200 at most (a word or a blank is 0).
+- **Every house, not just the ones the run reaches** (`startMissingVisuals`, every tick): each unpriced draft of the last 14 days
+  with a full address and no run yet, newest first, 3 open at a time. A run that died is tried again after 6 hours, 3 tries a
+  month. A house already looked at for another agent gives the new draft the same numbers. Skips luxury lots, income and land
+  models, and a draft a person has started. The daily cap and the day's pause after a block still hold.
 - **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
   same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
@@ -1176,6 +1180,25 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
+
+### Every house an agent names gets a row (2026-12-28)
+
+While pricing is by hand, a house with a street number that an agent names is a draft on Offers, whatever the text was about and
+whatever the bot did with it. Three layers:
+
+- **The reply agent** (`housesToLog`, `reply-agent.js`): after its own rules, any house left over. That covers a list inside a question,
+  a lower-case street, "612, 628 and 1019 S Alder St", a listing link, a flyer, and a house the bot passed on or is still asking
+  about. The house our own first text named counts once they call it a lead or type its
+  address, and not when it is turnkey. Not a house they say sold, not after an opt-out.
+- **The run** no longer ends with nothing when the thread passed on the house (`stopForThread`): it leaves the row.
+- **The net** (`house-net.js`, every tick, cursor `houseNet`): agents' texts and emails older than 20 minutes, read from GHL; a house
+  with no row gets one. Catches a text the bot never got. Once a house, so a row you delete stays deleted. By hand:
+  `POST /api/offers/automations/houses/log { contactId, address }`.
+
+Rows made this way carry `autoUnderwrite.logOnly` (`isLogOnly`, `shared/offer-status.js`) and **nobody is texted about them**: the bot's
+book, the promise driver, the check-in clock, the nightly ask and the "we're out" note all skip them, and the bot asks and passes as if
+the row weren't there. If the conversation takes the house up, the mark comes off and it is an ordinary Price it row. With automatic
+pricing on, none of this runs.
 
 ### Automatic pricing: off, and you price every house (2026-12-16)
 

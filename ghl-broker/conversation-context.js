@@ -14,7 +14,7 @@
 import { fmtMoney } from "./shared/offer-calc.js";
 import { offerMath, compactMath, mathAllowedAmounts } from "./shared/offer-breakdown.js";
 import { isOffMarket, offMarketAskDaysAgo, OFF_MARKET_ASK_EVERY_DAYS } from "./shared/off-market.js";
-import { OPEN_STATUSES, effectiveStatus, offerHeat, agreedAboveOurNumber, investorStatus, WORKING_INVESTOR_STATUSES, dealSpokenFor, dealOutreachPaused, priceAgreed, numberApproved, isDraftOnly, wePassReasonOf } from "./shared/offer-status.js";
+import { OPEN_STATUSES, effectiveStatus, offerHeat, agreedAboveOurNumber, investorStatus, WORKING_INVESTOR_STATUSES, dealSpokenFor, dealOutreachPaused, priceAgreed, numberApproved, isDraftOnly, isLogOnly, wePassReasonOf } from "./shared/offer-status.js";
 import { normalizeBuybox, buildBuyboxProfile, matchBuybox } from "./shared/buybox.js";
 import { dealToQuery } from "./dispo.js";
 import { dealNumbers } from "./dataroom.js";
@@ -590,7 +590,8 @@ async function whatWentBefore({ store, locationId, contactId, rows, waits, trans
 // without the agent-worded MATT_PRICES_LINE landing in that prompt.
 export async function loadAgentContext({ store, locationId, contactId, custom = {}, now = Date.now(), showMath = false, transcript = "", focusKinds = undefined, highStakes = null, mattPrices = false,
   engineMode = false, waits = null, numberByHand = mattPrices, readOlder = null }) {
-  const rows = await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => []);
+  // A house logged for Matt and not pursued isn't in the bot's book.
+  const rows = (await store.listOffers(locationId, { contactId, limit: 25, lean: true }).catch(() => [])).filter((o) => !isLogOnly(o));
   const { facts, events } = await loadRecord(store, locationId, contactId);
   let onFile = "";
   if (waits) ({ waits, onFile } = await whatWentBefore({ store, locationId, contactId, rows, waits, transcript, events, readOlder }));

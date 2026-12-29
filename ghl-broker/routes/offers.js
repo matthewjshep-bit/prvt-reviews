@@ -159,7 +159,7 @@ import { mergeAccess, accessFor } from "../shared/deal-access.js";
 import { normalizeChecklist, applyChecklistEdit, addChecklistItem, tickByDoc, tickById, GATES } from "../shared/deal-checklist.js";
 // A deal keeps its deadlines and records who bought it (2026-11-09).
 import { promoteDates, checklistForTerms, pacificYmd } from "../shared/deal-checklist.js";
-import { appNumberUnchecked, reopenAfterBackOut, revisionMovedNumber, BUYER_BACKED_OUT } from "../shared/offer-status.js";
+import { appNumberUnchecked, isLogOnly, reopenAfterBackOut, revisionMovedNumber, BUYER_BACKED_OUT } from "../shared/offer-status.js";
 import { normalizeDealOutcome, normalizeBuyerRead } from "../shared/post-mortem.js";
 import { writtenTerms } from "../shared/offer-calc.js";
 import { psaTermsPrefill, PSA_EARNEST_DUE, normalizePsaEarnestDue } from "../shared/wa-psa-template.js";
@@ -5974,10 +5974,28 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       store, locationId, now,
       start: (item) => startUnderwrite({
         client, locationId, saved, store, contactId: item.contactId, message: item.message, address: item.address, namedAt: item.at,
-        askingPrice: 0, dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }), queueIfCapped: true,
+        askingPrice: 0, dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }), queueIfCapped: true, logOnly: Boolean(item.logOnly),
       }),
     });
   };
+
+  // A house an agent named that has no row (house-net.js): its row, and nothing else.
+  router.logHouse = async ({ client, locationId, saved, contactId, address, message = "", at = null }) => startUnderwrite({
+    client, locationId, saved, store, contactId, address, message, namedAt: at, logOnly: true,
+    askingPrice: 0, dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }),
+  });
+  // One by hand. POST { contactId, address, message? }. Texts nobody.
+  router.post("/automations/houses/log", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const contactId = String(req.body?.contactId || "").trim().slice(0, 64);
+      const address = String(req.body?.address || "").trim().slice(0, 200);
+      if (!contactId || !parseUsAddress(address).houseNo) return res.status(400).json({ error: "send contactId and an address with its house number" });
+      const saved = (await store.getOfferSettings(locationId)) || {};
+      const r = await router.logHouse({ client, locationId, saved, contactId, address, message: String(req.body?.message || "").slice(0, 500) });
+      res.status(202).json({ ok: true, skipped: r?.skipped || null, jobId: r?.job?.id || null, offerId: r?.offerId || null });
+    } catch (err) { fail(res, err); }
+  });
 
   // A float that didn't go, and why: Today's "priced, not floated" row says
   // it, so a person isn't left guessing whether pressing Float will work.
@@ -6100,9 +6118,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       await markProactive(offer.id, "realm_check");
       return { started: true, offerId: offer.id };
     },
-    startUnderwrite: ({ contactId, message, address, askingPrice = 0, replaceOfferId = null }) =>
+    startUnderwrite: ({ contactId, message, address, askingPrice = 0, replaceOfferId = null, logOnly = false }) =>
       startUnderwrite({
-        client, locationId, saved, store, contactId, message, address, askingPrice, replaceOfferId,
+        client, locationId, saved, store, contactId, message, address, askingPrice, replaceOfferId, logOnly,
         dryRun: !AUTO_UNDERWRITE_ENABLED, deps: underwriteDeps({ client, locationId, saved }),
         queueIfCapped: true,
       }),
@@ -6750,7 +6768,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       if (!contactId || !String(addressHint || "").trim()) return { ok: false, reason: "no house named" };
       const rows = await store.listOffers(locationId, { contactId, limit: 50 }).catch(() => []);
       const wentOut = (o) => Boolean(o.floatSentAt) || (o.sends || []).some((x) => Object.values(x?.results || {}).some((r) => r?.ok));
-      const unsent = rows.filter((o) => o?.id && !o.deal && o.address && sameStreet(o.address, addressHint)
+      const unsent = rows.filter((o) => o?.id && !o.deal && o.address && sameStreet(o.address, addressHint) && !isLogOnly(o)
         && ["draft", "new"].includes(effectiveStatus(o)) && !wentOut(o));
       if (!unsent.length) return { ok: false, reason: "no unsent offer on that house" };
       const ts = new Date().toISOString();

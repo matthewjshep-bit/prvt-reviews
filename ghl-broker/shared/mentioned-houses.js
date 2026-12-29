@@ -19,7 +19,7 @@
 // Pure. The reply agent (ghl-broker/reply-agent.js) writes `house_mentioned`
 // events from it.
 
-import { parseUsAddress, normalizeUsAddress } from "./us-address.js";
+import { parseUsAddress, normalizeUsAddress, oneAgentsHouse } from "./us-address.js";
 import { WA_CITY_COORDS } from "./wa-city-coords.js";
 
 const SUFFIX = "St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Blvd|Boulevard|Hwy|Highway|Ter|Terrace|Cir|Circle|Pkwy|Parkway|Loop|Trl|Trail";
@@ -566,4 +566,76 @@ export function housesAwaitingAddress({ events = [], offers = [], now = Date.now
     open.set(key, { address: e.address, sellerAsk: Number(e.data?.sellerAsk) || 0, note: String(e.data?.note || ""), at: e.at });
   }
   return [...open.values()];
+}
+
+/* ---------- every numbered house in their words (2026-12-28) ---------- */
+
+// What the readers above leave behind: a street typed in lower case, two or
+// three house numbers on one street, a highway, and the address a link or a
+// flyer was read to. The audit found agents' houses with no row for each.
+const MARKED_RX = /\[(?:listing link|photo) → ([^\]\n]{5,200})\]/g;
+const DIR = "(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)";
+const NUMBERED_RX = new RegExp(
+  `\\b((?:\\d{2,6}\\s*(?:,\\s*(?:and\\s+|&\\s*)?|and\\s+|&\\s*|/\\s*))*\\d{2,6}[a-z]?)\\s+` +
+  `((?:${DIR}\\.?\\s+)?(?:\\d{1,3}(?:st|nd|rd|th)|[a-z][a-z'’-]*)(?:\\s+[a-z][a-z'’-]*){0,2}?)\\s+` +
+  `(${SUFFIX})\\b\\.?(?:\\s+(${DIR})\\b\\.?)?(?:\\s*,?\\s+(?:in\\s+)?(${TOWN})\\b)?`, "gi");
+const HIGHWAY_RX = /\b(\d{2,6})\s+((?:(?:US|State|WA)\s+)?(?:Highway|Hwy|Route|Rte|SR)\.?\s*\d{1,3})\b/gi;
+// "2614 S 54th", the way people write it: a numbered street with its suffix left off.
+const BARE_NUMBERED_RX = new RegExp(`\\b(\\d{3,6})\\s+((?:${DIR}\\.?\\s+)?\\d{1,3}(?:st|nd|rd|th))\\b(?:\\s+(${DIR})\\b)?(?!\\s*(?:${SUFFIX}|of|grade|floor|month|year)\\b)`, "gi");
+// Words that are never in a street's name: "350 maybe way under", "20 minute drive".
+const PROSE = new Set(("the a an is was are be it its on in at of to for from with by my our your his her their this that and or but not no so if than then too very still just only maybe probably about around "
+  + "more less over under up down off out k grand thousand million percent bed beds bath baths bedroom bathroom br ba sq sqft ft feet square acre acres min mins minute minutes hour hours day days week weeks month months year years mile miles "
+  + "am pm usd dollars cash offer offers find close closing need needs have has had can could would will take get got give go going some any all other another corner lot house home homes houses units unit").split(" "));
+const OFFICE_NEXT = /^\s*,?\s*(?:suite|ste\.?|floor|fl\.?)\s*#?\s*\w/i;
+const SOLD_AFTER = /^[^.!?\n]{0,40}\b(?:sold|closed (?:at|for|last|in))\b/i;
+const SOLD_BEFORE = /\b(?:sold|comps?|comparables?)\b[^.!?\n]{0,12}$/i;
+const NOT_SOLD = /\b(?:not|n't|never|un)\s*(?:been\s+)?sold\b|\bsold as\b/i;
+const upperDir = (w) => (/^(?:n|s|e|w|ne|nw|se|sw)\.?$/i.test(w) ? w.replace(/\.$/, "").toUpperCase() : /^\d/.test(w) ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1));
+
+/** saidSold(text, houseNo) → true when they name the house as a sale, not as one to buy. */
+export function saidSold(text = "", houseNo = "") {
+  const t = String(text || "");
+  const m = houseNo ? new RegExp(`\\b${String(houseNo).replace(/[^\w]/g, "")}\\b`, "i").exec(t) : null;
+  if (!m) return false;
+  const after = t.slice(m.index + m[0].length, m.index + m[0].length + 90);
+  if (NOT_SOLD.test(after)) return false;
+  return SOLD_AFTER.test(after) || SOLD_BEFORE.test(t.slice(Math.max(0, m.index - 40), m.index));
+}
+
+/** aboveSignature(email) → their words without the sign-off, whose street address is an office. */
+export function aboveSignature(text = "") {
+  const lines = String(text || "").split(/\r?\n/);
+  const end = lines.findIndex((l, i) => i > 0 && (/^\s*(?:--+|__+|sent from\b)/i.test(l)
+    || /^\s*(?:best|thanks|thank you|regards|kind regards|best regards|warm regards|sincerely|cheers|respectfully)[\w ,!.]{0,20}$/i.test(l)
+    || (l.trim().length < 60 && /\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b/.test(l))));
+  return (end < 0 ? lines : lines.slice(0, end)).join("\n");
+}
+
+/**
+ * numberedHouses(text) → [{ address }]
+ *
+ * Every house in their words that has a number, whatever the message was
+ * about and however it was typed. Generous on purpose: what comes back is
+ * kept as a draft for a person, never texted about. Not an office, a sale
+ * they quoted, or our own text quoted back in a reaction.
+ */
+export function numberedHouses(text = "") {
+  const t = String(text || "");
+  if (!t.trim() || REACTION_RX.test(t)) return [];
+  const out = [];
+  const add = (address) => { if (!out.some((h) => oneAgentsHouse(h.address, address))) out.push({ address }); };
+  for (const m of t.matchAll(MARKED_RX)) if (hasHouseNumber(m[1])) add(m[1].trim());
+  const plain = t.replace(MARKED_RX, " ").replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\b(\d{2,6})([nsew])\s+(?=[a-z\d])/gi, "$1 $2 "); // "856s Donovan st"
+  for (const m of plain.matchAll(NUMBERED_RX)) {
+    const words = m[2].split(/\s+/);
+    if (words.some((w) => PROSE.has(w.toLowerCase())) || OFFICE_NEXT.test(plain.slice(m.index + m[0].length))) continue;
+    const street = `${words.map(upperDir).join(" ")} ${upperDir(m[3])}${m[4] ? ` ${upperDir(m[4])}` : ""}`;
+    for (const n of m[1].match(/\d{2,6}[a-z]?/gi)) {
+      if (!saidSold(plain, n)) add([`${n} ${street}`, m[5] ? titleCase(m[5]) : ""].filter(Boolean).join(", "));
+    }
+  }
+  for (const m of plain.matchAll(BARE_NUMBERED_RX)) if (!saidSold(plain, m[1])) add(`${m[1]} ${m[2].split(/\s+/).map(upperDir).join(" ")}${m[3] ? ` ${upperDir(m[3])}` : ""}`);
+  for (const m of plain.matchAll(HIGHWAY_RX)) if (!saidSold(plain, m[1])) add(`${m[1]} ${m[2].replace(/\s+/g, " ")}`);
+  return out;
 }

@@ -33,7 +33,7 @@ import { listJobs as listUnderwriteJobs, knownAddressesFor } from "./auto-underw
 import { getContact as ghlGetContact, searchOpportunities as ghlSearchOpportunities, smsUnsubscribed } from "./ghl.js";
 import { carryOutHeldVerdict } from "./held-underwrites.js";
 import { triageHeldUnderwrite } from "./shared/held-underwrites.js";
-import { aiHoldReasons, effectiveStatus, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
+import { aiHoldReasons, effectiveStatus, WAITS_FOR_PERSON_LINE, isLogOnly } from "./shared/offer-status.js";
 import { openPromises, resolvePromise, PROMISE_WINDOW_HOURS } from "./shared/promise-resolver.js";
 import { threadHealth } from "./shared/thread-health.js";
 import { sameStreet } from "./shared/us-address.js";
@@ -78,7 +78,7 @@ export async function driveOpenPromises({ client = null, locationId, saved = {},
       if (now - Date.parse(p.since) < DRIVER_GRACE_MIN * 60000) { row.status = "waiting"; row.reason = "just promised"; continue; }
 
       const [offers, drafts, timeline] = await Promise.all([
-        store.listOffers(locationId, { contactId: p.contactId, limit: 50, lean: true }).catch(() => []),
+        store.listOffers(locationId, { contactId: p.contactId, limit: 50, lean: true }).then((l) => l.filter((o) => !isLogOnly(o))).catch(() => []),
         store.listReplyDrafts(locationId, { contactId: p.contactId, limit: 40 }).catch(() => []),
         // The newest 300, plus their stops however old (ghl-broker/bot-hold.js).
         store.listContactEvents(locationId, p.contactId, { limit: 300 }).catch(() => [])
