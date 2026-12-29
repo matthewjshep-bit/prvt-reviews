@@ -1177,7 +1177,8 @@ bot and the follow-ups still see a house with no price, whether or not automatic
   else from the Census list of every such house in the state: the only one, or the only one in a town the agent works in.
   Anything less certain is left as typed, and waits for you to add the town.
 - **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
-  same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
+  same side of freeways, highways (any numbered route), rail and rivers. Different siding is noted, and an ordinary street in
+  between doesn't count (Matt, 2026-12-29); `get_job` tells the Bot the same. Our own comps still count every main road. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
 - **Job statuses:** running → checking → `done` or `review`; or `blocked`, `failed`, `timed_out` (3 hours). One live job a house,
   not again by itself within a day. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for an hour.
