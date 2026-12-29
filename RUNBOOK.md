@@ -1919,6 +1919,9 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
   incomplete address, or an agent who called it land, a development site, a teardown or a gut job.
 - **The thread:** they must have written back, and last as an agent; no reply waiting; no earlier offer or outcome on the house;
   not one they called turnkey or the bot passed on.
+- **Not one either side said no to.** Last, the model reads the whole live thread, hand-typed texts included
+  (`ghl-broker/house-turned-down.js`, metered as `house_turned_down`). A no is kept on the draft (`grokNo`) until the agent writes
+  again. A thread or an answer that can't be read sends nothing, and the next tick tries again.
 - **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
   stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
 - The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`.

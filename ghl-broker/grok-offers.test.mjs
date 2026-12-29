@@ -30,6 +30,7 @@ test.after(() => { globalThis.fetch = realFetch; mock.timers.reset(); server.clo
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const bought = [];          // every paid request: Apify, the model, Bricked, RentCast
 let modelSays = "Sounds good.";
+const asked = [];           // what the model was shown
 let modelReads = {};        // what the model made of their text, over the plain answer
 globalThis.fetch = async (input, init = {}) => {
   const u = String(input?.url || input);
@@ -37,8 +38,9 @@ globalThis.fetch = async (input, init = {}) => {
   if (u.includes("geocoding.geo.census.gov")) return json({ result: { addressMatches: [] } });
   if (u.startsWith("http://cardgen.test")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-image-width": "1080", "x-image-height": "1400" } });
   if (/anthropic|apify|bricked|rentcast|realestateapi/i.test(u)) bought.push(new URL(u).host);
+  if (u.includes("anthropic")) asked.push(String(init.body || ""));
   if (u.includes("anthropic")) return json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
-    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, ...modelReads }) }] });
+    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, turnedDown: false, by: "nobody", why: "", ...modelReads }) }] });
   return json({ features: [], elements: [] });
 };
 
@@ -99,8 +101,8 @@ async function fresh(settings = PROD) {
 }
 const saved = () => store.getOfferSettings(LOC);
 const rows = () => store.listOffers(LOC, { limit: 50 });
-const said = (inbound, over = {}) => store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "sent", channel: "sms", inbound, reply: "Thanks, let me look.",
-  createdAt: new Date(START - 2 * HOUR).toISOString(), sentAt: new Date(START - 2 * HOUR).toISOString(), ...over });
+const said = (inbound, over = {}) => (thread.push({ id: `s${thread.length}`, direction: "inbound", messageType: "TYPE_SMS", body: inbound, dateAdded: over.createdAt || new Date(START - 2 * HOUR).toISOString() }), store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "sent", channel: "sms", inbound, reply: "Thanks, let me look.",
+  createdAt: new Date(START - 2 * HOUR).toISOString(), sentAt: new Date(START - 2 * HOUR).toISOString(), ...over }));
 const ADDRESS = "2210 Quarry Ave N, Shoreline, WA 98133";
 
 
@@ -193,6 +195,54 @@ test("an agent who never wrote back, opted out, or called the house done gets no
   assert.equal((await go()).sent, 0);
   assert.equal(left.length, 0);
   assert.ok((await store.getOffer(d.id)).grokOffer.stopped, "and it says why");
+});
+
+test("we had told the agent no in a text typed by hand, and the offer was ready to go anyway", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  const at = (h) => new Date(START - h * HOUR).toISOString();
+  thread.push({ id: "t1", direction: "inbound", messageType: "TYPE_SMS", body: "2210 Quarry Ave N needs a roof, bank says a short sale is fine", dateAdded: at(3) },
+    { id: "t2", direction: "outbound", messageType: "TYPE_SMS", body: "We leave short sales alone", dateAdded: at(2) });
+  modelReads = { turnedDown: true, by: "us", why: "we don't do short sales" };
+  const r = await go();
+  assert.equal(r.sent, 0, JSON.stringify(r));
+  assert.match(r.rows[0].why, /we already said no/);
+  assert.equal((await store.getOffer(d.id)).status, "draft");
+  assert.match(asked.at(-1), /leave short sales alone/, "it read what was typed, not only the bot's drafts");
+  assert.match(asked.at(-1), /2210 Quarry Ave N/);
+  // The answer is kept: the next tick doesn't pay to read the same thread.
+  const paid = bought.length;
+  assert.equal((await go()).sent, 0);
+  assert.equal(bought.length, paid);
+  // They write again, so it is read again.
+  mock.timers.setTime(START + HOUR);
+  await said("2210 Quarry Ave N: the short sale is off, still want it?", { createdAt: new Date(START + HOUR / 2).toISOString() });
+  modelReads = {};
+  assert.equal((await go()).sent, 1);
+});
+
+test("a thread nobody could read sends nothing, and it goes once it can be", async () => {
+  for (const broken of [{ turnedDown: null }, { by: "someone" }]) {
+    await fresh(ON);
+    await said("2210 Quarry Ave N needs a roof");
+    const d = await drafted();
+    modelReads = broken;
+    assert.equal((await go()).sent, 0);
+    assert.equal((await store.getOffer(d.id)).status, "draft");
+    assert.equal(left.length, 0);
+    modelReads = {};
+    assert.equal((await go()).sent, 1);
+  }
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  await drafted();
+  thread.length = 0;
+  assert.equal((await go()).sent, 0, "an empty thread is a failed read");
+  await fresh({ ...ON, aiApiKey: "" });
+  await said("2210 Quarry Ave N needs a roof");
+  await drafted();
+  assert.equal((await go()).sent, 0, "no key, no reading, no offer");
 });
 
 test("after hours nothing is published, and it goes in the morning", async () => {

@@ -69,7 +69,8 @@ export function threadHold({ drafts = [], events = [], book = [], offer, now = D
  * sendGrokOffers({ store, locationId, saved, deps, ids, dryRun, now }) → { sent, rows }
  *
  * deps.canSend(now) → why nothing may leave now, or ""; deps.publish(offer, numbers) → the
- * offer with its paper; deps.send(offer) → sendOfferDocs' answer. `ids`: a person's
+ * offer with its paper; deps.turnedDown(offer) → { by, why } | null, throwing when the thread
+ * can't be read (house-turned-down.js); deps.send(offer) → sendOfferDocs' answer. `ids`: a person's
  * list, which may be older than the switch. One offer an agent a pass.
  */
 const running = new Set();
@@ -108,9 +109,20 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         ]);
         const hold = threadHold({ drafts, events, book, offer, now });
         if (hold) { row.why = hold.why; if (published && !hold.wait) await stop(store, offer.id, hold.why); continue; }
+        if (!dryRun && agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
+        if (!dryRun && room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }
+        // Our own no, typed by hand or worded any way. Kept on the draft until they write again.
+        const heard = Math.max(0, ...drafts.filter((d) => String(d?.inbound || "").trim()).map((d) => Date.parse(d.createdAt) || 0));
+        let no = Date.parse(offer.grokNo?.at || "") >= heard ? offer.grokNo : null;
+        if (!no) {
+          const read = await deps.turnedDown(offer);
+          if (read) {
+            no = { at: new Date(now).toISOString(), why: `${read.by === "them" ? "the agent already said no" : "we already said no"}: ${read.why}` };
+            if (!dryRun) await store.updateOffer(offer.id, { ...(await store.getOffer(offer.id)), grokNo: no });
+          }
+        }
+        if (no) { row.why = no.why; if (published) await stop(store, offer.id, no.why); continue; }
         if (dryRun) { row.go = true; continue; }
-        if (agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
-        if (room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }
         agents.add(offer.contactId);
         if (!published) offer = await deps.publish(offer, n);
         const r = await deps.send(offer);
