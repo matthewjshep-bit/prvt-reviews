@@ -10,12 +10,15 @@ import { knownAddressesFor } from "./auto-underwrite.js";
 import { getContact as ghlGetContact } from "./ghl.js";
 
 const town = (a) => String(parseUsAddress(a).city || "").trim().toLowerCase();
+// One house with its town and state. We also hold lists ("819 S Rose St, 828 S Rose St, …").
+const oneWholeAddress = (a) => { const p = parseUsAddress(a); return Boolean(p.houseNo && p.state && /^[a-z]/i.test(p.city) && String(a).split(",").filter((x) => /^\s*\d+\s+\S*[a-z]/i.test(x)).length === 1); };
 const MAX_TOWNS = 6;
 const MISS_MS = 24 * 3600 * 1000;
 const misses = new Map(); // asked and not settled: not again for a day
 
 /** completeHouse({ raw, known, city, state, houses }) → full address | "". Pure but for `houses`. */
-export async function completeHouse({ raw, known = [], city = "", state = "", houses = housesOnStreet }) {
+export async function completeHouse({ raw, known: all = [], city = "", state = "", houses = housesOnStreet }) {
+  const known = all.filter(oneWholeAddress);
   const p = parseUsAddress(raw);
   if (!p.houseNo || p.city || p.zip) return "";
   const held = [...new Map(known.filter((a) => sameStreetLoose(a, raw) && town(a)).map((a) => [town(a), a])).values()];
