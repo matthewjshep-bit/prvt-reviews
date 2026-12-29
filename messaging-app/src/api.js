@@ -398,6 +398,9 @@ export const getVisualComps = (address) =>
   fetch(`${API_BASE}/api/visual-underwrite?${locq()}&address=${encodeURIComponent(address)}`).then(j);
 export const startVisualComps = (address, lat, lng) =>
   post(`/api/visual-underwrite`, { address, lat, lng });
+export const getAnotherLook = () => fetch(`${API_BASE}/api/offers/automations/another-look?${locq()}`).then(j);
+export const sendAnotherLook = (id, body) => post(`/api/offers/automations/another-look/${encodeURIComponent(id)}/send`, body);
+export const leaveAnotherLook = (id) => post(`/api/offers/automations/another-look/${encodeURIComponent(id)}/leave`, {});
 export const getCompBookmarklet = () =>
   fetch(`${API_BASE}/api/offers/comps/bookmarklet?${locq()}`).then(j);
 export const regenerateCompToken = () =>
