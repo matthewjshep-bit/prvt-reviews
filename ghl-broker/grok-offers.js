@@ -13,7 +13,8 @@ import { threadPassed } from "./shared/flip-read.js";
 import { floatHold } from "./shared/float-hold.js";
 import { agentRuledOut, closedForQuiet } from "./shared/held-underwrites.js";
 import { oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
-import { capToList, paperAlreadyOut } from "./auto-underwrite.js";
+import { listingOf } from "./shared/visual-underwrite.js";
+import { capToList, overListHold, paperAlreadyOut } from "./auto-underwrite.js";
 import { recordError } from "./app-errors.js";
 import { MOBILE_RX, MOBILE_WHY } from "./house-turned-down.js";
 
@@ -23,17 +24,40 @@ const num = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
 // A lot sale in their words. The formula prices a fix-up, never land.
 const LAND_RX = /\b(?:development (?:sites?|propert(?:y|ies)|opportunit(?:y|ies)|potential|parcels?|lots?)|developers?|redevelop\w*|builders?|buildable|vacant (?:lots?|land)|land value|lot value|tear[\s-]?downs?)\b/i;
 
-/** grokNumber(offer, settings) → { amount, arv, rehab, asking } | { why }. Pure. */
+/**
+ * underAsking(offer, grok, amount, settings) → { amount, asking } | { why }. Pure.
+ *
+ * Every offer stays under the asking price (Matt, 2026-12-29: 135 Olympic went out at $232,500 on a
+ * $220,000 listing). The lowest ask anyone gave, Zillow's or the agent's; at most 90% of it. Our
+ * number over the whole ask means the comps are off, and an ask nobody knows can't be checked: both wait for a person.
+ */
+export function underAsking(o, g, amount, settings = {}) {
+  const { price, offMarket } = listingOf(g);
+  const asks = [price, num((o.draft || o.snapshot)?.inputs?.askingPrice), num(o.autoUnderwrite?.theirAsk)].filter((x) => x > 0);
+  if (!asks.length) return offMarket ? { amount, asking: 0 } : { why: "nobody knows the asking price, so it can't be checked against it" };
+  const asking = Math.min(...asks);
+  const over = overListHold({ cash: amount, listPrice: asking });
+  if (over) return { why: over };
+  const c = capToList({ cash: amount, listPrice: asking, pct: num(settings.maxOfferPctOfList) || undefined });
+  return { amount: c.capped ? Math.floor(c.amount / 500) * 500 : amount, asking, ...(c.capped ? { capped: true } : {}) };
+}
+
+/** grokNumber(offer, settings) → { amount, arv, rehab, asking, capped? } | { why }. Pure. */
 export function grokNumber(o, settings = {}) {
   const g = o?.draft?.grok;
   if (!g) return { why: "Grok hasn't given numbers yet" };
   if (!(g.arv > 0)) return { why: "Grok gave no ARV" };
   if (g.rehab == null) return { why: "Grok gave no rehab number" };
-  const asking = num(o.draft.inputs?.askingPrice) || num(o.autoUnderwrite?.theirAsk);
-  const amount = Math.round(calculateOffers({ address: o.address, arv: g.arv, repairs: g.rehab, askingPrice: asking }, settings).offers.cash.amount);
+  const amount = Math.round(calculateOffers({ address: o.address, arv: g.arv, repairs: g.rehab }, settings).offers.cash.amount);
   if (!(amount > 0)) return { why: "the formula leaves nothing to offer" };
-  if (capToList({ cash: amount, listPrice: asking, pct: num(settings.maxOfferPctOfList) || undefined }).capped) return { why: "our number is over 90% of their asking price" };
-  return { amount, arv: g.arv, rehab: g.rehab, asking };
+  const u = underAsking(o, g, amount, settings);
+  return u.why ? u : { ...u, arv: g.arv, rehab: g.rehab };
+}
+
+// An offer already made goes at its own number or not at all.
+function alreadyMade(o, settings) {
+  const u = underAsking(o, o.snapshot?.grok, o.cashAmount, settings);
+  return u.why ? u : u.capped ? { why: "our number is too close to their asking price" } : { amount: o.cashAmount };
 }
 
 /** draftHold(offer) → why this draft isn't one the switch may price, or "". Pure. */
@@ -102,9 +126,9 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         // Closed only for going quiet: read as the draft it was, and reopened by the offer itself.
         if (closedForQuiet(offer)) { const { retired: _r, statusNote: _n, passReason: _p, passNote: _t, ...was } = offer; offer = { ...was, status: "draft" }; }
         const published = Boolean(offer.grokOffer);
-        const n = published ? { amount: offer.cashAmount } : grokNumber(offer, saved);
+        const n = published ? alreadyMade(offer, saved) : grokNumber(offer, saved);
         row.why = (published ? "" : draftHold(offer)) || n.why || "";
-        if (row.why) continue;
+        if (row.why) { if (published && !dryRun) await stop(store, offer.id, row.why); continue; }
         Object.assign(row, n);
         if (published && !offer.grokOffer.stopped && now - Date.parse(offer.grokOffer.at) > SEND_TRIES_MS) { await stop(store, offer.id, "a week went by and it couldn't go"); row.why = "a week went by"; continue; }
         const [drafts, events, book] = await Promise.all([

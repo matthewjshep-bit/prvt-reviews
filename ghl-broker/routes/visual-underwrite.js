@@ -14,7 +14,7 @@ import express from "express";
 import { store as liveStore } from "../store.js";
 import { recordError } from "../app-errors.js";
 import { addressKey } from "../shared/us-address.js";
-import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, visualLine, visualOffer } from "../shared/visual-underwrite.js";
+import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, liftRehab, listingOf, visualLine, visualOffer } from "../shared/visual-underwrite.js";
 import { checkVisualJob, startMissingVisuals, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -40,6 +40,7 @@ export const TOOLS = [
     arv: { ...n, description: "What the house is worth fixed up, in whole dollars, from the comps you kept" },
     rehab: { ...n, description: "Your repair estimate in whole dollars; 0 only if it needs no work" },
     rehab_notes: { ...str, description: "What the photos show that the repair number covers" },
+    list_price: { ...n, description: "What the house is listed for on Zillow today, in whole dollars, pending included; 0 if it isn't for sale" },
   }, ["job_id", "status"], WRITES),
 ];
 
@@ -49,9 +50,9 @@ const same = (a, b) => {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const no = (msg) => Object.assign(new Error(msg), { toolError: true });
-const publicJob = (j) => j && ({
+const publicJob = (j, settings = null) => j && ({
   id: j.id, address: j.address, status: j.status, reason: j.doc.reason || "", counts: j.doc.counts || null, createdAt: j.createdAt,
-  numbers: j.doc.numbers ? { ...j.doc.numbers, offer: j.doc.offer ?? null } : null,
+  numbers: j.doc.numbers ? { ...liftRehab(j.doc.numbers, settings), offer: visualOffer({ address: j.address, ...liftRehab(j.doc.numbers, settings), settings: settings || {} }), listPrice: listingOf(j.doc.numbers).price ?? null } : null,
   line: visualLine({ status: j.status, counts: j.doc.counts, reason: j.doc.reason }),
   comps: ["done", "review"].includes(j.status)
     ? (j.doc.comps || []).map((c) => ({ address: c.address, url: c.url, price: c.price, saleDate: c.saleDate, verdict: c.verdict, reason: c.reason,
@@ -74,7 +75,7 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
   router.get("/", route(async (req, locationId) => {
     const key = addressKey(req.query.address);
     const job = key ? (await store.listVisualJobs(locationId, { addressKey: key }))[0] : null;
-    return { ready: visualReady(config()), job: publicJob(job) || null };
+    return { ready: visualReady(config()), job: publicJob(job, await store.getOfferSettings(locationId)) || null };
   }));
 
   router.post("/", route(async (req, locationId) => {
@@ -96,7 +97,8 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
         max_miles: VISUAL_RULES.miles, sold_within_days: VISUAL_RULES.soldDays, same_beds_and_baths: true, sqft_within: VISUAL_RULES.sqft,
         year_built_within: VISUAL_RULES.years, lot_within_percent: VISUAL_RULES.lotPct, same_side_of_freeways_highways_rail_and_water: true,
         ok_if_different: "Siding or exterior material, and ordinary streets or arterials in between. Mention them; don't reject a comp for them." },
-        rehab_notes: "Start with the house's listing status today: for sale, pending, sold or off market." };
+        rehab_notes: "Start with the house's listing status today: for sale, pending, sold or off market.",
+        list_price: "Send finish_job what Zillow lists the house for today as list_price, 0 if it isn't for sale. If you can't send that field, start rehab_notes with 'Listed at $450,000.' or 'Off market.' No offer goes out without it." };
     },
     async submit_comp({ job_id, ...raw }) {
       const job = await jobFor(job_id);
@@ -106,16 +108,24 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       if (saved == null) throw no(job.status === "running" ? "this job has all the comps it can hold" : `this job is ${job.status}`);
       return { ok: true, saved };
     },
-    async finish_job({ job_id, status, subject, map_views, reason, arv, rehab, rehab_notes }) {
+    async finish_job({ job_id, status, subject, map_views, reason, arv, rehab, rehab_notes, list_price }) {
       const job = await jobFor(job_id);
       const why = String(reason || "").replace(/\s+/g, " ").trim().slice(0, 200);
       if (!["done", "blocked", "failed"].includes(status)) throw no("status must be done, blocked or failed");
       let numbers = null, offer = null;
       if (status === "done") {
-        const r = normalizeVisualNumbers({ arv, rehab, rehab_notes });
+        const r = normalizeVisualNumbers({ arv, rehab, rehab_notes, list_price });
         if (r.error) throw no(r.error);
         if (r.numbers.arv || r.numbers.rehab != null) numbers = withSizeRehab(r.numbers, normalizeSubject(subject));
-        if (numbers) offer = visualOffer({ address: job.address, ...numbers, settings: await store.getOfferSettings(job.locationId) });
+        // Asked for once: a run with no list price is still worth keeping, and its offer waits for a person.
+        const { price, offMarket } = listingOf(numbers);
+        if (numbers && !price && !offMarket && !job.doc.askedList && await store.moveVisualJob(job.id, ["running"], "running", { askedList: true })) {
+          throw no("what is the house listed for on Zillow? Send this again with list_price in whole dollars, or 0 if it isn't for sale. If you can't send list_price, start rehab_notes with 'Listed at $450,000.' or 'Off market.'");
+        }
+        if (numbers) {
+          const settings = await store.getOfferSettings(job.locationId);
+          offer = visualOffer({ address: job.address, ...liftRehab(numbers, settings), settings });
+        }
       }
       const moved = status === "done"
         ? await store.moveVisualJob(job.id, ["running"], "checking", { subject: normalizeSubject(subject), mapViews: Math.max(0, Math.floor(Number(map_views)) || 0), ...(numbers ? { numbers, offer } : {}) })

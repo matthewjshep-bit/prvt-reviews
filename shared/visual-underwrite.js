@@ -42,8 +42,9 @@ const facts = (raw = {}) => ({
 export const normalizeSubject = (raw) => facts(raw && typeof raw === "object" ? raw : {});
 
 /**
- * normalizeVisualNumbers({ arv, rehab, rehab_notes }) → { numbers } | { error }
+ * normalizeVisualNumbers({ arv, rehab, rehab_notes, list_price }) → { numbers } | { error }
  *
+ * listPrice is there only when the Bot gave one; 0 is "not for sale".
  * The Bot's value fixed up and repair cost. Either may be missing (null). A
  * number too small to be dollars ("450" for 450k) is refused, never guessed at.
  */
@@ -54,7 +55,26 @@ export function normalizeVisualNumbers(raw = {}) {
   const rehab = !given(raw.rehab) ? null : zero ? 0 : Math.round(num(raw.rehab, 20e6) || 0) || NaN;
   if (arv !== null && arv < 20000) return { error: "arv must be whole dollars, like 450000" };
   if (rehab !== null && !(rehab === 0 || rehab >= 500)) return { error: "rehab must be whole dollars, like 60000 (0 only if it needs no work)" };
-  return { numbers: { arv, rehab, notes: text(raw.rehab_notes, 600) } };
+  const list = !given(raw.list_price) ? null : Number(String(raw.list_price).replace(/[$,\s]/g, "")) === 0 ? 0 : Math.round(num(raw.list_price, 50e6) || 0) || NaN;
+  if (list !== null && !(list === 0 || list >= 20000)) return { error: "list_price must be whole dollars, like 450000 (0 only if the house isn't for sale)" };
+  return { numbers: { arv, rehab, notes: text(raw.rehab_notes, 600), ...(list === null ? {} : { listPrice: list }) } };
+}
+
+const LISTED_RX = /\b(?:listed|pending|list(?:ing)? price|asking)\b((?:(?!\$|\. ).){0,30})\$\s?(\d[\d,]*(?:\.\d+)?)\s?([km])?\b/i;
+const NOT_A_PRICE = /\b(?:sold|rent|zestimate|worth|valued?|fixer|cut from)\b/i;
+const OFF_MARKET_RX = /(?:^|[.;:]\s*)(?:(?:it'?s|(?:the )?(?:house|home|subject) is|currently)\s+)?(?:off[\s-]market|not (?:currently |now )?(?:listed|for sale|on the market))\b(?!\s+(?:comps?|sales?)\b)/i;
+/**
+ * listingOf(numbers) → { price } | { offMarket: true } | {} when nobody said
+ *
+ * What the house is listed for: the Bot's list price, or for a run from before it was asked, what its notes say.
+ */
+export function listingOf(g) {
+  if (g?.listPrice > 0) return { price: g.listPrice };
+  if (g?.listPrice === 0 || OFF_MARKET_RX.test(g?.notes || "")) return { offMarket: true };
+  const m = String(g?.notes || "").match(LISTED_RX);
+  if (!m || NOT_A_PRICE.test(m[1])) return {};
+  const price = Math.round(Number(m[2].replace(/,/g, "")) * ({ k: 1000, m: 1e6 }[(m[3] || "").toLowerCase()] || 1));
+  return price >= 20000 ? { price } : {};
 }
 
 export const MIN_SIZE_REHAB = 60000;
@@ -69,6 +89,19 @@ export function withSizeRehab(n, subject) {
   if (!band) return n;
   const notes = `Grok gave no repair number. This is the app's medium rehab for ${subject.sqft.toLocaleString("en-US")} sqft; nobody has seen the condition. ${n.notes || ""}`.trim();
   return { ...n, rehab: Math.max(MIN_SIZE_REHAB, band.medium[1]), notes, rehabFrom: "size" };
+}
+
+/**
+ * liftRehab(numbers, settings) → numbers
+ *
+ * Grok prices only what the photos show: 425 Sunnyhill came back at $70k and Matt puts it near
+ * $100k (2026-12-29). With grokOffers.rehabPlus set, its repairs go up by that percent, to the
+ * nearest $500, and never under $60k. `said` keeps what Grok gave. Unset: as it came.
+ */
+export function liftRehab(n, settings) {
+  const plus = Number(settings?.grokOffers?.rehabPlus) || 0;
+  if (!(plus > 0) || n?.rehab == null) return n;
+  return { ...n, rehab: Math.max(MIN_SIZE_REHAB, Math.round((n.rehab * (1 + plus / 100)) / 500) * 500), said: n.rehab };
 }
 
 /** The offer the saved formula gives on those numbers, or null without both. The Bot never sets the offer. */
