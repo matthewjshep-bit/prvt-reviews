@@ -2,8 +2,8 @@
 //
 // Matt, 2026-12-29: "price from these visual underwritten ARVs … all moving
 // forward and send the offers via text + email, offer image to the agents".
-// Off unless settings.grokOffers.enabled. Only drafts made since it went on;
-// an older one goes only when a person names it (`ids`). A draft becomes a real
+// Off unless settings.grokOffers.enabled. Only drafts made since it went on, unless
+// `older` is on too or a person names one (`ids`). A draft becomes a real
 // offer and leaves in the same step, so no unsent number is left for the bot to
 // quote. sendOfferDocs keeps its own checks: opt-outs, stops, the thread's number.
 import { grokOffersOn, normalizeGrokOffers, calculateOffers } from "./shared/offer-calc.js";
@@ -15,6 +15,7 @@ import { agentRuledOut } from "./shared/held-underwrites.js";
 import { oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
 import { capToList, paperAlreadyOut } from "./auto-underwrite.js";
 import { recordError } from "./app-errors.js";
+import { MOBILE_RX, MOBILE_WHY } from "./house-turned-down.js";
 
 const DAY = 86400000;
 const SEND_TRIES_MS = 7 * DAY;
@@ -41,6 +42,7 @@ export function draftHold(o) {
   if (!o.contactId || !o.autoUnderwrite || o.autoUnderwrite.reviewOnly || o.autoUnderwrite.dryRun) return "not a house an agent named";
   if (startedByPerson(o)) return "you've started pricing it";
   if (o.underwriteModel || o.asset?.lane === "luxury" || (o.asset?.type && o.asset.type !== "sfr")) return "not a single-family fix-up";
+  if (MOBILE_RX.test(`${o.draft?.grok?.notes || ""} ${o.autoUnderwrite.message || ""}`)) return MOBILE_WHY;
   const p = parseUsAddress(o.address);
   if (!p.houseNo || !p.city || !p.state) return "the address isn't complete";
   return saysLand(o.autoUnderwrite.message) ? LAND_WHY : "";
@@ -69,7 +71,7 @@ export function threadHold({ drafts = [], events = [], book = [], offer, now = D
  * sendGrokOffers({ store, locationId, saved, deps, ids, dryRun, now }) → { sent, rows }
  *
  * deps.canSend(now) → why nothing may leave now, or ""; deps.publish(offer, numbers) → the
- * offer with its paper; deps.turnedDown(offer) → { by, why } | null, throwing when the thread
+ * offer with its paper; deps.turnedDown(offer) → why not, or "", throwing when the thread
  * can't be read (house-turned-down.js); deps.send(offer) → sendOfferDocs' answer. `ids`: a person's
  * list, which may be older than the switch. One offer an agent a pass.
  */
@@ -85,7 +87,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
     const all = await store.listOffers(locationId, { limit: 5000, lean: true });
     let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
     const since = Date.parse(cfg.since || "");
-    const mine = all.filter((o) => (ids ? ids.includes(o.id) : (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
+    const mine = all.filter((o) => (ids ? ids.includes(o.id) : cfg.older || (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
       && (effectiveStatus(o) === "draft" || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const rows = [], agents = new Set();
@@ -111,13 +113,13 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         if (hold) { row.why = hold.why; if (published && !hold.wait) await stop(store, offer.id, hold.why); continue; }
         if (!dryRun && agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
         if (!dryRun && room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }
-        // Our own no, typed by hand or worded any way. Kept on the draft until they write again.
+        // Our own no in any words, a mobile home, a repair Grok missed. Kept on the draft until they write again.
         const heard = Math.max(0, ...drafts.filter((d) => String(d?.inbound || "").trim()).map((d) => Date.parse(d.createdAt) || 0));
         let no = Date.parse(offer.grokNo?.at || "") >= heard ? offer.grokNo : null;
         if (!no) {
           const read = await deps.turnedDown(offer);
           if (read) {
-            no = { at: new Date(now).toISOString(), why: `${read.by === "them" ? "the agent already said no" : "we already said no"}: ${read.why}` };
+            no = { at: new Date(now).toISOString(), why: read };
             if (!dryRun) await store.updateOffer(offer.id, { ...(await store.getOffer(offer.id)), grokNo: no });
           }
         }

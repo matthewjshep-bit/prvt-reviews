@@ -436,6 +436,12 @@ const priceMoney = (text) => { const lows = rangeLows(text); return [...String(t
     && !MATH_BEFORE.test(text.slice(Math.max(0, m.index - 24), m.index)))
   .map((m) => toDollars(m[0])).filter((n) => n > 0); };
 
+// Their price written back to them: "485k noted" (2026-12-29) held our own
+// 339,375 as though we had offered 485. Read out of the thread's quotes only;
+// pricesWeName, which the reply gate asks about the bot's words, still sees it.
+const ECHO_RX = /\$?\b\d[\d,]*(?:\.\d+)?\s?[kKmM]?\b\s*,?\s+(?:is\s+)?noted\b/gi;
+const withoutEcho = (text) => text.replace(ECHO_RX, "noted");
+
 /**
  * ourComeDown(offer, transcript) → { amount, ts, text } | null
  *
@@ -470,7 +476,7 @@ export function ourComeDown(o, transcript = "") {
       while (n % (unit * 10) === 0 && unit < 1e9) unit *= 10;
       return n % 1000 === 0 && Math.abs(n - amount) < unit && Math.abs(n - amount) <= amount * 0.01;
     };
-    const lower = priceMoney(text).filter((n) => n < amount && n >= amount * 0.4 && !restated(n));
+    const lower = priceMoney(withoutEcho(text)).filter((n) => n < amount && n >= amount * 0.4 && !restated(n));
     if (!lower.length) continue;
     const n = Math.min(...lower);
     if (!best || n < best.amount) best = { amount: n, ts, text: text.slice(0, 120) };
@@ -653,7 +659,7 @@ export function ourMoveUp(o, transcript = "") {
     if (!Number.isFinite(ts) || ts < since) continue;
     const text = m[3].trim();
     if (OFFER_DOC_TEXT_RX.test(text)) continue;
-    const higher = pricesWeName(text, amount).filter((n) => n > amount + slack && n <= amount * 3);
+    const higher = pricesWeName(withoutEcho(text), amount).filter((n) => n > amount + slack && n <= amount * 3);
     if (!higher.length) continue;
     const n = Math.max(...higher);
     if (!best || n > best.amount) best = { amount: n, ts, text: text.slice(0, 120) };
@@ -734,7 +740,7 @@ function quotesOnHouse(o, transcript = "", { offers = null } = {}) {
     const text = ours ? quotedPart(any[4].trim()) : any[4].trim();
     const house = about(text);
     if (ours) {
-      const prices = pricesWeName(text, amount).filter((n) => n >= amount * 0.4 && n <= amount * 3);
+      const prices = pricesWeName(withoutEcho(text), amount).filter((n) => n >= amount * 0.4 && n <= amount * 3);
       const counts = house === "this" || (house === "none" && book && (onlyHouseThen(ts) || lastNamed === "this"));
       if (prices.length && counts) {
         const q = Math.min(...prices);

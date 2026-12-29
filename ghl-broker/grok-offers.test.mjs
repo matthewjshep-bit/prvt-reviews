@@ -40,7 +40,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (/anthropic|apify|bricked|rentcast|realestateapi/i.test(u)) bought.push(new URL(u).host);
   if (u.includes("anthropic")) asked.push(String(init.body || ""));
   if (u.includes("anthropic")) return json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
-    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, turnedDown: false, by: "nobody", why: "", ...modelReads }) }] });
+    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, turnedDown: false, by: "nobody", why: "", mobileHome: false, missedRepairs: "", ...modelReads }) }] });
   return json({ features: [], elements: [] });
 };
 
@@ -146,6 +146,23 @@ test("off, which is how it ships, nothing is priced or sent, and a page can't ba
   assert.equal((await go({ ids: [d.id] })).sent, 1, "until you name it");
 });
 
+test("the older houses you asked for sat there because they came in before the switch", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const before = async () => { mock.timers.setTime(START - 20 * DAY); const o = await drafted(); mock.timers.setTime(START); return o; };
+  const d = await before();
+  assert.equal((await go()).sent, 0);
+  await api("PATCH", "/settings", { grokOffers: { older: true } });
+  assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, dailyCap: 20, older: true }, "the start date and the cap stay");
+  assert.equal((await go()).sent, 1);
+  assert.equal((await store.getOffer(d.id)).status, "sent");
+  // The same checks hold an older one: no reply from them, no offer.
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, older: true } });
+  await before();
+  assert.match((await go()).rows[0].why, /never replied/);
+  assert.equal(left.length, 0);
+});
+
 test("a dry run lists what would go and sends nothing", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof");
@@ -222,8 +239,34 @@ test("we had told the agent no in a text typed by hand, and the offer was ready 
   assert.equal((await go()).sent, 1);
 });
 
+test("Grok priced a single-wide, and we don't buy mobile homes", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  await drafted({ draft: grok({ notes: "Cosmetic refresh of a 1975 single-wide: paneling, kitchen, bath." }) });
+  assert.match((await go()).rows[0].why, /mobile home/);
+  // Only the thread says so.
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  await drafted();
+  modelReads = { mobileHome: true };
+  assert.match((await go()).rows[0].why, /mobile home/);
+  assert.equal(left.length, 0);
+});
+
+test("the agent said it needs a roof and electrical, and Grok's rehab was for paint", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a new roof and electrical");
+  const d = await drafted({ draft: grok({ rehab: 15000, notes: "Cosmetic paint and touch-ups; the roof looks fine." }) });
+  modelReads = { missedRepairs: "new roof and electrical" };
+  const r = await go();
+  assert.equal(r.sent, 0);
+  assert.match(r.rows[0].why, /repairs Grok didn't count: new roof and electrical/);
+  assert.match(asked.at(-1), /the roof looks fine/, "it read what Grok's number covers");
+  assert.equal((await store.getOffer(d.id)).status, "draft");
+});
+
 test("a thread nobody could read sends nothing, and it goes once it can be", async () => {
-  for (const broken of [{ turnedDown: null }, { by: "someone" }]) {
+  for (const broken of [{ turnedDown: null }, { by: "someone" }, { mobileHome: null }, { missedRepairs: null }]) {
     await fresh(ON);
     await said("2210 Quarry Ave N needs a roof");
     const d = await drafted();
