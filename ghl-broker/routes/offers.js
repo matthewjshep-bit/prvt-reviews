@@ -121,6 +121,7 @@ import { pullZillowComps, pullZillowActives, mergeFacts, streetKey } from "../co
 import { checkSite, fetchBarriers, SIDES_MAX_RADIUS_MILES } from "../site-context.js";
 import { claimVisualComps } from "../visual-underwrite.js";
 import { sendGrokOffers } from "../grok-offers.js";
+import { houseTurnedDown } from "../house-turned-down.js";
 import { checksFor, summarizeChecks, checksLines } from "../shared/underwrite-checks.js";
 import { similarity, milesBetween } from "../shared/comp-match.js";
 import { markSides } from "../shared/same-side.js";
@@ -5859,6 +5860,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         if (Date.parse(nextSendTime({ now: t, delayMs: 0, quietHours: machineHours(cfg.autoSend) })) - t > 60000) return "outside the sending hours";
         return machineWorksOn(cfg, t) ? "" : "a weekend or a day off";
       },
+      turnedDown: (o) => houseTurnedDown({ client, locationId, contactId: o.contactId, address: o.address, aiApiKey: saved.aiApiKey }),
       publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true,
         grokOffer: { amount: n.amount, arv: n.arv, rehab: n.rehab, jobId: o.draft.grok.jobId },
         body: { contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking }, snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } } })).offer,
