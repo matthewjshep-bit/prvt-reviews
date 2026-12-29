@@ -1,0 +1,225 @@
+// grok-offers.test.mjs: offers on Grok Bot's numbers, sent by themselves (grok-offers.js).
+// The router and the JSON store are the real ones; GHL is a recorder. Invented people and houses.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "grok-offers-test-"));
+delete process.env.DATABASE_URL;
+process.env.AUTO_UNDERWRITE_ENABLED = "true";
+process.env.CARD_SENDS_ENABLED = "true";
+process.env.CARD_SERVICE_URL = "http://cardgen.test";
+
+// A Tuesday, 11am Pacific: inside the machine's hours whatever day this runs.
+const START = Date.parse("2026-10-06T18:00:00Z");
+const HOUR = 3600000, DAY = 24 * HOUR;
+mock.timers.enable({ apis: ["Date"], now: START });
+
+const { store } = await import("./store.js");
+const { default: createOffersRouter } = await import("./routes/offers.js");
+const { recordEvent } = await import("./contact-record.js");
+await store.init();
+
+const realFetch = globalThis.fetch;
+test.after(() => { globalThis.fetch = realFetch; mock.timers.reset(); server.closeAllConnections(); server.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const bought = [];          // every paid request: Apify, the model, Bricked, RentCast
+let modelSays = "Sounds good.";
+let modelReads = {};        // what the model made of their text, over the plain answer
+globalThis.fetch = async (input, init = {}) => {
+  const u = String(input?.url || input);
+  if (u.startsWith("http://127.0.0.1:")) return realFetch(input, init);
+  if (u.includes("geocoding.geo.census.gov")) return json({ result: { addressMatches: [] } });
+  if (u.startsWith("http://cardgen.test")) return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-image-width": "1080", "x-image-height": "1400" } });
+  if (/anthropic|apify|bricked|rentcast|realestateapi/i.test(u)) bought.push(new URL(u).host);
+  if (u.includes("anthropic")) return json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+    content: [{ type: "text", text: JSON.stringify({ intent: "realm_check", confidence: "high", needsHuman: false, humanReason: "", reply: modelSays, summary: "", propertyAddress: "", counterAmount: 0, ...modelReads }) }] });
+  return json({ features: [], elements: [] });
+};
+
+let LOC = "";
+let who = { tags: ["agent"] };
+const left = [];            // everything that reached the agent
+const thread = [];
+const client = {
+  call: async (p, o = {}) => {
+    const method = o.method || "GET";
+    const body = typeof o.body === "string" ? JSON.parse(o.body || "{}") : o.body || {};
+    if (method === "POST" && p.startsWith("/conversations/messages")) { left.push(body); return { messageId: `m${left.length}` }; }
+    if (method === "GET" && /^\/contacts\/[^/?]+$/.test(p)) return { contact: { id: p.split("/").pop(), firstName: "Dana", phone: "+12065550100", email: "dana@example.com", ...who } };
+    if (p.startsWith("/conversations/search")) return { conversations: [{ id: "v1", lastMessageDate: Date.now() }] };
+    if (/^\/conversations\/[^/]+\/messages/.test(p)) return { messages: { messages: thread } };
+    if (p.endsWith("/customFields")) return { customFields: [] };
+    return {};
+  },
+};
+const router = createOffersRouter({ resolveLocation: () => ({ locationId: LOC, client }), uploadDir: process.env.DATA_DIR, publicBaseUrl: "http://broker.test" });
+const app = express();
+app.use(express.json());
+app.use("/offers", router);
+const server = app.listen(0);
+const api = async (method, p, body) => {
+  const r = await realFetch(`http://127.0.0.1:${server.address().port}/offers${p}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, body: await r.json() };
+};
+
+// Production, 2026-12-16: the engine live, Bricked on and sending, every
+// follow-through on, and no autoPricing key at all.
+const PROD = {
+  aiApiKey: "sk-ant-x", apifyToken: "apify-x", brickedApiKey: "bk", autoUnderwriteMode: "engine",
+  // The walk-away answers the engine's own counters by itself (pricingV2.walkaway).
+  pricingV2: { liveA: true, liveB: "live", walkaway: true }, brickedOnDrafts: true, brickedSendsConfident: true,
+  conversationAi: {
+    enabled: true, ai: { batchMachineDrafts: false }, autoSend: { channels: ["sms"], minConfidence: "medium", quietHours: { start: "08:00", end: "21:00", timeZone: "America/Los_Angeles" } },
+    driver: { timers: { enabled: true }, promises: { enabled: true } },
+    parties: { agent: {
+      autoSend: { enabled: true, intents: ["realm_check", "take_check"] }, takeCheck: { enabled: true }, realmCheck: { enabled: true, leadWhenConfident: true },
+      followUp: { enabled: true }, passNote: { enabled: true },
+      requote: { enabled: true, maxPerOffer: 1, maxArvLiftPct: 10, maxRepairCutPct: 25 },
+      sendOffer: { onClearUnderwrite: true, channels: ["sms"], docs: ["image", "pdf"], afterFloat: { enabled: true, silenceHours: 24 } },
+      counterBand: { enabled: true, dailyCap: 2, acceptance: true, maxAmount: 0 }, counterHold: { enabled: true, checkIns: 2, callWithinPct: 10 },
+    } },
+  },
+};
+const { sendGrokOffers, threadHold } = await import("./grok-offers.js");
+const ON = { ...PROD, maoPctOfArv: 75, underwriteMode: "mao", wholesaleFee: 15000, grokOffers: { enabled: true, since: new Date(START - DAY).toISOString() } };
+
+let n = 0;
+async function fresh(settings = PROD) {
+  LOC = `loc-ap-${++n}`; who = { tags: ["agent"] };
+  left.length = 0; thread.length = 0; bought.length = 0; modelReads = {};
+  mock.timers.setTime(START);
+  await store.saveOfferSettings(LOC, settings);
+  return LOC;
+}
+const saved = () => store.getOfferSettings(LOC);
+const rows = () => store.listOffers(LOC, { limit: 50 });
+const said = (inbound, over = {}) => store.createReplyDraft({ locationId: LOC, contactId: "a1", party: "agent", status: "sent", channel: "sms", inbound, reply: "Thanks, let me look.",
+  createdAt: new Date(START - 2 * HOUR).toISOString(), sentAt: new Date(START - 2 * HOUR).toISOString(), ...over });
+const ADDRESS = "2210 Quarry Ave N, Shoreline, WA 98133";
+
+
+let k = 0;
+const drafted = (over = {}) => store.createOffer({ locationId: LOC, contactId: "a1", contactName: "Dana Invented", address: ADDRESS, status: "draft", cashAmount: null, createdAt: new Date(START - HOUR).toISOString(),
+  autoUnderwrite: { jobId: `g-${++k}`, held: ["ready for your comps — you price it"], draftOnly: true, message: "2210 Quarry Ave N needs a roof", startedAt: new Date(START - HOUR).toISOString() },
+  draft: { inputs: { address: ADDRESS, askingPrice: 0 }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000 } }, ...over });
+const grok = (over) => ({ inputs: { address: ADDRESS }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000, ...over } });
+const go = (over = {}) => router.sendGrokOffers({ client, locationId: LOC, now: Date.now(), ...over });
+const texts = () => left.filter((m) => m.type === "SMS"), emails = () => left.filter((m) => m.type === "Email");
+
+test("Grok's numbers sat on the draft; now the offer goes by text and email with the image, once", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  const r = await go();
+  assert.equal(r.sent, 1, JSON.stringify(r));
+  const o = await store.getOffer(d.id);
+  assert.deepEqual([o.status, o.cashAmount], ["sent", 300000]); // 75% of 500k, less 60k and the 15k fee
+  assert.deepEqual([texts().length, emails().length], [1, 1]);
+  assert.deepEqual(texts()[0].attachments, [o.imageUrl]);
+  assert.ok(emails()[0].attachments.includes(o.imageUrl) && emails()[0].attachments.includes(o.pdfUrl));
+  assert.equal(o.approved, undefined, "a machine's send isn't your approval");
+  await go();
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  assert.equal(left.length, 2, "and not again");
+});
+
+test("off, which is how it ships, nothing is priced or sent, and a page can't backdate it", async () => {
+  await fresh(PROD);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  assert.equal((await go()).off, true);
+  assert.equal((await go({ ids: [d.id] })).off, true);
+  assert.equal((await store.getOffer(d.id)).status, "draft");
+  mock.timers.setTime(START + HOUR);
+  await api("PATCH", "/settings", { grokOffers: { enabled: true, since: "2020-01-01T00:00:00Z" } });
+  assert.deepEqual((await saved()).grokOffers, { enabled: true, since: new Date(START + HOUR).toISOString(), dailyCap: 20 });
+  assert.deepEqual((await go()).rows, [], "a draft from before it went on waits");
+  assert.equal(left.length, 0);
+  assert.equal((await go({ ids: [d.id] })).sent, 1, "until you name it");
+});
+
+test("a dry run lists what would go and sends nothing", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  const r = await api("POST", "/automations/grok-offers", { ids: [d.id] });
+  assert.deepEqual([r.body.dryRun, r.body.rows[0].go, r.body.rows[0].amount], [true, true, 300000]);
+  assert.equal((await api("POST", "/automations/grok-offers", { dryRun: false })).status, 400);
+  assert.equal(left.length, 0);
+  assert.equal((await store.getOffer(d.id)).status, "draft");
+});
+
+test("the drafts that aren't Grok's to price stay drafts", async () => {
+  const cases = {
+    "no rehab": { draft: grok({ rehab: null }) },
+    "no ARV": { draft: grok({ arv: null }) },
+    "nothing to offer": { draft: grok({ arv: 90000 }) },
+    "over their asking price": { draft: { ...grok(), inputs: { address: ADDRESS, askingPrice: 310000 } } },
+    "you've started": { draft: { ...grok(), letterTerms: [], inputs: { address: ADDRESS, arv: "480,000" } } },
+    "luxury": { asset: { type: "sfr", lane: "luxury" } },
+    "no town": { address: "2210 Quarry Ave N" },
+    "land": { autoUnderwrite: { jobId: "x", message: "both are development sites" } },
+  };
+  for (const [name, over] of Object.entries(cases)) {
+    await fresh(ON);
+    await said("2210 Quarry Ave N needs a roof");
+    const d = await drafted(over);
+    const r = await go();
+    assert.equal(r.sent, 0, name);
+    assert.ok(r.rows[0].why, name);
+    assert.equal((await store.getOffer(d.id)).status, "draft", name);
+    assert.equal(left.length, 0, name);
+  }
+});
+
+test("an agent who never wrote back, opted out, or called the house done gets no offer", async () => {
+  await fresh(ON);
+  await drafted();
+  assert.match((await go()).rows[0].why, /never replied/);
+  await fresh(ON);
+  await said("2210 Quarry Ave N is turnkey, fully remodeled");
+  await drafted();
+  assert.equal((await go()).sent, 0);
+  await fresh(ON);
+  who = { tags: ["agent"], dnd: true };
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  assert.equal((await go()).sent, 0);
+  assert.equal(left.length, 0);
+  assert.ok((await store.getOffer(d.id)).grokOffer.stopped, "and it says why");
+});
+
+test("after hours nothing is published, and it goes in the morning", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  mock.timers.setTime(START + 13 * HOUR); // midnight
+  assert.match((await go()).closed, /hours/);
+  assert.equal((await store.getOffer(d.id)).status, "draft");
+  mock.timers.setTime(START + 24 * HOUR);
+  assert.equal((await go()).sent, 1);
+});
+
+test("one agent's four houses all went at once; one goes a pass, and the day's cap holds", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, dailyCap: 2 } });
+  await said("four houses for you");
+  for (const n of [10, 20, 30, 40]) await drafted({ address: `${n} Quarry Ave N, Shoreline, WA 98133` });
+  assert.deepEqual([(await go()).sent, (await go()).sent, (await go()).sent], [1, 1, 0]);
+  mock.timers.setTime(START + 25 * HOUR);
+  assert.equal((await go()).sent, 1);
+});
+
+test("a house that already has an offer, or one we passed on, is left alone", () => {
+  const offer = { id: "d", address: ADDRESS };
+  const drafts = [{ inbound: "needs a roof", party: "agent", status: "sent", createdAt: "2026-10-06T10:00:00Z" }];
+  for (const status of ["sent", "we_passed", "unavailable", "new"]) assert.match(threadHold({ drafts, offer, book: [{ id: "o", address: "2210 Quarry Ave N, Shoreline", status }] }).why, /already/);
+  assert.equal(threadHold({ drafts, offer, book: [{ id: "o", address: "99 Quarry Ave N, Shoreline, WA", status: "sent" }] }), null);
+  assert.match(threadHold({ drafts: [{ ...drafts[0], inbound: "2210 is a tear down, sell to a builder" }], offer }).why, /land/);
+  assert.equal(threadHold({ drafts: [{ ...drafts[0], status: "draft" }], offer }).wait, true);
+});

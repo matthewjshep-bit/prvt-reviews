@@ -645,6 +645,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
   const [asking, setAsking] = useState(false);
   const pricingOn = autoPricingOn(form);
   const setAutoPricing = (enabled) => set("autoPricing")({ ...(form.autoPricing || {}), enabled });
+  const grokOn = form.grokOffers?.enabled === true;
   const focusKinds = form.focusKinds?.length ? form.focusKinds : ["sfr"];
   const secretProps = (k) => ({ value: form[k] || "", onChange: set(k), secret: form.__secrets?.[k] });
 
@@ -1173,6 +1174,13 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
               <p className="mt-1 text-xs text-slate-500">The choices below are kept and do nothing while this is off. Changing one doesn't turn it on.</p>
               <button type="button" className={`${BTN} mt-2`} onClick={() => setAsking(true)}>Turn on…</button>
             </>)}
+          </section>
+          <section className={BLOCK} data-testid="grok-offers-settings">
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={grokOn} onChange={(e) => set("grokOffers")({ ...(form.grokOffers || {}), enabled: e.target.checked })} />
+              <span><b>Send offers on Grok's numbers.</b> When Grok finishes a house an agent named, your formula prices it and the offer goes by text and email
+                with the offer image, up to {form.grokOffers?.dailyCap || 20} a day. Houses from before you turn it on wait for you. Works on its own, whatever the switch above says.</span>
+            </label>
           </section>
           <section className={BLOCK}>
             <h4 className={HEAD}>When an agent names a house</h4>

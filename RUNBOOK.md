@@ -1163,7 +1163,7 @@ the Bot is never told who the agent is or what they said.
 **Its ARV and rehab feed the offer.** `finish_job` takes `arv`, `rehab` and `rehab_notes`, runs them through the saved offer
 formula (`calculateOffers`) and answers the Bot with the offer. `feedOffer` puts them on the house's draft as `draft.grok`: the
 offer form opens on them, and the pane says "$X from Grok's numbers, not checked". Only an unpriced draft takes them: never one
-a person has priced, a luxury lot, or a sent offer. The draft's `cashAmount` stays empty until a person saves the form, so the
+a person has priced, a luxury lot, or a sent offer. The draft's `cashAmount` stays empty until a person saves the form or `grokOffers` sends it, so the
 bot and the follow-ups still see a house with no price, whether or not automatic pricing is on.
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
@@ -1904,6 +1904,24 @@ after our pass: reopen or pass". The draft carries `askedAfterPass`; the reply
 is never filed as our pass. A text of ours is about the house when it names
 its number or street, or when it's their only house with us. With no such
 ask, "we've moved on" stands.
+
+### Offers on Grok's numbers, sent by themselves (2026-12-29)
+
+`settings.grokOffers: { enabled, since, dailyCap }`, Settings → Advanced → Automatic pricing → "Send offers on Grok's numbers". Off by
+default; separate from `autoPricing`. Matt: price from the visual ARVs and send by text and email with the offer image.
+`ghl-broker/grok-offers.js`, every tick after the visual sweep:
+
+- **Which drafts.** An unpriced draft an agent's words made, created since the switch went on (`since` is the broker's stamp), with
+  Grok's ARV and rehab both there. Older ones go only by id: `POST /api/offers/automations/grok-offers { ids, dryRun: false }`; the
+  same call without `dryRun: false` lists what would go and why the rest wouldn't.
+- **The number** is the saved formula's, nothing else. Held when it is over 90% of a known asking price.
+- **Stays a draft:** no ARV or no rehab, a draft a person started, luxury lots, income and land models, not single-family, an
+  incomplete address, or an agent who called it land, a development site, a teardown or a gut job.
+- **The thread:** they must have written back, and last as an agent; no reply waiting; no earlier offer or outcome on the house;
+  not one they called turnkey or the bot passed on.
+- **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
+  stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
+- The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`.
 
 ### Bricked.ai on the draft, and the number it may send (2026-10-28, rehab fixed 2026-11-04)
 

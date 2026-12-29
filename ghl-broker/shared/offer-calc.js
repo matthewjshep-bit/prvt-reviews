@@ -156,6 +156,8 @@ export const DEFAULT_OFFER_SETTINGS = {
   // Automatic pricing (2026-12-16), off: a person prices every house. An
   // absent key is off. See autoPricingOn below.
   autoPricing: { enabled: false },
+  // Grok Bot's numbers priced and sent by themselves (ghl-broker/grok-offers.js). Off unless turned on.
+  grokOffers: { enabled: false, dailyCap: 20 },
   // "full": comps, photo scan and a priced offer. "draft" (Matt, 2026-10-16):
   // the run stops after the listing's facts and saves a draft for him to
   // price by hand — no comps bought, no photo scan, nothing floated. A run a
@@ -375,6 +377,18 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
 }
 
 /**
+ * Offers on Grok Bot's ARV and rehab, sent by themselves (settings.grokOffers,
+ * Matt 2026-12-29). Its own switch, beside autoPricing and not part of it.
+ * `since` is stamped the same way; `dailyCap` is offers a rolling day, 1 to 50.
+ */
+export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
+export function normalizeGrokOffers(v) {
+  const cap = Math.round(Number(v?.dailyCap));
+  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20 };
+}
+export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap });
+
+/**
  * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)
  *
  * How the machine prices when automatic pricing is on. Read directly only by
@@ -412,6 +426,7 @@ export function effectiveSettings(overrides = {}) {
   // The offer engine v2: every key present and in range, every switch off unless saved true.
   s.pricingV2 = normalizePricingV2((overrides || {}).pricingV2);
   s.autoPricing = normalizeAutoPricing((overrides || {}).autoPricing);
+  s.grokOffers = normalizeGrokOffers((overrides || {}).grokOffers);
   return s;
 }
 

@@ -1,0 +1,138 @@
+// grok-offers.js: Grok Bot's ARV and rehab, through our formula, to the agent.
+//
+// Matt, 2026-12-29: "price from these visual underwritten ARVs … all moving
+// forward and send the offers via text + email, offer image to the agents".
+// Off unless settings.grokOffers.enabled. Only drafts made since it went on;
+// an older one goes only when a person names it (`ids`). A draft becomes a real
+// offer and leaves in the same step, so no unsent number is left for the bot to
+// quote. sendOfferDocs keeps its own checks: opt-outs, stops, the thread's number.
+import { grokOffersOn, normalizeGrokOffers, calculateOffers } from "./shared/offer-calc.js";
+import { effectiveStatus, startedByPerson } from "./shared/offer-status.js";
+import { gutSignal } from "./shared/rehab-catalog.js";
+import { threadPassed } from "./shared/flip-read.js";
+import { floatHold } from "./shared/float-hold.js";
+import { agentRuledOut } from "./shared/held-underwrites.js";
+import { oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
+import { capToList, paperAlreadyOut } from "./auto-underwrite.js";
+import { recordError } from "./app-errors.js";
+
+const DAY = 86400000;
+const SEND_TRIES_MS = 7 * DAY;
+const num = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
+// A lot sale in their words. The formula prices a fix-up, never land.
+const LAND_RX = /\b(?:development (?:sites?|propert(?:y|ies)|opportunit(?:y|ies)|potential|parcels?|lots?)|developers?|redevelop\w*|builders?|buildable|vacant (?:lots?|land)|land value|lot value|tear[\s-]?downs?)\b/i;
+
+/** grokNumber(offer, settings) → { amount, arv, rehab, asking } | { why }. Pure. */
+export function grokNumber(o, settings = {}) {
+  const g = o?.draft?.grok;
+  if (!g) return { why: "Grok hasn't given numbers yet" };
+  if (!(g.arv > 0)) return { why: "Grok gave no ARV" };
+  if (g.rehab == null) return { why: "Grok gave no rehab number" };
+  const asking = num(o.draft.inputs?.askingPrice) || num(o.autoUnderwrite?.theirAsk);
+  const amount = Math.round(calculateOffers({ address: o.address, arv: g.arv, repairs: g.rehab, askingPrice: asking }, settings).offers.cash.amount);
+  if (!(amount > 0)) return { why: "the formula leaves nothing to offer" };
+  if (capToList({ cash: amount, listPrice: asking, pct: num(settings.maxOfferPctOfList) || undefined }).capped) return { why: "our number is over 90% of their asking price" };
+  return { amount, arv: g.arv, rehab: g.rehab, asking };
+}
+
+/** draftHold(offer) → why this draft isn't one the switch may price, or "". Pure. */
+export function draftHold(o) {
+  if (effectiveStatus(o) !== "draft" || o.deal) return "not an open draft";
+  if (!o.contactId || !o.autoUnderwrite || o.autoUnderwrite.reviewOnly || o.autoUnderwrite.dryRun) return "not a house an agent named";
+  if (startedByPerson(o)) return "you've started pricing it";
+  if (o.underwriteModel || o.asset?.lane === "luxury" || (o.asset?.type && o.asset.type !== "sfr")) return "not a single-family fix-up";
+  const p = parseUsAddress(o.address);
+  if (!p.houseNo || !p.city || !p.state) return "the address isn't complete";
+  return saysLand(o.autoUnderwrite.message) ? LAND_WHY : "";
+}
+const LAND_WHY = "the agent described land, a teardown or a gut job";
+const saysLand = (said) => LAND_RX.test(String(said || "")) || Boolean(gutSignal({ said: String(said || "") }));
+
+/** threadHold({ drafts, events, book, offer, now }) → { why, wait } | null: what this agent's own thread says. Pure. */
+export function threadHold({ drafts = [], events = [], book = [], offer, now = Date.now() }) {
+  const theirs = drafts.filter((d) => String(d?.inbound || "").trim()).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (!theirs.length) return { why: "they have never replied to us", wait: true };
+  if (theirs[0].party !== "agent") return { why: "their last text doesn't read as an agent's" };
+  if (theirs.some((d) => ["draft", "scheduled", "sending"].includes(d.status))) return { why: "a reply to them is still waiting", wait: true };
+  if (paperAlreadyOut(book, { address: offer.address, offerId: offer.id })
+    || book.some((o) => o.id !== offer.id && o.status !== "draft" && o.address && oneAgentsHouse(o.address, offer.address))) return { why: "this house already has an offer or an outcome" };
+  const no = parseUsAddress(offer.address).houseNo;
+  if (theirs.some((d) => new RegExp(`\\b${no}\\b`).test(d.inbound) && saysLand(d.inbound))) return { why: LAND_WHY };
+  if (["pass", "closed"].includes(threadPassed({ address: offer.address, drafts })?.stage)) return { why: "the bot passed on it in the thread" };
+  const ruled = agentRuledOut(events, offer.address);
+  if (ruled) return { why: ruled.why };
+  const held = floatHold({ drafts, address: offer.address, now });
+  return held ? { why: held.why, wait: held.kind === "asked_condition" } : null;
+}
+
+/**
+ * sendGrokOffers({ store, locationId, saved, deps, ids, dryRun, now }) → { sent, rows }
+ *
+ * deps.canSend(now) → why nothing may leave now, or ""; deps.publish(offer, numbers) → the
+ * offer with its paper; deps.send(offer) → sendOfferDocs' answer. `ids`: a person's
+ * list, which may be older than the switch. One offer an agent a pass.
+ */
+const running = new Set();
+export async function sendGrokOffers({ store, locationId, saved = {}, deps = {}, ids = null, dryRun = false, now = Date.now() }) {
+  const cfg = normalizeGrokOffers(saved.grokOffers);
+  if (!dryRun && !grokOffersOn(saved)) return { sent: 0, rows: [], off: true };
+  if (!dryRun && running.has(locationId)) return { sent: 0, rows: [], busy: true };
+  const closed = dryRun ? "" : await deps.canSend(now);
+  if (closed) return { sent: 0, rows: [], closed };
+  if (!dryRun) running.add(locationId);
+  try {
+    const all = await store.listOffers(locationId, { limit: 5000, lean: true });
+    let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
+    const since = Date.parse(cfg.since || "");
+    const mine = all.filter((o) => (ids ? ids.includes(o.id) : (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
+      && (effectiveStatus(o) === "draft" || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const rows = [], agents = new Set();
+    let sent = 0;
+    for (const lean of mine) {
+      const row = { id: lean.id, address: lean.address };
+      rows.push(row);
+      try {
+        let offer = await store.getOffer(lean.id);
+        if (!offer) { row.why = "gone"; continue; }
+        const published = Boolean(offer.grokOffer);
+        const n = published ? { amount: offer.cashAmount } : grokNumber(offer, saved);
+        row.why = (published ? "" : draftHold(offer)) || n.why || "";
+        if (row.why) continue;
+        Object.assign(row, n);
+        if (published && now - Date.parse(offer.grokOffer.at) > SEND_TRIES_MS) { await stop(store, offer.id, "a week went by and it couldn't go"); row.why = "a week went by"; continue; }
+        const [drafts, events, book] = await Promise.all([
+          store.listReplyDrafts(locationId, { contactId: offer.contactId, limit: 40 }),
+          store.listContactEvents(locationId, offer.contactId, { limit: 200 }),
+          store.listOffers(locationId, { contactId: offer.contactId, limit: 500, lean: true }),
+        ]);
+        const hold = threadHold({ drafts, events, book, offer, now });
+        if (hold) { row.why = hold.why; if (published && !hold.wait) await stop(store, offer.id, hold.why); continue; }
+        if (dryRun) { row.go = true; continue; }
+        if (agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
+        if (room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }
+        agents.add(offer.contactId);
+        if (!published) offer = await deps.publish(offer, n);
+        const r = await deps.send(offer);
+        if (r?.ok && !r.dryRun && !r.unchanged) {
+          const full = await store.getOffer(offer.id);
+          await store.updateOffer(full.id, { ...full, grokOffer: { ...full.grokOffer, sentAt: new Date(now).toISOString() } });
+          row.sent = r.channels; sent++; room--;
+        } else {
+          row.why = r?.reason || (r?.dryRun ? "sends are off on the broker" : "already sent");
+          if (!r?.dryRun && !r?.unread && !r?.threadUnread) await stop(store, offer.id, row.why);
+        }
+      } catch (err) {
+        row.why = "it failed; see the error log";
+        await recordError(store, { locationId, area: "grok-offers", err, context: { offerId: lean.id } });
+      }
+    }
+    return { sent, rows };
+  } finally { if (!dryRun) running.delete(locationId); }
+}
+
+// It stays "not sent" on Offers with the reason, for a person to send or drop.
+async function stop(store, id, why) {
+  const o = await store.getOffer(id);
+  if (o?.grokOffer) await store.updateOffer(id, { ...o, grokOffer: { ...o.grokOffer, stopped: String(why).slice(0, 200) } });
+}
