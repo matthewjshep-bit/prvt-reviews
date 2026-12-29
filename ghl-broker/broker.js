@@ -434,6 +434,10 @@ const TICK_JOBS = [
     const r = await offersRouter.sendGrokOffers({ client, locationId });
     if (r.sent) console.log(`${r.sent} offer${r.sent === 1 ? "" : "s"} on Grok's numbers sent for ${locationId}`);
   } },
+  // Reads the threads of houses we told an agent we're passing on, once Grok has a number. Sends nothing.
+  { area: "another-look", run: async ({ client, locationId, saved }) => {
+    if (saved?.grokOffers?.enabled === true && saved.grokOffers.older === true) await offersRouter.readAnotherLooks({ client, locationId });
+  } },
   // The second wave: deals blasted once, nobody committed, the delay past.
   { area: "dispo-waves", run: async ({ client, locationId, saved }) => {
     if (await maybeStartDispoSweep({ client, locationId, saved, store, utcHour: DISPO_SWEEP_UTC_HOUR,

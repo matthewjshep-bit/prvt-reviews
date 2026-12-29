@@ -120,6 +120,7 @@ import { geocodeAddress } from "../geocode.js";
 import { pullZillowComps, pullZillowActives, mergeFacts, streetKey } from "../comps-zillow.js";
 import { checkSite, fetchBarriers, SIDES_MAX_RADIUS_MILES } from "../site-context.js";
 import { claimVisualComps } from "../visual-underwrite.js";
+import { leaveAnotherLook, listAnotherLook, readAnotherLooks, sendAnotherLook } from "../another-look.js";
 import { sendGrokOffers } from "../grok-offers.js";
 import { houseTurnedDown } from "../house-turned-down.js";
 import { checksFor, summarizeChecks, checksLines } from "../shared/underwrite-checks.js";
@@ -5851,6 +5852,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
 
   // Offers on Grok's numbers (grok-offers.js): every tick for new houses, and a
   // person's own list for older ones. POST { ids, dryRun } — a dry run unless dryRun: false.
+  const grokForm = (o, n) => ({ contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking },
+    snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } });
   router.sendGrokOffers = async ({ client, locationId, now = Date.now(), ids = null, dryRun = false }) => {
     const saved = (await store.getOfferSettings(locationId)) || {};
     const cfg = conversationConfig(saved);
@@ -5864,10 +5867,43 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         rehab: (o.draft?.grok || o.grokOffer)?.rehab, notes: (o.draft?.grok || o.snapshot?.grok)?.notes, aiApiKey: saved.aiApiKey }),
       publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true,
         grokOffer: { amount: n.amount, arv: n.arv, rehab: n.rehab, jobId: o.draft.grok.jobId },
-        body: { contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking }, snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } } })).offer,
+        body: grokForm(o, n) })).offer,
       send: (o) => conversationDeps({ client, locationId, saved }).sendOfferDocs({ contactId: o.contactId, offerId: o.id, addressHint: o.address, unattended: true, by: "grok", channels: ["email", "sms"], docs: ["image", "pdf"] }),
     } });
   };
+  // "We took another look" (another-look.js): houses whose agent we told we're passing. The tick
+  // only reads threads; an offer leaves only on a person's Send.
+  router.readAnotherLooks = async ({ client, locationId }) => {
+    const saved = (await store.getOfferSettings(locationId)) || {};
+    return readAnotherLooks({ store, locationId, saved, deps: {
+      optedOut: async (o) => Boolean(await optedOutFor({ store, locationId, contactId: o.contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(conversationConfig(saved)), strict: true })),
+      turnedDown: (o) => houseTurnedDown({ client, locationId, contactId: o.contactId, address: o.address, rehab: o.draft.grok.rehab, notes: o.draft.grok.notes, toldPass: true, aiApiKey: saved.aiApiKey }),
+    } });
+  };
+  router.get("/automations/another-look", async (req, res) => {
+    try {
+      const { locationId } = resolveLocation(req);
+      res.json(await listAnotherLook({ store, locationId, saved: (await store.getOfferSettings(locationId)) || {} }));
+    } catch (err) { fail(res, err); }
+  });
+  router.post("/automations/another-look/:id/send", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      if (!CARD_SENDS_ENABLED) return res.status(409).json({ error: "Sends are off on the broker." });
+      const saved = (await store.getOfferSettings(locationId)) || {};
+      res.json(await sendAnotherLook({ store, locationId, saved, id: req.params.id, amount: req.body?.amount, message: req.body?.message, deps: {
+        publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true, body: grokForm(o, n) })).offer,
+        send: async (offer, message) => {
+          const r = await sendOfferDocs({ locationId, client, offer, message, channels: ["sms", "email"], docKeys: ["image"], live: true });
+          await afterHandSend({ locationId, client, offer, channels: ["sms", "email"], docKeys: ["image"] });
+          return r;
+        },
+      } }));
+    } catch (err) { fail(res, err); }
+  });
+  router.post("/automations/another-look/:id/leave", async (req, res) => {
+    try { res.json(await leaveAnotherLook({ store, locationId: resolveLocation(req).locationId, id: req.params.id })); } catch (err) { fail(res, err); }
+  });
   router.post("/automations/grok-offers", async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
@@ -8549,6 +8585,17 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       };
   }
 
+  async function afterHandSend({ locationId, client, offer, channels, docKeys }) {
+    await recordEvent({
+      store, locationId, contactId: offer.contactId, party: "agent", type: "offer_sent", at: new Date().toISOString(),
+      address: offer.address, offerId: offer.id, source: "offer", ref: null,
+      data: { channels, docs: docKeys, by: "operator", amount: offer.cashAmount || null },
+    }).catch(() => {});
+    // Your written offer is out: GHL's card follows to Offer Out
+    // (shared/tier-one.js cardMove — only from the tier stages).
+    await moveCardToOfferOut({ client, locationId, offer, saved: await store.getOfferSettings(locationId).catch(() => null) });
+  }
+
   router.post("/:id/send", async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
@@ -8573,16 +8620,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         const r = await sendOfferDocs({ locationId, client, offer, message, emailSubject, channels, docKeys, live, emailTo, emailCc });
         // A hand-sent offer is on the contact's timeline too, so the
         // conversation knows the paper went out and doesn't promise it again.
-        if (r?.sent && offer.contactId) {
-          await recordEvent({
-            store, locationId, contactId: offer.contactId, party: "agent", type: "offer_sent", at: new Date().toISOString(),
-            address: offer.address, offerId: offer.id, source: "offer", ref: null,
-            data: { channels, docs: docKeys, by: "operator", amount: offer.cashAmount || null },
-          }).catch(() => {});
-          // Your written offer is out: GHL's card follows to Offer Out
-          // (shared/tier-one.js cardMove — only from the tier stages).
-          await moveCardToOfferOut({ client, locationId, offer, saved: await store.getOfferSettings(locationId).catch(() => null) });
-        }
+        if (r?.sent && offer.contactId) await afterHandSend({ locationId, client, offer, channels, docKeys });
         res.json(r);
       } catch (e) {
         if (e.http === 502) return res.status(502).json({ error: "send failed", detail: e.detail, results: e.results, sends: e.sends });

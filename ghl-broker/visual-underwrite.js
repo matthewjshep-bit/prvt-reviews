@@ -15,7 +15,7 @@ import { recordError } from "./app-errors.js";
 import { bigBarrierLines } from "./shared/same-side.js";
 import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
 import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
-import { closedForQuiet } from "./shared/held-underwrites.js";
+import { closedForQuiet, toldWePass } from "./shared/held-underwrites.js";
 import { grokOffersOn } from "./shared/offer-calc.js";
 import { hasHouseNumber } from "./shared/mentioned-houses.js";
 import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict, withSizeRehab } from "./shared/visual-underwrite.js";
@@ -119,7 +119,7 @@ export async function feedOffer({ store, job }) {
   if (!n || (!(n.arv > 0) && n.rehab == null)) return 0;
   const settings = (await store.getOfferSettings(job.locationId)) || {};
   const rows = await store.listOffers(job.locationId, { contactId: job.contactId || null, limit: 5000, lean: true });
-  const here = rows.filter((o) => (o.status === "draft" || closedForQuiet(o)) && o.address
+  const here = rows.filter((o) => (o.status === "draft" || closedForQuiet(o) || toldWePass(o)) && o.address
     && (addressKey(o.address) === job.addressKey || (job.contactId && oneAgentsHouse(o.address, job.address))));
   const has = (v) => (Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0) > 0;
   let fed = 0;
@@ -128,7 +128,7 @@ export async function feedOffer({ store, job }) {
     for (let i = 0; i < 3; i++) {
       const was = structuredClone(await store.getOffer(row.id));
       const d = was?.draft;
-      const quiet = closedForQuiet(was);
+      const quiet = closedForQuiet(was) || toldWePass(was);
       if (!d || (was.status !== "draft" && !quiet) || startedByPerson(was) || d.engine || (d.grok?.jobId === job.id && (d.grok.rehab != null || n.rehab == null))
         || was.asset?.lane === "luxury" || was.underwriteModel || has(d.inputs?.arv) || has(d.inputs?.repairs)) break;
       const offer = visualOffer({ address: was.address, arv: n.arv, rehab: n.rehab, askingPrice: d.inputs?.askingPrice, settings });
@@ -150,6 +150,7 @@ export async function feedOffer({ store, job }) {
  * comes up again on a new draft gets a fresh look, and the last one's numbers
  * until it's back. deps.completeHouse finishes an address with no town.
  * With grokOffers.older on, a house closed only for going quiet gets one too, and stays closed.
+ * So does one whose agent we told we're passing: its number goes on another-look.js's list, for a person to send.
  * Not an income or land model. The daily cap and a block's pause hold here too.
  */
 export async function startMissingVisuals({ store, locationId, deps = {} }) {
@@ -163,9 +164,9 @@ export async function startMissingVisuals({ store, locationId, deps = {} }) {
   const book = await store.listOffers(locationId, { limit: 2000, lean: true });
   // A closed house with an offer or an outcome on another row can't send, so it isn't looked at.
   const settled = (o) => effectiveStatus(o) !== "draft" && book.some((x) => x.id !== o.id && x.contactId === o.contactId && x.address
-    && effectiveStatus(x) !== "draft" && !closedForQuiet(x) && oneAgentsHouse(x.address, o.address));
+    && effectiveStatus(x) !== "draft" && !closedForQuiet(x) && !(toldWePass(x) && toldWePass(o)) && oneAgentsHouse(x.address, o.address));
   const rows = book
-    .filter((o) => (effectiveStatus(o) === "draft" || (older && closedForQuiet(o) && (parseUsAddress(o.address).city || parseUsAddress(o.address).zip))) && !o.deal && !o.underwriteModel
+    .filter((o) => (effectiveStatus(o) === "draft" || (older && (closedForQuiet(o) || toldWePass(o)) && !o.anotherLook?.dismissed && (parseUsAddress(o.address).city || parseUsAddress(o.address).zip))) && !o.deal && !o.underwriteModel
       && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS && !settled(o))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const seen = new Set();

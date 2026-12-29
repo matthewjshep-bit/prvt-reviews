@@ -233,13 +233,17 @@ const QUIET_PASS = /^(turnkey per the agent|held \d+ days and nothing since|we a
  * we can"). They stay closed until an offer leaves. A pass note sent, or on its way, is our word.
  */
 const QUIET_CLOSE = { "held-sweep": /^held \d+ days and nothing since/i, "needs-matt": /^no price three (working )?days after/i };
-export function closedForQuiet(offer = null) {
+export const closedForQuiet = (offer = null) => quietClose(offer) && [undefined, "off"].includes(offer.passNote?.status);
+
+/** toldWePass(offer) → the same close, but our "we're passing" note went out: never an offer by itself (ghl-broker/another-look.js). */
+export const toldWePass = (offer = null) => quietClose(offer) && offer.passNote?.status === "sent";
+
+function quietClose(offer) {
   const r = offer?.retired;
   return effectiveStatus(offer) === "we_passed" && !offer.deal && !(Number(offer.cashAmount) > 0)
     && !(offer.sends || []).length && !offer.floatSentAt && offer.asset?.lane !== "luxury"
     && Boolean(QUIET_CLOSE[r?.by]?.test(r.reason || ""))
-    && (!offer.passReason || (offer.passReason.code === "quiet" && offer.passReason.by === r.by))
-    && [undefined, "off"].includes(offer.passNote?.status);
+    && (!offer.passReason || (offer.passReason.code === "quiet" && offer.passReason.by === r.by));
 }
 
 /**

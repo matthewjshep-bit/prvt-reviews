@@ -66,6 +66,12 @@ export function offerSendText(o = {}) {
     `${p.math ? ` ${p.math}` : ""}${ask(p, "Let me know what the seller thinks.")}`;
 }
 
+/** anotherLookText({ first, address, amount }) → the text for a house we'd said we were passing on, that we can now price (ghl-broker/another-look.js). */
+export function anotherLookText(o = {}) {
+  const p = parts(o);
+  return `${p.name ? `Hi ${p.name}, w` : "W"}e took another look at ${p.where} and can make an offer after all. Here's our letter of intent on it: ${p.k}, close on your timeline. Letter's attached.${ask(p, "")}`;
+}
+
 /**
  * forRecordText({ ... }) → the written offer sent so they have it on file: after a float nobody
  * answered, or with the reply to a no (template "for_record").

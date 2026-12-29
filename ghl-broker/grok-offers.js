@@ -51,7 +51,7 @@ const LAND_WHY = "the agent described land, a teardown or a gut job";
 const saysLand = (said) => LAND_RX.test(String(said || "")) || Boolean(gutSignal({ said: String(said || "") }));
 
 /** threadHold({ drafts, events, book, offer, now }) → { why, wait } | null: what this agent's own thread says. Pure. */
-export function threadHold({ drafts = [], events = [], book = [], offer, now = Date.now() }) {
+export function threadHold({ drafts = [], events = [], book = [], offer, now = Date.now(), ourPassOk = false }) {
   const theirs = drafts.filter((d) => String(d?.inbound || "").trim()).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   if (!theirs.length) return { why: "they have never replied to us", wait: true };
   if (theirs[0].party !== "agent") return { why: "their last text doesn't read as an agent's" };
@@ -60,7 +60,7 @@ export function threadHold({ drafts = [], events = [], book = [], offer, now = D
     || book.some((o) => o.id !== offer.id && o.status !== "draft" && o.address && oneAgentsHouse(o.address, offer.address))) return { why: "this house already has an offer or an outcome" };
   const no = parseUsAddress(offer.address).houseNo;
   if (theirs.some((d) => new RegExp(`\\b${no}\\b`).test(d.inbound) && saysLand(d.inbound))) return { why: LAND_WHY };
-  if (["pass", "closed"].includes(threadPassed({ address: offer.address, drafts })?.stage)) return { why: "the bot passed on it in the thread" };
+  if (!ourPassOk && ["pass", "closed"].includes(threadPassed({ address: offer.address, drafts })?.stage)) return { why: "the bot passed on it in the thread" };
   const ruled = agentRuledOut(events, offer.address);
   if (ruled) return { why: ruled.why };
   const held = floatHold({ drafts, address: offer.address, now });

@@ -22,6 +22,7 @@ import {
   getOffer, getSettings, ghlContactUrl, listOffers, promoteDeal, setOfferStatus, MAKE_CURRENT, requoteOffer,
 } from "./api.js";
 import SendModal from "./SendModal.jsx";
+import AnotherLook from "./AnotherLook.jsx";
 import { SellerDirectory } from "./LuxuryDirectory.jsx";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContractModal from "./ContractModal.jsx";
@@ -582,6 +583,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
       {notes}
       {needle ? listed.length > 0 && <p className="sf-hint" role="status"><b>{listed.length} result{listed.length === 1 ? "" : "s"} for “{needle}”</b>, finished offers and deals included.</p>
         : <p className="sf-hint">{tabbed ? TABS.find((t) => t.key === view).hint : <><b>{tabLabel} · {listed.length}</b> {ALL.hint}</>}</p>}
+      {tabbed && !sellerView && ["needs", "notsent"].includes(view) && <AnotherLook onPerson={openPerson} />}
 
       {listed.length > 0 ? (
         <div className={`sf-list sf-offers ${tabbed && view === "needs" ? "sf-asks" : ""}`}>

@@ -923,6 +923,7 @@ export const OFFER_LIST_FIELDS = [
   "passReason",
   // The bot's note about that pass (shared/pass-note.js): due, drafted, sent.
   "passNote",
+  "anotherLook",
   // Small on purpose (scalars only — see auditTrail in auto-underwrite.js).
   // It rides on the lean row so the auto-underwrite daily cap and the 24h
   // dedupe can be answered without reading every offer document in full.

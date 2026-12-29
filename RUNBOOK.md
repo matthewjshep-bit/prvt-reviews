@@ -1933,6 +1933,10 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
   working days" in Needs Matt), with no number sent and **no pass note sent or waiting**, made in the last 60 days with a full address: with
   `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an offer goes; the offer reopens
   the row. An agent we told we're passing isn't offered on by itself; every other close stays closed too.
+- **"We took another look"** (`ghl-broker/another-look.js`, Offers → Needs you and Not sent yet): the same quiet closes where our "we're passing" note
+  did go out (`toldWePass`). With `older: true` Grok prices them, the tick reads each thread (their no, sold, a stop, repairs Grok missed) and
+  keeps the answer on the row as `anotherLook`, and the list shows the number and the text. **Nothing on it sends by itself.** Send makes the offer
+  and texts and emails it with the image, only at the number shown; that press approves the number. "Leave it closed" takes it off the list.
 
 ### Bricked.ai on the draft, and the number it may send (2026-10-28, rehab fixed 2026-11-04)
 

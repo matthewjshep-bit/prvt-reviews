@@ -184,6 +184,49 @@ test("a house closed only for going quiet reopens as its offer goes; one we pass
   assert.equal(texts().length, 1);
 });
 
+test("an agent we told we're passing gets an offer only when a person presses Send on it", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, older: true } });
+  await said("2210 Quarry Ave N needs a roof");
+  const told = { status: "we_passed", retired: { by: "held-sweep", reason: "held 14 days and nothing since", at: new Date(START - DAY).toISOString() },
+    passReason: { code: "quiet", by: "held-sweep" }, passNote: { status: "sent", sentAt: new Date(START - DAY).toISOString() } };
+  const d = await drafted(told);
+  const bare = await drafted({ ...told, address: "12 Quarry Ave N, Shoreline, WA 98133", draft: { inputs: {} } });
+  const list = async () => (await api("GET", "/automations/another-look")).body;
+  assert.equal((await list()).waiting, 2, "not until its thread is read");
+  assert.equal((await go()).sent, 0);
+
+  modelReads = { turnedDown: true, by: "them", why: "it sold" };
+  assert.equal((await router.readAnotherLooks({ client, locationId: LOC })).read, 1);
+  assert.match((await list()).held[0].why, /agent already said no: it sold/);
+  assert.match(asked.at(-1), /That one note is not a no/);
+  assert.equal((await router.readAnotherLooks({ client, locationId: LOC })).read, 0, "once, until they write again");
+
+  modelReads = {};
+  mock.timers.tick(60000);
+  await said("2210 Quarry Ave N is still available", { createdAt: new Date().toISOString() });
+  await router.readAnotherLooks({ client, locationId: LOC });
+  const l = await list();
+  assert.deepEqual([l.ready.length, l.held.length, l.waiting], [1, 0, 1]);
+  assert.equal(l.ready[0].amount, 300000);
+  assert.match(l.ready[0].message, /^Hi Dana, we took another look at 2210 Quarry Ave N .*300k/);
+  assert.equal(left.length, 0, "nothing has left");
+
+  const send = (body) => api("POST", `/automations/another-look/${d.id}/send`, body);
+  assert.equal((await send({ amount: 310000, message: "x" })).status, 409, "only the number they saw");
+  assert.equal(left.length, 0);
+  const [a, b] = await Promise.all([send({ amount: 300000, message: "my own words" }), send({ amount: 300000, message: "my own words" })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409], JSON.stringify([a.body, b.body]));
+  assert.deepEqual([texts().length, emails().length], [1, 1]);
+  assert.match(texts()[0].message, /^my own words/);
+  const o = await store.getOffer(d.id);
+  assert.deepEqual([o.status, o.cashAmount, o.approved?.amount, o.passNote, o.retired], ["sent", 300000, 300000, undefined, undefined]);
+  assert.equal((await list()).ready.length, 0);
+
+  await api("POST", `/automations/another-look/${bare.id}/leave`);
+  assert.equal((await list()).waiting, 0);
+  assert.equal((await store.getOffer(bare.id)).status, "we_passed");
+});
+
 test("a dry run lists what would go and sends nothing", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof");
