@@ -823,3 +823,18 @@ test("a run with no address yet swallowed the house the agent named next", async
   await until(() => a.job.finishedAt && b.job.finishedAt);
   assert.ok((await rows()).some((o) => /2210 Quarry/.test(o.address)));
 });
+
+test("two houses in one text, or one named before another, were both pulled onto the newest and one was lost", async () => {
+  await fresh();
+  const NEWER = "88 Alder St, Kent, WA 98031";
+  const both = `${ADDRESS} needs a roof and ${NEWER} is a teardown`;
+  thread.push({ messageType: "TYPE_SMS", direction: "inbound", dateAdded: new Date(START - HOUR).toISOString(), body: both },
+    { messageType: "TYPE_SMS", direction: "inbound", dateAdded: new Date(START - HOUR / 2).toISOString(), body: `Anything on ${NEWER}?` });
+  await store.appendContactEvents(LOC, "a1", [{ type: "subject_property_set", party: "agent", at: new Date(START - HOUR).toISOString(), address: NEWER, source: "conversation" }]);
+  const d = await deps();
+  const run = async (o) => { const r = await d.startUnderwrite({ contactId: "a1", ...o }); if (r.job) await until(() => r.job.finishedAt); };
+  await run({ message: both, address: NEWER });
+  await run({ message: both, address: ADDRESS });
+  await run({ message: "", address: "410 Birch Ave, Kent, WA 98031", logOnly: true });
+  assert.deepEqual((await rows()).map((o) => o.address.split(",")[0]).sort(), ["2210 Quarry Ave N", "410 Birch Ave", "88 Alder St"]);
+});

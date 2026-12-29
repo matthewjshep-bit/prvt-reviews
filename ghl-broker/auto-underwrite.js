@@ -58,7 +58,7 @@ import { threadPassed } from "./shared/flip-read.js";
 import { leadSourceOf, theirNumberCheck } from "./shared/lead-source.js";
 import { buyerCeiling, amountsIn } from "./shared/post-mortem.js";
 import { markSides, sameSideFirst, isAcross, acrossLabel } from "./shared/same-side.js";
-import { addressKey, completeAddress, sameStreet, sameStreetLoose, sameHouse, parseUsAddress, oneAgentsHouse } from "./shared/us-address.js";
+import { addressKey, completeAddress, sameStreet, sameStreetLoose, sameHouse, parseUsAddress, oneAgentsHouse, lastMention } from "./shared/us-address.js";
 import { effectiveStatus as offerStatusOf, DEAD_STATUSES, priceAgreed, DRAFT_ONLY_HOLD, OPEN_STATUSES, PRICE_IT_HOLD, SKELETON_HOLD, startedByPerson, isLogOnly } from "./shared/offer-status.js";
 import { expandListingLinks } from "./listing-links.js";
 import { photoMarkers } from "./photo-addresses.js";
@@ -1635,7 +1635,12 @@ async function runUnderwrite(job, ctx) {
   // is named outright too, and never in the thread's words, so the referee
   // below would always find some older house mentioned later than it.
   const fromPhoto = Boolean(job.suppliedAddress) && photoMarkers(job.message).some((x) => addressKey(x) === addressKey(job.suppliedAddress));
-  const pinned = job.reviewOnly || job.origin === "operator" || job.anyKind || fromPhoto;
+  // Pricing by hand, each house they name is its own row (2026-12-28): one whose
+  // address is in the text that started this run, or that is being logged, is
+  // that house. The referee moved every house of a list onto the last one named,
+  // which had its row already, and the others were lost.
+  const namedHere = job.manual && Boolean(job.suppliedAddress) && (job.logOnly || lastMention(job.message, job.suppliedAddress) >= 0);
+  const pinned = job.reviewOnly || job.origin === "operator" || job.anyKind || fromPhoto || namedHere;
   let linked = null;
   if (!pinned && job.message) {
     const x = await expandListingLinks(job.message).catch(() => ({ links: [] }));

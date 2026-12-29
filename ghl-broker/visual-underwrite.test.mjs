@@ -275,3 +275,11 @@ test("a comp down the road read as a mile away because the form's map point was 
   const [c] = (await store.getVisualJob(job.id)).doc.comps;
   assert.ok(c.distance < 0.1, `measured from our own lookup: ${c.distance}`);
 });
+
+test("houses named together all went to the browser at once; the ones past three wait for the sweep", async () => {
+  const L = loc();
+  const go = (n, over = {}) => start(L, { address: `${n}00 Cedar St, Kent, WA 98031`, ...over });
+  for (const n of [1, 2, 3]) assert.ok((await go(n)).job);
+  assert.match((await go(4)).skipped, /already open/);
+  assert.ok(!(await go(5, { byHand: true })).skipped, "your own press goes");
+});
