@@ -71,6 +71,19 @@ export function withSizeRehab(n, subject) {
   return { ...n, rehab: Math.max(MIN_SIZE_REHAB, band.medium[1]), notes, rehabFrom: "size" };
 }
 
+/**
+ * liftRehab(numbers, settings) → numbers
+ *
+ * Grok prices only what the photos show: 425 Sunnyhill came back at $70k and Matt puts it near
+ * $100k (2026-12-29). With grokOffers.rehabPlus set, its repairs go up by that percent, to the
+ * nearest $500, and never under $60k. `said` keeps what Grok gave. Unset: as it came.
+ */
+export function liftRehab(n, settings) {
+  const plus = Number(settings?.grokOffers?.rehabPlus) || 0;
+  if (!(plus > 0) || n?.rehab == null) return n;
+  return { ...n, rehab: Math.max(MIN_SIZE_REHAB, Math.round((n.rehab * (1 + plus / 100)) / 500) * 500), said: n.rehab };
+}
+
 /** The offer the saved formula gives on those numbers, or null without both. The Bot never sets the offer. */
 export function visualOffer({ address = "", arv = null, rehab = null, askingPrice = 0, settings = {} } = {}) {
   if (!(arv > 0) || rehab == null) return null;

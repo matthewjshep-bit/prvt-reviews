@@ -464,3 +464,27 @@ test("Grok sat idle until the next tick; now the next house starts when one ends
   const jobs = await store.listVisualJobs(l, {});
   assert.deepEqual(jobs.map((j) => j.address).filter((a) => a.startsWith("100 ")), ["100 Birch St, Kent, WA 98031"]);
 });
+
+test("Grok's repairs came in low, so a set percent raises them, on drafts it already priced too", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const row = await draftRow(l);
+  const { job } = await start(l);
+  assert.equal((await finish(s, job, { arv: 395000, rehab: 70000 })).out.offer, 191500);
+  assert.equal((await store.getOffer(row.id)).draft.grok.rehab, 70000);
+  await store.saveOfferSettings(l, { ...FORMULA, grokOffers: { enabled: true, rehabPlus: 40 } });
+  assert.equal((await startMissingVisuals({ store, locationId: l, deps })).fed, 1);
+  const g = (await store.getOffer(row.id)).draft.grok;
+  assert.deepEqual([g.rehab, g.said, g.offer], [98000, 70000, 163500]);
+  assert.equal((await startMissingVisuals({ store, locationId: l, deps })).fed, 0, "once, never raised twice");
+  const seen = await (await fetch(`${s.base}?location_id=${l}&address=${encodeURIComponent(HOUSE)}`)).json();
+  assert.deepEqual([seen.job.numbers.rehab, seen.job.numbers.said, seen.job.numbers.offer], [98000, 70000, 163500]);
+
+  const m = loc();
+  await store.saveOfferSettings(m, { ...FORMULA, grokOffers: { enabled: true, rehabPlus: 40 } });
+  const low = await draftRow(m);
+  const second = (await start(m)).job;
+  assert.equal((await finish(s, second, { rehab: 15000 })).out.offer, 275000);
+  assert.equal((await store.getOffer(low.id)).draft.grok.rehab, 60000, "never under 60k");
+});

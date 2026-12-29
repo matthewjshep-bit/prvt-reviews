@@ -18,7 +18,7 @@ import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
 import { closedForQuiet, toldWePass } from "./shared/held-underwrites.js";
 import { grokOffersOn } from "./shared/offer-calc.js";
 import { hasHouseNumber } from "./shared/mentioned-houses.js";
-import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict, withSizeRehab } from "./shared/visual-underwrite.js";
+import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict, withSizeRehab, liftRehab } from "./shared/visual-underwrite.js";
 
 const HOUR = 3600 * 1000;
 export const RUN_LIMIT_MS = 3 * HOUR;         // no finish by then: timed_out
@@ -115,9 +115,9 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
  * texts still sees a house with no price until a person saves one.
  */
 export async function feedOffer({ store, job }) {
-  const n = withSizeRehab(job?.doc?.numbers, job?.doc?.subject);
-  if (!n || (!(n.arv > 0) && n.rehab == null)) return 0;
   const settings = (await store.getOfferSettings(job.locationId)) || {};
+  const n = liftRehab(withSizeRehab(job?.doc?.numbers, job?.doc?.subject), settings);
+  if (!n || (!(n.arv > 0) && n.rehab == null)) return 0;
   const rows = await store.listOffers(job.locationId, { contactId: job.contactId || null, limit: 5000, lean: true });
   const here = rows.filter((o) => (o.status === "draft" || closedForQuiet(o) || toldWePass(o)) && o.address
     && (addressKey(o.address) === job.addressKey || (job.contactId && oneAgentsHouse(o.address, job.address))));
@@ -128,10 +128,10 @@ export async function feedOffer({ store, job }) {
       const was = structuredClone(await store.getOffer(row.id));
       const d = was?.draft;
       const quiet = closedForQuiet(was) || toldWePass(was);
-      if (!d || (was.status !== "draft" && !quiet) || startedByPerson({ ...was, status: "draft" }) || (d.grok?.jobId === job.id && (d.grok.rehab != null || n.rehab == null))
+      if (!d || (was.status !== "draft" && !quiet) || startedByPerson({ ...was, status: "draft" }) || (d.grok?.jobId === job.id && (d.grok.rehab ?? null) === (n.rehab ?? null))
         || was.asset?.lane === "luxury" || was.underwriteModel) break;
       const offer = visualOffer({ address: was.address, arv: n.arv, rehab: n.rehab, askingPrice: d.inputs?.askingPrice, settings });
-      const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString(), ...(n.rehabFrom ? { rehabFrom: n.rehabFrom } : {}) };
+      const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString(), ...(n.rehabFrom ? { rehabFrom: n.rehabFrom } : {}), ...(n.said != null ? { said: n.said } : {}) };
       const next = { ...was, draft: { ...d, grok } };
       if (quiet ? await store.updateOffer(was.id, next) : await store.replaceReviewDraft(was, next)) { fed++; break; }
     }

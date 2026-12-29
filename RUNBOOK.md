@@ -1187,6 +1187,9 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
+- **Raising Grok's repairs** (`grokOffers.rehabPlus`, 0 to 100, Settings → Advanced → Automatic pricing): Grok counts only what the photos show, so its
+  number goes up by that percent, and never under $60,000 (`liftRehab`). The job keeps what Grok said; the draft carries the raised number and `said`.
+  Changing it reprices unsent drafts on the next tick. An offer that went out doesn't change.
 - **An ARV with no repair number** (2026-12-29) gets the top of the medium rehab band for the size Grok read, never under $60,000
   (`withSizeRehab`), marked `rehabFrom: "size"`, with a note that nobody has seen the condition. No size: no number, as before.
 

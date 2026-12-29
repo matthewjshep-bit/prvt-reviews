@@ -70,7 +70,7 @@ export default function VisualCompsLine({ address, lat, lng, onArrived, figures 
       {numbers && (
         <div className="mt-1 flex items-start justify-between gap-2">
           <span>
-            Grok's numbers: ARV {numbers.arv ? fmtMoney(numbers.arv) : "not given"}, repairs {numbers.rehab == null ? "not given" : fmtMoney(numbers.rehab)}
+            Grok's numbers: ARV {numbers.arv ? fmtMoney(numbers.arv) : "not given"}, repairs {numbers.rehab == null ? "not given" : fmtMoney(numbers.rehab)}{numbers.said != null && numbers.said !== numbers.rehab ? ` (Grok said ${fmtMoney(numbers.said)})` : ""}
             {numbers.offer != null && <>. Your formula gave <b>{fmtMoney(numbers.offer)}</b></>}
             {numbers.notes && <span className="block text-slate-500">Repairs: {numbers.notes}</span>}
           </span>

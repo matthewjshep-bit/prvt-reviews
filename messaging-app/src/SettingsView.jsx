@@ -1185,6 +1185,12 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
               <input type="checkbox" className="mt-1" checked={form.grokOffers?.older === true} onChange={(e) => set("grokOffers")({ ...form.grokOffers, older: e.target.checked })} />
               <span><b>Older houses too.</b> Drafts from before you turned it on go as Grok finishes them, with the same checks.</span>
             </label>}
+            {grokOn && <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              <b>Raise Grok's repairs by</b>
+              <input type="number" min="0" max="100" step="5" className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" value={form.grokOffers?.rehabPlus ?? 0}
+                onChange={(e) => set("grokOffers")({ ...form.grokOffers, rehabPlus: Number(e.target.value) || 0 })} />
+              <span>%, and never less than $60,000. Grok only counts what the photos show. 0 uses its number as it is. Offers already sent don't change.</span>
+            </label>}
           </section>
           <section className={BLOCK}>
             <h4 className={HEAD}>When an agent names a house</h4>

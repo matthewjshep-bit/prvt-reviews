@@ -14,7 +14,7 @@ import express from "express";
 import { store as liveStore } from "../store.js";
 import { recordError } from "../app-errors.js";
 import { addressKey } from "../shared/us-address.js";
-import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, visualLine, visualOffer } from "../shared/visual-underwrite.js";
+import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, liftRehab, visualLine, visualOffer } from "../shared/visual-underwrite.js";
 import { checkVisualJob, startMissingVisuals, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -49,9 +49,9 @@ const same = (a, b) => {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const no = (msg) => Object.assign(new Error(msg), { toolError: true });
-const publicJob = (j) => j && ({
+const publicJob = (j, settings = null) => j && ({
   id: j.id, address: j.address, status: j.status, reason: j.doc.reason || "", counts: j.doc.counts || null, createdAt: j.createdAt,
-  numbers: j.doc.numbers ? { ...j.doc.numbers, offer: j.doc.offer ?? null } : null,
+  numbers: j.doc.numbers ? { ...liftRehab(j.doc.numbers, settings), offer: visualOffer({ address: j.address, ...liftRehab(j.doc.numbers, settings), settings: settings || {} }) } : null,
   line: visualLine({ status: j.status, counts: j.doc.counts, reason: j.doc.reason }),
   comps: ["done", "review"].includes(j.status)
     ? (j.doc.comps || []).map((c) => ({ address: c.address, url: c.url, price: c.price, saleDate: c.saleDate, verdict: c.verdict, reason: c.reason,
@@ -74,7 +74,7 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
   router.get("/", route(async (req, locationId) => {
     const key = addressKey(req.query.address);
     const job = key ? (await store.listVisualJobs(locationId, { addressKey: key }))[0] : null;
-    return { ready: visualReady(config()), job: publicJob(job) || null };
+    return { ready: visualReady(config()), job: publicJob(job, await store.getOfferSettings(locationId)) || null };
   }));
 
   router.post("/", route(async (req, locationId) => {
@@ -115,7 +115,10 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
         const r = normalizeVisualNumbers({ arv, rehab, rehab_notes });
         if (r.error) throw no(r.error);
         if (r.numbers.arv || r.numbers.rehab != null) numbers = withSizeRehab(r.numbers, normalizeSubject(subject));
-        if (numbers) offer = visualOffer({ address: job.address, ...numbers, settings: await store.getOfferSettings(job.locationId) });
+        if (numbers) {
+          const settings = await store.getOfferSettings(job.locationId);
+          offer = visualOffer({ address: job.address, ...liftRehab(numbers, settings), settings });
+        }
       }
       const moved = status === "done"
         ? await store.moveVisualJob(job.id, ["running"], "checking", { subject: normalizeSubject(subject), mapViews: Math.max(0, Math.floor(Number(map_views)) || 0), ...(numbers ? { numbers, offer } : {}) })

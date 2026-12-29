@@ -378,13 +378,15 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
  * Matt 2026-12-29). Its own switch, beside autoPricing and not part of it.
  * `since` is stamped the same way; `dailyCap` is offers a rolling day, 1 to 50.
  * `older` lets drafts from before `since` go too (Matt, 2026-12-29).
+ * `rehabPlus` raises Grok's repair number by that percent before the formula runs (liftRehab).
  */
 export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
 export function normalizeGrokOffers(v) {
   const cap = Math.round(Number(v?.dailyCap));
-  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20, ...(v?.older === true ? { older: true } : {}) };
+  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20, ...(v?.older === true ? { older: true } : {}),
+    ...(Math.round(Number(v?.rehabPlus)) > 0 ? { rehabPlus: Math.min(100, Math.round(Number(v.rehabPlus))) } : {}) };
 }
-export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older });
+export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older, rehabPlus: next?.rehabPlus ?? prev?.rehabPlus });
 
 /**
  * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)
