@@ -19,6 +19,7 @@ import createLotFinderRouter from "./routes/lot-finder.js";
 import createLuxuryRouter from "./routes/luxury.js";
 import createVisualUnderwriteRouter from "./routes/visual-underwrite.js";
 import { sweepVisualJobs, startMissingVisuals } from "./visual-underwrite.js";
+import { completeFor } from "./complete-house.js";
 import { maybeSweepHouses } from "./house-net.js";
 import { maybeRunLotFinder, ownerHoldsFor } from "./lot-finder.js";
 import createDashboardRouter from "./routes/dashboard.js";
@@ -421,10 +422,10 @@ const TICK_JOBS = [
   } },
   // Visual comps that never came back, checks a deploy killed, and drafts nobody
   // has looked at yet. Sends nothing.
-  { area: "visual-underwrite", run: async ({ locationId }) => {
+  { area: "visual-underwrite", run: async ({ client, locationId }) => {
     const r = await sweepVisualJobs({ store, locationId });
     if (r.timedOut || r.checked) console.log(`visual comps for ${locationId}: ${r.timedOut} timed out, ${r.checked} checked again`);
-    const s = await startMissingVisuals({ store, locationId });
+    const s = await startMissingVisuals({ store, locationId, deps: { completeHouse: (offer) => completeFor({ client, store, locationId, offer }) } });
     if (s.started || s.fed) console.log(`visual comps for ${locationId}: ${s.started} started, ${s.fed} draft(s) given a look we had, ${s.waiting} waiting`);
   } },
   // The second wave: deals blasted once, nobody committed, the delay past.

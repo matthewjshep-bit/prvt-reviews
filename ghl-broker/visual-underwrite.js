@@ -22,10 +22,11 @@ const HOUR = 3600 * 1000;
 export const RUN_LIMIT_MS = 3 * HOUR;         // no finish by then: timed_out
 export const CHECK_STUCK_MS = 10 * 60 * 1000; // a deploy killed the check: run it again
 export const SAME_HOUSE_MS = 30 * 24 * HOUR;
-export const BLOCK_PAUSE_MS = 24 * HOUR;
+export const BLOCK_WAITS_MS = [HOUR, 3 * HOUR, 24 * HOUR]; // after the 1st, 2nd, 3rd block in a row: one house tries again, the same way
 export const MAX_TRIES = 3;                   // a month, for one house, by itself
 export const RETRY_AFTER_MS = 6 * HOUR;
-export const LOOK_BACK_MS = 14 * 24 * HOUR;   // drafts older than this aren't started by themselves
+export const AGAIN_MS = 24 * HOUR;            // a house looked at this lately isn't looked at again by itself
+export const LOOK_BACK_MS = 60 * 24 * HOUR;   // drafts older than this aren't started by themselves
 export const AT_ONCE = 3;                     // runs the sweep keeps open: the site sees one person browsing, not a crowd
 const LIVE = new Set(["queued", "running", "checking"]);
 const DIED = new Set(["failed", "timed_out", "blocked"]);
@@ -40,14 +41,28 @@ export function visualConfig(env = process.env) {
     dailyCap: Math.min(200, Math.max(0, Math.floor(Number(env.VISUAL_UNDERWRITE_DAILY_CAP ?? 5)) || 0)),
   };
 }
+/**
+ * Blocks in a row since a run last got through, and how long to wait after the
+ * newest. Runs already open when a block came are the same block, and prove
+ * nothing if they finish. Getting through = started after it, back with comps.
+ */
+function blockState(jobs, now) {
+  const at = (j) => Date.parse(j.updatedAt), from = (j) => Date.parse(j.createdAt);
+  let inARow = 0, last = 0;
+  for (const j of jobs.filter((x) => x.status === "blocked" || (["done", "review"].includes(x.status) && x.doc?.comps?.length)).sort((a, b) => at(a) - at(b))) {
+    if (j.status !== "blocked") { if (from(j) > last) inARow = 0; }
+    else { if (!inARow || from(j) > last) inARow++; last = at(j); }
+  }
+  return { inARow, paused: inARow > 0 && now - last < BLOCK_WAITS_MS[Math.min(inARow, BLOCK_WAITS_MS.length) - 1] };
+}
 export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhookKey && c.connectorKey.length >= 24);
 
 /**
  * startVisualUnderwrite({ store, locationId, address, lat, lng, contactId, offerId, byHand })
  *   → { job } | { skipped }
  *
- * One live job a house. By itself: not again within 30 days unless the run died
- * (MAX_TRIES in all), and not for a day after a site blocked the browser. A person's press goes past those two only.
+ * One live job a house. By itself: not again within a day, at most MAX_TRIES dead
+ * runs a month, and not while a site's block pauses it. A person's press goes past those.
  */
 export async function startVisualUnderwrite({ store, locationId, address, lat = null, lng = null, contactId = null, offerId = null, byHand = false, deps = {} }) {
   const cfg = deps.config || visualConfig();
@@ -58,12 +73,15 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   const key = addressKey(address);
   const recent = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
   const tries = recent.filter((j) => j.addressKey === key);
-  const here = tries.find((j) => !DIED.has(j.status)) || (tries.length >= MAX_TRIES ? tries[0] : null);
+  const died = tries.filter((j) => DIED.has(j.status));
+  const here = tries.find((j) => LIVE.has(j.status) || (!DIED.has(j.status) && now - Date.parse(j.createdAt) < AGAIN_MS)) || (died.length >= MAX_TRIES ? died[0] : null);
   if (!byHand && here) return { skipped: "already looked at", job: here };
-  if (!byHand && recent.some((j) => j.status === "blocked" && now - Date.parse(j.updatedAt) < BLOCK_PAUSE_MS)) return { skipped: "paused a day after a site blocked the browser" };
+  const block = blockState(recent, now);
+  if (!byHand && block.paused) return { skipped: "paused after a site blocked the browser" };
   if (recent.filter((j) => now - Date.parse(j.createdAt) < 24 * HOUR).length >= cfg.dailyCap) return { skipped: `daily cap reached (${cfg.dailyCap})` };
 
-  if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= AT_ONCE) return { skipped: `${AT_ONCE} already open` }; // the sweep starts it when one is done
+  const room = block.inARow ? 1 : AT_ONCE; // until one gets through, one house at a time
+  if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= room) return { skipped: `${room} already open` }; // the sweep starts it when one is done
 
   const { job, created } = await store.createVisualJob({ locationId, address, addressKey: key, contactId, offerId, doc: { lat, lng, comps: [] } });
   if (!created) return { skipped: "already looking", job };
@@ -121,12 +139,13 @@ export async function feedOffer({ store, job }) {
 /**
  * startMissingVisuals({ store, locationId }) → { started, fed, waiting }
  *
- * Every house an agent named gets looked at (Matt, 2026-12-28), not only the
- * ones the hook in the underwrite run reached: each unpriced draft of the last
- * two weeks with a full address and no run yet, newest first, AT_ONCE at a
- * time. A house already looked at for another agent gives this draft the same
- * numbers. Not a luxury lot, a house priced another way, or one a person has
- * started. The daily cap and the pause after a block hold as they do everywhere.
+ * Every house gets looked at (Matt, 2026-12-28 and 29): each draft of the last
+ * LOOK_BACK_MS, newest first, AT_ONCE at a time, a luxury lot and one a person
+ * has priced or started included. Those two only get the run: the form shows
+ * Grok's numbers beside theirs, and feedOffer never writes on them. A house that
+ * comes up again on a new draft gets a fresh look, and the last one's numbers
+ * until it's back. deps.completeHouse finishes an address with no town.
+ * Not an income or land model. The daily cap and a block's pause hold here too.
  */
 export async function startMissingVisuals({ store, locationId, deps = {} }) {
   const out = { started: 0, fed: 0, waiting: 0 };
@@ -135,24 +154,43 @@ export async function startMissingVisuals({ store, locationId, deps = {} }) {
   const jobs = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
   let open = jobs.filter((j) => LIVE.has(j.status)).length;
   const rows = (await store.listOffers(locationId, { limit: 2000, lean: true }))
-    .filter((o) => effectiveStatus(o) === "draft" && o.contactId && o.autoUnderwrite && !o.deal && !(Number(o.cashAmount) > 0) && !o.underwriteModel && o.asset?.lane !== "luxury"
+    .filter((o) => effectiveStatus(o) === "draft" && !o.deal && !o.underwriteModel
       && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const seen = new Set();
   for (const o of rows) {
+    await fillTown({ store, rows, o, completeHouse: deps.completeHouse });
     const key = addressKey(o.address);
     const mine = jobs.filter((j) => j.addressKey === key);
     const looked = mine.find((j) => j.doc?.numbers && ["done", "review"].includes(j.status));
-    if (looked) { out.fed += await feedOffer({ store, job: { ...looked, contactId: o.contactId } }); continue; }
-    if (seen.has(key) || mine.some((j) => !DIED.has(j.status)) || mine.length >= MAX_TRIES || mine.some((j) => now - Date.parse(j.updatedAt) < RETRY_AFTER_MS)) continue;
+    if (looked) out.fed += await feedOffer({ store, job: { ...looked, contactId: o.contactId } });
+    const died = mine.filter((j) => DIED.has(j.status));
+    // Looked at since this draft was made, or a moment before it: nothing new to see.
+    const seenIt = mine.some((j) => LIVE.has(j.status) || (!DIED.has(j.status)
+      && (Date.parse(j.createdAt) >= Date.parse(o.createdAt) || now - Date.parse(j.createdAt) < AGAIN_MS)));
+    if (seen.has(key) || seenIt || died.length >= MAX_TRIES || died.some((j) => now - Date.parse(j.updatedAt) < RETRY_AFTER_MS)) continue;
     seen.add(key);
     if (open >= AT_ONCE) { out.waiting++; continue; }
-    if (startedByPerson(await store.getOffer(o.id))) continue;
     const r = await startVisualUnderwrite({ store, locationId, address: o.address, contactId: o.contactId, offerId: o.id, deps });
     if (r.job && !r.skipped) { out.started++; open++; }
     else if (/cap reached|paused|already open/.test(r.skipped || "")) { out.waiting++; break; }
   }
   return out;
+}
+
+// "819 S Rose St" has no town, so nobody can look it up. Finished on the draft
+// itself, unless a person has started it or this agent's full row already exists.
+async function fillTown({ store, rows, o, completeHouse }) {
+  const p = parseUsAddress(o.address);
+  if (!completeHouse || p.city || p.zip) return;
+  const full = await completeHouse(o).catch(() => "");
+  if (!full || rows.some((x) => x.id !== o.id && x.contactId === o.contactId && addressKey(x.address) === addressKey(full))) return;
+  const was = structuredClone(await store.getOffer(o.id));
+  if (!was || was.address !== o.address || startedByPerson(was)) return;
+  const d = was.draft;
+  const next = { ...was, address: full, ...(d ? { draft: { ...d, ...(d.address ? { address: full } : {}), inputs: { ...d.inputs, address: full } } } : {}),
+    ...(was.autoUnderwrite ? { autoUnderwrite: { ...was.autoUnderwrite, address: full, typedAddress: was.autoUnderwrite.typedAddress || was.address } } : {}) };
+  if (await store.replaceReviewDraft(was, next)) o.address = full;
 }
 
 /** Every comp against the rules, then the job's verdict. Safe to run twice. */

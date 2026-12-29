@@ -1168,15 +1168,21 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
   `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day, 200 at most (a word or a blank is 0).
-- **Every house, not just the ones the run reaches** (`startMissingVisuals`, every tick): each unpriced draft of the last 14 days
-  with a full address and no run yet, newest first, 3 open at a time. A run that died is tried again after 6 hours, 3 tries a
-  month. A house already looked at for another agent gives the new draft the same numbers. Skips luxury lots, income and land
-  models, and a draft a person has started. The daily cap and the day's pause after a block still hold.
+- **Every house, not just the ones the run reaches** (`startMissingVisuals`, every tick): each draft of the last 60 days, newest
+  first, 3 open at a time. Drafts a person priced or started and luxury lots get the run too, but nothing is written on them:
+  the form shows Grok's numbers beside theirs. A house that comes up again on a new draft gets a fresh look (not twice in a
+  day). A run that died is tried again after 6 hours, 3 tries a month. Skips income and land models. The daily cap and the
+  pause after a block still hold.
+- **A street with no town** (`complete-house.js`): "819 S Rose St" is finished on the draft from this agent's other addresses,
+  else from the Census list of every such house in the state: the only one, or the only one in a town the agent works in.
+  Anything less certain is left as typed, and waits for you to add the town.
 - **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
   same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
 - **Job statuses:** running → checking → `done` or `review`; or `blocked`, `failed`, `timed_out` (3 hours). One live job a house,
-  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for a day.
+  not again by itself within a day. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for an hour.
+  Then one house tries, the same way; blocked again, one more three hours later; blocked a third time, a day's wait. A run
+  started after the block that comes back with comps ends it, and the sweep goes back to three at a time.
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
