@@ -47,6 +47,7 @@ const subject = { beds: 3, baths: 2, sqft: 1500, year_built: 1980 };
 test("it is off until every setting is there, and off sends nothing", async () => {
   assert.equal(visualReady(visualConfig({})), false);
   assert.equal(visualConfig({}).dailyCap, 5);
+  assert.deepEqual(["200", "5000", "0", "infinite"].map((v) => visualConfig({ VISUAL_UNDERWRITE_DAILY_CAP: v }).dailyCap), [200, 200, 0, 0]);
   const env = { VISUAL_UNDERWRITE_ENABLED: "true", GROK_WEBHOOK_URL: "https://x.test", GROK_WEBHOOK_KEY: "a", GROK_CONNECTOR_KEY: KEY };
   assert.equal(visualReady(visualConfig(env)), true);
   for (const k of Object.keys(env)) assert.equal(visualReady(visualConfig({ ...env, [k]: "" })), false, k);
