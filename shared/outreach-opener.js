@@ -212,6 +212,14 @@ export const COLD_LAST_RUNG_TEXTS = [
 // it as a repeat already sent and never sends a second one.
 export const LAST_WORD_STEP = 999;
 
+// A first text for an agent whose listing is already finished (2026-12-28,
+// Matt: "we might have to have different intro text for these bc they arent
+// distressed"). Only a suggestion the chart's editor can start from: nothing
+// sends it until he saves a text of his own at `opener.finishedExamples`, and
+// with none saved the sweep texts no finished-listing agents at all.
+export const FINISHED_TEXT_SUGGESTION =
+  "Hi {first}, came across your listing at {address}. I'm looking in that pocket but it's probably too nice for me, I'm a local flipper after ones that need work for value add. Got anything like that coming up around {town}?";
+
 export const OPENER_MAX_EXAMPLES = 8;
 export const OPENER_EXAMPLE_MAX_CHARS = 400;
 // A saved example longer than this teaches the bot a long first text, so the
@@ -233,13 +241,14 @@ export const OPENER_MAX_CHARS = 160;
 const FOOTER_RX = /\bcan stop\b|\bstop to end\b|\breply stop\b/i;
 
 /**
- * normalizeOpener(v) → { examples: string[], followUps: string[], checkIns: string[], mode: "template" | "ai", home: string, homes: [{ county, state, home }] }
+ * normalizeOpener(v) → { examples: string[], finishedExamples: string[], followUps: string[], checkIns: string[], mode: "template" | "ai", home: string, homes: [{ county, state, home }] }
  *
  * Unset (or emptied) → Matt's defaults. Each example trimmed and capped at
  * OPENER_EXAMPLE_MAX_CHARS, GHL's {{…}} blanks made the app's; one that
  * carries the stop footer is dropped, and a sign-off on the end is cut. One
  * of the pre-2026-10-15 defaults is dropped too; a list left empty is
- * today's defaults. `homes` unset is DEFAULT_HOMES; saved empty stays empty.
+ * today's defaults. `finishedExamples` (the finished-listing agents' first
+ * text) has no default: unset is empty. `homes` unset is DEFAULT_HOMES; saved empty stays empty.
  */
 export function normalizeOpener(v = {}) {
   const o = v && typeof v === "object" ? v : {};
@@ -256,6 +265,7 @@ export function normalizeOpener(v = {}) {
   if (checkIns.join("\n") === cleanTexts(PREVIOUS_DEFAULT_CHECK_IN_TEXTS).join("\n")) checkIns = [];
   return {
     examples: examples.length ? examples : [...DEFAULT_OPENER_EXAMPLES],
+    finishedExamples: cleanTexts(o.finishedExamples),
     followUps: followUps.length ? followUps : [...DEFAULT_FOLLOW_UP_TEXTS],
     checkIns: checkIns.length ? checkIns : [...DEFAULT_CHECK_IN_TEXTS],
     mode: o.mode === "ai" ? "ai" : "template",

@@ -304,7 +304,7 @@ test("a dry run of the statewide sweep doesn't move the place", async () => {
 test("Bend's pull asks RentCast for houses built 2010 or before, and counts sitting 60 days, a cut or a cheap price as distress", async () => {
   _resetJobs();
   const bodies = [];
-  const saved = { outreachAutopilot: { enabled: true, coverage: "statewide", counties: withBend, monthlyRequests: 1000, minDaysOnMarket: 21, turnkeyShare: 25 } };
+  const saved = { outreachAutopilot: { enabled: true, coverage: "statewide", counties: withBend, monthlyRequests: 1000, minDaysOnMarket: 21, turnkeyShare: 25, opener: { finishedExamples: ["Hi {first}, nice one at {address}."] } } };
   startOutreachSweep({ locationId: "loc-bend-rules", client: {}, saved, store: fakeStore({}), deps: twoStateDeps(bodies, []), now: oct2 });
   await settle();
   const [wa, bend] = bodies;

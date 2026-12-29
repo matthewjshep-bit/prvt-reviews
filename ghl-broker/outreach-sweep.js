@@ -19,7 +19,7 @@ import { normalizeOpener } from "./shared/outreach-opener.js";
 import { isRuralLot } from "./shared/asset-type.js";
 import { isOldHouse, DISTRESS_RULES, RECENT_LISTERS_DAYS } from "./outreach-score.js";
 import { workflowIdFrom } from "./shared/ghl-calls.js";
-import { listingDistress } from "./shared/listing-distress.js";
+import { listingDistress, NEW_BUILD_YEARS } from "./shared/listing-distress.js";
 import { streetKey } from "./comps-zillow.js";
 import { worksOn, runDaysFrom } from "./shared/follow-up-engine.js";
 import { isOffDay } from "./shared/follow-up-engine.js";
@@ -391,7 +391,7 @@ function screenBucket(why = "") {
 
 /**
  * screenAddresses({ items, locationId, store, deps, now, perRun, want, remember, beat })
- *   → { verdict, stats, warnings }
+ *   → { verdict, needsWork, stats, warnings, error }
  *
  * The Zillow read behind the listing check, for the sweep's picks and the
  * check-in's focus listings alike. `items` are { id, address, yearBuilt } in
@@ -407,12 +407,17 @@ function screenBucket(why = "") {
  * (SCREEN_RULES_VERSION). Those re-reads count against `perRun`.
  * `error` says why a lookup failed, when one did.
  */
-export async function screenAddresses({ items = [], locationId, store = defaultStore, deps = {}, now = Date.now(), perRun = DEFAULT_SCREEN_PER_RUN, want = Infinity, remember = true, keepUnsaid = false, beat = async () => {} } = {}) {
+export async function screenAddresses({ items = [], locationId, store = defaultStore, deps = {}, now = Date.now(), perRun = DEFAULT_SCREEN_PER_RUN, want = Infinity, remember = true, keepUnsaid = false, finished = false, beat = async () => {} } = {}) {
   const stats = { checked: 0, remembered: 0, rememberedDrops: 0, reread: 0, kept: 0, unsaid: 0, dropped: {}, waiting: 0 };
   // With `keepUnsaid`, a for-sale listing whose remarks say nothing either
   // way passes too. The read itself is remembered as it was (ok: false), so
   // switching the setting off again needs no clean-up.
-  const unsaid = (e) => keepUnsaid && e && !e.ok && screenBucket(e.why) === "no sign it needs work";
+  // With `finished` (the finished-listing seats) one that reads finished
+  // passes as well: all it has to be is for sale, not a new build, not a bank's.
+  const unsaid = (e) => Boolean(e && !e.ok && (((keepUnsaid || finished) && screenBucket(e.why) === "no sign it needs work")
+    || (finished && screenBucket(e.why) === "reads finished")));
+  // The ones whose remarks do say it needs work, whatever else passed.
+  const needsWork = new Set();
   const verdict = new Map();
   const warnings = [];
   let error = null;
@@ -436,7 +441,7 @@ export async function screenAddresses({ items = [], locationId, store = defaultS
     if (trusted(seen[k])) {
       verdict.set(it.id, seen[k].ok === true || unsaid(seen[k]));
       stats.remembered++;
-      if (seen[k].ok) stats.kept++;
+      if (seen[k].ok) { stats.kept++; needsWork.add(it.id); }
       else if (unsaid(seen[k])) { stats.kept++; stats.unsaid++; }
       else { stats.rememberedDrops++; drop(seen[k].why); }
       continue;
@@ -464,7 +469,7 @@ export async function screenAddresses({ items = [], locationId, store = defaultS
         : { ok: false, why: "Zillow couldn't find the listing", signals: [] };
       verdict.set(it.id, v.ok || unsaid(v));
       seen[keyOf(it)] = { at: iso(now), ok: v.ok, v: SCREEN_RULES_VERSION, ...(v.why ? { why: v.why } : {}), ...(v.signals?.length ? { signals: v.signals.slice(0, 3) } : {}) };
-      if (v.ok) stats.kept++;
+      if (v.ok) { stats.kept++; needsWork.add(it.id); }
       else if (unsaid(v)) { stats.kept++; stats.unsaid++; }
       else drop(v.why);
     }
@@ -477,7 +482,7 @@ export async function screenAddresses({ items = [], locationId, store = defaultS
     await store.setJobCursor?.(locationId, SCREEN_CURSOR, { at: iso(now), doc: { seen: Object.fromEntries(keep) } })
       .catch((e) => warnings.push(`listing check memory: ${String(e?.message || e).slice(0, 120)}`));
   }
-  return { verdict, stats, warnings, error };
+  return { verdict, needsWork, stats, warnings, error };
 }
 
 /**
@@ -546,6 +551,56 @@ async function screenPicked({ groups, oa, job, locationId, store, deps, now, bea
 }
 
 /**
+ * seatFinished({ found, groups, seenAgents, seenPhones, oa, job, … }) → [group]
+ *
+ * The agents whose listings are all finished, for their share of the day
+ * (Matt, 2026-12-28). The listing check used to drop every one of them for
+ * reading finished, and the share was worked out before it ran. Now they are
+ * read on their own, after it, with the lookups it left: still for sale, not a
+ * new build, not a bank's. A few more than the seats are kept, for the ones
+ * the import finds already in GHL; the import holds them to the share. One
+ * whose remarks turn out to say it needs work loses the finished flag, so
+ * its agent gets the usual first text. A failed lookup texts none of them and
+ * doesn't fail the day.
+ */
+async function seatFinished({ found, groups, seenAgents, seenPhones, oa, job, locationId, store, deps, now, beat }) {
+  // Picked on a distressed listing in any county: that is the one to text about.
+  const fresh = found.map((g) => ({ ...g, finished: true, picked: g.picked.filter((r) => {
+    const phone = String(r.doc?.phone);
+    if (seenAgents.has(r.agentKey) || seenPhones.has(phone)) return false;
+    seenAgents.add(r.agentKey); seenPhones.add(phone);
+    return true;
+  }) }));
+  const others = Math.min(oa.dailyCap, groups.reduce((n, g) => n + Math.min(g.picked.length, g.limit ?? Infinity), 0));
+  const seats = finishedSeats(others, Math.max(0, ...fresh.map((g) => g.share)));
+  job.finished = { found: fresh.reduce((n, g) => n + g.picked.length, 0), kept: 0, made: 0 };
+  if (!(seats > 0) || !job.finished.found) return [];
+  if (!oa.distressCheck.enabled) {
+    job.finished.kept = job.finished.found;
+    return fresh;
+  }
+  const lookups = oa.distressCheck.perRun - (job.screen?.checked || 0);
+  const { verdict, needsWork, stats, error } = await screenAddresses({
+    items: fresh.flatMap((g) => g.picked.map((r) => ({ id: r.agentKey, address: r.doc?.hook?.address || "", yearBuilt: r.doc?.hook?.yearBuilt }))),
+    locationId, store, deps, now, perRun: Math.max(0, lookups), want: Math.ceil(seats * 1.5) + 2, remember: !job.dryRun, beat, finished: true,
+  });
+  if (error) job.warnings.push(`finished listings: the check failed (${error}), so the ones it didn't get to wait`);
+  for (const g of fresh) {
+    g.picked = g.picked.filter((r) => verdict.get(r.agentKey) === true);
+    const fixers = job.dryRun ? [] : g.picked.filter((r) => needsWork.has(r.agentKey));
+    if (fixers.length) {
+      await store.upsertOutreachAgents(locationId, g.batchId, fixers.map((r) => {
+        const { turnkey: _t, ...doc } = r.doc;
+        const { turnkey: _h, ...hook } = doc.hook || {};
+        return { agentKey: r.agentKey, doc: { ...doc, hook } };
+      })).catch((e) => job.warnings.push(`finished listings: ${String(e?.message || e).slice(0, 120)}`));
+    }
+  }
+  job.finished = { ...job.finished, kept: fresh.reduce((n, g) => n + g.picked.length, 0), checked: stats.checked, dropped: stats.dropped };
+  return fresh.filter((g) => g.picked.length);
+}
+
+/**
  * pullQuery(oa, key) → the RentCast filters the sweep sends with every pull,
  * by the market's own rules when it has them (marketRules).
  */
@@ -574,10 +629,21 @@ const marketSig = (oa, key) => (key && oa.markets?.[key] ? JSON.stringify(pullQu
 
 // Ask the pull to keep turnkey-only agents (flagged) when there are seats for
 // them. Not part of pullQuery: the saved page places don't start over for it.
-export const keepTurnkeyFor = (oa, key = null) => (oa.requireDistress && marketRules(oa, key).turnkeyShare > 0 ? { keepTurnkey: true } : {});
+export const keepTurnkeyFor = (oa, key = null) => (finishedShareOf(oa, key) > 0 ? { keepTurnkey: true } : {});
 
 /**
- * pickAgentsToImport(rows, { cap, requireDistress, turnkeyShare }) → [row]
+ * finishedShareOf(oa, key) → 0..100
+ *
+ * The share of the day's new agents that may be ones whose listings are all
+ * finished (`turnkeyShare`, the market's own over the sweep's). 0 unless the
+ * app says hello and Matt has saved a first text for them
+ * (`opener.finishedExamples`, 2026-12-28): his usual one asks about a project.
+ */
+export const finishedShareOf = (oa, key = null) => (oa.requireDistress && oa.firstTouch === "app" && oa.opener.finishedExamples.length
+  ? marketRules(oa, key).turnkeyShare : 0);
+
+/**
+ * pickAgentsToImport(rows, { cap, requireDistress }) → [row]
  *
  * Who gets a text today. Only agents nobody has touched: status "new" (not
  * imported, not skipped), no existing GHL contact (a match means a thread we
@@ -600,7 +666,7 @@ export function hookMeetsCutOrOld(hook = {}) {
   return cut || isOldHouse(hook.yearBuilt);
 }
 
-export function pickAgentsToImport(rows = [], { cap = DEFAULT_DAILY_CAP, requireDistress = true, maxPrice = 0, distressRule = null, propertyTypes = [], maxYearBuilt = 0, turnkeyShare = 0, staleDom = null } = {}) {
+export function pickAgentsToImport(rows = [], { cap = DEFAULT_DAILY_CAP, requireDistress = true, maxPrice = 0, distressRule = null, propertyTypes = [], maxYearBuilt = 0, staleDom = null } = {}) {
   const types = new Set((propertyTypes || []).map((t) => String(t).toLowerCase()));
   // Never a mobile home, whatever is ticked (Matt, 2026-10-13).
   const mobile = (d) => String(d.hook?.propertyType || "").toLowerCase() === "manufactured";
@@ -641,27 +707,27 @@ export function pickAgentsToImport(rows = [], { cap = DEFAULT_DAILY_CAP, require
     (Number(b.doc?.distressedCount) || 0) - (Number(a.doc?.distressedCount) || 0) ||
     (Number(b.doc?.hook?.score) || 0) - (Number(a.doc?.hook?.score) || 0) ||
     (Number(b.doc?.listingCount) || 0) - (Number(a.doc?.listingCount) || 0));
-  const share = requireDistress ? Math.min(100, Math.max(0, Number(turnkeyShare) || 0)) / 100 : 0;
-  if (!share) return ok.slice(0, Math.max(0, cap));
-  // The turnkey seats: agents kept only for them (routes/outreach.js), the
-  // biggest book first. Woven in at the share — the import walks the list in
-  // order and stops at the day's number, so the order is the split. Never
-  // more than the share: when the distressed agents run out, so does the list.
-  const turnkey = rows.filter((r) => reachable(r) && r.doc?.turnkey && inMarket(r.doc))
-    .sort((a, b) => (Number(b.doc?.listingCount) || 0) - (Number(a.doc?.listingCount) || 0) || (Number(b.doc?.hook?.score) || 0) - (Number(a.doc?.hook?.score) || 0));
-  return weave(ok, turnkey, share).slice(0, Math.max(0, cap));
+  return ok.slice(0, Math.max(0, cap));
 }
 
-// weave(main, side, share) → main with side woven in so that, at every point,
-// side makes up `share` of the list so far (rounded down).
-export function weave(main = [], side = [], share = 0) {
-  const out = [];
-  let i = 0, j = 0;
-  for (let k = 1; i < main.length; k++) {
-    const sideHere = j < side.length && Math.floor(k * share) > Math.floor((k - 1) * share);
-    out.push(sideHere ? side[j++] : main[i++]);
-  }
-  return out;
+/**
+ * pickFinishedAgents(rows, { maxPrice, propertyTypes, maxYearBuilt, now }) → [row]
+ *
+ * The agents the pull kept only because there are seats for them: every
+ * listing of theirs is finished (`doc.turnkey`). New to us, a phone, the
+ * market's price cap and types, never a new build (that is a builder's
+ * listing, not a homeowner's agent). The biggest book first.
+ */
+export function pickFinishedAgents(rows = [], { maxPrice = 0, propertyTypes = [], maxYearBuilt = 0, now = Date.now() } = {}) {
+  const newest = Math.min(new Date(now).getUTCFullYear() - NEW_BUILD_YEARS - 1, maxYearBuilt > 0 ? maxYearBuilt : Infinity);
+  return pickAgentsToImport(rows.filter((r) => r?.doc?.turnkey), { cap: Infinity, requireDistress: false, maxPrice, propertyTypes, maxYearBuilt: newest })
+    .sort((a, b) => (Number(b.doc?.listingCount) || 0) - (Number(a.doc?.listingCount) || 0) || (Number(b.doc?.hook?.score) || 0) - (Number(a.doc?.hook?.score) || 0));
+}
+
+/** finishedSeats(others, share) → how many finished-listing agents go beside `others`, so they are `share`% of the day. */
+export function finishedSeats(others = 0, share = 0) {
+  if (!(share > 0)) return 0;
+  return share >= 100 ? Infinity : Math.round((Math.max(0, others) * share) / (100 - share));
 }
 
 /* ---------- the RentCast meter ---------- */
@@ -752,6 +818,8 @@ export function startOutreachSweep({ locationId, client, saved = {}, store = def
     ...(job.offMarket ? { offMarket: job.offMarket } : {}),
     // The listing check, when on (outreachAutopilot.distressCheck).
     ...(job.screen ? { screen: job.screen } : {}),
+    // The finished-listing seats, when on (outreachAutopilot.turnkeyShare).
+    ...(job.finished ? { finished: job.finished } : {}),
     // The recent listers' pull, when on (outreachAutopilot.recentListers).
     ...(job.recentListers ? { recentListers: job.recentListers } : {}),
   });
@@ -890,6 +958,9 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
       .catch((e) => job.warnings.push(`page cursor: ${String(e?.message || e).slice(0, 120)}`));
   };
   const groups = [];          // [{ key, batchId, picked, limit? }] in the order read
+  // Agents whose listings are all finished, kept apart: their share is of the
+  // agents the listing check leaves (seatFinished).
+  const finishedFound = [];   // [{ key, batchId, share, picked }]
   const seenAgents = new Set();
   const seenPhones = new Set();
   let pickedTotal = 0;
@@ -993,10 +1064,12 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
     const rules = marketRules(oa, key);
     const fresh = pickAgentsToImport(rows, { cap: MAX_DAILY_CAP, requireDistress: oa.requireDistress,
       maxPrice: oa.maxListPrice, distressRule: rules.distressRule, propertyTypes: oa.propertyTypes,
-      maxYearBuilt: rules.maxYearBuilt, turnkeyShare: rules.turnkeyShare, staleDom: rules.staleDom })
+      maxYearBuilt: rules.maxYearBuilt, staleDom: rules.staleDom })
       .filter((r) => !seenAgents.has(r.agentKey) && !seenPhones.has(String(r.doc?.phone)));
     for (const r of fresh) { seenAgents.add(r.agentKey); seenPhones.add(String(r.doc?.phone)); }
     if (fresh.length) groups.push({ key, batchId, picked: fresh });
+    const share = finishedShareOf(oa, key);
+    if (share > 0) finishedFound.push({ key, batchId, share, picked: pickFinishedAgents(rows, { maxPrice: oa.maxListPrice, propertyTypes: oa.propertyTypes, maxYearBuilt: rules.maxYearBuilt, now }) });
     pickedTotal += fresh.length;
     job.picked = pickedTotal;
     if (!fresh.length && key) job.warnings.push(`${key}: nobody new to text (${rows.length} on file, all already in GHL, without a phone, or outside the rules) — moving on`);
@@ -1137,6 +1210,14 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
     await screenPicked({ groups, oa, job, locationId, store, deps, now, beat });
     job.picked = groups.reduce((n, g) => n + g.picked.length, 0);
   }
+  // 2c. The finished-listing seats (turnkeyShare), after the check has had its say.
+  if (finishedFound.length) {
+    job.phase = "checking finished listings";
+    groups.push(...await seatFinished({ found: finishedFound, groups, seenAgents, seenPhones, oa, job, locationId, store, deps, now, beat }));
+    job.picked = groups.reduce((n, g) => n + g.picked.length, 0);
+  } else if (oa.turnkeyShare > 0 && oa.requireDistress && !oa.opener.finishedExamples.length) {
+    job.warnings.push("finished listings have a share of the day but no first text of their own saved, so none of their agents are texted");
+  }
   // A listing check that broke partway: the agents it kept are imported, and
   // the run then fails, so the tick tries the day again for the rest.
   const finish = () => {
@@ -1159,9 +1240,17 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
   let made = 0;
   let dry = false;
   const outcomes = [];
+  // Under a daily cap the finished-listing agents' seats are held for them:
+  // they come last, once we know how many others the import really made.
+  const waiting = groups.filter((g) => g.finished).reduce((n, g) => n + g.picked.length, 0);
+  const held = Number.isFinite(oa.dailyCap) ? Math.min(waiting, Math.round(oa.dailyCap * Math.max(0, ...groups.filter((g) => g.finished).map((g) => g.share)) / 100)) : 0;
+  let finishedMade = 0;
   for (const g of groups) {
-    const room = Math.min(oa.dailyCap - made, g.limit ?? Infinity);
-    if (oa.dailyCap - made <= 0) break;
+    const left = oa.dailyCap - made;
+    if (left <= 0) break;
+    const room = g.finished
+      ? Math.min(left, finishedSeats(made - finishedMade, g.share) - finishedMade)
+      : Math.min(left - held, g.limit ?? Infinity);
     // The listing check can leave a county with nobody (2026-10-26: the import
     // refused the empty list and the whole run failed).
     if (room <= 0 || !g.picked.length) continue;
@@ -1178,9 +1267,11 @@ async function run(job, { locationId, client, saved, store, deps, now, beat = as
       newOnly: true, createLimit: room, county: g.key || "",
     });
     const results = Array.isArray(r.results) ? r.results : [];
-    made += results.length
+    const news = results.length
       ? results.filter((x) => x.action === "created" || x.wouldCreate).length
       : Number(r.imported) || 0;
+    made += news;
+    if (g.finished) { finishedMade += news; job.finished.made = finishedMade; }
     job.imported = (job.imported || 0) + (r.imported || 0);
     job.opened = (job.opened || 0) + (r.opened || 0);
     job.enrolled = (job.enrolled || 0) + (r.enrolled || 0);

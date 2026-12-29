@@ -245,7 +245,7 @@ test("every first text, follow-up and check-in is short, plain, and has none of 
 // Since 2026-10-26 a saved copy of the 10/16 examples is kept: they had the
 // fewest STOPs of the fixed first texts (fewer-stops.test.mjs).
 test("Settings' saved copy of the 10/16 model examples is kept as Matt's texts, and 'ai' still has the model write them", () => {
-  assert.deepEqual(normalizeOpener({ examples: PLAIN_DEFAULT_OPENER_EXAMPLES }), { examples: PLAIN_DEFAULT_OPENER_EXAMPLES, followUps: DEFAULT_FOLLOW_UP_TEXTS, checkIns: DEFAULT_CHECK_IN_TEXTS, mode: "template", home: DEFAULT_HOME, homes: DEFAULT_HOMES });
+  assert.deepEqual(normalizeOpener({ examples: PLAIN_DEFAULT_OPENER_EXAMPLES }), { examples: PLAIN_DEFAULT_OPENER_EXAMPLES, finishedExamples: [], followUps: DEFAULT_FOLLOW_UP_TEXTS, checkIns: DEFAULT_CHECK_IN_TEXTS, mode: "template", home: DEFAULT_HOME, homes: DEFAULT_HOMES });
   assert.equal(normalizeOpener({ mode: "ai" }).mode, "ai");
   const o = outboundDescriptor({ kind: "outreach_open", offer: null, saved: { outreachAutopilot: { opener: { mode: "ai" } } }, subject: { address: "1 Elm St, Kent, WA" } });
   assert.equal(standardText({ kind: "outreach_open", outbound: o, name: "Dana" }), null);
@@ -263,8 +263,15 @@ test("a first text with no first name still reads like a person wrote it", () =>
   assert.equal(streetLine("8221 S 121st St Unit 4, Seattle, WA"), "8221 S 121st St");
 });
 
-test("a turnkey seat is still written by the model, since Matt's texts ask whether it's a project", () => {
-  assert.equal(standardText({ kind: "outreach_open", outbound: { mode: "template", address: "1 Elm St", templates: DEFAULT_OPENER_EXAMPLES, turnkey: true }, name: "Dana" }), null);
+test("an agent whose listing is finished gets the text Matt saved for those, never one the model wrote", () => {
+  const out = { mode: "template", address: "1 Elm St, Kent, WA", city: "Kent", templates: DEFAULT_OPENER_EXAMPLES, finishedTemplates: ["Hi {first}, {address} looks done. Any around {town} that aren't?"], turnkey: true };
+  const say = (o) => standardText({ kind: "outreach_open", outbound: { ...out, ...o }, name: "Dana" });
+  assert.equal(say({}).text, "Hi Dana, 1 Elm St looks done. Any around Kent that aren't?");
+  assert.equal(say({}).set, "opener_finished");
+  assert.equal(say({ mode: "ai" }).set, "opener_finished", "his words in either mode");
+  assert.equal(say({ turnkey: false }).set, "opener", "a listing that needs work keeps the usual first text");
+  assert.equal(say({ finishedTemplates: [] }).set, "opener", "none saved: his first text, like everyone else");
+  assert.equal(say({ city: "" }).set, "opener", "no town to fill in: his first text");
 });
 
 /* ---------- the follow-up and the check-in ---------- */

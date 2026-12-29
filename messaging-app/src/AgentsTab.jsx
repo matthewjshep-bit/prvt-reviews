@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { agentFlow } from "@shared/autopilot-flows.js";
 import { NUDGE_TEXTS } from "@shared/standard-texts.js";
-import { OPENER_MAX_EXAMPLES, homesFrom, homesText, normalizeOpener } from "@shared/outreach-opener.js";
+import { FINISHED_TEXT_SUGGESTION, OPENER_MAX_EXAMPLES, homesFrom, homesText, normalizeOpener } from "@shared/outreach-opener.js";
 import { MAX_REPEAT_DAYS } from "@shared/follow-up.js";
 import { getConversationAi, getDashboardAutopilot, getSettings, patchSettings, saveConversationAi } from "./api.js";
 import { BTN, BTN_DANGER, BTN_PRIMARY, ErrorBar, SkeletonRows } from "./ui.jsx";
@@ -95,7 +95,7 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved, go }
     const f = step.edit.field;
     if (f === "examples") {
       const o = normalizeOpener(settings?.outreachAutopilot?.opener);
-      setDraft({ texts: [...step.texts], home: o.home, homes: homesText(o.homes) });
+      setDraft({ texts: [...step.texts], finished: [...o.finishedExamples], home: o.home, homes: homesText(o.homes) });
     }
     else if (f === "followUp") setDraft({ text: step.texts[0], day: step.day });
     else if (f === "pulse") setDraft({ enabled: settings?.outreachAutopilot?.pulse?.enabled === true, everyDays: Number(settings?.outreachAutopilot?.pulse?.everyDays) || 21 });
@@ -152,6 +152,22 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved, go }
               onRemove={texts.length > 1 ? () => setDraft({ ...draft, texts: texts.filter((_, j) => j !== i) }) : null} />
           ))}
           <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <p className="text-xs font-semibold text-slate-600">When their listing is already finished</p>
+            <p className="text-xs text-slate-500">
+              Goes in place of the texts above to agents whose listings are all finished. With none saved, those agents aren't texted. How many of them a day is under Setup.
+            </p>
+            {(draft?.finished || []).map((t, i) => (
+              <TextBox key={i} label={`Finished listing ${i + 1}`} kind="outreach_open" value={t}
+                onChange={(v) => setDraft({ ...draft, finished: draft.finished.map((x, j) => (j === i ? v : x)) })}
+                onRemove={() => setDraft({ ...draft, finished: draft.finished.filter((_, j) => j !== i) })} />
+            ))}
+            {(draft?.finished || []).length < OPENER_MAX_EXAMPLES && (
+              <button type="button" className={BTN} onClick={() => setDraft({ ...draft, finished: [...(draft?.finished || []), draft?.finished?.length ? "" : FINISHED_TEXT_SUGGESTION] })}>
+                <Plus size={12} aria-hidden="true" /> Add a finished-listing text
+              </button>
+            )}
+          </div>
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3">
             <p className="text-xs font-semibold text-slate-600">Where we say we are ({"{home}"})</p>
             <p className="text-xs text-slate-500">
               One line per market: a county and its state, or a whole state, then the city. The listing's county decides; anywhere not listed gets the default.
@@ -166,6 +182,7 @@ export default function AgentsTab({ settings: appSettings, onSettingsSaved, go }
           </div>
           <EditorBar busy={busy} onCancel={close}
             onSave={() => run(() => patchSettings({ outreachAutopilot: { opener: { examples: texts.map((t) => t.trim()).filter(Boolean),
+              finishedExamples: (draft?.finished || []).map((t) => t.trim()).filter(Boolean),
               home: String(draft?.home || "").trim(), homes: homesFrom(draft?.homes || "") } } }))}>
             {texts.length < OPENER_MAX_EXAMPLES && (
               <button type="button" className={BTN} onClick={() => setDraft({ ...draft, texts: [...texts, ""] })}><Plus size={12} aria-hidden="true" /> Add a version</button>
