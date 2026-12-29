@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkVisualComp, goodReason, latestComps, normalizeSubject, normalizeVisualComp, visualVerdict } from "./visual-underwrite.js";
+import { bigBarrierLines } from "./same-side.js";
 
 const NOW = Date.parse("2026-12-28T20:00:00Z");
 const point = { lat: 47.86, lng: -121.7 };
@@ -20,7 +21,7 @@ test("each rule holds at its edge and fails one past it", () => {
   for (const [ok, bad, key] of [
     [{ sqft: 1800 }, { sqft: 1801 }, "sqft"], [{ year_built: 1990 }, { year_built: 1991 }, "year"], [{ lot_sqft: 15000 }, { lot_sqft: 15001 }, "lot"],
     [{ sold_date: "2026-01-02" }, { sold_date: "2026-01-01" }, "sold"], [{ baths: 2 }, { baths: 2.5 }, "baths"], [{ beds: 3 }, { beds: 4 }, "beds"],
-    [{}, { material: "Brick" }, "material"], [{}, { sold_date: "2027-03-01" }, "sold"],
+    [{}, { sold_date: "2027-03-01" }, "sold"],
   ]) {
     assert.equal(check(ok).decision, "passed", key);
     assert.deepEqual([check(bad).decision, failed(check(bad))], ["rejected", [key]]);
@@ -38,9 +39,22 @@ test("a missing fact never passes, and a missing lot or material is only noted",
   assert.equal(check({ lot_sqft: undefined, material: undefined }).decision, "passed");
 });
 
-test("a comp across a main road is rejected", () => {
-  const road = { name: "US 2", kind: "primary", geometry: [{ lat: 47.8625, lng: -121.72 }, { lat: 47.8625, lng: -121.68 }] };
-  assert.deepEqual(failed(check({}, { lines: [road] })), ["side"]);
+test("good comps were thrown out for different siding; now it's only noted", () => {
+  const r = check({ material: "Brick" });
+  assert.equal(r.decision, "passed");
+  const m = r.checks.find((c) => c.key === "material");
+  assert.deepEqual([m.ok, m.note, m.detail], [false, true, "Brick vs Wood siding"]);
+  assert.equal(check({ material: "Brick", beds: 4 }).decision, "rejected", "every other rule still holds");
+});
+
+test("good comps were thrown out for a street in between; a highway, a freeway, the railway or a river still counts", () => {
+  const geometry = [{ lat: 47.8625, lon: -121.72 }, { lat: 47.8625, lon: -121.68 }];
+  const across = (context) => failed(check({}, { lines: bigBarrierLines({ roads: [], rail: [], water: [], ...context }) }));
+  const road = (cls, name, ...names) => ({ roads: [{ cls, name, names: [name, ...names], geometry }] });
+  for (const ok of [road("tertiary", "NE Stephens St"), road("secondary", "Wright Rd East"), road("primary", "N 45th St")]) assert.deepEqual(across(ok), [], ok.roads[0].name);
+  for (const big of [road("motorway", "", "I 5"), road("trunk", "Aurora Ave N", "WA 99"), road("primary", "Stevens Pass Hwy", "US 2"), road("secondary", "Main St", "WA 203"),
+    { rail: [{ name: "", geometry }] }, { water: [{ name: "Skykomish River", geometry }] }]) assert.deepEqual(across(big), ["side"]);
+  assert.equal(bigBarrierLines(null).length, 0);
 });
 
 test("the Bot can turn a comp down, but its keep is not enough", () => {

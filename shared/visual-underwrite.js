@@ -108,7 +108,8 @@ export const goodReason = (r) => text(r, 400).length >= 10 && !VAGUE.test(text(r
  *
  * checks: [{ key, ok, detail }] with ok null where a fact is missing. Lot and
  * material may be missing and are only noted, because listings often leave them out; any
- * other gap sends the comp to a person. `lines` null = the map couldn't be read.
+ * other gap sends the comp to a person. A `note` check (material) never decides.
+ * `lines` is bigBarrierLines; null = the map couldn't be read.
  */
 export function checkVisualComp({ subject = {}, comp = {}, point = null, compPoint = null, lines = null, now = Date.now(), rules = VISUAL_RULES }) {
   const checks = [];
@@ -130,10 +131,11 @@ export function checkVisualComp({ subject = {}, comp = {}, point = null, compPoi
   add("lot", both(subject.lotSqft, comp.lotSqft, (a, b) => Math.abs(a - b) / a <= rules.lotPct / 100), `${comp.lotSqft ?? "?"} vs ${subject.lotSqft ?? "?"} sqft lot`, true);
   const mat = (v) => String(v).toLowerCase().replace(/[^a-z]+/g, " ").trim();
   add("material", both(subject.material, comp.material, (a, b) => mat(a) === mat(b)), `${comp.material ?? "?"} vs ${subject.material ?? "?"}`, true);
+  checks[checks.length - 1].note = true; // different siding is worth saying, never a reason to drop a comp (Matt, 2026-12-29)
   const across = lines && point && compPoint ? acrossBetween(point, compPoint, lines) : null;
   add("side", across ? !across.length : null, !across ? "couldn't check what's between them" : across.length ? `across ${across.map(barrierName).join(", ")}` : "same side");
 
-  const failed = checks.some((c) => c.ok === false);
+  const failed = checks.some((c) => c.ok === false && !c.note);
   const gaps = checks.some((c) => c.ok === null && !c.optional);
   const decision = comp.decision === "reference_only" ? "reference_only"
     : comp.decision === "reject" || failed ? "rejected"

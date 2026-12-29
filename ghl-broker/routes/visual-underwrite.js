@@ -55,7 +55,8 @@ const publicJob = (j) => j && ({
   line: visualLine({ status: j.status, counts: j.doc.counts, reason: j.doc.reason }),
   comps: ["done", "review"].includes(j.status)
     ? (j.doc.comps || []).map((c) => ({ address: c.address, url: c.url, price: c.price, saleDate: c.saleDate, verdict: c.verdict, reason: c.reason,
-      failed: (c.checks || []).filter((k) => k.ok === false || (k.ok === null && !k.optional)).map((k) => k.detail) }))
+      failed: (c.checks || []).filter((k) => !k.note && (k.ok === false || (k.ok === null && !k.optional))).map((k) => k.detail),
+      noted: (c.checks || []).filter((k) => k.note && k.ok === false).map((k) => k.detail) }))
     : [],
 });
 
@@ -93,7 +94,8 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       const job = await jobFor(job_id);
       return { job_id: job.id, address: job.address, status: job.status, max_comps: VISUAL_MAX_COMPS, rules: {
         max_miles: VISUAL_RULES.miles, sold_within_days: VISUAL_RULES.soldDays, same_beds_and_baths: true, sqft_within: VISUAL_RULES.sqft,
-        year_built_within: VISUAL_RULES.years, lot_within_percent: VISUAL_RULES.lotPct, same_material: true, same_side_of_freeways_rail_and_water: true } };
+        year_built_within: VISUAL_RULES.years, lot_within_percent: VISUAL_RULES.lotPct, same_side_of_freeways_highways_rail_and_water: true,
+        ok_if_different: "Siding or exterior material, and ordinary streets or arterials in between. Mention them; don't reject a comp for them." } };
     },
     async submit_comp({ job_id, ...raw }) {
       const job = await jobFor(job_id);

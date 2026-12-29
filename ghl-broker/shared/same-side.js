@@ -43,6 +43,20 @@ export function barrierLines(context) {
   return out.filter((b) => b.geometry.length >= 2);
 }
 
+// A numbered state, US or interstate route is a highway whatever class the map gives it.
+const ROUTE_RX = /\b(?:I|US|WA|OR|SR|State Route|Hwy|Highway)[\s-]*\d+\b/i;
+/**
+ * bigBarrierLines(context) → barrierLines without the ordinary streets
+ *
+ * Freeways, highways, rail and rivers only. Grok Bot's comps use it (Matt,
+ * 2026-12-29); our own comps keep every main road (barrierLines).
+ */
+export function bigBarrierLines(context) {
+  if (!context) return [];
+  const big = (r) => r.cls === "motorway" || r.cls === "trunk" || [r.name, ...(r.names || [])].some((n) => ROUTE_RX.test(n || ""));
+  return barrierLines({ ...context, roads: (context.roads || []).filter(big) });
+}
+
 // Metres on a flat projection centred on `origin` — plenty inside a few miles.
 function projector(origin) {
   const ky = 111320;

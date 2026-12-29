@@ -97,6 +97,8 @@ test("comps come back through the connector, and only passed ones reach the pane
   const { job } = await start(l);
   const got = await s.call("get_job", { job_id: job.id });
   assert.equal(got.out.address, HOUSE);
+  assert.equal(got.out.rules.same_material, undefined, "the Bot was told to drop comps for their siding");
+  assert.match(got.out.rules.ok_if_different, /siding.*ordinary streets/i);
   assert.ok(!JSON.stringify(got).includes("agent-secret"));
   await Promise.all([
     s.call("submit_comp", { job_id: job.id, ...comp }),

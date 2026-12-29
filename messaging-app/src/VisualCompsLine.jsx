@@ -83,7 +83,7 @@ export default function VisualCompsLine({ address, lat, lng, onArrived, figures 
       {toLook.map((c) => (
         <div key={c.address} className="mt-1">
           {c.url ? <a href={c.url} target="_blank" rel="noreferrer" className="font-semibold underline">{c.address}</a> : <b>{c.address}</b>}
-          {" "}{c.failed.join("; ") || c.reason}
+          {" "}{c.failed.join("; ") || c.reason}{c.noted?.length ? ` (different siding: ${c.noted.join("; ")})` : ""}
         </div>
       ))}
     </div>

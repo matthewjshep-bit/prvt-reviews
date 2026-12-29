@@ -12,7 +12,7 @@
 import { fetchBarriers } from "./site-context.js";
 import { geocodeAddress } from "./geocode.js";
 import { recordError } from "./app-errors.js";
-import { barrierLines } from "./shared/same-side.js";
+import { bigBarrierLines } from "./shared/same-side.js";
 import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
 import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
 import { hasHouseNumber } from "./shared/mentioned-houses.js";
@@ -208,7 +208,7 @@ export async function checkVisualJob({ store, id, deps = {} }) {
   // town's middle, and every distance and "across the road" is measured from it.
   const point = await exact(job.address) || (d.lat != null && d.lng != null ? { lat: d.lat, lng: d.lng } : null);
   const barriers = point ? await (deps.fetchBarriers || fetchBarriers)({ subject: point, radiusMiles: 1 }).catch(() => null) : null;
-  const lines = barriers?.context ? barrierLines(barriers.context) : null;
+  const lines = barriers?.context ? bigBarrierLines(barriers.context) : null;
   const subject = normalizeSubject(d.subject);
   const comps = [];
   for (const comp of latestComps(d.comps)) {
