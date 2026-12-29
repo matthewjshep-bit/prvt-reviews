@@ -1928,7 +1928,9 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
   again. A thread or an answer that can't be read sends nothing, and the next tick tries again.
 - **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
   stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
-- The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`.
+- The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`; naming its id in
+  `POST /automations/grok-offers` tries it again. A bot reply nobody sent doesn't hold an offer; one scheduled to leave does. The high-stakes range rule
+  (`realmCheck.highStakes`) is off in production since 2026-12-29 (Matt: "let all numbers go").
 - **Houses closed only for going quiet** (`closedForQuiet`: the nightly sweep's "held N days and nothing since", or "no price three
   working days" in Needs Matt), with no number sent and **no pass note sent or waiting**, made in the last 60 days with a full address: with
   `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an offer goes; the offer reopens

@@ -55,7 +55,8 @@ export function threadHold({ drafts = [], events = [], book = [], offer, now = D
   const theirs = drafts.filter((d) => String(d?.inbound || "").trim()).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   if (!theirs.length) return { why: "they have never replied to us", wait: true };
   if (theirs[0].party !== "agent") return { why: "their last text doesn't read as an agent's" };
-  if (theirs.some((d) => ["draft", "scheduled", "sending"].includes(d.status))) return { why: "a reply to them is still waiting", wait: true };
+  // A reply nobody sent doesn't hold an offer (Matt, 2026-12-29); one about to leave goes first.
+  if (theirs.some((d) => ["scheduled", "sending"].includes(d.status))) return { why: "a reply to them is on its way", wait: true };
   if (paperAlreadyOut(book, { address: offer.address, offerId: offer.id })
     || book.some((o) => o.id !== offer.id && o.status !== "draft" && o.address && oneAgentsHouse(o.address, offer.address))) return { why: "this house already has an offer or an outcome" };
   const no = parseUsAddress(offer.address).houseNo;
@@ -73,7 +74,7 @@ export function threadHold({ drafts = [], events = [], book = [], offer, now = D
  * deps.canSend(now) → why nothing may leave now, or ""; deps.publish(offer, numbers) → the
  * offer with its paper; deps.turnedDown(offer) → why not, or "", throwing when the thread
  * can't be read (house-turned-down.js); deps.send(offer) → sendOfferDocs' answer. `ids`: a person's
- * list, which may be older than the switch. One offer an agent a pass.
+ * list, which may be older than the switch, or stopped and worth another try. One offer an agent a pass.
  */
 const running = new Set();
 export async function sendGrokOffers({ store, locationId, saved = {}, deps = {}, ids = null, dryRun = false, now = Date.now() }) {
@@ -88,7 +89,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
     let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
     const since = Date.parse(cfg.since || "");
     const mine = all.filter((o) => (ids ? ids.includes(o.id) : cfg.older || (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
-      && (effectiveStatus(o) === "draft" || ((cfg.older || ids) && closedForQuiet(o)) || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
+      && (effectiveStatus(o) === "draft" || ((cfg.older || ids) && closedForQuiet(o)) || (o.grokOffer && effectiveStatus(o) === "new" && (ids || !o.grokOffer.stopped) && !(o.sends || []).length)))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const rows = [], agents = new Set();
     let sent = 0;
@@ -105,7 +106,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         row.why = (published ? "" : draftHold(offer)) || n.why || "";
         if (row.why) continue;
         Object.assign(row, n);
-        if (published && now - Date.parse(offer.grokOffer.at) > SEND_TRIES_MS) { await stop(store, offer.id, "a week went by and it couldn't go"); row.why = "a week went by"; continue; }
+        if (published && !offer.grokOffer.stopped && now - Date.parse(offer.grokOffer.at) > SEND_TRIES_MS) { await stop(store, offer.id, "a week went by and it couldn't go"); row.why = "a week went by"; continue; }
         const [drafts, events, book] = await Promise.all([
           store.listReplyDrafts(locationId, { contactId: offer.contactId, limit: 40 }),
           store.listContactEvents(locationId, offer.contactId, { limit: 200 }),
@@ -129,6 +130,10 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         if (dryRun) { row.go = true; continue; }
         agents.add(offer.contactId);
         if (!published) offer = await deps.publish(offer, n);
+        else if (offer.grokOffer.stopped) { // a person named it: a fresh try, with a fresh week
+          offer = { ...offer, grokOffer: { ...offer.grokOffer, stopped: undefined, at: new Date(now).toISOString() } };
+          await store.updateOffer(offer.id, offer);
+        }
         const r = await deps.send(offer);
         if (r?.ok && !r.dryRun && !r.unchanged) {
           const full = await store.getOffer(offer.id);
