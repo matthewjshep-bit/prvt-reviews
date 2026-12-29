@@ -243,7 +243,7 @@ test("every unpriced draft an agent's house made is looked at, a few at a time, 
   assert.equal((await store.listVisualJobs(L, {})).length, rest.length + 2);
 });
 
-test("a run that died is tried again later, three times in all, and never while a site's block pauses it", async () => {
+test("a run that died is tried again later, three times in all, blocked runs included", async () => {
   const L = loc();
   await uwDraft(L, HOUSE);
   let now = Date.now();
@@ -256,9 +256,7 @@ test("a run that died is tried again later, three times in all, and never while 
   now += 7 * 3600000;
   assert.equal(await go(), 1);
   await die("blocked");
-  now += 7 * 3600000;
-  assert.equal(await go(), 0, "a block pauses them for a day");
-  now += 20 * 3600000;
+  now += 27 * 3600000;
   assert.equal(await go(), 1);
   await die("failed");
   now += 40 * 3600000;
@@ -282,6 +280,33 @@ test("a person's run got through after a block, and the rest still waited out th
   assert.equal(on.job.status, "running");
   await end(on, "blocked");
   assert.match((await next(6)).skipped, /blocked/, "a new block pauses them again");
+});
+
+test("one block stopped every house for a day; now one house tries again in an hour, one more three hours on, then the day", async () => {
+  const L = loc();
+  let now = Date.now();
+  const at = { ...deps, now: () => now };
+  const next = (n) => start(L, { address: `${n} Fir St, Kent, WA 98031`, deps: at });
+  const wait = () => new Promise((s) => setTimeout(s, 5));
+  const block = async (r) => { await wait(); await store.moveVisualJob(r.job.id, ["running"], "blocked"); await wait(); };
+  const open = [await next(1), await next(2), await next(3)];
+  for (const r of open) await block(r); // three open together, one block
+  now += 50 * 60000;
+  assert.match((await next(4)).skipped, /paused/);
+  now += 20 * 60000;
+  const second = await next(4);
+  assert.equal(second.job.status, "running", "the first try, an hour on");
+  assert.match((await next(5)).skipped, /already open/, "one house, not three");
+  await block(second);
+  assert.match((await next(5)).skipped, /paused/);
+  now += 2 * 3600000;
+  const third = await next(5);
+  assert.equal(third.job.status, "running", "the second try, three hours on");
+  await block(third);
+  now += 20 * 3600000;
+  assert.match((await next(6)).skipped, /paused/, "then the day");
+  now += 5 * 3600000;
+  assert.equal((await next(6)).job.status, "running");
 });
 
 test("a comp down the road read as a mile away because the form's map point was off", async (t) => {

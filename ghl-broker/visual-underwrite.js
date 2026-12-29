@@ -22,7 +22,7 @@ const HOUR = 3600 * 1000;
 export const RUN_LIMIT_MS = 3 * HOUR;         // no finish by then: timed_out
 export const CHECK_STUCK_MS = 10 * 60 * 1000; // a deploy killed the check: run it again
 export const SAME_HOUSE_MS = 30 * 24 * HOUR;
-export const BLOCK_PAUSE_MS = 24 * HOUR;
+export const BLOCK_WAITS_MS = [HOUR, 3 * HOUR, 24 * HOUR]; // after the 1st, 2nd, 3rd block in a row: one house tries again, the same way
 export const MAX_TRIES = 3;                   // a month, for one house, by itself
 export const RETRY_AFTER_MS = 6 * HOUR;
 export const LOOK_BACK_MS = 14 * 24 * HOUR;   // drafts older than this aren't started by themselves
@@ -40,13 +40,20 @@ export function visualConfig(env = process.env) {
     dailyCap: Math.min(200, Math.max(0, Math.floor(Number(env.VISUAL_UNDERWRITE_DAILY_CAP ?? 5)) || 0)),
   };
 }
-// A block pauses the runs that start themselves for a day, or until a run a person
-// started AFTER it comes back with comps: then the site is letting the Bot in again.
-const blockHolds = (jobs, now) => {
-  const at = Math.max(0, ...jobs.filter((j) => j.status === "blocked").map((j) => Date.parse(j.updatedAt)));
-  return now - at < BLOCK_PAUSE_MS
-    && !jobs.some((j) => ["done", "review"].includes(j.status) && j.doc?.comps?.length && Date.parse(j.createdAt) > at);
-};
+/**
+ * Blocks in a row since a run last got through, and how long to wait after the
+ * newest. Runs already open when a block came are the same block, and prove
+ * nothing if they finish. Getting through = started after it, back with comps.
+ */
+function blockState(jobs, now) {
+  const at = (j) => Date.parse(j.updatedAt), from = (j) => Date.parse(j.createdAt);
+  let inARow = 0, last = 0;
+  for (const j of jobs.filter((x) => x.status === "blocked" || (["done", "review"].includes(x.status) && x.doc?.comps?.length)).sort((a, b) => at(a) - at(b))) {
+    if (j.status !== "blocked") { if (from(j) > last) inARow = 0; }
+    else { if (!inARow || from(j) > last) inARow++; last = at(j); }
+  }
+  return { inARow, paused: inARow > 0 && now - last < BLOCK_WAITS_MS[Math.min(inARow, BLOCK_WAITS_MS.length) - 1] };
+}
 export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhookKey && c.connectorKey.length >= 24);
 
 /**
@@ -67,10 +74,12 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   const tries = recent.filter((j) => j.addressKey === key);
   const here = tries.find((j) => !DIED.has(j.status)) || (tries.length >= MAX_TRIES ? tries[0] : null);
   if (!byHand && here) return { skipped: "already looked at", job: here };
-  if (!byHand && blockHolds(recent, now)) return { skipped: "paused a day after a site blocked the browser" };
+  const block = blockState(recent, now);
+  if (!byHand && block.paused) return { skipped: "paused after a site blocked the browser" };
   if (recent.filter((j) => now - Date.parse(j.createdAt) < 24 * HOUR).length >= cfg.dailyCap) return { skipped: `daily cap reached (${cfg.dailyCap})` };
 
-  if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= AT_ONCE) return { skipped: `${AT_ONCE} already open` }; // the sweep starts it when one is done
+  const room = block.inARow ? 1 : AT_ONCE; // until one gets through, one house at a time
+  if (!byHand && recent.filter((j) => LIVE.has(j.status)).length >= room) return { skipped: `${room} already open` }; // the sweep starts it when one is done
 
   const { job, created } = await store.createVisualJob({ locationId, address, addressKey: key, contactId, offerId, doc: { lat, lng, comps: [] } });
   if (!created) return { skipped: "already looking", job };

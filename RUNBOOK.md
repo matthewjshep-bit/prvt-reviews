@@ -1171,13 +1171,14 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 - **Every house, not just the ones the run reaches** (`startMissingVisuals`, every tick): each unpriced draft of the last 14 days
   with a full address and no run yet, newest first, 3 open at a time. A run that died is tried again after 6 hours, 3 tries a
   month. A house already looked at for another agent gives the new draft the same numbers. Skips luxury lots, income and land
-  models, and a draft a person has started. The daily cap and the day's pause after a block still hold.
+  models, and a draft a person has started. The daily cap and the pause after a block still hold.
 - **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
   same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.
 - **Job statuses:** running → checking → `done` or `review`; or `blocked`, `failed`, `timed_out` (3 hours). One live job a house,
-  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for a day,
-  or until a run a person starts after the block comes back with comps.
+  not again by itself for 30 days. A CAPTCHA or login wall is `blocked`: the Bot stops, and nothing starts by itself for an hour.
+  Then one house tries, the same way; blocked again, one more three hours later; blocked a third time, a day's wait. A run
+  started after the block that comes back with comps ends it, and the sweep goes back to three at a time.
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
