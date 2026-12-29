@@ -11,7 +11,7 @@ import { effectiveStatus, startedByPerson } from "./shared/offer-status.js";
 import { gutSignal } from "./shared/rehab-catalog.js";
 import { threadPassed } from "./shared/flip-read.js";
 import { floatHold } from "./shared/float-hold.js";
-import { agentRuledOut } from "./shared/held-underwrites.js";
+import { agentRuledOut, closedForQuiet } from "./shared/held-underwrites.js";
 import { oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
 import { capToList, paperAlreadyOut } from "./auto-underwrite.js";
 import { recordError } from "./app-errors.js";
@@ -88,7 +88,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
     let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
     const since = Date.parse(cfg.since || "");
     const mine = all.filter((o) => (ids ? ids.includes(o.id) : cfg.older || (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
-      && (effectiveStatus(o) === "draft" || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
+      && (effectiveStatus(o) === "draft" || ((cfg.older || ids) && closedForQuiet(o)) || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const rows = [], agents = new Set();
     let sent = 0;
@@ -98,6 +98,8 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
       try {
         let offer = await store.getOffer(lean.id);
         if (!offer) { row.why = "gone"; continue; }
+        // Closed only for going quiet: read as the draft it was, and reopened by the offer itself.
+        if (closedForQuiet(offer)) { const { retired: _r, statusNote: _n, passReason: _p, passNote: _t, ...was } = offer; offer = { ...was, status: "draft" }; }
         const published = Boolean(offer.grokOffer);
         const n = published ? { amount: offer.cashAmount } : grokNumber(offer, saved);
         row.why = (published ? "" : draftHold(offer)) || n.why || "";
@@ -109,7 +111,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
           store.listContactEvents(locationId, offer.contactId, { limit: 200 }),
           store.listOffers(locationId, { contactId: offer.contactId, limit: 500, lean: true }),
         ]);
-        const hold = threadHold({ drafts, events, book, offer, now });
+        const hold = threadHold({ drafts, events, book: book.filter((o) => !closedForQuiet(o)), offer, now });
         if (hold) { row.why = hold.why; if (published && !hold.wait) await stop(store, offer.id, hold.why); continue; }
         if (!dryRun && agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
         if (!dryRun && room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }

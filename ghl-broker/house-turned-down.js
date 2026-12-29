@@ -30,6 +30,7 @@ const SYSTEM = `You read a text and email thread between a house buyer (US) and 
 turnedDown is true when, as the thread stands now:
 - US said no to this house in any words: a pass, not enough spread, too finished, wrong kind of house or sale, outside our area. "It would only work at a very low number" is a no.
 - US said no to a kind of house, sale or area, and the thread shows this house is that kind (a short sale, a manufactured home, a town we don't buy in).
+- the repair notes say this house's listing is sold or pending (by "them"). "Off market" alone is not a no.
 - THEM said this house is sold, under contract, off the market, not for sale to us, or that they don't want an offer on it.
 
 turnedDown is false when:
