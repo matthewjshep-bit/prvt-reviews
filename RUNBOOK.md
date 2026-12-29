@@ -1167,7 +1167,7 @@ a person has priced, a luxury lot, or a sent offer. The draft's `cashAmount` sta
 bot and the follow-ups still see a house with no price, whether or not automatic pricing is on.
 
 - **Off by default.** Render env, all four needed: `VISUAL_UNDERWRITE_ENABLED=true`, `GROK_WEBHOOK_URL`, `GROK_WEBHOOK_KEY`,
-  `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day.
+  `GROK_CONNECTOR_KEY` (24+ characters, `openssl rand -hex 32`). `VISUAL_UNDERWRITE_DAILY_CAP` defaults to 5 a rolling day, 200 at most (a word or a blank is 0).
 - **Rules** (`shared/visual-underwrite.js`): 1 mile, sold within 360 days, same beds and baths, ±300 sqft, ±10 years, lot ±50%,
   same material, same side of main roads, rail and rivers. We place each address ourselves. A missing fact sends the comp to
   "to look at"; a missing lot or material is only noted. Remodeled sales are kept apart and never become pins.

@@ -30,7 +30,7 @@ export function visualConfig(env = process.env) {
     webhookUrl: /^https:\/\//.test(url) ? url : "",
     webhookKey: String(env.GROK_WEBHOOK_KEY || "").trim(),
     connectorKey: String(env.GROK_CONNECTOR_KEY || "").trim(),
-    dailyCap: Math.min(100, Math.max(0, Math.floor(Number(env.VISUAL_UNDERWRITE_DAILY_CAP ?? 5)) || 0)),
+    dailyCap: Math.min(200, Math.max(0, Math.floor(Number(env.VISUAL_UNDERWRITE_DAILY_CAP ?? 5)) || 0)),
   };
 }
 export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhookKey && c.connectorKey.length >= 24);
