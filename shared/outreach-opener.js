@@ -218,7 +218,7 @@ export const LAST_WORD_STEP = 999;
 // sends it until he saves a text of his own at `opener.finishedExamples`, and
 // with none saved the sweep texts no finished-listing agents at all.
 export const FINISHED_TEXT_SUGGESTION =
-  "Hi {first}, came across your listing at {address}. Probably too nice for me, I'm a local flipper after ones that need work. Got anything like that coming up around {town}?";
+  "Hi {first}, came across your listing at {address}. I'm looking in that pocket but it's probably too nice for me, I'm a local flipper after ones that need work for value add. Got anything like that coming up around {town}?";
 
 export const OPENER_MAX_EXAMPLES = 8;
 export const OPENER_EXAMPLE_MAX_CHARS = 400;

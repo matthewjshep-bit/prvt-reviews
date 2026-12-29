@@ -121,5 +121,5 @@ test("the saved finished-listing text reaches the draft, and nothing is saved un
   const say = (opener) => standardText({ kind: "outreach_open", name: "Dana", outbound: outboundDescriptor({ kind: "outreach_open", offer: null, subject, saved: { outreachAutopilot: { opener } } }) });
   assert.equal(say({ finishedExamples: [TEXT] }).text, "Hi Dana, 1 Elm St looks done. Any that aren't?");
   assert.equal(say({ finishedExamples: [FINISHED_TEXT_SUGGESTION] }).text,
-    "Hi Dana, came across your listing at 1 Elm St. Probably too nice for me, I'm a local flipper after ones that need work. Got anything like that coming up around Kent?");
+    "Hi Dana, came across your listing at 1 Elm St. I'm looking in that pocket but it's probably too nice for me, I'm a local flipper after ones that need work for value add. Got anything like that coming up around Kent?");
 });
