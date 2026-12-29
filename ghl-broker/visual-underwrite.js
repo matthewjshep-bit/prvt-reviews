@@ -17,6 +17,7 @@ import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.
 import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
 import { closedForQuiet, toldWePass } from "./shared/held-underwrites.js";
 import { grokOffersOn } from "./shared/offer-calc.js";
+import { MOBILE_RX } from "./house-turned-down.js";
 import { hasHouseNumber } from "./shared/mentioned-houses.js";
 import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict, withSizeRehab, liftRehab } from "./shared/visual-underwrite.js";
 
@@ -57,6 +58,8 @@ function blockState(jobs, now) {
   }
   return { inARow, paused: inARow > 0 && now - last < BLOCK_WAITS_MS[Math.min(inARow, BLOCK_WAITS_MS.length) - 1] };
 }
+// Finished before `redoBefore`: that look no longer counts.
+const lookedBefore = (j, redoBefore) => Boolean(redoBefore) && ["done", "review"].includes(j.status) && Date.parse(j.createdAt) < Date.parse(redoBefore);
 export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhookKey && c.connectorKey.length >= 24);
 
 /**
@@ -66,7 +69,7 @@ export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhook
  * One live job a house. By itself: not again within a day, at most MAX_TRIES dead
  * runs a month, and not while a site's block pauses it. A person's press goes past those.
  */
-export async function startVisualUnderwrite({ store, locationId, address, lat = null, lng = null, contactId = null, offerId = null, byHand = false, deps = {} }) {
+export async function startVisualUnderwrite({ store, locationId, address, lat = null, lng = null, contactId = null, offerId = null, byHand = false, redoBefore = "", deps = {} }) {
   const cfg = deps.config || visualConfig();
   if (!visualReady(cfg)) return { skipped: "visual comps are off" };
   const parsed = parseUsAddress(address);
@@ -74,7 +77,7 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   const now = (deps.now || Date.now)();
   const key = addressKey(address);
   const recent = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
-  const tries = recent.filter((j) => j.addressKey === key);
+  const tries = recent.filter((j) => j.addressKey === key && !lookedBefore(j, redoBefore));
   const died = tries.filter((j) => DIED.has(j.status));
   const here = tries.find((j) => LIVE.has(j.status) || (!DIED.has(j.status) && now - Date.parse(j.createdAt) < AGAIN_MS)) || (died.length >= MAX_TRIES ? died[0] : null);
   if (!byHand && here) return { skipped: "already looked at", job: here };
@@ -150,6 +153,9 @@ export async function feedOffer({ store, job }) {
  * until it's back. deps.completeHouse finishes an address with no town.
  * With grokOffers.older on, a house closed only for going quiet gets one too, and stays closed.
  * So does one whose agent we told we're passing: its number goes on another-look.js's list, for a person to send.
+ * grokOffers.redoBefore (Matt, 2026-12-29, after Grok's repair rules changed): a look finished before it
+ * doesn't count, so each unsent house gets one more. Not a luxury lot or a mobile home.
+ * Open drafts first, then closed houses, luxury lots last.
  * Not an income or land model. The daily cap and a block's pause hold here too.
  */
 export async function startMissingVisuals(o) {
@@ -170,10 +176,11 @@ async function startMissing({ store, locationId, deps = {} }) {
   // A closed house with an offer or an outcome on another row can't send, so it isn't looked at.
   const settled = (o) => effectiveStatus(o) !== "draft" && book.some((x) => x.id !== o.id && x.contactId === o.contactId && x.address
     && effectiveStatus(x) !== "draft" && !closedForQuiet(x) && !(toldWePass(x) && toldWePass(o)) && oneAgentsHouse(x.address, o.address));
+  const turn = (o) => (o.asset?.lane === "luxury" ? 2 : effectiveStatus(o) === "draft" ? 0 : 1);
   const rows = book
     .filter((o) => (effectiveStatus(o) === "draft" || (older && (closedForQuiet(o) || toldWePass(o)) && !o.anotherLook?.dismissed && (parseUsAddress(o.address).city || parseUsAddress(o.address).zip))) && !o.deal && !o.underwriteModel
       && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS && !settled(o))
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    .sort((a, b) => turn(a) - turn(b) || String(b.createdAt).localeCompare(String(a.createdAt)));
   const seen = new Set();
   for (const o of rows) {
     await fillTown({ store, rows, o, completeHouse: deps.completeHouse });
@@ -183,12 +190,13 @@ async function startMissing({ store, locationId, deps = {} }) {
     if (looked) out.fed += await feedOffer({ store, job: { ...looked, contactId: o.contactId } });
     const died = mine.filter((j) => DIED.has(j.status));
     // Looked at since this draft was made, or a moment before it: nothing new to see.
-    const seenIt = mine.some((j) => LIVE.has(j.status) || (!DIED.has(j.status)
+    const redoBefore = o.asset?.lane === "luxury" || MOBILE_RX.test(looked?.doc.numbers.notes || "") ? "" : saved?.grokOffers?.redoBefore || "";
+    const seenIt = mine.filter((j) => !lookedBefore(j, redoBefore)).some((j) => LIVE.has(j.status) || (!DIED.has(j.status)
       && (Date.parse(j.createdAt) >= Date.parse(o.createdAt) || now - Date.parse(j.createdAt) < AGAIN_MS)));
     if (seen.has(key) || seenIt || died.length >= MAX_TRIES || died.some((j) => now - Date.parse(j.updatedAt) < RETRY_AFTER_MS)) continue;
     seen.add(key);
     if (open >= AT_ONCE) { out.waiting++; continue; }
-    const r = await startVisualUnderwrite({ store, locationId, address: o.address, contactId: o.contactId, offerId: o.id, deps });
+    const r = await startVisualUnderwrite({ store, locationId, address: o.address, contactId: o.contactId, offerId: o.id, redoBefore, deps });
     if (r.job && !r.skipped) { out.started++; open++; }
     else if (/cap reached|paused|already open/.test(r.skipped || "")) { out.waiting++; break; }
   }

@@ -510,3 +510,32 @@ test("Grok never said what the house is listed for; now it's asked once, and the
   const third = (await start(loc())).job;
   assert.equal((await finish(s, third, { list_price: undefined, rehab_notes: "Listed active at $375K. Kitchen, roof" })).error, false, "its notes say it");
 });
+
+test("Grok's repair rules changed, and houses it had already priced kept the old numbers; each gets one more look, from the server", async () => {
+  const l = loc();
+  const home = await uwDraft(l, "1 Fir St, Kent, WA 98031");
+  await uwDraft(l, "2 Fir St, Kent, WA 98031", { asset: { type: "sfr", lane: "luxury" } });
+  await uwDraft(l, "3 Fir St, Kent, WA 98031");
+  await uwDraft(l, "4 Fir St, Kent, WA 98031", { status: "sent" });
+  const go = () => startMissingVisuals({ store, locationId: l, deps });
+  const end = async (rehab) => { for (const j of await store.listVisualJobs(l, { active: true })) await store.moveVisualJob(j.id, ["running"], "review", { numbers: { arv: 500000, rehab, notes: j.address.startsWith("3 ") ? "A 1975 single-wide" : "" } }); };
+  assert.equal((await go()).started, 3);
+  await end(70000);
+  await go();
+  assert.equal((await go()).started, 0, "looked at once");
+  await new Promise((r) => setTimeout(r, 5));
+  await store.saveOfferSettings(l, { ...FORMULA, grokOffers: { enabled: true, redoBefore: new Date().toISOString() } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await go()).started, 1, "not the luxury lot, the mobile home or the one that went out");
+  assert.equal((await store.listVisualJobs(l, { active: true }))[0].address, "1 Fir St, Kent, WA 98031");
+  await end(97000);
+  assert.equal((await go()).started, 0, "one more look, not one a tick");
+  assert.equal((await store.getOffer(home.id)).draft.grok.rehab, 97000);
+});
+
+test("the redo date is kept when another Grok setting is saved, and a bad one is dropped", async () => {
+  const { normalizeGrokOffers, stampGrokOffers } = await import("./shared/offer-calc.js");
+  const was = normalizeGrokOffers({ enabled: true, redoBefore: "2026-12-29T23:12:00Z" });
+  assert.equal(stampGrokOffers({ enabled: true, dailyCap: 5 }, was).redoBefore, "2026-12-29T23:12:00.000Z");
+  assert.equal(normalizeGrokOffers({ redoBefore: "soon" }).redoBefore, undefined);
+});

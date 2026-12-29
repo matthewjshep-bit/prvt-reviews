@@ -1187,6 +1187,9 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
+- **One more look at houses already priced** (`grokOffers.redoBefore`, a time, set with `PATCH /api/offers/settings`): a run finished before it no longer
+  counts, so the sweep sends each unsent house again, once. For when Grok's instructions change. Not luxury lots or mobile homes. The sweep takes
+  open drafts first, then closed houses, then luxury lots.
 - **Raising Grok's repairs** (`grokOffers.rehabPlus`, 0 to 100, Settings → Advanced → Automatic pricing): Grok counts only what the photos show, so its
   number goes up by that percent, and never under $60,000 (`liftRehab`). The job keeps what Grok said; the draft carries the raised number and `said`.
   Changing it reprices unsent drafts on the next tick. An offer that went out doesn't change.
