@@ -163,6 +163,25 @@ test("the older houses you asked for sat there because they came in before the s
   assert.equal(left.length, 0);
 });
 
+test("a house closed only for going quiet reopens as its offer goes; one we passed on stays closed", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, older: true } });
+  await said("2210 Quarry Ave N needs a roof");
+  const retired = { by: "held-sweep", reason: "held 14 days and nothing since", at: new Date(START - DAY).toISOString() };
+  const d = await drafted({ status: "we_passed", retired, statusNote: "closed out", statusHistory: [{ status: "we_passed", ts: retired.at }] });
+  mock.timers.tick(60000);
+  const twin = await drafted({ status: "we_passed", retired, address: "2210 Quarry Ave N, Shoreline, WA", draft: { inputs: {} } });
+  mock.timers.tick(60000);
+  const no = await drafted({ status: "we_passed", retired: { ...retired, reason: "we passed on this house" }, address: "10 Quarry Ave N, Shoreline, WA 98133" });
+  const r = await go();
+  assert.equal(r.sent, 1, JSON.stringify(r));
+  const o = await store.getOffer(d.id);
+  assert.deepEqual([o.status, o.cashAmount, o.retired, o.statusNote || ""], ["sent", 300000, undefined, ""]);
+  assert.equal(o.statusHistory[0].status, "we_passed", "the history keeps the close");
+  for (const x of [twin, no]) assert.equal((await store.getOffer(x.id)).status, "we_passed");
+  await go();
+  assert.equal(texts().length, 1);
+});
+
 test("a dry run lists what would go and sends nothing", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof");

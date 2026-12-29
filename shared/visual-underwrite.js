@@ -10,6 +10,7 @@ import { milesBetween, YEAR_PLACEHOLDER_AT_OR_BEFORE } from "./comp-match.js";
 import { calculateOffers } from "./offer-calc.js";
 import { acrossBetween, barrierName } from "./same-side.js";
 import { addressKey, parseUsAddress } from "./us-address.js";
+import { rehabBand } from "./rehab-catalog.js";
 
 export const VISUAL_RULES = { miles: 1, soldDays: 360, sqft: 300, years: 10, lotPct: 50 };
 export const VISUAL_MAX_COMPS = 40;
@@ -54,6 +55,20 @@ export function normalizeVisualNumbers(raw = {}) {
   if (arv !== null && arv < 20000) return { error: "arv must be whole dollars, like 450000" };
   if (rehab !== null && !(rehab === 0 || rehab >= 500)) return { error: "rehab must be whole dollars, like 60000 (0 only if it needs no work)" };
   return { numbers: { arv, rehab, notes: text(raw.rehab_notes, 600) } };
+}
+
+export const MIN_SIZE_REHAB = 60000;
+/**
+ * withSizeRehab(numbers, subject) → numbers
+ *
+ * An ARV with no repair number gets the top of Matt's medium band for the size, never under $60k
+ * (2026-12-29, the same rule Bricked's missing repairs get). No ARV or no size: as it came.
+ */
+export function withSizeRehab(n, subject) {
+  const band = n?.arv > 0 && n.rehab == null ? rehabBand(subject?.sqft) : null;
+  if (!band) return n;
+  const notes = `Grok gave no repair number. This is the app's medium rehab for ${subject.sqft.toLocaleString("en-US")} sqft; nobody has seen the condition. ${n.notes || ""}`.trim();
+  return { ...n, rehab: Math.max(MIN_SIZE_REHAB, band.medium[1]), notes, rehabFrom: "size" };
 }
 
 /** The offer the saved formula gives on those numbers, or null without both. The Bot never sets the offer. */

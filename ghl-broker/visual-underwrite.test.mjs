@@ -208,7 +208,7 @@ test("a number that isn't dollars is refused, one missing gives no offer, and a 
   const { job } = await start(l);
   assert.match((await finish(s, job, { arv: 500 })).out, /whole dollars/);
   assert.match((await finish(s, job, { rehab: 60 })).out, /whole dollars/);
-  const half = (await finish(s, job, { rehab: undefined })).out;
+  const half = (await finish(s, job, { rehab: undefined, subject: { ...subject, sqft: undefined } })).out;
   assert.equal(half.offer, null);
   assert.match(half.note, /both/);
   assert.equal((await store.getOffer(row.id)).draft.grok.offer, null);
@@ -373,4 +373,50 @@ test("houses named together all went to the browser at once; the ones past three
   for (const n of [1, 2, 3]) assert.ok((await go(n)).job);
   assert.match((await go(4)).skipped, /already open/);
   assert.ok(!(await go(5, { byHand: true })).skipped, "your own press goes");
+});
+
+test("an ARV with no repair number got no offer; now it takes the medium rehab for its size, never under 60k", async (t) => {
+  const s = await serve(t);
+  for (const [sqft, rehab, offer] of [[1500, 70000, 265000], [900, 60000, 275000], [2200, 100000, 235000]]) {
+    const l = loc();
+    await store.saveOfferSettings(l, FORMULA);
+    const row = await draftRow(l);
+    const { job } = await start(l);
+    assert.equal((await finish(s, job, { rehab: undefined, rehab_notes: "", subject: { ...subject, sqft } })).out.offer, offer);
+    const g = (await store.getOffer(row.id)).draft.grok;
+    assert.deepEqual([g.rehab, g.rehabFrom, g.offer], [rehab, "size", offer]);
+    assert.match(g.notes, /nobody has seen the condition/);
+  }
+});
+
+test("a run finished before the fallback, with an ARV and no repairs, gets it on the next pass", async () => {
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const row = await draftRow(l);
+  const { job } = await start(l);
+  await store.moveVisualJob(job.id, ["running"], "review", { numbers: { arv: 500000, rehab: null, notes: "" }, subject: { sqft: 1500 } });
+  const was = await store.getOffer(row.id);
+  await store.updateOffer(row.id, { ...was, draft: { ...was.draft, grok: { jobId: job.id, arv: 500000, rehab: null, offer: null } } });
+  assert.equal((await startMissingVisuals({ store, locationId: l, deps })).fed, 1);
+  assert.equal((await store.getOffer(row.id)).draft.grok.rehab, 70000);
+  assert.equal((await startMissingVisuals({ store, locationId: l, deps })).fed, 0, "once");
+});
+
+test("houses closed only because nobody wrote were never looked at; now they are, and stay closed", async (t) => {
+  const s = await serve(t);
+  const closed = (reason, over = {}) => ({ status: "we_passed", retired: { by: "held-sweep", reason, at: new Date().toISOString() }, ...over });
+  const L = loc();
+  await store.saveOfferSettings(L, FORMULA);
+  const quiet = await uwDraft(L, "10 Birch St, Kent, WA 98031", closed("held 14 days and nothing since"));
+  await uwDraft(L, "20 Birch St, Kent, WA 98031", closed("we told them we're passing on this house"));
+  await uwDraft(L, "30 Birch St, Kent, WA 98031", closed("they unsubscribed"));
+  await uwDraft(L, "40 Birch St, Kent, WA 98031", { status: "we_passed" });
+  await uwDraft(L, "50 Birch St, Kent, WA 98031", closed("held 14 days and nothing since"));
+  await uwDraft(L, "50 Birch St, Kent, WA", { status: "sent", cashAmount: 250000 });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 0, "not until older houses are on");
+  await store.saveOfferSettings(L, { ...FORMULA, grokOffers: { enabled: true, older: true } });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 1);
+  await finish(s, (await store.listVisualJobs(L, {}))[0]);
+  const o = await store.getOffer(quiet.id);
+  assert.deepEqual([o.status, o.draft.grok.arv], ["we_passed", 500000]);
 });

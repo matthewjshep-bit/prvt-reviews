@@ -230,6 +230,16 @@ const OPEN_ELSEWHERE = new Set(["draft", "new", "sent", "countered"]);
 const QUIET_PASS = /^(turnkey per the agent|held \d+ days and nothing since|we asked for their read a week ago|our ask for their numbers (never went out|didn't go out))/i;
 
 /**
+ * closedForQuiet(offer) → true when the nightly sweep closed a house only because nobody spoke
+ * about it, and no number of ours ever went out. Grok Bot still looks at those (Matt, 2026-12-29:
+ * "go back the 2 months and run and send where we can"). They stay closed until an offer leaves.
+ */
+export function closedForQuiet(offer = null) {
+  return effectiveStatus(offer) === "we_passed" && !offer.deal && !(Number(offer.cashAmount) > 0) && !offer.passReason
+    && offer.retired?.by === "held-sweep" && /^held \d+ days and nothing since/i.test(offer.retired.reason || "") && offer.asset?.lane !== "luxury";
+}
+
+/**
  * reopensOnTheirNumbers(offer) → boolean
  *
  * Matt, 2026-10-11 (1425 33rd St SE): "even though we passed,

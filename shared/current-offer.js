@@ -67,7 +67,10 @@ export function pricedAt(o) {
   ]);
 }
 
-const newestFirst = (a, b) => (pricedAt(b) - pricedAt(a)) || (ms(b.createdAt) - ms(a.createdAt)) || String(b.id || "").localeCompare(String(a.id || ""));
+// A draft Grok Bot priced is as new as its offer, not as the draft: a closed row made after the
+// draft would hide it. Only for the order: pricedAt also decides which texted numbers still count.
+const rankAt = (o) => Math.max(pricedAt(o) || 0, ms(o?.grokOffer?.at) || 0);
+const newestFirst = (a, b) => (rankAt(b) - rankAt(a)) || (ms(b.createdAt) - ms(a.createdAt)) || String(b.id || "").localeCompare(String(a.id || ""));
 
 /**
  * resolveHouse(rows) → { current, superseded, pinned }

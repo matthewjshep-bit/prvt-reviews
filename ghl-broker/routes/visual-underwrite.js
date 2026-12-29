@@ -14,7 +14,7 @@ import express from "express";
 import { store as liveStore } from "../store.js";
 import { recordError } from "../app-errors.js";
 import { addressKey } from "../shared/us-address.js";
-import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, visualLine, visualOffer } from "../shared/visual-underwrite.js";
+import { VISUAL_DECISIONS, VISUAL_MAX_COMPS, VISUAL_RULES, normalizeSubject, normalizeVisualComp, normalizeVisualNumbers, withSizeRehab, visualLine, visualOffer } from "../shared/visual-underwrite.js";
 import { checkVisualJob, startVisualUnderwrite, visualConfig, visualReady } from "../visual-underwrite.js";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -95,7 +95,8 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       return { job_id: job.id, address: job.address, status: job.status, max_comps: VISUAL_MAX_COMPS, rules: {
         max_miles: VISUAL_RULES.miles, sold_within_days: VISUAL_RULES.soldDays, same_beds_and_baths: true, sqft_within: VISUAL_RULES.sqft,
         year_built_within: VISUAL_RULES.years, lot_within_percent: VISUAL_RULES.lotPct, same_side_of_freeways_highways_rail_and_water: true,
-        ok_if_different: "Siding or exterior material, and ordinary streets or arterials in between. Mention them; don't reject a comp for them." } };
+        ok_if_different: "Siding or exterior material, and ordinary streets or arterials in between. Mention them; don't reject a comp for them." },
+        rehab_notes: "Start with the house's listing status today: for sale, pending, sold or off market." };
     },
     async submit_comp({ job_id, ...raw }) {
       const job = await jobFor(job_id);
@@ -113,7 +114,7 @@ export default function createVisualUnderwriteRouter({ resolveLocation, store = 
       if (status === "done") {
         const r = normalizeVisualNumbers({ arv, rehab, rehab_notes });
         if (r.error) throw no(r.error);
-        if (r.numbers.arv || r.numbers.rehab != null) numbers = r.numbers;
+        if (r.numbers.arv || r.numbers.rehab != null) numbers = withSizeRehab(r.numbers, normalizeSubject(subject));
         if (numbers) offer = visualOffer({ address: job.address, ...numbers, settings: await store.getOfferSettings(job.locationId) });
       }
       const moved = status === "done"

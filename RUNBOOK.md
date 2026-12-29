@@ -1187,6 +1187,8 @@ bot and the follow-ups still see a house with no price, whether or not automatic
 - **No screenshots yet.** The Bot's facts are its own reading; the pane says "No screenshot proof". Open the listing before
   you lean on a comp.
 - The Bot's instructions and the setup steps: `docs/grok-visual-underwrite.md`.
+- **An ARV with no repair number** (2026-12-29) gets the top of the medium rehab band for the size Grok read, never under $60,000
+  (`withSizeRehab`), marked `rehabFrom: "size"`, with a note that nobody has seen the condition. No size: no number, as before.
 
 ### Every house an agent names gets a row (2026-12-28)
 
@@ -1927,6 +1929,9 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
 - **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
   stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
 - The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`.
+- **Houses closed only for going quiet** (`closedForQuiet`: the nightly sweep's "held N days and nothing since", no number ever sent),
+  made in the last 60 days with a full address: with `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an
+  offer goes; the offer reopens the row. We passed, sold, opted out and every other close stays closed.
 
 ### Bricked.ai on the draft, and the number it may send (2026-10-28, rehab fixed 2026-11-04)
 
