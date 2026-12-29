@@ -428,6 +428,12 @@ const TICK_JOBS = [
     const s = await startMissingVisuals({ store, locationId, deps: { completeHouse: (offer) => completeFor({ client, store, locationId, offer }) } });
     if (s.started || s.fed) console.log(`visual comps for ${locationId}: ${s.started} started, ${s.fed} draft(s) given a look we had, ${s.waiting} waiting`);
   } },
+  // Offers on the numbers Grok sent back. Off unless settings.grokOffers is on.
+  { area: "grok-offers", run: async ({ client, locationId, saved }) => {
+    if (saved?.grokOffers?.enabled !== true) return;
+    const r = await offersRouter.sendGrokOffers({ client, locationId });
+    if (r.sent) console.log(`${r.sent} offer${r.sent === 1 ? "" : "s"} on Grok's numbers sent for ${locationId}`);
+  } },
   // The second wave: deals blasted once, nobody committed, the delay past.
   { area: "dispo-waves", run: async ({ client, locationId, saved }) => {
     if (await maybeStartDispoSweep({ client, locationId, saved, store, utcHour: DISPO_SWEEP_UTC_HOUR,

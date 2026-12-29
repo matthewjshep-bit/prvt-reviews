@@ -74,7 +74,7 @@ const PROMISE_SETTLING_STATUSES = new Set(["sent", "countered", "no_response", "
 import express from "express";
 import crypto from "node:crypto";
 import { store, offerWriteGeneration } from "../store.js";
-import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, underwriteMode } from "../shared/offer-calc.js";
+import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, stampGrokOffers, grokOffersOn, underwriteMode } from "../shared/offer-calc.js";
 import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
 import {
@@ -120,6 +120,7 @@ import { geocodeAddress } from "../geocode.js";
 import { pullZillowComps, pullZillowActives, mergeFacts, streetKey } from "../comps-zillow.js";
 import { checkSite, fetchBarriers, SIDES_MAX_RADIUS_MILES } from "../site-context.js";
 import { claimVisualComps } from "../visual-underwrite.js";
+import { sendGrokOffers } from "../grok-offers.js";
 import { checksFor, summarizeChecks, checksLines } from "../shared/underwrite-checks.js";
 import { similarity, milesBetween } from "../shared/comp-match.js";
 import { markSides } from "../shared/same-side.js";
@@ -967,6 +968,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // A save that doesn't name one of these leaves it as it is.
       for (const k of PRICING_KEYS) if (!(k in incoming) && current?.[k] !== undefined) incoming[k] = current[k];
       incoming.autoPricing = stampAutoPricing(incoming.autoPricing, current?.autoPricing);
+      incoming.grokOffers = stampGrokOffers(incoming.grokOffers, current?.grokOffers);
       // No page turns owner texts on through here (the lot finder's own switch is
       // the PATCH below), so a pause outlives any whole-blob save.
       if (incoming.lotFinder?.focus === "both" && current && ownersPaused(current.lotFinder)) incoming.lotFinder = { ...incoming.lotFinder, focus: "builders" };
@@ -984,9 +986,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // Arrays replace; objects merge. Only these sections, never conversationAi.
   // keyHealth (2026-11-23): { enabled } for the daily key check (key-health.js).
   // autoPricing (2026-12): { enabled }, the Automatic pricing switch.
-  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne", "autoPricing"];
+  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne", "autoPricing", "grokOffers"];
   // How the machine prices, which no page may put back by saving an old copy.
-  const PRICING_KEYS = ["autoPricing", "autoUnderwriteMode", "pricingV2", "brickedOnDrafts", "brickedSendsConfident", "brickedSendPct", "brickedSendMinConfidence", "brickedRepairsBySize"];
+  const PRICING_KEYS = ["autoPricing", "grokOffers", "autoUnderwriteMode", "pricingV2", "brickedOnDrafts", "brickedSendsConfident", "brickedSendPct", "brickedSendMinConfidence", "brickedRepairsBySize"];
   const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v);
   const mergeInto = (base, patch) => {
     const out = isPlain(base) ? { ...base } : {};
@@ -1023,6 +1025,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const next = { ...current };
       for (const k of PATCHABLE) if (isPlain(body[k])) next[k] = mergeInto(current[k], body[k]);
       if (isPlain(body.autoPricing)) next.autoPricing = stampAutoPricing(next.autoPricing, current.autoPricing);
+      if (isPlain(body.grokOffers)) next.grokOffers = stampGrokOffers(next.grokOffers, current.grokOffers);
       const settings = effectiveSettings(next);
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -2412,7 +2415,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // /:id/publish). It is a create in every way the CRM sees — note, tag,
   // "we offered" — that keeps the draft's id, so the house never holds two
   // rows. Otherwise `existing` is a revision of an offer.
-  async function createOfferFromRequest({ locationId, client, body = {}, existing = null, revisedBy = "you", promote = false }) {
+  async function createOfferFromRequest({ locationId, client, body = {}, existing = null, revisedBy = "you", promote = false, grokOffer = null }) {
     const revising = Boolean(existing) && !promote;
     const { contactId: bodyContactId, newContact, inputs, settings: settingsOverride } = body || {};
     // Rehab scope of work (internal — saved + noted, never on the letter).
@@ -2675,6 +2678,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         status,
         statusAt: created.toISOString(),
         statusHistory: [...(existing.statusHistory || []), { status, ts: created.toISOString() }],
+        // Priced on Grok's numbers by itself: nobody published it, so it carries no approval.
+        ...(grokOffer ? { grokOffer: { ...grokOffer, at: created.toISOString() }, autoUnderwrite: { ...existing.autoUnderwrite, held: [], draftOnly: false, skeleton: false, logOnly: false, basis: "grok" } } : {}),
       };
       await store.updateOffer(offer.id, offer);
     } else {
@@ -2814,7 +2819,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       }
     }
     // A draft promoted in place: its run's provenance is already on the row.
-    if (promote && existing.autoUnderwrite && offer.contactId) {
+    if (promote && existing.autoUnderwrite && offer.contactId && !grokOffer) {
       await publishHeld({ locationId, client, offer, held: existing, handToBot: Boolean(body.handToBot) });
     }
 
@@ -5843,6 +5848,33 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     return { sent, checked: pending.length };
   };
 
+  // Offers on Grok's numbers (grok-offers.js): every tick for new houses, and a
+  // person's own list for older ones. POST { ids, dryRun } — a dry run unless dryRun: false.
+  router.sendGrokOffers = async ({ client, locationId, now = Date.now(), ids = null, dryRun = false }) => {
+    const saved = (await store.getOfferSettings(locationId)) || {};
+    const cfg = conversationConfig(saved);
+    return sendGrokOffers({ store, locationId, saved, ids, dryRun, now, deps: {
+      canSend: (t) => {
+        if (!cfg.enabled || !CARD_SENDS_ENABLED) return "sends are off";
+        if (Date.parse(nextSendTime({ now: t, delayMs: 0, quietHours: machineHours(cfg.autoSend) })) - t > 60000) return "outside the sending hours";
+        return machineWorksOn(cfg, t) ? "" : "a weekend or a day off";
+      },
+      publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true,
+        grokOffer: { amount: n.amount, arv: n.arv, rehab: n.rehab, jobId: o.draft.grok.jobId },
+        body: { contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking }, snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } } })).offer,
+      send: (o) => conversationDeps({ client, locationId, saved }).sendOfferDocs({ contactId: o.contactId, offerId: o.id, addressHint: o.address, unattended: true, by: "grok", channels: ["email", "sms"], docs: ["image", "pdf"] }),
+    } });
+  };
+  router.post("/automations/grok-offers", async (req, res) => {
+    try {
+      const { locationId, client } = resolveLocation(req);
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 100) : null;
+      const dryRun = req.body?.dryRun !== false;
+      if (!dryRun && !ids?.length) return res.status(400).json({ error: "ids required" });
+      res.json({ ok: true, dryRun, ...(await router.sendGrokOffers({ client, locationId, ids, dryRun })) });
+    } catch (err) { fail(res, err); }
+  });
+
   // The written offer after a float nobody answered (shared/paper-follows.js).
   // Matt, 2026-10-02: "send them our offer in the official email text form so
   // that they have it in front of them" — 114 numbers floated in 30 days, 35
@@ -6654,7 +6686,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       }
       // Nobody pressed it and nobody has checked the number: no paper, unless
       // the agent has already had that number from us.
-      const unchecked = unattended || machine ? await numberWaits({ client, store, locationId, saved: fresh, contactId, offer, transcript: thread }) : "";
+      // Grok's number goes on Matt's standing word (settings.grokOffers), and only the one it was priced at.
+      const grok = by === "grok";
+      if (grok && !(grokOffersOn(fresh) && conversationConfig(fresh).enabled && unattended && offerId === offer.id && offer.grokOffer?.amount === offer.cashAmount && !offer.grokOffer.stopped))
+        return { ok: false, held: true, reason: "no longer Grok's number to send" };
+      const unchecked = (unattended || machine) && !grok ? await numberWaits({ client, store, locationId, saved: fresh, contactId, offer, transcript: thread }) : "";
       if (unchecked) return { ok: false, held: true, waitsForYou: true, ...(unchecked === "unread" ? { threadUnread: true } : {}), address: offer.address, reason: WAITS_FOR_PERSON_LINE };
       const check = paperCheck({ offer, transcript: thread });
       if (!check.ok) {
@@ -6703,7 +6739,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const dk = Array.isArray(docs) && docs.length ? docs : so.docs;
       let r;
       try {
-        r = await sendOfferDocs({ locationId, client, offer, channels: ch, docKeys: dk, direct, live: CARD_SENDS_ENABLED, emailTo, emailCc, template: forRecord ? "for_record" : "" });
+        r = await sendOfferDocs({ locationId, client, offer, channels: ch, docKeys: dk, direct, live: CARD_SENDS_ENABLED, once: grok ? `grok_letter:${contactId}:${houseKey(offer.address)}` : "", emailTo, emailCc, template: forRecord ? "for_record" : "" });
       } catch (e) {
         if (e.http === 502) return { ok: false, reason: `send failed — ${e.detail}` };
         return { ok: false, reason: e.message };
@@ -8269,7 +8305,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
    * channel failed.
    */
   const validEmail = (v) => { const m = String(v || "").trim().match(/^[^\s@<>",;]+@[^\s@<>",;]+\.[a-z]{2,}$/i); return m ? m[0] : ""; };
-  async function sendOfferDocs({ locationId, client, offer, message = "", emailSubject = "", channels = ["sms"], docKeys = ["image"], direct = false, live = false, emailTo = "", emailCc = [], template = "" }) {
+  async function sendOfferDocs({ locationId, client, offer, message = "", emailSubject = "", channels = ["sms"], docKeys = ["image"], direct = false, live = false, emailTo = "", emailCc = [], template = "", once = "" }) {
       // Requested documents, filtered to what this offer actually has.
       const DOC_DEFS = [
         ["pdf", "Offer letter (PDF)", offer.pdfUrl],
@@ -8431,6 +8467,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
           type: "direct_letter_claimed", offerId: offer.id, address: offer.address,
           source: "underwrite", dedupeKey: "direct_letter:" + key });
         if (!claim.inserted) throw new Error("could not reserve this house for a first letter");
+      }
+      // Written down before anything leaves: a crash or a second pass can't send it twice.
+      if (once) {
+        const claim = await recordEvent({ store, locationId, contactId: offer.contactId, party: "agent", type: "direct_letter_claimed", offerId: offer.id, address: offer.address, source: "underwrite", dedupeKey: once });
+        if (!claim.inserted) throw new Error("a letter on this house was already started for this agent");
       }
       // Live send — each channel independently; one failing never blocks the other.
       const results = {};
