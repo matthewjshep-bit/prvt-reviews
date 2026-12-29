@@ -8,7 +8,7 @@ import express from "express";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "visual-"));
 const { store } = await import("./store.js");
 await store.init?.();
-const { claimVisualComps, startVisualUnderwrite, sweepVisualJobs, visualConfig, visualReady } = await import("./visual-underwrite.js");
+const { claimVisualComps, startMissingVisuals, startVisualUnderwrite, sweepVisualJobs, visualConfig, visualReady } = await import("./visual-underwrite.js");
 const { default: createRouter } = await import("./routes/visual-underwrite.js");
 
 const KEY = "k".repeat(32);
@@ -216,4 +216,62 @@ test("a number that isn't dollars is refused, one missing gives no offer, and a 
   const b = await start(l2);
   await s.call("finish_job", { job_id: b.job.id, status: "blocked", arv: 500000, rehab: 60000 });
   assert.equal((await store.getOffer(row2.id)).draft.grok, undefined);
+});
+
+const uwDraft = (locationId, address, over = {}) => store.createOffer({ locationId, contactId: "a1", address, status: "draft", cashAmount: null, draft: { address, inputs: {} },
+  autoUnderwrite: { draftOnly: true, held: ["ready for your comps — you price it"] }, ...over });
+
+test("every unpriced draft an agent's house made is looked at, a few at a time, and the ones that aren't ours to price are not", async () => {
+  const L = loc();
+  for (const k of [1, 2, 3, 4]) await uwDraft(L, `${k}00 Birch St, Kent, WA 98031`);
+  await uwDraft(L, "500 Birch St, Kent, WA 98031", { asset: { type: "sfr", lane: "luxury" } });
+  await uwDraft(L, "600 Birch St, Kent, WA 98031", { cashAmount: 300000 });
+  await uwDraft(L, "700 Birch St, Kent, WA 98031", { status: "new" });
+  await uwDraft(L, "Birch St, Kent, WA 98031");
+  const old = await uwDraft(L, "800 Birch St, Kent, WA 98031");
+  await store.updateOffer(old.id, { ...old, createdAt: new Date(Date.now() - 30 * 86400000).toISOString() });
+  assert.deepEqual(await startMissingVisuals({ store, locationId: L, deps }), { started: 3, fed: 0, waiting: 1 });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 0, "three are open");
+  const [j, ...rest] = await store.listVisualJobs(L, {});
+  await store.moveVisualJob(j.id, ["running"], "review", { numbers: { arv: 500000, rehab: 80000, notes: "" } });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 1, "the fourth goes when one is done");
+  assert.ok((await store.listVisualJobs(L, {})).every((x) => /^[1-4]00 /.test(x.address)));
+  // Another agent's draft on a house already looked at takes the same numbers, with no new run.
+  const other = await uwDraft(L, j.address, { contactId: "a2" });
+  await startMissingVisuals({ store, locationId: L, deps });
+  assert.equal((await store.getOffer(other.id)).draft.grok.arv, 500000);
+  assert.equal((await store.listVisualJobs(L, {})).length, rest.length + 2);
+});
+
+test("a run that died is tried again later, three times in all, and never while a site's block pauses it", async () => {
+  const L = loc();
+  await uwDraft(L, HOUSE);
+  let now = Date.now();
+  const at = { ...deps, now: () => now };
+  const go = async () => (await startMissingVisuals({ store, locationId: L, deps: at })).started;
+  const die = async (status) => { const [j] = await store.listVisualJobs(L, { active: true }); await store.moveVisualJob(j.id, ["running"], status, { reason: "x" }); };
+  assert.equal(await go(), 1);
+  await die("timed_out");
+  assert.equal(await go(), 0, "not straight away");
+  now += 7 * 3600000;
+  assert.equal(await go(), 1);
+  await die("blocked");
+  now += 7 * 3600000;
+  assert.equal(await go(), 0, "a block pauses them for a day");
+  now += 20 * 3600000;
+  assert.equal(await go(), 1);
+  await die("failed");
+  now += 40 * 3600000;
+  assert.equal(await go(), 0, "three tries");
+});
+
+test("a comp down the road read as a mile away because the form's map point was off", async (t) => {
+  const L = loc();
+  const { call, settled } = await serve(t);
+  const { job } = await start(L, { lat: 47.88, lng: -121.7 });
+  await call("submit_comp", { job_id: job.id, ...comp });
+  await call("finish_job", { job_id: job.id, status: "done", subject, map_views: 1 });
+  await settled();
+  const [c] = (await store.getVisualJob(job.id)).doc.comps;
+  assert.ok(c.distance < 0.1, `measured from our own lookup: ${c.distance}`);
 });

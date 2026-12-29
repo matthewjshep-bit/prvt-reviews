@@ -18,7 +18,7 @@
 import {
   effectiveStatus, isExpired, offerExpiresAt, investorStatus, needsAiReview, aiHoldReasons, isAiGenerated, isHot,
   DEAD_STATUSES, LIVE_DEAL_STAGES, OPEN_STATUSES,
-  offerHeat, priceAgreed, agreedAboveOurNumber, numberApproved, isDraftOnly,
+  offerHeat, priceAgreed, agreedAboveOurNumber, numberApproved, isDraftOnly, isLogOnly,
 } from "./offer-status.js";
 import { stepLabel, exhausted, normalizeSteps, questionIn } from "./follow-up.js";
 import { NEVER_AUTO, ASK_ONLY_ACTIONS, ACTION_LABEL, theirYesIn, asksForPaper } from "./conversation-ai.js";
@@ -432,10 +432,10 @@ export function buildPipeline({
       // usually waiting on a number, and nothing is coming unless he does it.
       const au = o.autoUnderwrite || {};
       const said = String(au.message || "").replace(/\s+/g, " ").trim();
-      card.actionIds.push(push({ ...base, kind: "price_it", severity: "now",
+      card.actionIds.push(push({ ...base, kind: "price_it", severity: isLogOnly(o) ? "soon" : "now",
         readyAt: au.finishedAt || o.createdAt || null,
         title: `Price it: ${card.address}`,
-        why: "an agent named it — the app made the draft, you price it",
+        why: isLogOnly(o) ? "an agent named it — the bot isn't chasing it, the draft is yours to look at" : "an agent named it — the app made the draft, you price it",
         detail: [au.subjectLine || "", said ? `they said "${said.length > 140 ? `${said.slice(0, 140)}…` : said}"` : ""].filter(Boolean).join(" · "),
         ops: [{ key: "open_editor", label: "Price it", intent: "primary" }, { key: "mark_we_passed", label: "Pass", intent: "secondary" }] }));
     } else if (aiHeld) {

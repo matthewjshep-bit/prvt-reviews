@@ -85,13 +85,13 @@ import { houseGone, saysTurnkey, reopensOnTheirNumbers } from "./shared/held-und
 import { passedOnHouse, isTierOneAction, isLowerTierAction, isTierOneCardAction, TIER_ONE_OUT_EVENTS } from "./shared/tier-one.js";
 import { normalizeGhlStages, validAddress, sameRaisedHouse, namesOurHouse, OUR_TEXT_EVENT_TYPES } from "./shared/ghl-stages.js";
 import { qualifyStep, broughtStep, keepsOwnWords, isPastWork, QUALIFY_ASK_RX, ourReplyPasses, pointsToThePhotos, photosPassReply, bankSaleIn, BANK_SALE_PASS, withCallAsk, withFixersAsk, CALL_ASK_RX, FIXERS_ASK_RX, asksTheirRehab } from "./shared/flip-read.js";
-import { housesInText, normalizeMentionedHouses, addressAsk, asksForAddress, addressHint, HOUSE_LEAD_INTENTS, callWords, saidIn, referralMention, referralKey, hasHouseNumber, streetMentions } from "./shared/mentioned-houses.js";
+import { housesInText, normalizeMentionedHouses, addressAsk, asksForAddress, addressHint, HOUSE_LEAD_INTENTS, callWords, saidIn, referralMention, referralKey, hasHouseNumber, streetMentions, numberedHouses, saidSold, aboveSignature } from "./shared/mentioned-houses.js";
 import { currentOffers, currentOfferFor, walkedAwayFrom, paperCheck, ourComeDown, ourMoveUp, machineRaise, machineCut, shorthandPrices, pricesWeName, valuesWeName, lastQuoteOnHouse, numberGiven, oursOnFile, holdNumber, floatRange, rangeWords, rangeLows, liveRange, namedInRange } from "./shared/current-offer.js";
 import { offerMath, compactMath, mathAllowedAmounts, mathFigures } from "./shared/offer-breakdown.js";
 import { usageOf } from "./shared/ai-cost.js";
 import { batcherFor } from "./draft-batch.js";
 // Aliased: this module already has its own OPEN_STATUSES for DRAFT rows.
-import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX, appNumberUnchecked, waitsForPerson, WAITS_FOR_PERSON_LINE } from "./shared/offer-status.js";
+import { OPEN_STATUSES as OPEN_OFFER_STATUSES, effectiveStatus as offerStatus, dealIsOver, dealOutreachStopped, dealOutreachPaused, fellThroughOn, underContractOn, isNegotiable, pushesToPaper, asksForWriteUp, numberApproved, saysYes, saidYes, YES_WINDOW_DAYS, aiHoldReasons, DRAFT_ONLY_RX, appNumberUnchecked, waitsForPerson, WAITS_FOR_PERSON_LINE, isLogOnly } from "./shared/offer-status.js";
 import { signedContractIn, themLines, paperworkSignal } from "./shared/contract-signed.js";
 import { sameStreet, sameHouse, oneAgentsHouse } from "./shared/us-address.js";
 import { releasableHeld, OWNER_LANE_WAITS } from "./shared/conversation-audit.js";
@@ -1935,6 +1935,7 @@ export function knownOfferFor(rows = [], address = "", now = Date.now()) {
   const key = addressKey(address);
   if (!key) return null;
   return rows.find((o) => {
+    if (isLogOnly(o)) return false; // logged for Matt: the thread still treats the house as new
     if (!o?.address || (addressKey(o.address) !== key && !sameRaisedHouse(o.address, address))) return false;
     const ts = Date.parse(o.updatedAt || o.createdAt || "");
     if (!Number.isFinite(ts)) return true;
@@ -6041,6 +6042,34 @@ async function runReply(job, ctx) {
     return fresh.filter((x) => !knownOfferFor(rows, x.address, now)).slice(0, 5);
   };
 
+  // Every house they named gets its row (Matt, 2026-12-28), whatever the text
+  // was about and whatever our reply did with it: passed, still asking its one
+  // question, a question about two of theirs. What the rules above start
+  // anyway is left to them; these are logged for him and never texted about.
+  // The house our first text opened with is ours, so it counts once they call
+  // it a lead or type its address, and not when it's turnkey. Only while pricing is by hand: nothing here is bought.
+  const housesToLog = async (planned = []) => {
+    if (party !== "agent" || a.lotOwner || underwriteMode(saved) !== "manual" || (isCall && !heard.labelled) || draft.intent === "opt_out") return [];
+    // The texts a burst folded into this one count as much as the last.
+    const words = isCall ? heard.words : [...(job.burst || []), job.message].map((t) => (job.channel === "email" ? aboveSignature(emailReplyText(t)) : String(t || ""))).join("\n");
+    const lead = [draft.intent, draft.reclassifiedFrom].some((i) => ["deal_available", "new_property"].includes(i));
+    const iceLead = Boolean(iceHouse?.address) && lead && !notOurKind;
+    const about = draft.propertyAddress || (iceLead && !namedHouses.length ? iceHouse.address : "");
+    const named = [
+      ...(about && !isCall && ((lead && !notOurKind) || lastMention(words, about) >= 0) ? [{ address: about }] : []),
+      ...normalizeMentionedHouses(draft.houses).filter((h) => lastMention(words, h.address) >= 0),
+      ...(job.photoAddresses || []).map((address) => ({ address })),
+      ...numberedHouses(words),
+    ].filter((h) => hasHouseNumber(h.address) && !saidSold(words, parseUsAddress(h.address).houseNo)
+      && (!notOurKind || !iceHouse?.address || !oneAgentsHouse(h.address, iceHouse.address)));
+    const out = [];
+    for (const h of named) if (![...planned, ...out.map((x) => x.address)].some((p) => oneAgentsHouse(p, h.address))) out.push(h);
+    if (!out.length) return [];
+    const rows = await store.listOffers(locationId, { contactId: job.contactId, limit: 50, lean: true }).catch(() => []);
+    const lately = (o) => now - (Date.parse(o.updatedAt || o.createdAt || "") || 0) < 60 * 86400000;
+    return out.filter((h) => !rows.some((o) => o?.address && oneAgentsHouse(o.address, h.address) && lately(o))).slice(0, 8);
+  };
+
   let qualify = null;
   if (party === "agent" && !isCall && !notOurKind && !bankSale && config.parties.agent.qualifyFirst?.enabled
       && !SILENT_INTENTS.has(draft.intent)
@@ -6351,11 +6380,19 @@ async function runReply(job, ctx) {
     // "Call me about 1412 Pine and 88 Alder": the call is yours, and each
     // house is still a skeleton for you to look at before you dial
     // (skeleton mode, 2026-10-19). Nothing else of the plan runs here.
+    const begun = [];
     if (party === "agent" && everyNamedHouse(saved) && !notOurKind && !bankSale && typeof deps.startUnderwrite === "function") {
       for (const h of await skeletonHouses()) {
         const r = await deps.startUnderwrite({ contactId: job.contactId, message: job.message, address: h.address, askingPrice: h.sellerAsk || 0 })
           .catch((e) => ({ skipped: String(e?.message || e).slice(0, 120) }));
         if (r?.skipped) warnings.push(`skeleton for ${h.address}: ${r.skipped}`);
+        begun.push(h.address);
+      }
+    }
+    if (typeof deps.startUnderwrite === "function") {
+      for (const h of await housesToLog(begun)) {
+        await deps.startUnderwrite({ contactId: job.contactId, message: job.message, address: h.address, askingPrice: h.sellerAsk || 0, logOnly: true })
+          .catch((e) => warnings.push(`logging ${h.address}: ${String(e?.message || e).slice(0, 120)}`));
       }
     }
     await handleNotifyOnly(job, { ...ctx, config, party, partySource: a.partySource, matchedTags: a.matchedTags, draft });
@@ -7800,8 +7837,11 @@ async function runReply(job, ctx) {
   if (namedKnown && !rerunHeld && plan.auto.some((x) => x.type === "start_underwrite")) {
     const why = `already have ${namedKnown.status === "draft" ? "a held draft" : "an offer"} on ${namedKnown.address}`;
     // A run already aimed at replacing that held draft (number first) goes ahead.
-    plan.auto = plan.auto.filter((x) => x.type !== "start_underwrite" || x.replaceOfferId);
-    record = { ...record, actions: record.actions.map((x) => x.type === "start_underwrite" && x.status === "pending" && !x.replaceOfferId ? { ...x, status: "skipped", detail: why } : x), updatedAt: new Date().toISOString() };
+    // Another house in the same text carries its own address and goes ahead
+    // (2026-12-28: it was dropped with the one we have).
+    const other = (x) => Boolean(x.replaceOfferId || (x.address && !oneAgentsHouse(x.address, namedKnown.address)));
+    plan.auto = plan.auto.filter((x) => x.type !== "start_underwrite" || other(x));
+    record = { ...record, actions: record.actions.map((x) => x.type === "start_underwrite" && x.status === "pending" && !other(x) ? { ...x, status: "skipped", detail: why } : x), updatedAt: new Date().toISOString() };
     await store.updateReplyDraft(record.id, record).catch(() => {});
   }
   // Not when their own words say it isn't a flip: the reply is "that one's
@@ -7817,6 +7857,19 @@ async function runReply(job, ctx) {
     if (fresh.length) {
       for (const a of fresh) (a.mode === "auto" ? plan.auto : plan.suggested).push(a);
       record = { ...record, actions: [...record.actions, ...fresh], updatedAt: new Date().toISOString() };
+      await store.updateReplyDraft(record.id, record).catch(() => {});
+    }
+  }
+
+  /* --- 4e. every house they named has its row (housesToLog) --- */
+  // Last, so no rule above re-aims or drops one of these.
+  {
+    const planned = plan.auto.filter((x) => x.type === "start_underwrite").map((x) => x.address || draft.propertyAddress || "").filter(Boolean);
+    const logged = (await housesToLog(planned)).map((h) => ({ id: `a-log-${job.id}-${addressKey(h.address).slice(0, 24)}`, type: "start_underwrite", mode: "auto", status: "pending", party, logOnly: true,
+      address: h.address, askingPrice: h.sellerAsk || 0, why: `they named ${h.address} — logged for you to look at` }));
+    if (logged.length) {
+      plan.auto.push(...logged);
+      record = { ...record, actions: [...(record.actions || []), ...logged], updatedAt: new Date().toISOString() };
       await store.updateReplyDraft(record.id, record).catch(() => {});
     }
   }

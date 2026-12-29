@@ -233,3 +233,35 @@ test("the street their text is about, when it isn't the house we were about to p
   assert.equal(otherStreetIn("311 R St NE needs paint", "311 R St NE, Auburn, WA 98002"), "");
   assert.equal(otherStreetIn("Needs a new roof and the kitchen is gutted", "4417 Somerset Ln, Everett, WA 98203"), "");
 });
+
+/* ---------- every numbered house in their words (2026-12-28) ---------- */
+
+test("houses typed in lower case, listed by number on one street, on a highway or behind a link are all read", async () => {
+  const { numberedHouses } = await import("./mentioned-houses.js");
+  const read = (t) => numberedHouses(t).map((h) => h.address);
+  assert.deepEqual(read("i have 4410 birch ave in aberdeen, needs everything"), ["4410 Birch Ave, Aberdeen"]);
+  assert.deepEqual(read("what about 612, 628 and 1019 s alder st?"), ["612 S Alder St", "628 S Alder St", "1019 S Alder St"]);
+  assert.deepEqual(read("31332 19th ct sw is coming up"), ["31332 19th Ct SW"]);
+  assert.deepEqual(read("2614 s 54th needs a full rehab, so does 8511 19th Ave SW"), ["8511 19th Ave SW", "2614 S 54th"]);
+  assert.deepEqual(read("856s Fir st"), ["856 S Fir St"]);
+  assert.deepEqual(read("Seller at 14210 Highway 9 wants out"), ["14210 Highway 9"]);
+  assert.deepEqual(read("this one https://x.test/a [listing link → 540 Birch St, Sumas, WA 98295] and [photo → 77 Fir Ln, Kent, WA 98031]"), ["540 Birch St, Sumas, WA 98295", "77 Fir Ln, Kent, WA 98031"]);
+  assert.deepEqual(read("1200 st helens ave needs a roof"), ["1200 St Helens Ave"]);
+  assert.deepEqual(read("4410 Birch Ave, comps support 500"), ["4410 Birch Ave"]);
+});
+
+test("an office under an email's sign-off isn't a house; the house above it is", async () => {
+  const { numberedHouses, aboveSignature } = await import("./mentioned-houses.js");
+  const email = "Hi, 4410 Birch Ave needs a full gut.\nThanks!\nDana Sample\n900 Office Park Dr, Kent\n206-555-0100";
+  assert.deepEqual(numberedHouses(aboveSignature(email)).map((h) => h.address), ["4410 Birch Ave"]);
+  assert.match(aboveSignature("Hello\nThanks for writing about 4410 Birch Ave, it is still available and needs work"), /4410 Birch/);
+});
+
+test("a price, a drive time, an office, a sale or our own words quoted back is not a house", async () => {
+  const { numberedHouses } = await import("./mentioned-houses.js");
+  for (const t of [
+    "350 is way too low", "350 maybe way under", "it's a 20 minute drive", "1500 sqft on a corner lot, 40 more on the way", "give me 30 days to find a place",
+    "Dana Sample, Example Realty, 1200 Main St, Suite 300", "4410 Birch Ave sold for 525 last month", "the comp at 4410 Birch Ave closed at 525",
+    "Liked “Is 4410 Birch Ave still available?”", "I have a few in Tacoma", "",
+  ]) assert.deepEqual(numberedHouses(t), [], t);
+});

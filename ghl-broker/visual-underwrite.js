@@ -14,7 +14,8 @@ import { geocodeAddress } from "./geocode.js";
 import { recordError } from "./app-errors.js";
 import { barrierLines } from "./shared/same-side.js";
 import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
-import { startedByPerson } from "./shared/offer-status.js";
+import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
+import { hasHouseNumber } from "./shared/mentioned-houses.js";
 import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict } from "./shared/visual-underwrite.js";
 
 const HOUR = 3600 * 1000;
@@ -22,6 +23,11 @@ export const RUN_LIMIT_MS = 3 * HOUR;         // no finish by then: timed_out
 export const CHECK_STUCK_MS = 10 * 60 * 1000; // a deploy killed the check: run it again
 export const SAME_HOUSE_MS = 30 * 24 * HOUR;
 export const BLOCK_PAUSE_MS = 24 * HOUR;
+export const MAX_TRIES = 3;                   // a month, for one house, by itself
+export const RETRY_AFTER_MS = 6 * HOUR;
+export const LOOK_BACK_MS = 14 * 24 * HOUR;   // drafts older than this aren't started by themselves
+export const AT_ONCE = 3;                     // runs the sweep keeps open: the site sees one person browsing, not a crowd
+const DIED = new Set(["failed", "timed_out", "blocked"]);
 
 export function visualConfig(env = process.env) {
   const url = String(env.GROK_WEBHOOK_URL || "").trim();
@@ -39,8 +45,8 @@ export const visualReady = (c) => Boolean(c.enabled && c.webhookUrl && c.webhook
  * startVisualUnderwrite({ store, locationId, address, lat, lng, contactId, offerId, byHand })
  *   → { job } | { skipped }
  *
- * One live job a house. By itself: not again within 30 days, and not for a day
- * after a site blocked the browser. A person's press goes past those two only.
+ * One live job a house. By itself: not again within 30 days unless the run died
+ * (MAX_TRIES in all), and not for a day after a site blocked the browser. A person's press goes past those two only.
  */
 export async function startVisualUnderwrite({ store, locationId, address, lat = null, lng = null, contactId = null, offerId = null, byHand = false, deps = {} }) {
   const cfg = deps.config || visualConfig();
@@ -50,8 +56,9 @@ export async function startVisualUnderwrite({ store, locationId, address, lat = 
   const now = (deps.now || Date.now)();
   const key = addressKey(address);
   const recent = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
-  const here = recent.find((j) => j.addressKey === key);
-  if (!byHand && here && here.status !== "failed") return { skipped: "already looked at", job: here };
+  const tries = recent.filter((j) => j.addressKey === key);
+  const here = tries.find((j) => !DIED.has(j.status)) || (tries.length >= MAX_TRIES ? tries[0] : null);
+  if (!byHand && here) return { skipped: "already looked at", job: here };
   if (!byHand && recent.some((j) => j.status === "blocked" && now - Date.parse(j.updatedAt) < BLOCK_PAUSE_MS)) return { skipped: "paused a day after a site blocked the browser" };
   if (recent.filter((j) => now - Date.parse(j.createdAt) < 24 * HOUR).length >= cfg.dailyCap) return { skipped: `daily cap reached (${cfg.dailyCap})` };
 
@@ -108,6 +115,43 @@ export async function feedOffer({ store, job }) {
   return fed;
 }
 
+/**
+ * startMissingVisuals({ store, locationId }) → { started, fed, waiting }
+ *
+ * Every house an agent named gets looked at (Matt, 2026-12-28), not only the
+ * ones the hook in the underwrite run reached: each unpriced draft of the last
+ * two weeks with a full address and no run yet, newest first, AT_ONCE at a
+ * time. A house already looked at for another agent gives this draft the same
+ * numbers. Not a luxury lot, a house priced another way, or one a person has
+ * started. The daily cap and the pause after a block hold as they do everywhere.
+ */
+export async function startMissingVisuals({ store, locationId, deps = {} }) {
+  const out = { started: 0, fed: 0, waiting: 0 };
+  if (!visualReady(deps.config || visualConfig())) return out;
+  const now = (deps.now || Date.now)();
+  const jobs = await store.listVisualJobs(locationId, { since: new Date(now - SAME_HOUSE_MS).toISOString() });
+  let open = jobs.filter((j) => ["queued", "running", "checking"].includes(j.status)).length;
+  const rows = (await store.listOffers(locationId, { limit: 2000, lean: true }))
+    .filter((o) => effectiveStatus(o) === "draft" && o.contactId && o.autoUnderwrite && !o.deal && !(Number(o.cashAmount) > 0) && !o.underwriteModel && o.asset?.lane !== "luxury"
+      && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const seen = new Set();
+  for (const o of rows) {
+    const key = addressKey(o.address);
+    const mine = jobs.filter((j) => j.addressKey === key);
+    const looked = mine.find((j) => j.doc?.numbers && ["done", "review"].includes(j.status));
+    if (looked) { out.fed += await feedOffer({ store, job: { ...looked, contactId: o.contactId } }); continue; }
+    if (seen.has(key) || mine.some((j) => !DIED.has(j.status)) || mine.length >= MAX_TRIES || mine.some((j) => now - Date.parse(j.updatedAt) < RETRY_AFTER_MS)) continue;
+    seen.add(key);
+    if (open >= AT_ONCE) { out.waiting++; continue; }
+    if (startedByPerson(await store.getOffer(o.id))) continue;
+    const r = await startVisualUnderwrite({ store, locationId, address: o.address, contactId: o.contactId, offerId: o.id, deps });
+    if (r.job && !r.skipped) { out.started++; open++; }
+    else if (/cap reached|paused/.test(r.skipped || "")) { out.waiting++; break; }
+  }
+  return out;
+}
+
 /** Every comp against the rules, then the job's verdict. Safe to run twice. */
 export async function checkVisualJob({ store, id, deps = {} }) {
   const job = await store.getVisualJob(id);
@@ -119,7 +163,9 @@ export async function checkVisualJob({ store, id, deps = {} }) {
     return g ? { lat: g.lat, lng: g.lng } : null;
   };
   const d = job.doc;
-  const point = d.lat != null && d.lng != null ? { lat: d.lat, lng: d.lng } : await exact(job.address);
+  // Our own lookup of the address first: the point a form hands over can be a
+  // town's middle, and every distance and "across the road" is measured from it.
+  const point = await exact(job.address) || (d.lat != null && d.lng != null ? { lat: d.lat, lng: d.lng } : null);
   const barriers = point ? await (deps.fetchBarriers || fetchBarriers)({ subject: point, radiusMiles: 1 }).catch(() => null) : null;
   const lines = barriers?.context ? barrierLines(barriers.context) : null;
   const subject = normalizeSubject(d.subject);

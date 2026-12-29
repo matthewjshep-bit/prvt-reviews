@@ -169,6 +169,13 @@ export const SKELETON_HOLD = "ready for your comps — the app made a skeleton f
 export const PRICE_IT_HOLD = "ready for your comps — you price it";
 export const ENGINE_HOLD = "ready for your comps — our comps and photo scope are on it, the offer engine priced it in the background";
 export const isSkeleton = (offer) => Boolean(offer?.autoUnderwrite?.skeleton);
+// A house the agent named that the conversation isn't pursuing: the bot passed on
+// it, is still asking its one question, or never took it up (2026-12-28, Matt:
+// every house an agent names gets its row). It is on the list for a person, and
+// nothing that talks to the agent sees it, so it never starts, stops or changes
+// a text. Over once the house is taken up (auto-underwrite.js) or priced; one the
+// nightly sweep closed by itself is still one nobody was told about.
+export const isLogOnly = (offer) => offer?.autoUnderwrite?.logOnly === true && (offer.status === "draft" || offer.retired?.by === "held-sweep");
 export const isDraftOnly = (offer) => Boolean(offer?.autoUnderwrite?.draftOnly)
   || DRAFT_ONLY_RX.test(String(aiHoldReasons(offer)[0] || ""));
 

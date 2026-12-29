@@ -7534,18 +7534,19 @@ async function replyTo(message, { saved = QUALIFY_SAVED, intent = "deal_availabl
   reply = "Good to know. I'll run the numbers with underwriting today and get back to you.", houses, extra = {} } = {}) {
   _resetJobs();
   const store = await iceStore(sent);
-  const uw = [];
+  const uw = [];      // houses the conversation is pursuing
+  const logged = [];  // houses only written down for Matt (logOnly)
   const { job } = await startReply({
     client: threadClient(lines), locationId: "LOC", saved, store, contactId: "c1", sendsEnabled: true, message,
     deps: {
       draft: async () => ({ ...DRAFT, intent, confidence: "high", needsHuman: false, propertyAddress: address, reply,
         ...(houses ? { houses } : {}), ...extra }),
-      startUnderwrite: async (args) => { uw.push(args); return { job: { id: "uw-q" } }; },
+      startUnderwrite: async (args) => { (args.logOnly ? logged : uw).push(args); return { job: { id: "uw-q" } }; },
     },
   });
   await settle();
   assert.equal(job.status, "done", job.error);
-  return { d: await store.getReplyDraft(job.draftId), uw, store };
+  return { d: await store.getReplyDraft(job.draftId), uw, logged, store };
 }
 
 test("an agent who calls the first-text house a 'cosmetic fixer' gets one question, not an underwrite", async () => {
@@ -7984,7 +7985,7 @@ async function ourReplyIs(reply, { saved = STARTER_SAVED, intent = "deal_availab
     locationId: "LOC", saved, store, contactId: "c1", sendsEnabled: true, message,
     deps: {
       draft: async () => ({ ...DRAFT, intent, confidence: "high", needsHuman: false, propertyAddress: address, reply }),
-      startUnderwrite: async (args) => { uw.push(args); return { job: { id: "uw-p" } }; },
+      startUnderwrite: async (args) => { if (!args.logOnly) uw.push(args); return { job: { id: "uw-p" } }; },
     },
   });
   await settle();
@@ -8661,7 +8662,7 @@ test("the first-text house with 56k of work already done gets our question even 
     deps: {
       draft: async () => ({ ...DRAFT, intent: "deal_available", confidence: "high", needsHuman: false, propertyAddress: ICE,
         agentTake: { arv: 0, rehab: 56000 }, reply: "Good to know." }),
-      startUnderwrite: async (args) => { uw.push(args); return { job: { id: "uw-q" } }; },
+      startUnderwrite: async (args) => { if (!args.logOnly) uw.push(args); return { job: { id: "uw-q" } }; },
     },
   });
   await settle();
@@ -8868,7 +8869,25 @@ test("with automatic pricing off, every house they name goes on your list to pri
     reply: "We do buy in Kent. What would the seller take?" });
   assert.deepEqual(uw.map((u) => u.address).sort(), ["1412 Pine St, Kent, WA 98031", "88 Alder St, Kent, WA 98031"]);
   assert.ok(d.actions.filter((a) => a.type === "start_underwrite").some((a) => /yours to price/.test(a.why || "")), JSON.stringify(d.actions.map((a) => a.why)));
+  // Still asking about the first-text house: its row is made for you, and nothing chases it.
+  assert.deepEqual((await replyTo("Cosmetic fixer", { saved: LIVE })).logged.map((u) => u.address), [ICE]);
   assert.equal((await replyTo("Cosmetic fixer", { saved: LIVE })).uw.length, 0);
+});
+
+test("a house named in a question, in lower case, beside one we have, or while the bot passed was never written down", async () => {
+  const LIVE = { ...QUALIFY_SAVED, autoUnderwriteMode: "engine" };
+  const lines = [["outbound", OPENER], ["inbound", "Sold already, sorry"], ["outbound", "No worries, anything else that needs work?"]];
+  const sent = [{ id: "p1", locationId: "LOC", contactId: "c1", status: "sent", createdAt: iso(3600000), reply: "…", qualify: { stage: "pass", address: ICE } }];
+  const go = async (words, over = {}) => (await replyTo(words, { saved: LIVE, intent: "question", address: "", houses: [], lines, sent, reply: "Let me look.", ...over })).logged.map((u) => u.address);
+  assert.deepEqual(await go("What would you pay for 612, 628 and 1019 S Alder St?"),
+    ["612 S Alder St", "628 S Alder St", "1019 S Alder St"]);
+  assert.deepEqual(await go("have you seen 1412 pine st in kent"), ["1412 Pine St, Kent"]);
+  assert.deepEqual(await go("1412 Pine St is turnkey, not a project", { intent: "deal_available", address: "1412 Pine St, Kent, WA 98031" }), ["1412 Pine St, Kent, WA 98031"]);
+  assert.deepEqual(await go("The one at 1412 Pine St sold for 525"), [], "a sale isn't a house to price");
+  assert.deepEqual(await go("stop texting me about 1412 Pine St", { intent: "opt_out" }), []);
+  assert.deepEqual(await go("This one is pretty turnkey", { intent: "deal_available", address: "1412 Pine St, Kent, WA 98031" }), [], "turnkey, and not a house they typed");
+  const on = await go("What would you pay for 612 and 628 S Alder St?", { saved: { ...LIVE, autoPricing: { enabled: true } } });
+  assert.deepEqual(on, [], "with automatic pricing on nothing is logged on the side");
 });
 
 test("with skeleton on, the first-text house we're still asking our one question about gets no skeleton", async () => {
@@ -8983,7 +9002,7 @@ async function bankSaleReply(message, { intent = "deal_available", offers = [], 
     locationId: "LOC", saved: STARTER_SAVED, store, contactId: "c1", sendsEnabled: true, message,
     deps: {
       draft: async () => ({ ...DRAFT, intent, confidence: "high", needsHuman: false, propertyAddress: BANK_HOUSE, reply }),
-      startUnderwrite: async (args) => { uw.push(args); return { job: { id: "uw-bank" } }; },
+      startUnderwrite: async (args) => { if (!args.logOnly) uw.push(args); return { job: { id: "uw-bank" } }; },
     },
   });
   await settle();

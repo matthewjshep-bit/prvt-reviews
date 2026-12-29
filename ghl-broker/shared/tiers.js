@@ -28,7 +28,7 @@
 //
 // Pure.
 
-import { effectiveStatus, isHot, needsAiReview, aiHoldReasons, OPEN_STATUSES, LIVE_DEAL_STAGES } from "./offer-status.js";
+import { effectiveStatus, isHot, needsAiReview, aiHoldReasons, OPEN_STATUSES, LIVE_DEAL_STAGES, isLogOnly } from "./offer-status.js";
 import { addressKey } from "./us-address.js";
 import { relationshipOf } from "./talked-to.js";
 
@@ -80,7 +80,7 @@ export function agentTier({ offers = [], events = [], lastInboundAt = null, now 
   if (sent) return { tier: "t1", why: `offer out on ${street(sent.address)}`, address: sent.address };
   const priced = live.find((o) => !o.deal && effectiveStatus(o) === "new");
   if (priced) return { tier: "t1", why: `priced ${street(priced.address)}, not sent yet`, address: priced.address };
-  const held = (offers || []).find((o) => o?.status === "draft" && needsAiReview(o) && aiHoldReasons(o).length && now - (ms(o.createdAt) ?? 0) <= HELD_DAYS * DAY_MS);
+  const held = (offers || []).find((o) => o?.status === "draft" && !isLogOnly(o) && needsAiReview(o) && aiHoldReasons(o).length && now - (ms(o.createdAt) ?? 0) <= HELD_DAYS * DAY_MS);
   if (held) return { tier: "t1", why: `underwriting ${street(held.address)}`, address: held.address };
   // A house they named, not priced yet: the reply agent set it as the subject,
   // or they mentioned one with no address we could use yet.

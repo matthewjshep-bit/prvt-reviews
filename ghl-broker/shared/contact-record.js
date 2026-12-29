@@ -151,6 +151,8 @@ export const EVENT_TYPES = [
   // A house they named in a text, address or not (shared/mentioned-houses.js):
   // data.sellerAsk, data.note, data.needsAddress.
   "house_mentioned",
+  // The safety net gave a house its row (ghl-broker/house-net.js): never twice.
+  "house_logged",
   // Someone else they pointed us to for a house (shared/mentioned-houses.js
   // referralMention): data.name, data.brokerage, data.relation, data.phone.
   "referral_mentioned",
@@ -228,7 +230,7 @@ export const EVENT_LABEL = {
   enrich_run: "AI enrichment ran", tag_added: "tag added", tag_removed: "tag removed",
   tier1_passed: "passed on it from Tier 1", tier1_kicked: "taken off Tier 1", tier1_added: "put on Tier 1", ghl_stage_moved: "GHL card moved", ghl_stage_set: "you moved their GHL card",
   subject_property_set: "subject property set", fact_learned: "learned about them", fact_removed: "fact removed",
-  import: "imported", agent_estimate: "agent's own take", property_details: "property details", house_mentioned: "they named a house", referral_mentioned: "they named someone with a house",
+  import: "imported", agent_estimate: "agent's own take", property_details: "property details", house_mentioned: "they named a house", house_logged: "a house they named, logged", referral_mentioned: "they named someone with a house",
   follow_up_sent: "we followed up",
   outreach_sent: "we reached out about their listing",
   outreach_enrolled: "added to an outreach workflow",
@@ -278,7 +280,7 @@ export const EVENT_ICON = {
   call_summary: "Phone", text_summary: "MessageSquare", note: "StickyNote",
   enrich_run: "Sparkles", tag_added: "Tag", tag_removed: "Tag",
   tier1_passed: "XCircle", tier1_kicked: "CircleSlash", tier1_added: "CheckCircle2", ghl_stage_moved: "ArrowLeftRight", ghl_stage_set: "ArrowLeftRight",
-  subject_property_set: "Crosshair", fact_learned: "Lightbulb", fact_removed: "Eraser", import: "Download", agent_estimate: "Calculator", property_details: "ClipboardList", house_mentioned: "Home", referral_mentioned: "Handshake",
+  subject_property_set: "Crosshair", fact_learned: "Lightbulb", fact_removed: "Eraser", import: "Download", agent_estimate: "Calculator", property_details: "ClipboardList", house_mentioned: "Home", house_logged: "Home", referral_mentioned: "Handshake",
   follow_up_sent: "BellRing",
   property_financed: "Landmark",
   outreach_sent: "Send",

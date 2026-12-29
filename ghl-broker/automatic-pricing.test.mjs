@@ -776,3 +776,50 @@ test("with automatic pricing off, a house an agent names still goes for visual c
     assert.deepEqual(bought, []);
   } finally { globalThis.fetch = before; }
 });
+
+test("a house the bot passed on, or is still asking about, was read as added to your list and never on it", async () => {
+  for (const stage of ["ask", "pass"]) {
+    await fresh();
+    await said("It just needs paint", { qualify: { stage, address: ADDRESS, why: "test" } });
+    const { job } = await named();
+    await until(() => job.finishedAt);
+    const [row] = await rows();
+    assert.equal(row?.status, "draft", stage);
+    assert.equal(row.autoUnderwrite.logOnly, true);
+    assert.equal(left.length, 0);
+    // Nobody hears about it, now or when it goes stale, and the bot's book doesn't have it.
+    for (const wait of [DAY, 40 * DAY]) {
+      mock.timers.setTime(START + wait);
+      await sweepHeldUnderwrites({ client, locationId: LOC, saved: await saved(), store, sendsEnabled: true, deps: await deps(), pace: 0 });
+      await driveOpenPromises({ client, locationId: LOC, saved: await saved(), store, sendsEnabled: true, deps: await deps() });
+      assert.equal((await floats()).length, 0, `${stage} after ${wait / DAY} days`);
+    }
+    const now = await store.getOffer(row.id);
+    assert.ok(!now.passNote, "no we're-out note is owed on it");
+    assert.equal(left.length, 0);
+    assert.deepEqual(bought, []);
+  }
+});
+
+test("a logged house stays out of the bot's book until the conversation takes it up, and is one row throughout", async () => {
+  await fresh();
+  const log = async (over = {}) => { const r = await (await deps()).startUnderwrite({ contactId: "a1", message: "2210 Quarry Ave N", address: ADDRESS, logOnly: true, ...over }); if (r.job) await until(() => r.job.finishedAt); return r; };
+  await log();
+  const book = async () => JSON.stringify(await loadAgentContext({ store, locationId: LOC, contactId: "a1" }));
+  assert.doesNotMatch(await book(), /2210 Quarry/);
+  assert.equal((await log()).skipped, ALREADY_LISTED);
+  assert.equal((await named()).skipped, ALREADY_LISTED);
+  const [row, ...more] = await rows();
+  assert.deepEqual(more, []);
+  assert.equal(row.autoUnderwrite.logOnly, undefined, "an ordinary row to price now");
+  assert.match(await book(), /2210 Quarry/);
+});
+
+test("a run with no address yet swallowed the house the agent named next", async () => {
+  await fresh();
+  const d = await deps();
+  const [a, b] = await Promise.all([d.startUnderwrite({ contactId: "a1", message: "got one", address: "" }), d.startUnderwrite({ contactId: "a1", message: ADDRESS, address: ADDRESS })]);
+  assert.ok(b.job && b.job.id !== a.job?.id && !b.deduped);
+  await until(() => a.job.finishedAt && b.job.finishedAt);
+  assert.ok((await rows()).some((o) => /2210 Quarry/.test(o.address)));
+});

@@ -59,7 +59,7 @@ import { leadSourceOf, theirNumberCheck } from "./shared/lead-source.js";
 import { buyerCeiling, amountsIn } from "./shared/post-mortem.js";
 import { markSides, sameSideFirst, isAcross, acrossLabel } from "./shared/same-side.js";
 import { addressKey, completeAddress, sameStreet, sameStreetLoose, sameHouse, parseUsAddress, oneAgentsHouse } from "./shared/us-address.js";
-import { effectiveStatus as offerStatusOf, DEAD_STATUSES, priceAgreed, DRAFT_ONLY_HOLD, OPEN_STATUSES, PRICE_IT_HOLD, SKELETON_HOLD, startedByPerson } from "./shared/offer-status.js";
+import { effectiveStatus as offerStatusOf, DEAD_STATUSES, priceAgreed, DRAFT_ONLY_HOLD, OPEN_STATUSES, PRICE_IT_HOLD, SKELETON_HOLD, startedByPerson, isLogOnly } from "./shared/offer-status.js";
 import { expandListingLinks } from "./listing-links.js";
 import { photoMarkers } from "./photo-addresses.js";
 import { buildTranscript } from "./enrich.js";
@@ -1291,6 +1291,9 @@ export async function startUnderwrite({
   // deploy killed): automatic pricing never reaches back past the moment it
   // was turned on.
   namedAt = null,
+  // LOG ONLY (2026-12-28): a house the conversation isn't pursuing still gets
+  // its row. No tag, no Subject Property, no text (shared/offer-status.js isLogOnly).
+  logOnly = false,
 }) {
   if (reviewOnly) {
     if (underwriteMode(saved)!=="engine" || !AUTO_UNDERWRITE_ENABLED) return {skipped:"Engine is off"};
@@ -1314,9 +1317,12 @@ export async function startUnderwrite({
   const manual = !reviewOnly && !fill
     && !(pressed ? autoPricingOn(saved) : await mayPriceHouse({ store, locationId, saved, contactId, address, replaceOfferId, namedAt }));
   if (manual) {
-    const listed = await onPriceList({ store, locationId, contactId, address, replaceOfferId, pressed });
+    const listed = await onPriceList({ store, locationId, contactId, address, replaceOfferId, pressed, logOnly });
+    if (listed && !logOnly) await takeUp({ store, id: listed.id });
     if (listed) return { skipped: ALREADY_LISTED, offerId: listed.id, job: null };
   }
+  // Only a row to price is ever logged this way: nothing is bought or priced for it.
+  else if (logOnly) return { skipped: "automatic pricing is on: nothing is logged on the side", job: null };
   const aiApiKey = String(saved?.aiApiKey || "").trim();
   if (!aiApiKey && !manual) throw Object.assign(new Error("Anthropic API key required (Settings)"), { http: 400 });
   const compsApiKey = String(saved?.compsApiKey || "").trim();
@@ -1341,7 +1347,9 @@ export async function startUnderwrite({
     const same = (a) => addressKey(a) === want || oneAgentsHouse(a, raw);
     const inFlight = [...jobs.values()].find((j) => j.locationId === locationId && j.contactId === contactId && !j.fill
       && (j.status === "queued" || j.status === "running")
-      && (!want || !(j.address || j.suppliedAddress) || [j.address, j.suppliedAddress].filter(Boolean).some(same)));
+      // A row to price costs nothing, so a run that doesn't know its house yet
+      // never swallows one that does (2026-12-28).
+      && (!want || (!(j.address || j.suppliedAddress) && !manual) || [j.address, j.suppliedAddress].filter(Boolean).some(same)));
     if (inFlight) return { deduped: true, job: inFlight };
   }
 
@@ -1400,6 +1408,7 @@ export async function startUnderwrite({
     quiet: Boolean(quiet),
     // Automatic pricing is off for this house: the run ends as a Price it row.
     manual,
+    logOnly: Boolean(logOnly),
     ...(reviewOnly?{reviewOnly:true}:{}),
     declined: declined && typeof declined === "object" ? declined : null,
     // What the checks did (the summary kept on the offer) and the numbers
@@ -1747,7 +1756,7 @@ async function runUnderwrite(job, ctx) {
   // different house with no address; the TIER 1 workflow underwrote the
   // Subject Property field — Walker Park — and it was floated and papered.
   // Held, the nightly triage retires it as turnkey. A person still can.
-  if (job.contactId && extraction.address && !["operator", "anyway"].includes(extraction.source)) {
+  if (job.contactId && extraction.address && !job.logOnly && !["operator", "anyway"].includes(extraction.source)) {
     const evs = (await store.listContactEvents?.(locationId, job.contactId, { limit: 200 }).catch(() => [])) || [];
     const out = agentRuledOut(evs, extraction.address);
     if (out) return finishHeld(job, ctx, { extraction, held: [`turnkey per the agent — ${out.why}`], partial: {} });
@@ -1763,7 +1772,7 @@ async function runUnderwrite(job, ctx) {
   // thread had been on. When the words that started it name a street and
   // none of them is this one, nothing is looked up: the draft is for the
   // street they named, held as an address to confirm with them.
-  if (["workflow", "thread", "subject_property"].includes(extraction.source)) {
+  if (!job.logOnly && ["workflow", "thread", "subject_property"].includes(extraction.source)) {
     const other = otherStreetIn(job.message, extraction.address);
     if (other) {
       warnings.push(`their text names ${other}, not ${extraction.address} — not priced`);
@@ -1848,7 +1857,7 @@ async function runUnderwrite(job, ctx) {
 
   // Only when this run knows better than the field does. Re-writing the same
   // value would churn the contact's audit trail for nothing.
-  if (!job.reviewOnly && extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
+  if (!job.reviewOnly && !job.logOnly && extraction.source !== "subject_property" && addressKey(extraction.address) !== addressKey(fieldAddress)) {
     await writeSubjectProperty(client, locationId, job.contactId, extraction.address, warnings, { store, jobId: job.id, from: fieldAddress || "" });
   }
 
@@ -1857,9 +1866,10 @@ async function runUnderwrite(job, ctx) {
   // this one is before anything is bought).
   if (!job.fill && !job.reviewOnly) {
     const theirs = job.manual
-      ? await onPriceList({ store, locationId, contactId: job.contactId, address: extraction.address, replaceOfferId: job.replaceOfferId, pressed: personStarted(job) })
+      ? await onPriceList({ store, locationId, contactId: job.contactId, address: extraction.address, replaceOfferId: job.replaceOfferId, pressed: personStarted(job), logOnly: job.logOnly })
       : await startedRowOn(job, ctx, extraction.address);
     if (theirs) {
+      if (job.manual && !job.logOnly) await takeUp({ store, id: theirs.id });
       job.status = "done";
       job.phase = "";
       job.offerId = theirs.id;
@@ -3038,9 +3048,11 @@ export async function restartVanishedUnderwrites({ store, locationId, start, now
   if (typeof start !== "function" || typeof store?.listReplyDrafts !== "function") return out;
   const since = new Date(now - VANISHED_MAX_AGE_MS).toISOString();
   const drafts = await store.listReplyDrafts(locationId, { since, limit: 500 }).catch(() => []);
-  const started = drafts.filter((d) => d?.contactId && d.propertyAddress
-    && (d.actions || []).some((a) => a?.type === "start_underwrite" && a.status === "done")
-    && now - (Date.parse(d.createdAt || "") || now) >= VANISHED_MIN_AGE_MS);
+  // Each run by its own address: a second house in the text carries its own on
+  // the action (2026-12-28: only the first one was ever looked for).
+  const started = drafts.filter((d) => d?.contactId && now - (Date.parse(d.createdAt || "") || now) >= VANISHED_MIN_AGE_MS)
+    .flatMap((d) => (d.actions || []).filter((a) => a?.type === "start_underwrite" && a.status === "done" && (a.address || d.propertyAddress))
+      .map((a) => ({ ...d, propertyAddress: a.address || d.propertyAddress, logOnly: a.logOnly === true, claim: a.address && a.address !== d.propertyAddress ? `${d.id}:${addressKey(a.address)}` : d.id })));
   if (!started.length) return out;
   const offers = await store.listOffers(locationId, { limit: 2000, lean: true }).catch(() => []);
   const seen = new Set();
@@ -3056,13 +3068,13 @@ export async function restartVanishedUnderwrites({ store, locationId, start, now
     if (anyRow) continue;
     const claim = await recordEvent({
       store, locationId, contactId: d.contactId, party: "agent", type: "uw_restart", at: new Date(now).toISOString(),
-      address: d.propertyAddress, source: "sweep", dedupeKey: `uw_restart:${d.id}`, data: { draftId: d.id, why: "the run started and left nothing behind" },
+      address: d.propertyAddress, source: "sweep", dedupeKey: `uw_restart:${d.claim}`, data: { draftId: d.id, why: "the run started and left nothing behind" },
     }).catch(() => ({ inserted: false }));
     if (!claim.inserted) continue;
     const row = { contactId: d.contactId, contactName: d.contactName || "", address: d.propertyAddress, draftId: d.id, status: "restarted", reason: "" };
     out.rows.push(row);
     try {
-      const r = await start({ contactId: d.contactId, message: String(d.inbound || "").slice(0, 500), address: d.propertyAddress, at: d.createdAt });
+      const r = await start({ contactId: d.contactId, message: String(d.inbound || "").slice(0, 500), address: d.propertyAddress, at: d.createdAt, ...(d.logOnly ? { logOnly: true } : {}) });
       if (r?.skipped) { row.status = "skipped"; row.reason = r.skipped; } else out.restarted++;
     } catch (e) { row.status = "error"; row.reason = String(e?.message || e).slice(0, 160); }
   }
@@ -3091,6 +3103,10 @@ async function stopForThread(job, ctx, address) {
   const drafts = await store.listReplyDrafts?.(locationId, { contactId: job.contactId, status: ["draft", "scheduled", "sent"], limit: 30 }).catch(() => []);
   const passed = threadPassed({ address, drafts: drafts || [] });
   if (!passed) return false;
+  // Pricing by hand, nothing is bought or sent for it: the house keeps its row
+  // instead of vanishing (2026-12-28: six houses in three weeks were named, read
+  // as "added to your list", and never on it).
+  if (job.manual) { job.logOnly = true; return false; }
   job.status = "done";
   job.phase = "";
   job.passedInThread = passed.stage;
@@ -3119,7 +3135,7 @@ async function finishHeld(job, ctx, { extraction, held, partial, cleared = false
   job.finishedAt = new Date().toISOString();
 
   if (job.contactId) {
-    await setTag(client, job.contactId, UW_TAGS.review, warnings);
+    if (!job.logOnly) await setTag(client, job.contactId, UW_TAGS.review, warnings);
     await note(client, job.contactId, heldNote(job, held), warnings);
   }
   await recordRun(job, ctx, "underwrite_held", { held: (held || []).map(String).slice(0, 6), arv: job.arv, repairs: job.repairs, ...(job.draftOnly ? { draftOnly: true } : {}),
@@ -3130,7 +3146,7 @@ async function finishHeld(job, ctx, { extraction, held, partial, cleared = false
   // route decides what to do about that (promise-driver.js: ask for their
   // numbers now rather than at the nightly sweep). A failure here is a
   // warning on the run, never a failed underwrite.
-  if (typeof ctx.deps?.onHeld === "function") {
+  if (!job.logOnly && typeof ctx.deps?.onHeld === "function") {
     try { await ctx.deps.onHeld({ offer: saved, job }); }
     catch (e) { warnings.push(`held hook: ${String(e?.message || e).slice(0, 120)}`); }
   }
@@ -3337,9 +3353,23 @@ async function mayPriceHouse({ store, locationId, saved, contactId, address, rep
  * Retry on it, and the agent's own numbers on a house the nightly sweep passed
  * quietly (reopensOnTheirNumbers).
  */
-async function onPriceList({ store, locationId, contactId, address, replaceOfferId = null, pressed = false }) {
-  const open = (await rowsOnHouse({ store, locationId, contactId, address })).filter((o) => o.deal || o.status === "draft" || OPEN_STATUSES.has(offerStatusOf(o)));
+async function onPriceList({ store, locationId, contactId, address, replaceOfferId = null, pressed = false, logOnly = false }) {
+  const all = await rowsOnHouse({ store, locationId, contactId, address });
+  // Logging it again: a row that was closed lately is still its row.
+  const recent = logOnly && all.find((o) => Date.now() - (Date.parse(o.updatedAt || o.statusAt || o.createdAt || "") || 0) < LOGGED_LATELY_MS);
+  if (recent) return recent;
+  const open = all.filter((o) => o.deal || o.status === "draft" || OPEN_STATUSES.has(offerStatusOf(o)));
   return open.find((o) => !(pressed && o.id === replaceOfferId && o.status === "draft")) || null;
+}
+
+const LOGGED_LATELY_MS = 60 * 24 * 3600 * 1000;
+
+// The conversation took the house up after all: the row is an ordinary one again.
+async function takeUp({ store, id }) {
+  const o = await store.getOffer?.(id).catch(() => null);
+  if (!isLogOnly(o)) return;
+  const { logOnly: _was, ...au } = o.autoUnderwrite;
+  await store.updateOffer(o.id, { ...o, autoUnderwrite: au, updatedAt: new Date().toISOString() });
 }
 
 async function startedRowOn(job, { store, locationId }, address) {
@@ -3502,6 +3532,7 @@ function auditTrail(job, extraction, gate) {
     // lean offer row and never the draft itself.
     ...(job.draftOnly ? { draftOnly: true, subjectLine: job.subjectLine || "" } : {}),
     ...(job.skeleton ? { skeleton: true } : {}),
+    ...(job.logOnly ? { logOnly: true } : {}),
     ...(job.theySaid || {}),
     ...(job.bricked ? { brickedArv: job.bricked.arv ?? null, brickedAsIs: job.bricked.asIs ?? null, brickedRepairs: job.bricked.repairs ?? null, brickedLink: job.bricked.link || null } : {}),
     // Why a Bricked read didn't send itself (brickedSends on, gate not cleared).
