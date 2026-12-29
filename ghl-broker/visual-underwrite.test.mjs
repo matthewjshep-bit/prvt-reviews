@@ -163,7 +163,7 @@ const FORMULA = { underwriteMode: "mao", maoPctOfArv: 70, wholesaleFee: 15000 };
 const draftRow = (locationId, over = {}) => store.createOffer({ locationId, status: "draft", contactId: "agent-secret", address: HOUSE, cashAmount: null,
   autoUnderwrite: { held: ["ready for your comps"] }, draft: { cashPreview: null, inputs: { address: HOUSE, arv: 0, repairs: 0, askingPrice: 300000 } }, ...over });
 const finish = async (s, job, over = {}) => {
-  const r = await s.call("finish_job", { job_id: job.id, status: "done", map_views: 6, subject, arv: 500000, rehab: 60000, rehab_notes: "Kitchen, roof", ...over });
+  const r = await s.call("finish_job", { job_id: job.id, status: "done", map_views: 6, subject, arv: 500000, rehab: 60000, rehab_notes: "Kitchen, roof", list_price: 0, ...over });
   await s.settled();
   return r;
 };
@@ -487,4 +487,26 @@ test("Grok's repairs came in low, so a set percent raises them, on drafts it alr
   const second = (await start(m)).job;
   assert.equal((await finish(s, second, { rehab: 15000 })).out.offer, 275000);
   assert.equal((await store.getOffer(low.id)).draft.grok.rehab, 60000, "never under 60k");
+});
+
+test("Grok never said what the house is listed for; now it's asked once, and the price goes on the draft", async (t) => {
+  const s = await serve(t);
+  const l = loc();
+  await store.saveOfferSettings(l, FORMULA);
+  const row = await draftRow(l);
+  const { job } = await start(l);
+  assert.match((await s.call("get_job", { job_id: job.id })).out.list_price, /for sale/);
+  assert.match((await finish(s, job, { list_price: undefined })).out, /list_price/);
+  assert.match((await finish(s, job, { list_price: 875 })).out, /whole dollars/);
+  assert.equal((await finish(s, job, { list_price: 450000 })).error, false);
+  assert.equal((await store.getOffer(row.id)).draft.grok.listPrice, 450000);
+  const page = await (await fetch(`${s.base}?location_id=${l}&address=${encodeURIComponent(HOUSE)}`)).json();
+  assert.equal(page.job.numbers.listPrice, 450000);
+
+  const m = loc();
+  const second = (await start(m)).job;
+  await finish(s, second, { list_price: undefined });
+  assert.equal((await finish(s, second, { list_price: undefined })).error, false, "asked once; the run isn't lost over it");
+  const third = (await start(loc())).job;
+  assert.equal((await finish(s, third, { list_price: undefined, rehab_notes: "Listed active at $375K. Kitchen, roof" })).error, false, "its notes say it");
 });

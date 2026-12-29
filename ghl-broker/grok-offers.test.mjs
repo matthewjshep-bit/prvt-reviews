@@ -109,8 +109,8 @@ const ADDRESS = "2210 Quarry Ave N, Shoreline, WA 98133";
 let k = 0;
 const drafted = (over = {}) => store.createOffer({ locationId: LOC, contactId: "a1", contactName: "Dana Invented", address: ADDRESS, status: "draft", cashAmount: null, createdAt: new Date(START - HOUR).toISOString(),
   autoUnderwrite: { jobId: `g-${++k}`, held: ["ready for your comps — you price it"], draftOnly: true, message: "2210 Quarry Ave N needs a roof", startedAt: new Date(START - HOUR).toISOString() },
-  draft: { inputs: { address: ADDRESS, askingPrice: 0 }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000 } }, ...over });
-const grok = (over) => ({ inputs: { address: ADDRESS }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000, ...over } });
+  draft: { inputs: { address: ADDRESS, askingPrice: 0 }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000, listPrice: 0 } }, ...over });
+const grok = (over) => ({ inputs: { address: ADDRESS }, grok: { jobId: "v1", arv: 500000, rehab: 60000, offer: 300000, listPrice: 0, ...over } });
 const go = (over = {}) => router.sendGrokOffers({ client, locationId: LOC, now: Date.now(), ...over });
 const texts = () => left.filter((m) => m.type === "SMS"), emails = () => left.filter((m) => m.type === "Email");
 
@@ -273,7 +273,7 @@ test("the drafts that aren't Grok's to price stay drafts", async () => {
     "no rehab": { draft: grok({ rehab: null }) },
     "no ARV": { draft: grok({ arv: null }) },
     "nothing to offer": { draft: grok({ arv: 90000 }) },
-    "over their asking price": { draft: { ...grok(), inputs: { address: ADDRESS, askingPrice: 310000 } } },
+    "over their asking price": { draft: { ...grok(), inputs: { address: ADDRESS, askingPrice: 290000 } } },
     "you've started": { draft: { ...grok(), letterTerms: [], inputs: { address: ADDRESS, arv: "480,000" } } },
     "luxury": { asset: { type: "sfr", lane: "luxury" } },
     "no town": { address: "2210 Quarry Ave N" },
@@ -409,4 +409,52 @@ test("a house that already has an offer, or one we passed on, is left alone", ()
   assert.equal(threadHold({ drafts, offer, book: [{ id: "o", address: "99 Quarry Ave N, Shoreline, WA", status: "sent" }] }), null);
   assert.match(threadHold({ drafts: [{ ...drafts[0], inbound: "2210 is a tear down, sell to a builder" }], offer }).why, /land/);
   assert.equal(threadHold({ drafts: [{ ...drafts[0], status: "scheduled" }], offer }).wait, true);
+});
+
+test("an offer went out over the Zillow asking price because nobody had told the app what it was", async () => {
+  // 300,000 by the formula each time.
+  const one = async (over, settings = ON) => {
+    await fresh(settings);
+    await said("2210 Quarry Ave N needs a roof");
+    const d = await drafted({ draft: grok(over) });
+    const r = await go();
+    return { r, why: r.rows[0].why, o: await store.getOffer(d.id) };
+  };
+  const over = await one({ listPrice: 280000 });
+  assert.match(over.why, /above the \$280,000 list price/);
+  const inNotes = await one({ listPrice: undefined, notes: "Rough 1918 home (listed $280K, 14 photos)." });
+  assert.match(inNotes.why, /above the \$280,000 list price/);
+  const unknown = await one({ listPrice: undefined, notes: "Dated kitchen." });
+  assert.match(unknown.why, /asking price/);
+  assert.equal(left.length, 0);
+
+  const near = await one({ listPrice: 310900 });
+  assert.equal(near.r.sent, 1, near.why);
+  assert.equal(near.o.cashAmount, 279500, "90% of their price, not our 300,000");
+  assert.match(texts()[0].message, /279[,.]?5/);
+  const far = await one({ listPrice: 450000 });
+  assert.equal(far.o.cashAmount, 300000);
+});
+
+test("the agent's ask and Zillow's price differ; the offer stays under the lower one", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  await drafted({ draft: { ...grok({ listPrice: 320000 }), inputs: { address: ADDRESS, askingPrice: 400000 } } });
+  assert.equal((await go()).sent, 1);
+  assert.equal((await rows())[0].cashAmount, 288000);
+});
+
+test("an offer made before the rule and stopped on its way is checked against the asking price too", async () => {
+  await fresh(ON);
+  who = { tags: ["agent"], dnd: true };
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted();
+  await go();
+  who = { tags: ["agent"] };
+  const o = await store.getOffer(d.id);
+  await store.updateOffer(d.id, { ...o, snapshot: { ...o.snapshot, grok: { ...o.snapshot.grok, listPrice: 280000 } } });
+  const r = await go({ ids: [d.id] });
+  assert.equal(r.sent, 0);
+  assert.match(r.rows[0].why, /list price/);
+  assert.equal(left.length, 0);
 });

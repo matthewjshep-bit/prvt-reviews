@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkVisualComp, goodReason, latestComps, normalizeSubject, normalizeVisualComp, visualVerdict } from "./visual-underwrite.js";
+import { checkVisualComp, goodReason, latestComps, normalizeSubject, normalizeVisualComp, visualVerdict , listingOf} from "./visual-underwrite.js";
 import { bigBarrierLines } from "./same-side.js";
 
 const NOW = Date.parse("2026-12-28T20:00:00Z");
@@ -78,4 +78,26 @@ test("a house sent twice is one comp, and the verdict needs a pass, coverage and
   assert.equal(visualVerdict({ comps: [{ verdict: "passed" }], mapViews: 1 }).status, "review");
   assert.equal(visualVerdict({ comps: [{ verdict: "passed" }, { verdict: "review" }], mapViews: 6 }).status, "review");
   assert.equal(visualVerdict({ comps: [], mapViews: 6 }).status, "review");
+});
+
+test("the list price is read out of Grok's notes when it wasn't given by itself", () => {
+  const price = (notes) => listingOf({ notes }).price ?? null;
+  for (const [notes, want] of [
+    ["Listed for sale at $475K (listed 2026-10-14) as a fixer.", 475000],
+    ["Rough/dated 1918 home (listed $220K, 14 photos).", 220000],
+    ["Listed active at $375K as-is 'Fixer' (cut from $389,990 on 12/22).", 375000],
+    ["Subject is actively listed at $469,999 and mostly updated", 469999],
+    ["Listing (pending at $459K since 2026-12-07; 37 photos)", 459000],
+    ["Listed at $1.25M.", 1250000],
+    ["Dated kitchen (new kitchen ~$20K)", null],
+    ["Listed as Fixer (29 photos). New kitchen $45K", null],
+    ["Listed for rent at $2,400 a month", null],
+    ["Listed, Zestimate $500K", null],
+  ]) assert.equal(price(notes), want, notes);
+  for (const notes of ["Off market. Kitchen dated.", "Nobody has seen the condition. Off market with one exterior photo only", "Not for sale. Old kitchen", "Off market; last listed at $300K in 2017"])
+    assert.deepEqual(listingOf({ notes }), { offMarket: true }, notes);
+  assert.deepEqual(listingOf({ notes: "Matched to two off market comps" }), {});
+  assert.deepEqual(listingOf({ listPrice: 0, notes: "listed $220K" }), { offMarket: true });
+  assert.deepEqual(listingOf({ listPrice: 300000 }), { price: 300000 });
+  assert.deepEqual(listingOf(null), {});
 });

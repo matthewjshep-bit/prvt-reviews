@@ -131,7 +131,7 @@ export async function feedOffer({ store, job }) {
       if (!d || (was.status !== "draft" && !quiet) || startedByPerson({ ...was, status: "draft" }) || (d.grok?.jobId === job.id && (d.grok.rehab ?? null) === (n.rehab ?? null))
         || was.asset?.lane === "luxury" || was.underwriteModel) break;
       const offer = visualOffer({ address: was.address, arv: n.arv, rehab: n.rehab, askingPrice: d.inputs?.askingPrice, settings });
-      const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString(), ...(n.rehabFrom ? { rehabFrom: n.rehabFrom } : {}), ...(n.said != null ? { said: n.said } : {}) };
+      const grok = { jobId: job.id, arv: n.arv, rehab: n.rehab, notes: n.notes, offer, at: new Date().toISOString(), ...(n.rehabFrom ? { rehabFrom: n.rehabFrom } : {}), ...(n.said != null ? { said: n.said } : {}), ...(n.listPrice != null ? { listPrice: n.listPrice } : {}) };
       const next = { ...was, draft: { ...d, grok } };
       if (quiet ? await store.updateOffer(was.id, next) : await store.replaceReviewDraft(was, next)) { fed++; break; }
     }

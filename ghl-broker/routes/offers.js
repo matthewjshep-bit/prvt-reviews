@@ -5852,7 +5852,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
 
   // Offers on Grok's numbers (grok-offers.js): every tick for new houses, and a
   // person's own list for older ones. POST { ids, dryRun } — a dry run unless dryRun: false.
-  const grokForm = (o, n) => ({ contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking },
+  const grokForm = (o, n) => ({ contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking, ...(n.capped ? { priceOverride: n.amount } : {}) },
     snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } });
   router.sendGrokOffers = async ({ client, locationId, now = Date.now(), ids = null, dryRun = false }) => {
     const saved = (await store.getOfferSettings(locationId)) || {};

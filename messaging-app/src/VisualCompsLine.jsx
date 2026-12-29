@@ -72,6 +72,7 @@ export default function VisualCompsLine({ address, lat, lng, onArrived, figures 
           <span>
             Grok's numbers: ARV {numbers.arv ? fmtMoney(numbers.arv) : "not given"}, repairs {numbers.rehab == null ? "not given" : fmtMoney(numbers.rehab)}{numbers.said != null && numbers.said !== numbers.rehab ? ` (Grok said ${fmtMoney(numbers.said)})` : ""}
             {numbers.offer != null && <>. Your formula gave <b>{fmtMoney(numbers.offer)}</b></>}
+            {numbers.listPrice > 0 && <>. Listed at {fmtMoney(numbers.listPrice)}</>}
             {numbers.notes && <span className="block text-slate-500">Repairs: {numbers.notes}</span>}
           </span>
           {onNumbers && !same && (

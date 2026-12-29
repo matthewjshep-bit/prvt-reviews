@@ -1920,7 +1920,10 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
 - **Which drafts.** An unpriced draft an agent's words made, created since the switch went on (`since` is the broker's stamp), with
   Grok's ARV and rehab both there. Older ones go by themselves only with `older: true` ("Older houses too"), or by id: `POST /api/offers/automations/grok-offers { ids, dryRun: false }`; the
   same call without `dryRun: false` lists what would go and why the rest wouldn't.
-- **The number** is the saved formula's, nothing else. Held when it is over 90% of a known asking price.
+- **The number** is the saved formula's, kept under the asking price (`underAsking`). Grok sends the list price with its numbers
+  (`list_price` on `finish_job`, 0 when it isn't for sale; asked once more if it leaves it out; `listingOf` reads it from the notes of older runs).
+  Against the lowest of that and what the agent said: over 90% goes out at 90%, over the whole asking price waits for a person
+  because the comps are off, and so does a house whose asking price nobody knows.
 - **Stays a draft:** no ARV or no rehab, a draft a person started, luxury lots, income and land models, not single-family, an
   incomplete address, or an agent who called it land, a development site, a teardown or a gut job.
 - **The thread:** they must have written back, and last as an agent; no reply waiting; no earlier offer or outcome on the house;
