@@ -408,6 +408,11 @@ test("houses closed only because nobody wrote were never looked at; now they are
   const L = loc();
   await store.saveOfferSettings(L, FORMULA);
   const quiet = await uwDraft(L, "10 Birch St, Kent, WA 98031", closed("held 14 days and nothing since"));
+  const quietBy = (by) => ({ code: "quiet", by, at: new Date().toISOString() });
+  await uwDraft(L, "11 Birch St, Kent, WA 98031", closed("held 14 days and nothing since", { passReason: quietBy("held-sweep"), passNote: { status: "off" } }));
+  await uwDraft(L, "12 Birch St, Kent, WA 98031", { ...closed(""), retired: { by: "needs-matt", reason: "no price three working days after it landed in Needs Matt" }, passReason: quietBy("needs-matt"), passNote: { status: "off" } });
+  for (const [n, status] of [[13, "sent"], [14, "due"], [15, "drafted"]])
+    await uwDraft(L, `${n} Birch St, Kent, WA 98031`, closed("held 14 days and nothing since", { passReason: quietBy("held-sweep"), passNote: { status } }));
   await uwDraft(L, "20 Birch St, Kent, WA 98031", closed("we told them we're passing on this house"));
   await uwDraft(L, "30 Birch St, Kent, WA 98031", closed("they unsubscribed"));
   await uwDraft(L, "40 Birch St, Kent, WA 98031", { status: "we_passed" });
@@ -415,8 +420,10 @@ test("houses closed only because nobody wrote were never looked at; now they are
   await uwDraft(L, "50 Birch St, Kent, WA", { status: "sent", cashAmount: 250000 });
   assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 0, "not until older houses are on");
   await store.saveOfferSettings(L, { ...FORMULA, grokOffers: { enabled: true, older: true } });
-  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 1);
-  await finish(s, (await store.listVisualJobs(L, {}))[0]);
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 3);
+  const looked = await store.listVisualJobs(L, {});
+  assert.deepEqual(looked.map((j) => j.address.split(" ")[0]).sort(), ["10", "11", "12"], "never one whose agent was told we pass");
+  await finish(s, looked.find((j) => j.address.startsWith("10 ")));
   const o = await store.getOffer(quiet.id);
   assert.deepEqual([o.status, o.draft.grok.arv], ["we_passed", 500000]);
 });

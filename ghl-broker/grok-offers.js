@@ -99,7 +99,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         let offer = await store.getOffer(lean.id);
         if (!offer) { row.why = "gone"; continue; }
         // Closed only for going quiet: read as the draft it was, and reopened by the offer itself.
-        if (closedForQuiet(offer)) { const { retired: _r, statusNote: _n, ...was } = offer; offer = { ...was, status: "draft" }; }
+        if (closedForQuiet(offer)) { const { retired: _r, statusNote: _n, passReason: _p, passNote: _t, ...was } = offer; offer = { ...was, status: "draft" }; }
         const published = Boolean(offer.grokOffer);
         const n = published ? { amount: offer.cashAmount } : grokNumber(offer, saved);
         row.why = (published ? "" : draftHold(offer)) || n.why || "";

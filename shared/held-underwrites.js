@@ -227,13 +227,19 @@ const OPEN_ELSEWHERE = new Set(["draft", "new", "sent", "countered"]);
 const QUIET_PASS = /^(turnkey per the agent|held \d+ days and nothing since|we asked for their read a week ago|our ask for their numbers (never went out|didn't go out))/i;
 
 /**
- * closedForQuiet(offer) → true when the nightly sweep closed a house only because nobody spoke
- * about it, and no number of ours ever went out. Grok Bot still looks at those (Matt, 2026-12-29:
- * "go back the 2 months and run and send where we can"). They stay closed until an offer leaves.
+ * closedForQuiet(offer) → true when a machine closed a house only because nobody spoke about it
+ * or nobody priced it, no number of ours went out, and the agent was never told we're passing.
+ * Grok Bot still looks at those (Matt, 2026-12-29: "go back the 2 months and run and send where
+ * we can"). They stay closed until an offer leaves. A pass note sent, or on its way, is our word.
  */
+const QUIET_CLOSE = { "held-sweep": /^held \d+ days and nothing since/i, "needs-matt": /^no price three (working )?days after/i };
 export function closedForQuiet(offer = null) {
-  return effectiveStatus(offer) === "we_passed" && !offer.deal && !(Number(offer.cashAmount) > 0) && !offer.passReason
-    && offer.retired?.by === "held-sweep" && /^held \d+ days and nothing since/i.test(offer.retired.reason || "") && offer.asset?.lane !== "luxury";
+  const r = offer?.retired;
+  return effectiveStatus(offer) === "we_passed" && !offer.deal && !(Number(offer.cashAmount) > 0)
+    && !(offer.sends || []).length && !offer.floatSentAt && offer.asset?.lane !== "luxury"
+    && Boolean(QUIET_CLOSE[r?.by]?.test(r.reason || ""))
+    && (!offer.passReason || (offer.passReason.code === "quiet" && offer.passReason.by === r.by))
+    && [undefined, "off"].includes(offer.passNote?.status);
 }
 
 /**

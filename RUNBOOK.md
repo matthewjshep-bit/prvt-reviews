@@ -1929,9 +1929,10 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
 - **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
   stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
 - The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`.
-- **Houses closed only for going quiet** (`closedForQuiet`: the nightly sweep's "held N days and nothing since", no number ever sent),
-  made in the last 60 days with a full address: with `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an
-  offer goes; the offer reopens the row. We passed, sold, opted out and every other close stays closed.
+- **Houses closed only for going quiet** (`closedForQuiet`: the nightly sweep's "held N days and nothing since", or "no price three
+  working days" in Needs Matt), with no number sent and **no pass note sent or waiting**, made in the last 60 days with a full address: with
+  `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an offer goes; the offer reopens
+  the row. An agent we told we're passing isn't offered on by itself; every other close stays closed too.
 
 ### Bricked.ai on the draft, and the number it may send (2026-10-28, rehab fixed 2026-11-04)
 
