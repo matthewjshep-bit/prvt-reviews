@@ -5,7 +5,7 @@
 import { fmtMoney } from "@shared/offer-calc.js";
 import { DEAD_STATUSES, REVIVABLE_STATUSES, effectiveStatus, priceAgreed } from "@shared/offer-status.js";
 import { houseKey } from "@shared/current-offer.js";
-import { restoredInputs } from "./offer-autosave.js";
+import { grokOf, restoredInputs } from "./offer-autosave.js";
 import { needLabel } from "./needs-view.js";
 import { statusWord } from "./offer-place.js";
 
@@ -16,10 +16,12 @@ const street = (o) => String(o?.address || "").split(",")[0].trim() || "this hou
  * draftFigures(offer) → { arv, repairs, asking, ours }
  * A draft's saved numbers, the ones the editor opens on (restoredInputs), so
  * the pane and the editor never show two different ARVs. 0 when not given.
+ * `formula`: what the formula gave on Grok's numbers, until a person saves a price.
  */
 export function draftFigures(offer) {
   const f = restoredInputs({ restore: offer, snap: offer?.draft || null });
-  return { arv: num(f.arv), repairs: num(f.repairs), asking: num(f.askingPrice), ours: Number(offer?.cashAmount) || 0 };
+  return { arv: num(f.arv), repairs: num(f.repairs), asking: num(f.askingPrice), ours: Number(offer?.cashAmount) || 0,
+    ...(grokOf({ restore: offer, snap: offer?.draft || null })?.offer > 0 ? { formula: offer.draft.grok.offer } : {}) };
 }
 
 /**

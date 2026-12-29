@@ -41,7 +41,7 @@ import OfferDetailModal, { RehabScope } from "./OfferDetailModal.jsx";
 import { CurrentPill, PaperHeldBanner, StatusMenu, StatusPill } from "./ui.jsx";
 import { UnderContractConfirm } from "./UnderContract.jsx";
 import { annotateCurrent, houseKey, rowOnHouse } from "@shared/current-offer.js";
-import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, savedRehab, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, sendWaitsLine } from "./offer-autosave.js";
+import { DRAFT_DELAY_MS, createAutosaver, createLetterWatch, hasPaper, namesAHouse, saveKindFor, restoredInputs, restoredSnap, savedRehab, pricedSettings, editorSettings, restoredUnderwriteMode, engineOf, visualInputs, sendWaitsLine } from "./offer-autosave.js";
 import { buyerLine, publishError, repairGuideLine, saveHint, scopeOnFile, sendNeeds, signedMoney } from "./offer-form-lines.js";
 import { onOfferChanged } from "./offer-sync.js";
 import { modeWords } from "./page-words.js";
@@ -1261,6 +1261,8 @@ function OfferEditor({ settings, initialContactId, initialContactName = "", init
     ...(bricked ? { bricked } : {}),
     // The engine's read stays beside the numbers; you've saved over its figures.
     ...(engine ? { engine, engineApplied: true } : {}),
+    // Grok's numbers opened the form; what you save is yours.
+    ...(snap?.grok ? { grok: snap.grok, grokApplied: true } : {}),
   });
   const draftBody = () => ({ ...formSnapshot(), cashPreview: calc?.offers?.cash?.amount ?? null });
 
@@ -1776,6 +1778,14 @@ function OfferEditor({ settings, initialContactId, initialContactName = "", init
         initialState={snap?.comps || undefined}
         onStateChange={reportPaneState("comps", compsStateRef)}
         onUseArv={(arv) => setInputs((s) => ({ ...s, arv: Number(arv).toLocaleString("en-US") }))}
+        figures={{ arv: inputs.arv, repairs: inputs.repairs }}
+        // Grok's ARV and rehab: a click takes both, and a run that finishes
+        // while the form is open fills only what's blank.
+        onVisualNumbers={(numbers, { blanksOnly = false } = {}) => setInputs((s) => {
+          const v = visualInputs(numbers);
+          if (blanksOnly) for (const k of Object.keys(v)) if (String(s[k] || "").trim()) delete v[k];
+          return { ...s, ...v };
+        })}
         checks={uwChecks}
         remarks={snap?.rehab?.listing?.remarks || ""}
       />

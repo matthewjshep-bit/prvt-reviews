@@ -240,3 +240,24 @@ test("Postgres keeps a Luxury stage per side and never wipes a saved name with a
   assert.equal(typeof e.updatedAt,"string");
   assert.equal((await s.listLuxuryTracker(locationId)).length,2);
 });
+
+test("visual comp jobs on Postgres: one live job a house, comps sent at once all land, claimed once", { skip }, async () => {
+  const s = await pg();
+  const job = { locationId: LOC, address: "9 Visual Way, Sultan, WA 98294", addressKey: `visual-${LOC}`, contactId: "agent-v", doc: { lat: 47.8, lng: -121.7, comps: [] } };
+  const made = await Promise.all([s.createVisualJob(job), s.createVisualJob(job)]);
+  assert.deepEqual(made.map((m) => m.created).sort(), [false, true]);
+  const { id } = made[0].job;
+  assert.equal(made[1].job.id, id);
+  assert.equal(await s.addVisualComp(id, { address: "early" }, 3), null, "not running yet");
+  assert.equal((await s.moveVisualJob(id, ["queued"], "running")).status, "running");
+  const counts = await Promise.all([1, 2, 3, 4].map((x) => s.addVisualComp(id, { address: `${x} A St`, note: "it's \"quoted\"" }, 3)));
+  assert.deepEqual(counts.filter(Boolean).sort(), [1, 2, 3]);
+  assert.equal(await s.moveVisualJob(id, ["queued"], "failed"), null, "only from the state named");
+  assert.equal((await s.listVisualJobs(LOC, { active: true, addressKey: job.addressKey })).length, 1);
+  const done = await s.moveVisualJob(id, ["running"], "done", { mapViews: 6 });
+  assert.deepEqual([done.doc.comps.length, done.doc.mapViews, done.doc.lat], [3, 6, 47.8]);
+  assert.equal((await s.listVisualJobs(LOC, { since: new Date(Date.now() + 60000).toISOString() })).length, 0);
+  assert.equal((await s.claimVisualJobs(LOC, job.addressKey)).length, 1);
+  assert.equal((await s.claimVisualJobs(LOC, job.addressKey)).length, 0);
+  assert.equal((await s.createVisualJob(job)).created, true, "a finished house can be looked at again");
+});

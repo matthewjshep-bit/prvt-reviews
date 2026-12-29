@@ -404,7 +404,7 @@ export function OfferPanelBody({ offer, siblings = [], item = {}, loading = fals
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         {draft
-          ? <Figure label="Our price" value={ours > 0 ? `${money(ours)}, not sent` : "Not priced yet"} strong={ours > 0} />
+          ? <Figure label="Our price" value={ours > 0 ? `${money(ours)}, not sent` : saved.formula ? `${money(saved.formula)} from Grok's numbers, not checked` : "Not priced yet"} strong={ours > 0 || Boolean(saved.formula)} />
           : <OurOffer key={offer.id} offer={offer} onRequote={onRequote} seed={meet?.offerId === offer.id ? meet : null} />}
         <Figure label="Asking" value={money(asking)} strong />
         {counter && <Figure label="Their counter" value={money(counter.amount)} tone="text-violet-800" />}

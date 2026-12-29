@@ -424,3 +424,11 @@ test("an old offer keeps its heavy level when a save leaves the repairs the leve
   expect(pickedRehabLevel({ snapshot: { rehab: savedRehab(old, "100,000") } })).toBe("heavy");
   expect(pickedRehabLevel({ snapshot: { rehab: savedRehab({ bucket: "medium", bucketAmount: 55000 }, "55,000") } })).toBe("medium");
 });
+
+test("a draft opens on Grok's ARV and repairs until a person saves it", () => {
+  const draft = { inputs: { address: "8 Fern Ct, Kent, WA 98030", arv: 0, repairs: 0, askingPrice: 300000 }, grok: { jobId: "j1", arv: 500000, rehab: 0, offer: 335000 } };
+  const row = { id: "d-g", status: "draft", address: "8 Fern Ct, Kent, WA 98030", draft };
+  expect(restoredInputs({ restore: row, snap: draft })).toMatchObject({ arv: "500,000", repairs: "0", askingPrice: 300000, priceOverride: "" });
+  const saved = { ...draft, grokApplied: true, inputs: { ...draft.inputs, arv: "450,000", repairs: "" } };
+  expect(restoredInputs({ restore: { ...row, draft: saved }, snap: saved })).toMatchObject({ arv: "450,000", repairs: "" });
+});

@@ -393,6 +393,11 @@ export const setCaptureTarget = (address, lat, lng) =>
 // Take every capture belonging to this property (and clear them server-side).
 export const claimCompCaptures = (address) =>
   post(`/api/offers/comps/claim`, { address }).then((r) => r.captures || []);
+// Visual comps (Grok Bot): the latest run on a house, and starting one by hand.
+export const getVisualComps = (address) =>
+  fetch(`${API_BASE}/api/visual-underwrite?${locq()}&address=${encodeURIComponent(address)}`).then(j);
+export const startVisualComps = (address, lat, lng) =>
+  post(`/api/visual-underwrite`, { address, lat, lng });
 export const getCompBookmarklet = () =>
   fetch(`${API_BASE}/api/offers/comps/bookmarklet?${locq()}`).then(j);
 export const regenerateCompToken = () =>

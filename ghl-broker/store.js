@@ -411,6 +411,13 @@ function inMessageLane(d,lane) {
   return lane==="luxury" ? luxury : lane==="agents" ? !luxury : true;
 }
 
+const VISUAL_LIVE = ["queued", "running", "checking"];
+const VISUAL_COLS = "id, location_id, address, address_key, contact_id, offer_id, status, doc, claimed_at, created_at, updated_at";
+const visualRow = (r) => ({
+  id: r.id, locationId: r.location_id, address: r.address, addressKey: r.address_key, contactId: r.contact_id, offerId: r.offer_id, status: r.status, doc: r.doc || {},
+  claimedAt: r.claimed_at ? new Date(r.claimed_at).toISOString() : null, createdAt: new Date(r.created_at).toISOString(), updatedAt: new Date(r.updated_at).toISOString(),
+});
+
 const pgStore = {
   // `onSchema(result)` hears how the migration went as soon as it is known,
   // before the slower backfills below: the broker records a failure under
@@ -1521,6 +1528,62 @@ const pgStore = {
     return rows;
   },
 
+  /* ---- visual comps (ghl-broker/visual-underwrite.js) ---- */
+  async createVisualJob({ locationId, address, addressKey, contactId = null, offerId = null, doc = {} }) {
+    const { rows } = await query(
+      `insert into visual_jobs (id, location_id, address, address_key, contact_id, offer_id, doc)
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (location_id, address_key) where status in ('queued', 'running', 'checking') do nothing
+       returning ${VISUAL_COLS}`,
+      [uuid(), locationId, address, addressKey, contactId, offerId, doc]
+    );
+    if (rows[0]) return { job: visualRow(rows[0]), created: true };
+    return { job: (await this.listVisualJobs(locationId, { addressKey }))[0] || null, created: false };
+  },
+  async getVisualJob(id) {
+    const { rows } = await query(`select ${VISUAL_COLS} from visual_jobs where id = $1`, [id]);
+    return rows[0] ? visualRow(rows[0]) : null;
+  },
+  async listVisualJobs(locationId, { since = null, addressKey = null, active = false } = {}) {
+    const { rows } = await query(
+      `select ${VISUAL_COLS} from visual_jobs
+       where location_id = $1 and ($2::timestamptz is null or created_at >= $2) and ($3::text is null or address_key = $3)
+         and (not $4::boolean or status in ('queued', 'running', 'checking'))
+       order by created_at desc limit 5000`,
+      [locationId, since, addressKey, active]
+    );
+    return rows.map(visualRow);
+  },
+  // Appended in one statement, so two comps sent at once both land. Null when
+  // the job isn't running or is full.
+  async addVisualComp(id, comp, max) {
+    const { rows } = await query(
+      `update visual_jobs set updated_at = now(),
+         doc = jsonb_set(doc, '{comps}', coalesce(doc->'comps', '[]'::jsonb) || jsonb_build_array($2::jsonb))
+       where id = $1 and status = 'running' and jsonb_array_length(coalesce(doc->'comps', '[]'::jsonb)) < $3
+       returning jsonb_array_length(doc->'comps') as n`,
+      [id, JSON.stringify(comp), max]
+    );
+    return rows[0] ? Number(rows[0].n) : null;
+  },
+  async moveVisualJob(id, from, to, patch = {}) {
+    const { rows } = await query(
+      `update visual_jobs set status = $3, doc = doc || $4::jsonb, updated_at = now()
+       where id = $1 and status = any($2::text[]) returning ${VISUAL_COLS}`,
+      [id, from, to, JSON.stringify(patch)]
+    );
+    return rows[0] ? visualRow(rows[0]) : null;
+  },
+  // The Comps pane takes a finished job's comps once.
+  async claimVisualJobs(locationId, addressKey) {
+    const { rows } = await query(
+      `update visual_jobs set claimed_at = now()
+       where location_id = $1 and address_key = $2 and status in ('done', 'review') and claimed_at is null returning ${VISUAL_COLS}`,
+      [locationId, addressKey]
+    );
+    return rows.map(visualRow);
+  },
+
   /* ---- lot owners (the luxury teardown lane, ghl-broker/lot-finder.js) ---- */
   // Lifecycle in columns, the parcel and the phones in doc; a weekly re-pull
   // never undoes a trace or an import.
@@ -2153,6 +2216,7 @@ const fileStore = (() => {
       data.gatekeepers = data.gatekeepers || {};
       data.gatekeeperHooks = data.gatekeeperHooks || {};
       data.lotOwners = data.lotOwners || {};
+      data.visualJobs = data.visualJobs || {};
       data.lotBuilders = data.lotBuilders || {};
       data.luxuryTracker = data.luxuryTracker || {};
       data.jobCursors = data.jobCursors || {};
@@ -3162,6 +3226,53 @@ const fileStore = (() => {
         .filter((h) => h.locationId === locationId && (!gkKey || h.gkKey === gkKey))
         .sort((a, b) => String(b.firstSeen).localeCompare(String(a.firstSeen)))
         .slice(0, limit);
+    },
+
+    /* ---- visual comps ---- */
+    async createVisualJob({ locationId, address, addressKey, contactId = null, offerId = null, doc = {} }) {
+      ensure();
+      const live = Object.values(data.visualJobs).find((j) => j.locationId === locationId && j.addressKey === addressKey && VISUAL_LIVE.includes(j.status));
+      if (live) return { job: structuredClone(live), created: false };
+      const at = nowIso();
+      const job = { id: uuid(), locationId, address, addressKey, contactId, offerId, status: "queued", doc: structuredClone(doc), claimedAt: null, createdAt: at, updatedAt: at };
+      data.visualJobs[job.id] = job;
+      persist();
+      return { job: structuredClone(job), created: true };
+    },
+    async getVisualJob(id) {
+      ensure();
+      return data.visualJobs[id] ? structuredClone(data.visualJobs[id]) : null;
+    },
+    async listVisualJobs(locationId, { since = null, addressKey = null, active = false } = {}) {
+      ensure();
+      return Object.values(data.visualJobs)
+        .filter((j) => j.locationId === locationId && (!since || j.createdAt >= since) && (!addressKey || j.addressKey === addressKey) && (!active || VISUAL_LIVE.includes(j.status)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((j) => structuredClone(j));
+    },
+    async addVisualComp(id, comp, max) {
+      ensure();
+      const j = data.visualJobs[id];
+      if (j?.status !== "running" || (j.doc.comps || []).length >= max) return null;
+      j.doc.comps = [...(j.doc.comps || []), structuredClone(comp)];
+      j.updatedAt = nowIso();
+      persist();
+      return j.doc.comps.length;
+    },
+    async moveVisualJob(id, from, to, patch = {}) {
+      ensure();
+      const j = data.visualJobs[id];
+      if (!j || !from.includes(j.status)) return null;
+      Object.assign(j, { status: to, doc: { ...j.doc, ...structuredClone(patch) }, updatedAt: nowIso() });
+      persist();
+      return structuredClone(j);
+    },
+    async claimVisualJobs(locationId, addressKey) {
+      ensure();
+      const mine = Object.values(data.visualJobs).filter((j) => j.locationId === locationId && j.addressKey === addressKey && ["done", "review"].includes(j.status) && !j.claimedAt);
+      for (const j of mine) j.claimedAt = nowIso();
+      if (mine.length) persist();
+      return mine.map((j) => structuredClone(j));
     },
 
     /* ---- lot owners ---- */

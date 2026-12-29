@@ -751,3 +751,28 @@ test("the outbox preview always says how many replies wait for you and whether o
   await store.saveOfferSettings(LOC, PROD);
   assert.equal((await api("GET", "/automations/conversation?preview=1")).body.ownersPaused, false);
 });
+
+test("with automatic pricing off, a house an agent names still goes for visual comps, and a person's own run doesn't", async () => {
+  await fresh();
+  const asked = [];
+  const before = globalThis.fetch;
+  globalThis.fetch = async (input, init) => (String(input?.url || input).includes("geocoding.geo.census.gov")
+    ? json({ result: { addressMatches: [{ matchedAddress: "14416 369TH AVE SE, SULTAN, WA, 98294", coordinates: { x: -121.7, y: 47.86 }, addressComponents: { zip: "98294", city: "SULTAN", state: "WA", streetName: "369TH", suffixType: "AVE" } }] } })
+    : before(input, init));
+  try {
+    const go = async (contactId, origin) => {
+      const { job } = await startUnderwrite({ client, locationId: LOC, saved: PROD, store, contactId, message: "", address: "14416 369th Ave SE, Sultan, WA 98294", origin,
+        deps: { visualFromAgent: (a) => { asked.push(a); } } });
+      await until(() => job.finishedAt);
+      return job;
+    };
+    const job = await go("agent-1", "workflow");
+    assert.equal(job.manual, true);
+    assert.ok(job.offerId, "the Price it row is made as before");
+    assert.equal(asked.length, 1);
+    assert.deepEqual([asked[0].lat, asked[0].lng, asked[0].contactId], [47.86, -121.7, "agent-1"]);
+    await go("agent-2", "operator");
+    assert.equal(asked.length, 1);
+    assert.deepEqual(bought, []);
+  } finally { globalThis.fetch = before; }
+});

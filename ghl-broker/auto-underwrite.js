@@ -35,6 +35,7 @@ import { pullComps } from "./comps-pull.js";
 import { geocodeAddress, atLeast, precisionRank, PRECISION } from "./geocode.js";
 import { pullZillowComps, pullZillowActives, filterByUnits, streetKey, mergeFacts } from "./comps-zillow.js";
 import { checkSite, fetchBarriers } from "./site-context.js";
+import { visualFromAgent } from "./visual-underwrite.js";
 import { checksFor, buyerView, checksLines, summarizeChecks } from "./shared/underwrite-checks.js";
 import { withAllowance } from "./shared/rehab-checks.js";
 import { calibrate } from "./shared/calibration.js";
@@ -1915,6 +1916,13 @@ async function runUnderwrite(job, ctx) {
   // The thread passed on it, or is still asking its one question: nothing to
   // price, and no comps bought for it.
   if (await stopForThread(job, ctx, extraction.address)) return;
+
+  // Visual comps (visual-underwrite.js, 2026-12-28): Grok Bot looks at the map
+  // beside this run, whichever way it is priced. Off unless
+  // VISUAL_UNDERWRITE_ENABLED; it never holds up or changes the run.
+  if (!job.fill && !job.quiet && !job.reviewOnly && job.origin !== "operator" && resolved?.precision === "address") {
+    (deps?.visualFromAgent || visualFromAgent)({ store, locationId, address: extraction.address, lat: resolved.lat, lng: resolved.lng, contactId: job.contactId });
+  }
 
   /* --- 1a. automatic pricing is off: a row for a person to price (2026-12-16) --- */
   if (job.manual) {

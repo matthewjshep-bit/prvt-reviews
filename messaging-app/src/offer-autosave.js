@@ -127,6 +127,22 @@ export function engineOf({ restore = null, snap = null } = {}) {
   return e && typeof e === "object" ? e : null;
 }
 
+/**
+ * grokOf({ restore, snap }) → Grok Bot's ARV and rehab on a draft nobody has priced
+ * ({ arv, rehab, notes, offer }, ghl-broker/visual-underwrite.js feedOffer), or null. Once a
+ * person saves the form (grokApplied) it opens on what they saved.
+ */
+export function grokOf({ restore = null, snap = null } = {}) {
+  const g = restore?.status === "draft" && !snap?.grokApplied && !engineOf({ restore, snap }) ? snap?.grok || restore?.draft?.grok : null;
+  return g && typeof g === "object" ? g : null;
+}
+
+/** visualInputs(numbers) → the form fields for Grok's numbers; a missing one is left out. */
+export const visualInputs = (g) => ({
+  ...(Number(g?.arv) > 0 ? { arv: fmtN(g.arv) } : {}),
+  ...(g?.rehab != null && Number.isFinite(Number(g.rehab)) ? { repairs: fmtN(g.rehab) || "0" } : {}),
+});
+
 /** restoredInputs({ restore, snap, initialAddress }) → the form's first inputs. */
 export function restoredInputs(args = {}) {
   const out = restoredInputsOf(args);
@@ -157,7 +173,8 @@ function restoredInputsOf({ restore = null, snap = null, initialAddress = "" } =
     ...(engineArv > 0 ? { arv: fmtN(engineArv) } : {}),
     ...(Number(engine.rehab) > 0 ? { repairs: fmtN(engine.rehab) } : {}),
   } : null;
-  if (snap?.inputs) return { ...BLANK_INPUTS, ...typedOnly(snap.inputs), ...(figures || fromEngine || {}) };
+  const grok = visualInputs(grokOf({ restore, snap }));
+  if (snap?.inputs) return { ...BLANK_INPUTS, ...typedOnly(snap.inputs), ...(figures || fromEngine || grok) };
   if (!restore && /,/.test(initialAddress)) return { ...BLANK_INPUTS, address: initialAddress };
   if (r) return { ...BLANK_INPUTS, address: r.calc.inputs.address || "", ...figures };
   // An income or land row with no saved workspace opens on its calc.inputs, as it always did.

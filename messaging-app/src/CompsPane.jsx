@@ -25,6 +25,7 @@ import { buyerView } from "@shared/underwrite-checks.js";
 import { similarityTitle, COMPS_RULES } from "./comps-copy.js";
 import { claimCompCaptures, geocode, getActives, getComps, postSiteCheck, setCaptureTarget, zillowUrl } from "./api.js";
 import BuyerViewPanel from "./BuyerViewPanel.jsx";
+import VisualCompsLine from "./VisualCompsLine.jsx";
 
 const INPUT_CLS =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
@@ -71,7 +72,7 @@ const MATCH_CLS = {
 // a hand-ticked chip mean the same thing.
 const ADJ_PRESETS = SITE_PRESETS;
 
-export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "" }) {
+export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSqft, setSqft: setSubjectSqft, onSubjectInfo, initialState, onStateChange, checks = null, remarks = "", figures = null, onVisualNumbers = null }) {
   const [state, setState] = useState(initialState?.result || null); // { subject:{lat,lng}, info, comps, estimate, enabled }
   // The buyer-view checks (shared/underwrite-checks.js), when switched on in
   // Settings: the street around the house (OpenStreetMap), today's listings
@@ -344,12 +345,14 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
   const addressRef = useRef(address);
   useEffect(() => { addressRef.current = address; }, [address]);
   const claimBusy = useRef(false);
+  const claimNow = useRef(() => {}); // a visual run that finishes while you're looking
   useEffect(() => {
     const refresh = () => {
       if (claimBusy.current) return;
       claimBusy.current = true;
       claimCaptures(addressRef.current?.trim()).catch(() => {}).finally(() => { claimBusy.current = false; });
     };
+    claimNow.current = refresh;
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     const beside = setInterval(() => {
       if (document.visibilityState === "visible" && !document.hasFocus()) refresh();
@@ -547,6 +550,9 @@ export default function CompsPane({ address, homeType, onUseArv, sqft: subjectSq
           The address changed since these comps loaded (they're for {state.loadedFor}) — hit <b>Load comps</b> to refresh.
         </div>
       )}
+
+      <VisualCompsLine address={address} lat={state?.subject?.lat} lng={state?.subject?.lng}
+        onArrived={() => claimNow.current()} figures={figures} onNumbers={onVisualNumbers} />
 
       {/* Captured comps stand on their own: you can build an ARV entirely from
           Zillow grabs without ever loading the provider's comps (or having a

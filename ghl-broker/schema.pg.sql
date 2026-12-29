@@ -609,3 +609,23 @@ create table if not exists luxury_tracker (
   updated_at   timestamptz not null default now(),
   primary key (location_id, side, key)
 );
+
+-- Visual comps (2026-12-28): one row per house sent to Grok Bot
+-- (ghl-broker/visual-underwrite.js). `doc` holds the comps it sent, our check
+-- of each, and the counts. At most one live job per house.
+create table if not exists visual_jobs (
+  id           uuid primary key,
+  location_id  text not null,
+  address      text not null,
+  address_key  text not null,
+  contact_id   text,
+  offer_id     text,
+  status       text not null default 'queued',  -- queued | running | checking | done | review | blocked | failed | timed_out
+  doc          jsonb not null default '{}'::jsonb,
+  claimed_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists visual_jobs_loc_idx on visual_jobs (location_id, created_at desc);
+create unique index if not exists visual_jobs_live_uniq
+  on visual_jobs (location_id, address_key) where status in ('queued', 'running', 'checking');

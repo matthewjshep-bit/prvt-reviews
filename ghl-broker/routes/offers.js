@@ -119,6 +119,7 @@ import { pullComps } from "../comps-pull.js";
 import { geocodeAddress } from "../geocode.js";
 import { pullZillowComps, pullZillowActives, mergeFacts, streetKey } from "../comps-zillow.js";
 import { checkSite, fetchBarriers, SIDES_MAX_RADIUS_MILES } from "../site-context.js";
+import { claimVisualComps } from "../visual-underwrite.js";
 import { checksFor, summarizeChecks, checksLines } from "../shared/underwrite-checks.js";
 import { similarity, milesBetween } from "../shared/comp-match.js";
 import { markSides } from "../shared/same-side.js";
@@ -1974,7 +1975,9 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // visible, where the distance chip and the trash button sort it out.
       const mine = all.filter((c) => !c.subjectKey || c.subjectKey === key);
       if (mine.length) await store.deleteCompCaptures(locationId, mine.map((c) => c.id));
-      res.json({ captures: mine });
+      // Comps Grok Bot found on this house that passed our rules (visual-underwrite.js).
+      const visual = await claimVisualComps({ store, locationId, address });
+      res.json({ captures: [...mine, ...visual] });
     } catch (err) { fail(res, err); }
   });
 
