@@ -28,6 +28,11 @@ test("a street texted without its \"St\" was found nowhere; asked with the agent
   assert.equal(await completeHouse({ raw: "2614 S 54th", known: ["1 A St, Kent, WA 98031", "1 A St, Tacoma, WA 98409"], houses: only }), "2614 S 54th St, Tacoma, WA 98409");
 });
 
+test("a list of four houses held as one address was taken for the full one, and the draft's address became the list", async () => {
+  const known = ["819 S Rose St, 828 S Rose St, 1019 S Rose St, 856 S Donovan St"];
+  assert.equal(await completeHouse({ raw: "819 S Rose St", known, houses: houses(["819 S Rose St, Seattle, WA 98108"]) }), "819 S Rose St, Seattle, WA 98108");
+});
+
 test("a different street, a town already there and no house number are left as typed", async () => {
   assert.equal(await completeHouse({ raw: "819 S Rose St", state: "WA", houses: houses(["819 N Rose St, Everett, WA 98201"]) }), "");
   assert.equal(await completeHouse({ raw: "819 S Rose St, Seattle", houses: houses([]) }), "");
