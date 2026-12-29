@@ -146,6 +146,23 @@ test("off, which is how it ships, nothing is priced or sent, and a page can't ba
   assert.equal((await go({ ids: [d.id] })).sent, 1, "until you name it");
 });
 
+test("the older houses you asked for sat there because they came in before the switch", async () => {
+  await fresh(ON);
+  await said("2210 Quarry Ave N needs a roof");
+  const before = async () => { mock.timers.setTime(START - 20 * DAY); const o = await drafted(); mock.timers.setTime(START); return o; };
+  const d = await before();
+  assert.equal((await go()).sent, 0);
+  await api("PATCH", "/settings", { grokOffers: { older: true } });
+  assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, dailyCap: 20, older: true }, "the start date and the cap stay");
+  assert.equal((await go()).sent, 1);
+  assert.equal((await store.getOffer(d.id)).status, "sent");
+  // The same checks hold an older one: no reply from them, no offer.
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, older: true } });
+  await before();
+  assert.match((await go()).rows[0].why, /never replied/);
+  assert.equal(left.length, 0);
+});
+
 test("a dry run lists what would go and sends nothing", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof");

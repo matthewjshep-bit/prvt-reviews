@@ -2,8 +2,8 @@
 //
 // Matt, 2026-12-29: "price from these visual underwritten ARVs … all moving
 // forward and send the offers via text + email, offer image to the agents".
-// Off unless settings.grokOffers.enabled. Only drafts made since it went on;
-// an older one goes only when a person names it (`ids`). A draft becomes a real
+// Off unless settings.grokOffers.enabled. Only drafts made since it went on, unless
+// `older` is on too or a person names one (`ids`). A draft becomes a real
 // offer and leaves in the same step, so no unsent number is left for the bot to
 // quote. sendOfferDocs keeps its own checks: opt-outs, stops, the thread's number.
 import { grokOffersOn, normalizeGrokOffers, calculateOffers } from "./shared/offer-calc.js";
@@ -85,7 +85,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
     const all = await store.listOffers(locationId, { limit: 5000, lean: true });
     let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
     const since = Date.parse(cfg.since || "");
-    const mine = all.filter((o) => (ids ? ids.includes(o.id) : (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
+    const mine = all.filter((o) => (ids ? ids.includes(o.id) : cfg.older || (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
       && (effectiveStatus(o) === "draft" || (o.grokOffer && effectiveStatus(o) === "new" && !o.grokOffer.stopped && !(o.sends || []).length)))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const rows = [], agents = new Set();

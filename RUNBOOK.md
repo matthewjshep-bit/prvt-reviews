@@ -1907,12 +1907,12 @@ ask, "we've moved on" stands.
 
 ### Offers on Grok's numbers, sent by themselves (2026-12-29)
 
-`settings.grokOffers: { enabled, since, dailyCap }`, Settings → Advanced → Automatic pricing → "Send offers on Grok's numbers". Off by
+`settings.grokOffers: { enabled, since, dailyCap, older }`, Settings → Advanced → Automatic pricing → "Send offers on Grok's numbers". Off by
 default; separate from `autoPricing`. Matt: price from the visual ARVs and send by text and email with the offer image.
 `ghl-broker/grok-offers.js`, every tick after the visual sweep:
 
 - **Which drafts.** An unpriced draft an agent's words made, created since the switch went on (`since` is the broker's stamp), with
-  Grok's ARV and rehab both there. Older ones go only by id: `POST /api/offers/automations/grok-offers { ids, dryRun: false }`; the
+  Grok's ARV and rehab both there. Older ones go by themselves only with `older: true` ("Older houses too"), or by id: `POST /api/offers/automations/grok-offers { ids, dryRun: false }`; the
   same call without `dryRun: false` lists what would go and why the rest wouldn't.
 - **The number** is the saved formula's, nothing else. Held when it is over 90% of a known asking price.
 - **Stays a draft:** no ARV or no rehab, a draft a person started, luxury lots, income and land models, not single-family, an

@@ -380,13 +380,14 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
  * Offers on Grok Bot's ARV and rehab, sent by themselves (settings.grokOffers,
  * Matt 2026-12-29). Its own switch, beside autoPricing and not part of it.
  * `since` is stamped the same way; `dailyCap` is offers a rolling day, 1 to 50.
+ * `older` lets drafts from before `since` go too (Matt, 2026-12-29).
  */
 export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
 export function normalizeGrokOffers(v) {
   const cap = Math.round(Number(v?.dailyCap));
-  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20 };
+  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20, ...(v?.older === true ? { older: true } : {}) };
 }
-export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap });
+export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older });
 
 /**
  * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)
