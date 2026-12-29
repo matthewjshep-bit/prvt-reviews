@@ -382,14 +382,16 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
  * `since` is stamped the same way; `dailyCap` is offers a rolling day, 1 to 50.
  * `older` lets drafts from before `since` go too (Matt, 2026-12-29).
  * `rehabPlus` raises Grok's repair number by that percent before the formula runs (liftRehab).
+ * `redoBefore`: houses Grok looked at before this time and that haven't gone out get one more look.
  */
 export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
 export function normalizeGrokOffers(v) {
   const cap = Math.round(Number(v?.dailyCap));
   return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20, ...(v?.older === true ? { older: true } : {}),
-    ...(Math.round(Number(v?.rehabPlus)) > 0 ? { rehabPlus: Math.min(100, Math.round(Number(v.rehabPlus))) } : {}) };
+    ...(Math.round(Number(v?.rehabPlus)) > 0 ? { rehabPlus: Math.min(100, Math.round(Number(v.rehabPlus))) } : {}),
+    ...(Number.isFinite(Date.parse(v?.redoBefore || "")) ? { redoBefore: new Date(v.redoBefore).toISOString() } : {}) };
 }
-export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older, rehabPlus: next?.rehabPlus ?? prev?.rehabPlus });
+export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older, rehabPlus: next?.rehabPlus ?? prev?.rehabPlus, redoBefore: next?.redoBefore ?? prev?.redoBefore });
 
 /**
  * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)
