@@ -157,7 +157,7 @@ export const DEFAULT_OFFER_SETTINGS = {
   // absent key is off. See autoPricingOn below.
   autoPricing: { enabled: false },
   // Grok Bot's numbers priced and sent by themselves (ghl-broker/grok-offers.js). Off unless turned on.
-  grokOffers: { enabled: false, dailyCap: 20 },
+  grokOffers: { enabled: false },
   // "full": comps, photo scan and a priced offer. "draft" (Matt, 2026-10-16):
   // the run stops after the listing's facts and saves a draft for him to
   // price by hand — no comps bought, no photo scan, nothing floated. A run a
@@ -379,19 +379,18 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
 /**
  * Offers on Grok Bot's ARV and rehab, sent by themselves (settings.grokOffers,
  * Matt 2026-12-29). Its own switch, beside autoPricing and not part of it.
- * `since` is stamped the same way; `dailyCap` is offers a rolling day, 1 to 50.
+ * `since` is stamped the same way. No daily limit (Matt, 2026-12-30: "dont have the limit").
  * `older` lets drafts from before `since` go too (Matt, 2026-12-29).
  * `rehabPlus` raises Grok's repair number by that percent before the formula runs (liftRehab).
  * `redoBefore`: houses Grok looked at before this time and that haven't gone out get one more look.
  */
 export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
 export function normalizeGrokOffers(v) {
-  const cap = Math.round(Number(v?.dailyCap));
-  return { ...normalizeAutoPricing(v), dailyCap: Number.isFinite(cap) && cap > 0 ? Math.min(50, cap) : 20, ...(v?.older === true ? { older: true } : {}),
+  return { ...normalizeAutoPricing(v), ...(v?.older === true ? { older: true } : {}),
     ...(Math.round(Number(v?.rehabPlus)) > 0 ? { rehabPlus: Math.min(100, Math.round(Number(v.rehabPlus))) } : {}),
     ...(Number.isFinite(Date.parse(v?.redoBefore || "")) ? { redoBefore: new Date(v.redoBefore).toISOString() } : {}) };
 }
-export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), dailyCap: next?.dailyCap ?? prev?.dailyCap, older: next?.older ?? prev?.older, rehabPlus: next?.rehabPlus ?? prev?.rehabPlus, redoBefore: next?.redoBefore ?? prev?.redoBefore });
+export const stampGrokOffers = (next, prev, now = Date.now()) => normalizeGrokOffers({ ...stampAutoPricing(next, prev, now), older: next?.older ?? prev?.older, rehabPlus: next?.rehabPlus ?? prev?.rehabPlus, redoBefore: next?.redoBefore ?? prev?.redoBefore });
 
 /**
  * savedUnderwriteMode(saved) → "skeleton" | "draft" | "engine" | "full" (anything else is full)

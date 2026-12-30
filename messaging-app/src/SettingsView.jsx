@@ -1179,7 +1179,7 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
             <label className="flex items-start gap-2 text-sm text-slate-700">
               <input type="checkbox" className="mt-1" checked={grokOn} onChange={(e) => set("grokOffers")({ ...(form.grokOffers || {}), enabled: e.target.checked })} />
               <span><b>Send offers on Grok's numbers.</b> When Grok finishes a house an agent named, your formula prices it and the offer goes by text and email
-                with the offer image, up to {form.grokOffers?.dailyCap || 20} a day. Works on its own, whatever the switch above says.</span>
+                with the offer image. Works on its own, whatever the switch above says.</span>
             </label>
             {grokOn && <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
               <input type="checkbox" className="mt-1" checked={form.grokOffers?.older === true} onChange={(e) => set("grokOffers")({ ...form.grokOffers, older: e.target.checked })} />

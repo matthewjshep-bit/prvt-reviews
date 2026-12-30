@@ -110,7 +110,6 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
   if (!dryRun) running.add(locationId);
   try {
     const all = await store.listOffers(locationId, { limit: 5000, lean: true });
-    let room = cfg.dailyCap - all.filter((o) => now - Date.parse(o.grokOffer?.sentAt || "") < DAY).length;
     const since = Date.parse(cfg.since || "");
     const mine = all.filter((o) => (ids ? ids.includes(o.id) : cfg.older || (Number.isFinite(since) && Date.parse(o.createdAt) >= since) || o.grokOffer)
       && (effectiveStatus(o) === "draft" || ((cfg.older || ids) && closedForQuiet(o)) || (o.grokOffer && effectiveStatus(o) === "new" && (ids || !o.grokOffer.stopped) && !(o.sends || []).length)))
@@ -139,7 +138,6 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         const hold = threadHold({ drafts, events, book: book.filter((o) => !closedForQuiet(o)), offer, now });
         if (hold) { row.why = hold.why; if (published && !hold.wait) await stop(store, offer.id, hold.why); continue; }
         if (!dryRun && agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
-        if (!dryRun && room <= 0) { row.why = `today's ${cfg.dailyCap} have gone`; continue; }
         // Our own no in any words, a mobile home, a repair Grok missed. Kept on the draft until they write again.
         const heard = Math.max(0, ...drafts.filter((d) => String(d?.inbound || "").trim()).map((d) => Date.parse(d.createdAt) || 0));
         let no = Date.parse(offer.grokNo?.at || "") >= heard ? offer.grokNo : null;
@@ -162,7 +160,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
         if (r?.ok && !r.dryRun && !r.unchanged) {
           const full = await store.getOffer(offer.id);
           await store.updateOffer(full.id, { ...full, grokOffer: { ...full.grokOffer, sentAt: new Date(now).toISOString() } });
-          row.sent = r.channels; sent++; room--;
+          row.sent = r.channels; sent++;
         } else {
           row.why = r?.reason || (r?.dryRun ? "sends are off on the broker" : "already sent");
           if (!r?.dryRun && !r?.unread && !r?.threadUnread) await stop(store, offer.id, row.why);
