@@ -1916,7 +1916,7 @@ ask, "we've moved on" stands.
 
 ### Offers on Grok's numbers, sent by themselves (2026-12-29)
 
-`settings.grokOffers: { enabled, since, dailyCap, older }`, Settings → Advanced → Automatic pricing → "Send offers on Grok's numbers". Off by
+`settings.grokOffers: { enabled, since, older }`, Settings → Advanced → Automatic pricing → "Send offers on Grok's numbers". Off by
 default; separate from `autoPricing`. Matt: price from the visual ARVs and send by text and email with the offer image.
 `ghl-broker/grok-offers.js`, every tick after the visual sweep:
 
@@ -1936,7 +1936,7 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
   read holds a mobile home (`NEVER_BUY_KINDS`) and a big repair the agent named that Grok's notes don't budget for. A hold is kept on the draft (`grokNo`) until the agent writes
   again. A thread or an answer that can't be read sends nothing, and the next tick tries again.
 - **The send** is `sendOfferDocs({ by: "grok" })`: email and text, image and PDF, sending hours and working days, opt-outs and
-  stops. One an agent a pass, `dailyCap` (20) a rolling day. Claimed before it leaves (`grok_letter:…`), so it can't go twice.
+  stops. One an agent a pass, no daily limit (Matt, 2026-12-30). Claimed before it leaves (`grok_letter:…`), so it can't go twice.
 - The offer isn't marked approved by you. One that couldn't go stays "not sent" with `grokOffer.stopped`; naming its id in
   `POST /automations/grok-offers` tries it again. A bot reply nobody sent doesn't hold an offer; one scheduled to leave does. The high-stakes range rule
   (`realmCheck.highStakes`) is off in production since 2026-12-29 (Matt: "let all numbers go").

@@ -140,7 +140,7 @@ test("off, which is how it ships, nothing is priced or sent, and a page can't ba
   assert.equal((await store.getOffer(d.id)).status, "draft");
   mock.timers.setTime(START + HOUR);
   await api("PATCH", "/settings", { grokOffers: { enabled: true, since: "2020-01-01T00:00:00Z" } });
-  assert.deepEqual((await saved()).grokOffers, { enabled: true, since: new Date(START + HOUR).toISOString(), dailyCap: 20 });
+  assert.deepEqual((await saved()).grokOffers, { enabled: true, since: new Date(START + HOUR).toISOString() });
   assert.deepEqual((await go()).rows, [], "a draft from before it went on waits");
   assert.equal(left.length, 0);
   assert.equal((await go({ ids: [d.id] })).sent, 1, "until you name it");
@@ -153,7 +153,7 @@ test("the older houses you asked for sat there because they came in before the s
   const d = await before();
   assert.equal((await go()).sent, 0);
   await api("PATCH", "/settings", { grokOffers: { older: true } });
-  assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, dailyCap: 20, older: true }, "the start date and the cap stay");
+  assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, older: true }, "the start date stays");
   assert.equal((await go()).sent, 1);
   assert.equal((await store.getOffer(d.id)).status, "sent");
   // The same checks hold an older one: no reply from them, no offer.
@@ -393,13 +393,11 @@ test("after hours nothing is published, and it goes in the morning", async () =>
   assert.equal((await go()).sent, 1);
 });
 
-test("one agent's four houses all went at once; one goes a pass, and the day's cap holds", async () => {
-  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, dailyCap: 2 } });
+test("a daily limit held ready offers back; now one goes to an agent each pass until all have gone", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, dailyCap: 1 } }); // a limit saved before does nothing
   await said("four houses for you");
   for (const n of [10, 20, 30, 40]) await drafted({ address: `${n} Quarry Ave N, Shoreline, WA 98133` });
-  assert.deepEqual([(await go()).sent, (await go()).sent, (await go()).sent], [1, 1, 0]);
-  mock.timers.setTime(START + 25 * HOUR);
-  assert.equal((await go()).sent, 1);
+  assert.deepEqual([(await go()).sent, (await go()).sent, (await go()).sent, (await go()).sent, (await go()).sent], [1, 1, 1, 1, 0]);
 });
 
 test("a house that already has an offer, or one we passed on, is left alone", () => {
