@@ -423,6 +423,20 @@ export const listOffers = ({ contactId = "", limit = 50, lean = false, activity 
   if (contactId) p.set("contact_id", contactId);
   return fetch(`${API_BASE}/api/offers?${p}`).then(j).then((r) => r.offers);
 };
+// The Offers page's book: every row with its next step, as the broker has it
+// now (ghl-broker/offers-list.js latest). `stale`: an offer may have been
+// written since it was read (readAt, on this clock); `refreshing`: a newer one
+// is being read behind it, so ask again shortly. The rows as they are now are
+// listOffers({ limit: 2000, lean: true }), read beside it (offers-refresh.js openBook).
+export const getOfferBook = () => {
+  const p = new URLSearchParams(locq());
+  p.set("limit", 2000);
+  p.set("lean", "1");
+  p.set("next", "1");
+  p.set("stale", "ok");
+  return fetch(`${API_BASE}/api/offers?${p}`).then(j)
+    .then((r) => ({ offers: r.offers || [], stale: Boolean(r.stale), refreshing: Boolean(r.refreshing), readAt: Date.now() - (Number(r.ageMs) || 0) }));
+};
 // One agent's GHL Acquisitions card: { stage: "Tier 2" | "Tier 1" | "Offer Out" | "Contract" | other name | null }.
 export const getGhlCard = (contactId) =>
   fetch(`${API_BASE}/api/dashboard/ghl/card?${locq()}&contact_id=${encodeURIComponent(contactId)}`).then(j);

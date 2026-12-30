@@ -19,7 +19,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { annotateCurrent, houseKey } from "@shared/current-offer.js";
 import { effectiveStatus, toListOffer } from "@shared/offer-status.js";
 import {
-  getOffer, getSettings, ghlContactUrl, listOffers, promoteDeal, setOfferStatus, MAKE_CURRENT, requoteOffer,
+  getLocationId, getOffer, getOfferBook, getSettings, ghlContactUrl, listOffers, promoteDeal, setOfferStatus, MAKE_CURRENT, requoteOffer,
 } from "./api.js";
 import SendModal from "./SendModal.jsx";
 import AnotherLook from "./AnotherLook.jsx";
@@ -39,7 +39,8 @@ import { runPaneKey } from "./PaneParts.jsx";
 import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged, onReplied, repliesHere } from "./offer-sync.js";
-import { MAX_CONTACT_REREADS, applyLean } from "./offers-refresh.js";
+import { MAX_CONTACT_REREADS, applyLean, openBook } from "./offers-refresh.js";
+import { bookIsQuiet, bookOpen, bookRead, keepBook, keptBook, lastOfferSave } from "./offers-book.js";
 import { useLightPoll } from "./light-poll.js";
 import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
 import { ALL, FRESH_DAYS, TABS, askOf, byNeed, isRecent, matches, needsYou, negotiating, orderOf, placeOf, statusWord } from "./offer-place.js";
@@ -96,7 +97,8 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   needs = [], heldReplies = [], onBook = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
   const contacts = useOpenContact();
   const [allLuxury, setAllLuxury] = useState(false);
-  const [offers, setOffers] = useState(initialOffers);
+  // The book this page had the last time it was open, if any: shown at once (offers-book.js).
+  const [offers, setOffers] = useState(() => initialOffers || keptBook(getLocationId()));
   // The split: the offer open beside the rail, and the rail's rows: the
   // list's order, frozen when it opened so recording an outcome doesn't
   // renumber it under you.
@@ -132,15 +134,6 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const [requoting, setRequoting] = useState(false);
   const [answered, setAnswered] = useState(repliesHere);   // who you just replied to: their row is settled (offer-sync.js)
 
-  // Every offer for the location, as lean rows (~1KB each, so the whole book
-  // fits). A fat field is fetched on demand by hydrate().
-  useEffect(() => {
-    if (initialOffers) return;
-    listOffers({ limit: 2000, lean: true, activity: true, next: true })
-      .then(setOffers)
-      .catch((e) => setError(e.message));
-  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-
   /* ---------- the book, each row in its tab ---------- */
 
   const ctx = { now: Date.now(), settings };
@@ -165,7 +158,11 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needsCount = book ? book.needs.length : null;
-  useEffect(() => { if (offers) onBook?.(offers); }, [offers]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!offers) return;
+    onBook?.(offers);
+    if (!initialOffers) keepBook(getLocationId(), offers);
+  }, [offers]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needle = q.trim();
   const view = sellerView ? ALL.key : tab || (needsCount !== 0 ? "needs" : book?.negotiating.length ? "negotiating" : "active");
@@ -291,6 +288,29 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   offersRef.current = offers;
   const refreshRef = useRef(refreshContact);
   refreshRef.current = refreshContact;
+  // Every offer for the location, as lean rows (~1KB each, so the whole book
+  // fits). A fat field is fetched on demand by hydrate(). Two reads at once,
+  // whichever lands first is shown (offers-refresh.js openBook): the rows as
+  // they are now, and the broker's kept answer with each row's next step.
+  // Back on the page within a minute of a read, nothing is read at all.
+  useEffect(() => {
+    if (initialOffers) return undefined;
+    bookOpen(true);
+    let live = true;
+    if (!bookIsQuiet(getLocationId())) {
+      openBook({
+        get: () => offersRef.current,
+        put: (rows) => { offersRef.current = rows; setOffers(rows); },
+        readRows: () => listOffers({ limit: 2000, lean: true }),
+        readBook: getOfferBook,
+        reread: (contactId) => refreshRef.current(contactId),
+        savedAt: lastOfferSave,
+        onRead: () => bookRead(getLocationId()),
+        alive: () => live,
+      }).catch((e) => { if (live) setError(e.message); });
+    }
+    return () => { live = false; bookOpen(false); };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useLightPoll(async () => {
     const base = offersRef.current;
     if (!base) return;
