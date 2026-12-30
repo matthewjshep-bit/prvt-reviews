@@ -10,6 +10,15 @@
 // a minute per location, dropped the moment any offer is written
 // (store.js offerWriteGeneration). The answer is the same: see
 // offers-list.test.mjs.
+//
+// 2026-12-30: the page still took 10 to 15 seconds to open. The kept answer
+// rarely survived (the machines write offers all day), and the read behind it
+// still worked out every agent's last activity, ten pages of GHL
+// conversations included, for a column the page stopped showing on 12-16.
+// Now the page asks for the next step alone; which numbers went out by text
+// comes off the drafts that read already has; and the page takes the answer
+// the broker has (createOffersListCache latest) while a newer one is read
+// behind it, at most one a minute per location.
 
 import { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } from "./shared/last-activity.js";
 import { floatSentIndex } from "./shared/paper-follows.js";
@@ -21,6 +30,10 @@ const DAY_MS = 86400000;
 // The same ceiling the whole-draft read had.
 export const OFFER_LIST_DRAFT_LIMIT = 4000;
 export const OFFERS_LIST_CACHE_MS = 60000;
+// How old an answer the Offers page may still be shown while a newer one is
+// read behind it. Past this the page waits (it has its rows by then: they
+// are a read of their own).
+export const OFFERS_LIST_STALE_MS = 10 * 60000;
 
 /**
  * readOfferListDrafts({ store, locationId, now }) → trimmed drafts, newest first
@@ -39,9 +52,11 @@ export async function readOfferListDrafts({ store, locationId, now = Date.now(),
  * attachOfferListColumns({ store, locationId, offers, activity, next, contactId,
  *   ghlLastMessages, now }) → offers
  *
- * Each row gains `lastActivity` and `floatedAt` (activity) and `nextFollowUp`
- * (next). One location-wide read of each kind, never a read per row. A read
- * that fails leaves a column saying less, never the table down.
+ * Each row gains `lastActivity` (activity), `nextFollowUp` (next) and
+ * `floatedAt` (either, whenever the location's drafts were read for it: the
+ * page asks for the next step alone and still has to know which numbers went
+ * out by text). One location-wide read of each kind, never a read per row. A
+ * read that fails leaves a column saying less, never the table down.
  */
 export async function attachOfferListColumns({
   store, locationId, offers = [], activity = false, next = false, contactId = null,
@@ -61,6 +76,8 @@ export async function attachOfferListColumns({
     const ghl = await Promise.resolve().then(() => ghlLastMessages()).catch(() => new Map());
     mergeGhlActivity(seen, ghl, [...new Set(offers.map((o) => o?.contactId).filter(Boolean))]);
     for (const o of offers) if (o?.contactId) o.lastActivity = seen.get(o.contactId) || null;
+  }
+  if (drafts) {
     // When our number was floated by text (the Offers "Not sent" tab says
     // "Floated 5d ago"): a sent realm_check draft, not a field on the offer.
     const floats = floatSentIndex(drafts);
@@ -105,36 +122,90 @@ export function markFloatWaits({ offers = [], saved = {}, sendsEnabled = false }
 }
 
 /**
- * createOffersListCache({ ttlMs, generation, clock }) → { remember, clear }
+ * createOffersListCache({ ttlMs, maxStaleMs, generation, clock }) → { remember, latest, clear }
  *
  * remember(key, compute) → compute()'s answer, kept `ttlMs` while
  * generation() — store.js offerWriteGeneration — hasn't moved. Two loads at
  * once share one compute: a burst of reloads is one read. A compute that
  * throws is not kept.
+ *
+ * latest(key, compute) → { value, stale, refreshing, at }: the Offers page's
+ * read (`at`: when the read behind `value` began, on `clock`).
+ * It never waits on a whole read while an answer under `maxStaleMs` old is
+ * here:
+ *   kept and current                   value
+ *   under `ttlMs` old, written since   value, stale: it stands for its minute
+ *   older than that                    value, stale, and a newer one is read
+ *                                      behind it (refreshing), one at a time
+ *   nothing young enough               waits for compute(), as remember does
+ * `stale` says an offer may have been written since: the page reads its rows
+ * on their own beside this, and those are never kept. So a busy day costs one
+ * whole read a minute per location, not one every time the page opens.
  */
-export function createOffersListCache({ ttlMs = OFFERS_LIST_CACHE_MS, generation = () => 0, clock = () => Date.now() } = {}) {
+export function createOffersListCache({ ttlMs = OFFERS_LIST_CACHE_MS, maxStaleMs = OFFERS_LIST_STALE_MS, generation = () => 0, clock = () => Date.now() } = {}) {
   const kept = new Map(); // key → { gen, at, value }
   const running = new Map(); // key → { gen, promise }
+  const current = (hit, gen) => Boolean(hit) && hit.gen === gen && clock() - hit.at < ttlMs;
+  function start(key, compute, gen) {
+    const at = clock();
+    const flight = { gen, promise: null };
+    flight.promise = Promise.resolve().then(compute).then((value) => {
+      // Two reads overlap when a write lands between them: the later one stands.
+      const had = kept.get(key);
+      if (!had || had.at <= at) kept.set(key, { gen, at, value });
+      return value;
+    }).finally(() => { if (running.get(key) === flight) running.delete(key); });
+    running.set(key, flight);
+    return flight.promise;
+  }
+  const join = (key, compute, gen) => {
+    const flight = running.get(key);
+    return flight && flight.gen === gen ? flight.promise : start(key, compute, gen);
+  };
   return {
     async remember(key, compute) {
       const gen = generation();
       const hit = kept.get(key);
-      if (hit && hit.gen === gen && clock() - hit.at < ttlMs) return hit.value;
-      const flight = running.get(key);
-      if (flight && flight.gen === gen) return flight.promise;
-      const at = clock();
-      const promise = Promise.resolve().then(compute);
-      running.set(key, { gen, promise });
-      try {
-        const value = await promise;
-        // Kept under the generation it began at: a write during the read
-        // leaves it stale on arrival.
-        kept.set(key, { gen, at, value });
-        return value;
-      } finally {
-        if (running.get(key)?.promise === promise) running.delete(key);
+      return current(hit, gen) ? hit.value : join(key, compute, gen);
+    },
+    async latest(key, compute) {
+      const gen = generation();
+      const hit = kept.get(key);
+      if (current(hit, gen)) return { value: hit.value, stale: false, refreshing: false, at: hit.at };
+      const age = hit ? clock() - hit.at : Infinity;
+      if (age >= maxStaleMs) {
+        const at = clock();
+        return { value: await join(key, compute, gen), stale: false, refreshing: false, at };
       }
+      let refreshing = running.has(key);
+      if (age >= ttlMs && !refreshing) {
+        refreshing = true;
+        start(key, compute, gen).catch((e) => console.warn("offers list: the read behind the page failed:", e?.message));
+      }
+      return { value: hit.value, stale: true, refreshing, at: hit.at };
     },
     clear() { kept.clear(); running.clear(); },
+  };
+}
+
+/**
+ * createSharedRead({ generation }) → share(key, compute)
+ *
+ * Two reads of the same thing at once are one read, while no offer has been
+ * written between them. Nothing is kept once it lands. The Offers page asks
+ * for its rows and for its rows with the next step at the same moment; both
+ * need the location's whole book, and that is the heaviest query it runs.
+ * Callers that change a row copy it first: the rows are shared.
+ */
+export function createSharedRead({ generation = () => 0 } = {}) {
+  const running = new Map(); // key → { gen, promise }
+  return (key, compute) => {
+    const gen = generation();
+    const had = running.get(key);
+    if (had && had.gen === gen) return had.promise;
+    const flight = { gen, promise: null };
+    flight.promise = Promise.resolve().then(compute).finally(() => { if (running.get(key) === flight) running.delete(key); });
+    running.set(key, flight);
+    return flight.promise;
   };
 }
