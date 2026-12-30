@@ -1049,6 +1049,19 @@ export function termsOnLetter(settings = {}) {
   return terms;
 }
 
+// What a deal on a row leaves behind: the buyer feedback package (every
+// buyer's thread, hundreds of KB on a worked deal) and the post-mortem. On
+// 2026-12-30 they were a quarter of the Offers page's whole list. Nothing
+// reads either off a row: Deals, Lessons and the Line read the whole deal
+// (store.listDeals), and the deal's own page opens the whole document.
+export const LEAN_DEAL_DROPS = ["feedbackPackage", "postMortem"];
+const leanDeal = (deal) => {
+  if (!deal || typeof deal !== "object" || Array.isArray(deal) || !LEAN_DEAL_DROPS.some((k) => k in deal)) return deal;
+  const out = { ...deal };
+  for (const k of LEAN_DEAL_DROPS) delete out[k];
+  return out;
+};
+
 /**
  * leanOfferDoc(doc) → what Postgres hands back for a lean read
  *
@@ -1061,6 +1074,7 @@ export function leanOfferDoc(doc) {
   if (!doc || typeof doc !== "object") return doc;
   const out = {};
   for (const k of OFFER_LIST_FIELDS) if (k in doc) out[k] = doc[k];
+  if ("deal" in out) out.deal = leanDeal(out.deal);
   out.subjectHomeType = doc.snapshot?.subjectInfo?.homeType ?? doc.snapshot?.comps?.result?.info?.homeType ?? doc.draft?.subjectInfo?.homeType ?? null;
   // The lot, so a rural house (two acres or more) reads as one on a lean row.
   const lot = Number(doc.snapshot?.subjectInfo?.lotSqft ?? doc.draft?.subjectInfo?.lotSqft);
@@ -1096,6 +1110,8 @@ export function toListOffer(offer) {
   if (!offer) return offer;
   const row = {};
   for (const k of OFFER_LIST_FIELDS) if (offer[k] !== undefined) row[k] = offer[k];
+  // A deal keeps everything but its two heavy readings (LEAN_DEAL_DROPS).
+  if (row.deal) row.deal = leanDeal(row.deal);
   const at = offerExpiresAt(offer);
   if (at) row.expiresAt = at.toISOString();
   // The kind of house (shared/asset-type.js): stored, else what Zillow said

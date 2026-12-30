@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { laneOfDraft } from "./shared/draft-lane.js";
 import { dbEnabled, query, migrate } from "./db.js";
 import { DEAL_SENT_TYPES as DEAL_SEND_EVENT_TYPES } from "./shared/buyer-score.js";
-import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, toListOffer, leanOfferDoc, effectiveStatus, OPEN_STATUSES } from "./shared/offer-status.js";
+import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, LEAN_DEAL_DROPS, toListOffer, leanOfferDoc, effectiveStatus, OPEN_STATUSES } from "./shared/offer-status.js";
 
 // pg hands bigint back as a string and real as a float; the API speaks numbers.
 const videoRow = (r) => ({
@@ -177,6 +177,9 @@ export function updateReplyDraftIfQuery({ id, from, doc, at }) {
 // leanOfferDoc (shared/offer-status.js), which the file backend runs, so the
 // two backends trim alike — change one, change the other.
 //
+// A deal rides along without its buyer feedback package and post-mortem
+// (LEAN_DEAL_DROPS): hundreds of KB on a worked deal that no row is read for.
+//
 // `subjectHomeType` rides along so a row with no kind stored can still say
 // what Zillow called it (shared/asset-type.js) — the snapshot it lives in
 // is the weight this trim exists to drop.
@@ -195,6 +198,8 @@ function leanDocSql(ph) {
              where k = any(${ph(keys)}::text[])), '{}'::jsonb)`;
   return `(coalesce((select jsonb_object_agg(k, v) from jsonb_each(doc) as e(k, v)
                   where k = any(${ph(OFFER_LIST_FIELDS)}::text[])), '{}'::jsonb)
+        || case when jsonb_typeof(doc->'deal') = 'object'
+             then jsonb_build_object('deal', (doc->'deal') - ${ph(LEAN_DEAL_DROPS)}::text[]) else '{}'::jsonb end
         || jsonb_build_object('subjectHomeType', coalesce(doc #>> '{snapshot,subjectInfo,homeType}',
              doc #>> '{snapshot,comps,result,info,homeType}', doc #>> '{draft,subjectInfo,homeType}'))
         || jsonb_build_object('subjectLotSqft', (select case when v ~ '^[0-9]+([.][0-9]+)?$' then nullif(v::numeric, 0) end

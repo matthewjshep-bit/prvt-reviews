@@ -11,7 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { offerListQuery, lastActivityQuery } from "./store.js";
-import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, leanOfferDoc, toListOffer } from "./shared/offer-status.js";
+import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, LEAN_DEAL_DROPS, leanOfferDoc, toListOffer } from "./shared/offer-status.js";
 import { calculateOffers } from "./shared/offer-calc.js";
 
 // Every $n in the statement, in the order it appears.
@@ -164,4 +164,32 @@ test("the slice of calc a lean read keeps is an allowlist with nothing secret on
   for (const k of ["wholesaleFee", "aiApiKey", "apifyToken", "compsApiKey", "conversationAi", "company", "breakdown", "components"]) {
     assert.ok(!LEAN_CALC_SETTINGS.includes(k) && !LEAN_CASH_FIELDS.includes(k), k);
   }
+});
+
+// 2026-12-30: the Offers page took 10 to 15 seconds to open. Its list was
+// 4.3 MB, and 1.06 MB of that was 23 deals each carrying the whole buyer
+// feedback package (every buyer's thread, 375 KB on one row) and its
+// post-mortem. Nothing reads either off a row: Deals and Lessons read the
+// whole deal (store.listDeals).
+test("a deal's buyer feedback package and post-mortem stay off the list row", () => {
+  const full = { id: "o11", locationId: "loc", contactId: "c1", address: "1 Deal St, Testville, WA 98000", cashAmount: 300000, status: "accepted",
+    deal: { stage: "fell_through", createdAt: "2026-12-01T00:00:00.000Z", investors: [{ contactId: "b1", status: "passed" }],
+      feedbackPackage: { generatedAt: "2026-12-02T00:00:00.000Z", buyers: [{ name: "Invented Buyer", thread: "x".repeat(5000) }] },
+      postMortem: { generatedAt: "2026-12-03T00:00:00.000Z", timeline: "y".repeat(5000) } } };
+  assert.deepEqual(LEAN_DEAL_DROPS, ["feedbackPackage", "postMortem"]);
+  for (const row of [toListOffer(leanOfferDoc(full)), toListOffer(full)]) {
+    assert.equal(row.deal.stage, "fell_through", "the deal itself stays");
+    assert.deepEqual(row.deal.investors, full.deal.investors);
+    assert.ok(!("feedbackPackage" in row.deal) && !("postMortem" in row.deal));
+    assert.ok(JSON.stringify(row).length < 2000, "a row stays a row");
+    assert.deepEqual(toListOffer(row), row, "re-trimming changes nothing");
+  }
+  // The document handed in is not touched: the deal's own page still has both.
+  assert.ok(full.deal.feedbackPackage && full.deal.postMortem);
+  // Postgres drops the same two keys before the row leaves it.
+  const { text, params } = offerListQuery({ locationId: "loc", lean: true });
+  assert.match(text, /jsonb_build_object\('deal', \(doc->'deal'\) - \$\d+::text\[\]\)/);
+  assert.ok(params.some((p) => p === LEAN_DEAL_DROPS), "the drop-list is bound");
+  // An offer that is no deal (absent, null or false) is left as it was.
+  for (const deal of [undefined, null, false]) assert.equal(toListOffer(leanOfferDoc({ id: "o12", locationId: "loc", status: "sent", deal })).deal, deal);
 });
