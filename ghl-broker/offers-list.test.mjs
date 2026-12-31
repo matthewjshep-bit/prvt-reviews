@@ -809,7 +809,9 @@ test("the Offers rows are answered from the kept book, and still show every offe
     const newer = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-kept", address: "1 Kept St, Testville, WA 98000", status: "sent", cashAmount: 250000, sends: [{ ts: new Date().toISOString() }] });
     const marked = await rows();
     assert.equal(marked.find((o) => o.id === one.id).supersededBy?.id, newer.id);
-    assert.deepEqual(marked, annotateCurrent(await whole.call(store, ROUTE_LOC, { limit: 2000, lean: true })), "the same answer as reading the whole book");
+    // (Each row's type is worked out per read, not stored: shared/offer-type.js.)
+    assert.deepEqual(marked.map(({ type: _t, ...o }) => o), annotateCurrent(await whole.call(store, ROUTE_LOC, { limit: 2000, lean: true })), "the same answer as reading the whole book");
+    assert.ok(marked.every((o) => o.type === "agent"));
     // A smaller ask is the newest of the same book.
     assert.deepEqual((await rows("lean=1&limit=2")).map((o) => o.id), [newer.id, two.id]);
 

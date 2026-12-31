@@ -3930,6 +3930,29 @@ and read it all again on every return to the tab. What changed:
   starts), and from then on whatever was written or however long nobody
   looked.
 
+**An offer's type (2026-12-31).** Matt, 12-30: filter offers by type. Every
+list row from `GET /api/offers` now carries `type`: `agent`, `seller` (Direct
+to seller) or `luxury`. The rules are `shared/offer-type.js` `offerTypeOf`, in
+order: the type set by hand on the offer (`offer.offerType = { value, by, at }`);
+a luxury lot (`isLuxuryLot`); an offer whose contact is a homeowner; otherwise
+Agent. It is a label for the filter and changes no price, lane, text or tag.
+- **Who is a homeowner** is one read per location, ids only
+  (`store.listSellerContactIds`): the lot finder's owners, any contact with a
+  `lot_owner_*` event, a profile filed as `owner`, and a profile whose stored
+  GHL tags fit `settings.offerTypes.sellerTags` (default `lot-owner`,
+  `lot-pocket-*`, `src-trustee-sale`, `seller`, `seller-*`; `PATCH
+  /api/offers/settings { offerTypes: { sellerTags: [...] } }`, no page for it
+  yet). The broker keeps the answer fifteen minutes and reads it again on its
+  own fifteen-minute read, so a contact newly tagged shows within that.
+- Stored tags are as last seen in GHL (`contact_profiles.tags`, written when
+  a contact is reconciled). A contact tagged in GHL since then is missed until
+  its profile is read again.
+- A single-family offer to a lot-finder owner is already put in the luxury
+  lane (`luxuryLaneFor`), so it reads Luxury, not Direct to seller.
+- By hand: the Type picker in the offer editor's header (`OfferTypePick.jsx`),
+  `GET` and `PATCH /api/offers/:id/type` (`"agent" | "seller" | "luxury"`, or
+  `"auto"` to take the mark off). A full save keeps the mark.
+
 **The Offers page (2026-12-16; the stages of 2026-10-13 underneath).** One
 list under four tabs. `messaging-app/src/offer-place.js` is the only place
 that decides a row's tab, status word and next step; `OfferList.jsx` draws it.

@@ -470,6 +470,13 @@ export const HOT_OFF = "__hot_off";
 export const setOfferAsset = (id, { type = "", land = "", lane = "" } = {}) =>
   post(`/api/offers/${encodeURIComponent(id)}/asset`, { type, land, ...(lane ? { lane } : {}) }, "PATCH");
 
+// An offer's type for the Offers filter (shared/offer-type.js): Agent, Direct
+// to seller or Luxury. GET → { type, why, set, auto, types }; set one by hand
+// with "agent" | "seller" | "luxury", or "auto" to have it worked out again.
+// Returns the same, with { offer }.
+export const getOfferType = (id) => fetch(`${API_BASE}/api/offers/${encodeURIComponent(id)}/type?${locq()}`).then(j);
+export const setOfferType = (id, type) => post(`/api/offers/${encodeURIComponent(id)}/type`, { type }, "PATCH");
+
 // "Current" is the third axis: which row on a house is the number we're
 // working from (shared/current-offer.js). Same menu, same { offer } back.
 export const MAKE_CURRENT = "__make_current";

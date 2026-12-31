@@ -13,6 +13,7 @@ import { offerEditorUrl } from "./api.js";
 import { dealHref } from "./links.js";
 import { DeleteOfferConfirm } from "./DeleteOffer.jsx";
 import { isBareDraft } from "./pane-model.js";
+import OfferTypePick from "./OfferTypePick.jsx";
 
 const NewOffer = lazy(() => import("./NewOffer.jsx"));
 
@@ -78,6 +79,8 @@ export function SheetHeader({ opened, row, tabHref = "", onDelete, onClose }) {
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
       <h2 className="min-w-0 flex-1 truncate text-sm font-bold text-slate-900">{opened ? opened.address || "Offer" : "New offer"}</h2>
+      {/* Agent, Direct to seller or Luxury: on an offer that is saved (a new one has no row yet). */}
+      {(row?.id || opened?.id) && <OfferTypePick offerId={row?.id || opened.id} />}
       {opened && isBareDraft(row) && <button type="button" onClick={onDelete} className="text-xs text-slate-500 hover:text-red-700">Delete this draft…</button>}
       <a href={tabHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800">
         Open in a tab <ExternalLink size={11} />
