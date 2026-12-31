@@ -235,7 +235,7 @@ const QUIET_PASS = /^(turnkey per the agent|held \d+ days and nothing since|we a
 const QUIET_CLOSE = { "held-sweep": /^held \d+ days and nothing since/i, "needs-matt": /^no price three (working )?days after/i };
 export const closedForQuiet = (offer = null) => quietClose(offer) && [undefined, "off"].includes(offer.passNote?.status);
 
-/** toldWePass(offer) → the same close, but our "we're passing" note went out: never an offer by itself (ghl-broker/another-look.js). */
+/** toldWePass(offer) → the same close, but our "we're passing" note went out: an offer only from the another-look list, by itself only with grokOffers.anotherLook on (ghl-broker/another-look.js). */
 export const toldWePass = (offer = null) => quietClose(offer) && offer.passNote?.status === "sent";
 
 function quietClose(offer) {

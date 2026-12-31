@@ -74,7 +74,7 @@ const PROMISE_SETTLING_STATUSES = new Set(["sent", "countered", "no_response", "
 import express from "express";
 import crypto from "node:crypto";
 import { store, offerWriteGeneration, offerWritesSince } from "../store.js";
-import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, stampGrokOffers, grokOffersOn, underwriteMode } from "../shared/offer-calc.js";
+import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, stampGrokOffers, grokOffersOn, anotherLookSendsOn, underwriteMode } from "../shared/offer-calc.js";
 import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
 import {
@@ -121,7 +121,7 @@ import { geocodeAddress } from "../geocode.js";
 import { pullZillowComps, pullZillowActives, mergeFacts, streetKey } from "../comps-zillow.js";
 import { checkSite, fetchBarriers, SIDES_MAX_RADIUS_MILES } from "../site-context.js";
 import { claimVisualComps } from "../visual-underwrite.js";
-import { leaveAnotherLook, listAnotherLook, readAnotherLooks, sendAnotherLook } from "../another-look.js";
+import { leaveAnotherLook, listAnotherLook, readAnotherLooks, sendAnotherLook, sendAnotherLooks } from "../another-look.js";
 import { sendGrokOffers } from "../grok-offers.js";
 import { houseTurnedDown } from "../house-turned-down.js";
 import { checksFor, summarizeChecks, checksLines } from "../shared/underwrite-checks.js";
@@ -5962,17 +5962,19 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
 
   // Offers on Grok's numbers (grok-offers.js): every tick for new houses, and a
   // person's own list for older ones. POST { ids, dryRun } — a dry run unless dryRun: false.
+  // Why the machine may send nothing right now, or "": the bot off, the broker's send switch, the hours, a day off.
+  const machineMaySend = (cfg, t) => {
+    if (!cfg.enabled || !CARD_SENDS_ENABLED) return "sends are off";
+    if (Date.parse(nextSendTime({ now: t, delayMs: 0, quietHours: machineHours(cfg.autoSend) })) - t > 60000) return "outside the sending hours";
+    return machineWorksOn(cfg, t) ? "" : "a weekend or a day off";
+  };
   const grokForm = (o, n) => ({ contactId: o.contactId, inputs: { address: o.address, arv: n.arv, repairs: n.rehab, askingPrice: n.asking, ...(n.capped ? { priceOverride: n.amount } : {}) },
     snapshot: { ...o.draft, inputs: { ...o.draft.inputs, address: o.address, arv: n.arv, repairs: n.rehab }, grokApplied: true } });
   router.sendGrokOffers = async ({ client, locationId, now = Date.now(), ids = null, dryRun = false }) => {
     const saved = (await store.getOfferSettings(locationId)) || {};
     const cfg = conversationConfig(saved);
     return sendGrokOffers({ store, locationId, saved, ids, dryRun, now, deps: {
-      canSend: (t) => {
-        if (!cfg.enabled || !CARD_SENDS_ENABLED) return "sends are off";
-        if (Date.parse(nextSendTime({ now: t, delayMs: 0, quietHours: machineHours(cfg.autoSend) })) - t > 60000) return "outside the sending hours";
-        return machineWorksOn(cfg, t) ? "" : "a weekend or a day off";
-      },
+      canSend: (t) => machineMaySend(cfg, t),
       turnedDown: (o) => houseTurnedDown({ client, locationId, contactId: o.contactId, address: o.address,
         rehab: (o.draft?.grok || o.grokOffer)?.rehab, notes: (o.draft?.grok || o.snapshot?.grok)?.notes, aiApiKey: saved.aiApiKey }),
       publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true,
@@ -5982,7 +5984,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     } });
   };
   // "We took another look" (another-look.js): houses whose agent we told we're passing. The tick
-  // only reads threads; an offer leaves only on a person's Send.
+  // reads threads; an offer leaves on a person's Send, or by itself with grokOffers.anotherLook on.
   router.readAnotherLooks = async ({ client, locationId }) => {
     const saved = (await store.getOfferSettings(locationId)) || {};
     return readAnotherLooks({ store, locationId, saved, deps: {
@@ -5990,10 +5992,29 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       turnedDown: (o) => houseTurnedDown({ client, locationId, contactId: o.contactId, address: o.address, rehab: o.draft.grok.rehab, notes: o.draft.grok.notes, toldPass: true, aiApiKey: saved.aiApiKey }),
     } });
   };
+  router.sendAnotherLooks = async ({ client, locationId, now = Date.now() }) => {
+    const saved = (await store.getOfferSettings(locationId)) || {};
+    const cfg = conversationConfig(saved);
+    return sendAnotherLooks({ store, locationId, saved, now, deps: {
+      canSend: (t) => machineMaySend(cfg, t),
+      // Before the house is reopened: someone you stopped the bot on, or who opted out, keeps the close.
+      // A stop of yours can be lifted, so it only waits; an opt-out is kept on the row.
+      blocked: async (o) => {
+        const hold = await holdFor({ store, locationId, contactId: o.contactId });
+        if (hold.held) return { why: holdLine(hold), wait: true };
+        return (await optedOutFor({ store, locationId, contactId: o.contactId, readContact: (id) => getContact(client, id), optOutTags: optOutTagsOf(cfg), strict: true })) ? { why: "they asked us to stop" } : null;
+      },
+      publish: async (o, n) => (await createOfferFromRequest({ locationId, client, existing: o, promote: true,
+        grokOffer: { amount: n.amount, arv: n.arv, rehab: n.rehab, jobId: o.draft.grok.jobId, anotherLook: true },
+        body: grokForm(o, n) })).offer,
+      send: (o, message) => conversationDeps({ client, locationId, saved }).sendOfferDocs({ contactId: o.contactId, offerId: o.id, addressHint: o.address, unattended: true, by: "grok", channels: ["email", "sms"], docs: ["image", "pdf"], message }),
+    } });
+  };
   router.get("/automations/another-look", async (req, res) => {
     try {
       const { locationId } = resolveLocation(req);
-      res.json(await listAnotherLook({ store, locationId, saved: (await store.getOfferSettings(locationId)) || {} }));
+      const saved = (await store.getOfferSettings(locationId)) || {};
+      res.json({ ...(await listAnotherLook({ store, locationId, saved })), auto: anotherLookSendsOn(saved) });
     } catch (err) { fail(res, err); }
   });
   router.post("/automations/another-look/:id/send", async (req, res) => {
@@ -6782,7 +6803,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // the timeline and Flow.
     // `machine`: an intent rule's action ran by itself (nobody pressed it) —
     // read only by the high-stakes range hold below.
-    sendOfferDocs: async ({ contactId, addressHint = "", offerId = null, channels = null, docs = null, draftId = null, afterCounter = false, emailTo = "", emailCc = [], transcript = null, unattended = false, forRecord = false, by = "", machine = false }) => {
+    sendOfferDocs: async ({ contactId, addressHint = "", offerId = null, channels = null, docs = null, draftId = null, afterCounter = false, emailTo = "", emailCc = [], transcript = null, unattended = false, forRecord = false, by = "", machine = false, message = "" }) => {
       // Nobody pressed anything (a clean underwrite, the retry): a person
       // who stopped the bot gets no letter by itself (shared/bot-hold.js).
       // A person pressing "Do it" on the draft is deciding, and it goes.
@@ -6836,8 +6857,10 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // Nobody pressed it and nobody has checked the number: no paper, unless
       // the agent has already had that number from us.
       // Grok's number goes on Matt's standing word (settings.grokOffers), and only the one it was priced at.
+      // One made for an agent we'd told we're passing goes only while its own switch is on (grokOffers.anotherLook).
       const grok = by === "grok";
-      if (grok && !(grokOffersOn(fresh) && conversationConfig(fresh).enabled && unattended && offerId === offer.id && offer.grokOffer?.amount === offer.cashAmount && !offer.grokOffer.stopped))
+      if (grok && !(grokOffersOn(fresh) && conversationConfig(fresh).enabled && unattended && offerId === offer.id && offer.grokOffer?.amount === offer.cashAmount && !offer.grokOffer.stopped
+        && (!offer.grokOffer.anotherLook || anotherLookSendsOn(fresh))))
         return { ok: false, held: true, reason: "no longer Grok's number to send" };
       const unchecked = (unattended || machine) && !grok ? await numberWaits({ client, store, locationId, saved: fresh, contactId, offer, transcript: thread }) : "";
       if (unchecked) return { ok: false, held: true, waitsForYou: true, ...(unchecked === "unread" ? { threadUnread: true } : {}), address: offer.address, reason: WAITS_FOR_PERSON_LINE };
@@ -6888,7 +6911,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const dk = Array.isArray(docs) && docs.length ? docs : so.docs;
       let r;
       try {
-        r = await sendOfferDocs({ locationId, client, offer, channels: ch, docKeys: dk, direct, live: CARD_SENDS_ENABLED, once: grok ? `grok_letter:${contactId}:${houseKey(offer.address)}` : "", emailTo, emailCc, template: forRecord ? "for_record" : "" });
+        r = await sendOfferDocs({ locationId, client, offer, message: grok ? message : "", channels: ch, docKeys: dk, direct, live: CARD_SENDS_ENABLED, once: grok ? `grok_letter:${contactId}:${houseKey(offer.address)}` : "", emailTo, emailCc, template: forRecord ? "for_record" : "" });
       } catch (e) {
         if (e.http === 502) return { ok: false, reason: `send failed — ${e.detail}` };
         return { ok: false, reason: e.message };

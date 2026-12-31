@@ -2,7 +2,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AnotherLookList, sentLine } from "../AnotherLook.jsx";
+import { AnotherLookList, lookNote, sentLine } from "../AnotherLook.jsx";
 
 const data = {
   waiting: 3,
@@ -23,4 +23,11 @@ test("a house the agent said no on says why and has no Send", () => {
 
 test("a text that went and an email that didn't are both said", () => {
   expect(sentLine({ results: { sms: { ok: true }, email: { ok: false, error: "contact has no email" } } })).toBe("Sent by text; the email didn't go (contact has no email)");
+});
+
+test("the list said nothing sends until you press Send, which is wrong once they send themselves", () => {
+  expect(lookNote(data)).toContain("Nothing sends until you press Send. 3 still being looked at.");
+  const auto = lookNote({ ...data, auto: true, waiting: 0 });
+  expect(auto).not.toContain("Nothing sends");
+  expect(auto).toContain("go by themselves");
 });
