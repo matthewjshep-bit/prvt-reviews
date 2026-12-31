@@ -19,21 +19,32 @@
 // comes off the drafts that read already has; and the page takes the answer
 // the broker has (createOffersListCache latest) while a newer one is read
 // behind it, at most one a minute per location.
+//
+// Later that day: the first open after a deploy still waited 15 seconds for
+// the next steps (a new process has nothing kept), and so did one after ten
+// minutes with nobody on the page. The broker now reads the page's answer
+// itself, at start and every fifteen minutes (warmOfferBooks, broker.js), and
+// a kept answer may be shown for longer than two of those reads take to come
+// round. So the page finds one here whenever it opens.
 
 import { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } from "./shared/last-activity.js";
 import { floatSentIndex } from "./shared/paper-follows.js";
 import { attachNextFollowUps, attachNextFollowUpsFor, NEXT_WINDOW_DAYS } from "./next-follow-up.js";
 import { mechanismStatuses } from "./follow-up-engine.js";
 import { conversationConfig } from "./reply-agent.js";
+import { scrubMessage } from "./app-errors.js";
 
 const DAY_MS = 86400000;
 // The same ceiling the whole-draft read had.
 export const OFFER_LIST_DRAFT_LIMIT = 4000;
 export const OFFERS_LIST_CACHE_MS = 60000;
+// How often the broker reads the Offers page's answer for itself.
+export const OFFERS_BOOK_WARM_MS = 15 * 60000;
 // How old an answer the Offers page may still be shown while a newer one is
 // read behind it. Past this the page waits (it has its rows by then: they
-// are a read of their own).
-export const OFFERS_LIST_STALE_MS = 10 * 60000;
+// are a read of their own). Longer than two of the broker's own reads take
+// to come round, so one that failed still leaves the page an answer.
+export const OFFERS_LIST_STALE_MS = 35 * 60000;
 
 /**
  * readOfferListDrafts({ store, locationId, now }) → trimmed drafts, newest first
@@ -122,7 +133,7 @@ export function markFloatWaits({ offers = [], saved = {}, sendsEnabled = false }
 }
 
 /**
- * createOffersListCache({ ttlMs, maxStaleMs, generation, clock }) → { remember, latest, clear }
+ * createOffersListCache({ ttlMs, maxStaleMs, generation, clock }) → { remember, latest, warm, clear }
  *
  * remember(key, compute) → compute()'s answer, kept `ttlMs` while
  * generation() — store.js offerWriteGeneration — hasn't moved. Two loads at
@@ -141,6 +152,11 @@ export function markFloatWaits({ offers = [], saved = {}, sendsEnabled = false }
  * `stale` says an offer may have been written since: the page reads its rows
  * on their own beside this, and those are never kept. So a busy day costs one
  * whole read a minute per location, not one every time the page opens.
+ *
+ * warm(key, compute) → true when it read, false when there was nothing to
+ * do: the broker's own read, so an answer is here before the page asks. It
+ * leaves an answer under `ttlMs` old alone, and never starts beside a read
+ * already out.
  */
 export function createOffersListCache({ ttlMs = OFFERS_LIST_CACHE_MS, maxStaleMs = OFFERS_LIST_STALE_MS, generation = () => 0, clock = () => Date.now() } = {}) {
   const kept = new Map(); // key → { gen, at, value }
@@ -184,8 +200,38 @@ export function createOffersListCache({ ttlMs = OFFERS_LIST_CACHE_MS, maxStaleMs
       }
       return { value: hit.value, stale: true, refreshing, at: hit.at };
     },
+    async warm(key, compute) {
+      const hit = kept.get(key);
+      if (running.has(key) || (hit && clock() - hit.at < ttlMs)) return false;
+      await start(key, compute, generation());
+      return true;
+    },
     clear() { kept.clear(); running.clear(); },
   };
+}
+
+/**
+ * warmOfferBooks({ locationIds, warm, log }) → [{ locationId, read, ms }]
+ *
+ * The broker's own read of each location's Offers answer (broker.js: at
+ * start, then every OFFERS_BOOK_WARM_MS). `warm({ locationId })` is the
+ * offers router's warmOfferBook. One location at a time, and one that fails
+ * is logged (scrubbed: an error's text can carry a contact) and doesn't stop
+ * the next. The page then waits as it did before, nothing worse.
+ */
+export async function warmOfferBooks({ locationIds = [], warm, log = console.warn } = {}) {
+  const out = [];
+  for (const locationId of locationIds) {
+    const began = Date.now();
+    let read = false;
+    try {
+      read = Boolean(await warm({ locationId }));
+    } catch (e) {
+      log(`offers list: the broker's own read failed loc=${locationId}: ${scrubMessage(e).slice(0, 200)}`);
+    }
+    out.push({ locationId, read, ms: Date.now() - began });
+  }
+  return out;
 }
 
 /**

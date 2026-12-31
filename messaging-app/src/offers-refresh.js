@@ -69,8 +69,9 @@ export function applyLean(base, current, fresh) {
 // two reads at once and shows whichever lands first:
 //   the rows   as they are now, never kept (the read the re-read above makes)
 //   the book   the rows with each one's next step, as the broker last worked
-//              it out (api.js getOfferBook): at once when it has one under
-//              ten minutes old, `stale` when an offer may have been written
+//              it out (api.js getOfferBook): at once when it has one (it
+//              reads one for itself at start and every fifteen minutes),
+//              `stale` when an offer may have been written
 //              since, `refreshing` when a newer one is being read behind it
 // The rows are the truth about what is stored; the book is where the next
 // steps come from. openBook is the order they are put together in, with no

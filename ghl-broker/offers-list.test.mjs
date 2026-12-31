@@ -20,7 +20,7 @@ import path from "node:path";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "offers-list-test-"));
 delete process.env.DATABASE_URL;
 const { store, draftActivityRow, draftActivityQuery, DRAFT_ACTIVITY_FIELDS, DRAFT_ACTIVITY_OUTBOUND, offerWriteGeneration } = await import("./store.js");
-const { attachOfferListColumns, createOffersListCache, createSharedRead, readOfferListDrafts } = await import("./offers-list.js");
+const { attachOfferListColumns, createOffersListCache, createSharedRead, readOfferListDrafts, warmOfferBooks, OFFERS_BOOK_WARM_MS, OFFERS_LIST_STALE_MS } = await import("./offers-list.js");
 const { attachNextFollowUps } = await import("./next-follow-up.js");
 const { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } = await import("./shared/last-activity.js");
 const { floatSentIndex } = await import("./shared/paper-follows.js");
@@ -520,5 +520,115 @@ test("Offers opens on the answer the broker has; its rows, read beside it, show 
     assert.ok(!("stale" in current));
   } finally {
     server.close();
+  }
+});
+
+// 2026-12-30, later: the first open after a deploy still waited 15 seconds
+// for the next steps, and so did one after ten minutes with nobody on the page.
+
+test("the first open after a restart doesn't wait on the whole read: the broker has read it already", async () => {
+  let t = 0;
+  let gen = 0;
+  let reads = 0;
+  const cache = createOffersListCache({ generation: () => gen, clock: () => t });
+  const compute = async () => ({ n: ++reads });
+
+  // At start nothing is kept, so the broker reads.
+  assert.equal(await cache.warm("loc", compute), true);
+  // The page, five seconds on: that answer, and no read of its own.
+  t = 5000;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 1 }, stale: false, refreshing: false, at: 0 });
+  assert.equal(reads, 1);
+
+  // Under a minute old it stands, even with an offer written since.
+  gen++; t = 30000;
+  assert.equal(await cache.warm("loc", compute), false);
+  assert.equal(reads, 1);
+
+  // Fifteen minutes with nobody on the page: the broker reads again.
+  t = OFFERS_BOOK_WARM_MS;
+  assert.equal(await cache.warm("loc", compute), true);
+  assert.equal(reads, 2);
+  // Opened just before the next of those reads: answered at once, a newer one read behind it.
+  t = 2 * OFFERS_BOOK_WARM_MS - 1000;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 2 }, stale: true, refreshing: true, at: OFFERS_BOOK_WARM_MS });
+});
+
+test("one of the broker's own reads missed still leaves the page an answer", () => {
+  assert.ok(OFFERS_LIST_STALE_MS > 2 * OFFERS_BOOK_WARM_MS, "the kept answer outlives two of the broker's reads");
+});
+
+test("the broker's own read never runs beside another, and the page opened during it shares it", async () => {
+  let reads = 0;
+  let done;
+  const held = new Promise((r) => { done = r; });
+  const cache = createOffersListCache({ clock: () => 0 });
+  const compute = async () => { const n = ++reads; await held; return { n }; };
+  const first = cache.warm("loc", compute);
+  const second = cache.warm("loc", compute);
+  const page = cache.latest("loc", compute);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(reads, 1);
+  done();
+  assert.equal(await second, false, "the second is told there was nothing to start");
+  assert.equal(await first, true);
+  assert.deepEqual((await page).value, { n: 1 });
+});
+
+test("one location's read failing doesn't stop the next location's, and the log line carries no contact", async () => {
+  const lines = [];
+  const read = [];
+  const out = await warmOfferBooks({
+    locationIds: ["loc-a", "loc-b"],
+    warm: async ({ locationId }) => {
+      if (locationId === "loc-a") throw new Error("could not reach agent@example.com at +12065550100");
+      read.push(locationId);
+      return true;
+    },
+    log: (line) => lines.push(line),
+  });
+  assert.deepEqual(read, ["loc-b"]);
+  assert.deepEqual(out.map((r) => [r.locationId, r.read]), [["loc-a", false], ["loc-b", true]]);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /loc-a/);
+  assert.ok(!/example\.com|5550100/.test(lines[0]), "an error's text is scrubbed before it is logged");
+});
+
+test("the answer the broker read for itself is the one the Offers page asks for", async () => {
+  const { default: express } = await import("express");
+  const { default: createOffersRouter } = await import("./routes/offers.js");
+  const ROUTE_LOC = "loc-offers-list-warm";
+  const app = express();
+  app.use(express.json());
+  const router = createOffersRouter({
+    resolveLocation: () => ({ locationId: ROUTE_LOC, client: { call: async () => { throw new Error("GHL is not read for this page"); } } }),
+    uploadDir: process.env.DATA_DIR,
+    publicBaseUrl: "http://127.0.0.1:1",
+  });
+  app.use("/api/offers", router);
+  const server = app.listen(0);
+  try {
+    const B = `http://127.0.0.1:${server.address().port}`;
+    const get = async (q) => (await fetch(`${B}/api/offers?${q}`)).json();
+    const made = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-warm", address: "1 Warm St, Testville, WA 98000",
+      status: "sent", sends: [{ ts: new Date().toISOString() }] });
+    await store.createReplyDraft({ locationId: ROUTE_LOC, contactId: "c-warm", status: "scheduled",
+      sendAt: new Date(Date.now() + DAY).toISOString(), outbound: { kind: "offer_nudge", offerId: made.id } });
+
+    // The broker's read at start, before anyone has opened the page.
+    assert.equal(await router.warmOfferBook({ locationId: ROUTE_LOC }), true);
+    // An offer is written, then the page opens (messaging-app/src/api.js
+    // getOfferBook): it is handed the broker's read, which is how we know the
+    // page did not wait on one of its own.
+    await store.updateOffer(made.id, { ...(await store.getOffer(made.id)), status: "countered" });
+    const page = await get("limit=2000&lean=1&next=1&stale=ok");
+    assert.equal(page.stale, true);
+    assert.equal(page.offers[0].status, "sent");
+    assert.equal(page.offers[0].nextFollowUp.kind, "queued");
+    assert.ok(!("lastActivity" in page.offers[0]));
+    // Its rows, read beside it, are as they are now.
+    assert.equal((await get("limit=2000&lean=1")).offers[0].status, "countered");
+  } finally {
+    await new Promise((r) => server.close(r));
   }
 });
