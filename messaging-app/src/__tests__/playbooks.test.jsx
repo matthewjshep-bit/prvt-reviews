@@ -1,7 +1,8 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PartyPlaybooks, BootPassCard, HeldToNeedsMattCard, AutoSendCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
+import { PartyPlaybooks, BootPassCard, HeldToNeedsMattCard, AutoSendCard, StandingAnswersCard, readOffDays, CheckInComposerFields } from "../ConversationPlaybooks.jsx";
+import { STANDING_LINES, STANDING_LINE_LABEL, STANDING_LINE_DEFAULTS } from "@shared/standing-lines.js";
 import { normalizeConversationAi, NEVER_AUTO, INTENT_LABEL } from "@shared/conversation-ai.js";
 
 test("the playbook grid offers every eligible intent as a box and every locked one as a lock", () => {
@@ -146,4 +147,26 @@ test("with automatic pricing off the playbook says you price the house, and a sa
   expect(on).not.toContain("automatic pricing is off");
   // Words only: drawing the page either way changes no setting.
   expect(patches).toEqual([]);
+});
+
+test("each standing answer is a tick box and a text box, off until ticked, and one with no words can't be ticked", () => {
+  const stock = normalizeConversationAi({});
+  const html = renderToStaticMarkup(<StandingAnswersCard config={stock} patch={() => {}} />);
+  for (const key of STANDING_LINES) expect(html).toContain(STANDING_LINE_LABEL[key]);
+  expect(html).toContain(STANDING_LINE_DEFAULTS.proofOfFunds.text);
+  expect(html).not.toContain("checked=");
+  expect(html.match(/disabled=""/g)).toHaveLength(1);                       // "do you wholesale" ships with no words
+  expect(html).toContain("No answer written, so this one stays yours.");
+
+  const on = normalizeConversationAi({ standingLines: { commission: { enabled: true, text: "The buyer side is yours." } } });
+  const html2 = renderToStaticMarkup(<StandingAnswersCard config={on} patch={() => {}} />);
+  expect(html2.match(/checked=""/g)).toHaveLength(1);
+  expect(html2).toContain("The buyer side is yours.");
+
+  // Typing keeps a trailing space in the box; clearing the box unticks it; the save trims.
+  const sent = [];
+  const typing = { ...on, standingLines: { ...on.standingLines, commission: { enabled: true, text: "The buyer side " } } };
+  expect(renderToStaticMarkup(<StandingAnswersCard config={typing} patch={(p) => sent.push(p)} />)).toContain("The buyer side </textarea>");
+  expect(normalizeConversationAi(typing).standingLines.commission).toEqual({ enabled: true, text: "The buyer side" });
+  expect(normalizeConversationAi({ standingLines: { commission: { enabled: true, text: "" } } }).standingLines.commission.enabled).toBe(false);
 });

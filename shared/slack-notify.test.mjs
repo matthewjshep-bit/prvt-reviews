@@ -422,3 +422,21 @@ test("the morning and evening posts open Offers, not the retired Activity page",
     assert.doesNotMatch(t, /activity|\/reports/);
   }
 });
+
+// Matt, 2026-12-31: a standing answer of his went in place of the bot's draft. He is told once,
+// in Needs Matt: their first name, what they asked about and the street. Never what anyone wrote.
+test("a standing answer that went is one Needs Matt ping: who, what they asked about, which house, and none of the words", () => {
+  assert.ok(SLACK_EVENT_TYPES.includes("standing_line_sent"));
+  const [r] = routeEvent({ type: "standing_line_sent", party: "agent" });
+  assert.deepEqual([r.stream, r.kind, r.thread], ["needsMatt", "standing_answer", null]);
+  const ev = { type: "standing_line_sent", party: "agent", contactId: "c-41", address: "77 Quillon Ct, Renton, WA 98055", data: { key: "proofOfFunds" } };
+  const msg = renderEvent(r, ev, { firstName: "Bryn", mattUserId: "U012MATT34", appUrl: "https://app.shepflips.com", locationId: "LOC" });
+  const t = textOf(msg);
+  assert.match(t, /<@U012MATT34> Bryn asked about proof of funds on \*77 Quillon Ct\*\. Your standing answer went; the rest is yours\./);
+  assert.match(msg.text, /^Bryn asked about proof of funds on 77 Quillon Ct: your standing answer went$/);
+  assert.match(t, /Open in app/);
+  assert.doesNotMatch(t, /Proof of funds goes out|written offer/, "the line itself is never posted");
+  // No name on the record, no house, a key nobody knows.
+  const bare = textOf(renderEvent(r, { type: "standing_line_sent", data: { key: "nope" } }, {}));
+  assert.match(bare, /An agent asked about something that's yours\. Your standing answer went/);
+});
