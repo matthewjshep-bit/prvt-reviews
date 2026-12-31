@@ -3907,6 +3907,22 @@ and read it all again on every return to the tab. What changed:
   written. A read that fails is logged and the page waits as it did before.
   The start logs `offers list read at start for <location> in <ms>ms`.
   Cost: 96 of these reads a day per location with nobody on the page.
+- **The rows are kept in memory too** (2026-12-31). The rows read
+  (`lean=1&limit=2000`) was still 1.7 to 4 seconds, all of it the lean query
+  over 1,200 rows. `createLeanBook` (`offers-list.js`) keeps each location's
+  lean rows; after an offer is written it re-reads that offer's row alone
+  (`store.listOffersByIds`, told which by `offerWritesSince` in `store.js`,
+  a log of the last 2,000 offer writes). A row that comes back replaces the
+  kept one, one that doesn't was deleted. The whole book is read again when
+  the log can't say what changed, when more than 200 rows were written, when
+  the kept book is over 20 minutes old, and on every one of the broker's own
+  reads (start and each fifteen minutes), so nothing the log missed outlives
+  that. It holds because one broker runs and every offer write goes through
+  `createOffer`, `updateOffer`, `deleteOffer` or `replaceReviewDraft`
+  (`OFFER_WRITE_METHODS`): **a new way of writing an offer row must be added
+  to that list**, or the page shows the old row for up to fifteen minutes.
+  Lean reads with `contact_id`, and whole-document reads, still go to the
+  database each time.
 - Check after a deploy: `curl -s -o /dev/null -w '%{time_total}\n'
   'https://offers.shepflips.com/api/offers?location_id=…&lean=1&limit=2000&next=1&stale=ok'`
   as soon as `GET /` shows the new commit. It answers in well under a second

@@ -73,7 +73,7 @@ import { settlePromise, notePromiseInHandText } from "../promise-sweep.js";
 const PROMISE_SETTLING_STATUSES = new Set(["sent", "countered", "no_response", "passed", "we_passed", "unavailable"]);
 import express from "express";
 import crypto from "node:crypto";
-import { store, offerWriteGeneration } from "../store.js";
+import { store, offerWriteGeneration, offerWritesSince } from "../store.js";
 import { autoPricingOn, calculateOffers, effectiveSettings, fmtMoney, netComparison, stampAutoPricing, stampGrokOffers, grokOffersOn, underwriteMode } from "../shared/offer-calc.js";
 import { SECRET_SETTINGS_FIELDS, withoutSecrets, pricingSettings, scrubOfferSecrets } from "../shared/settings-secrets.js";
 import { offerMath, mathSentence } from "../shared/offer-breakdown.js";
@@ -88,7 +88,7 @@ import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, r
 import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
 import { noFitLine, stanceWaitingFor } from "../shared/number-stance.js";
 import { planRequote } from "../shared/requote.js";
-import { attachOfferListColumns, createOffersListCache, createSharedRead } from "../offers-list.js";
+import { attachOfferListColumns, createLeanBook, createOffersListCache, createSharedRead, LEAN_BOOK_LIMIT } from "../offers-list.js";
 import { buildFeedbackPackage, renderFeedbackHtml } from "../shared/deal-feedback.js";
 import { startFeedbackScan, getScanJob, publicScanJob } from "../feedback-scan.js";
 import {
@@ -474,6 +474,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   const offersListCache = createOffersListCache({ generation: offerWriteGeneration });
   // The location's whole book, read once for two requests that land together.
   const sharedBookRead = createSharedRead({ generation: offerWriteGeneration });
+  // Each location's lean rows, kept in memory: an offer written costs a read
+  // of that offer, not of the book (offers-list.js createLeanBook).
+  const leanBook = createLeanBook({
+    load: (locationId, limit) => store.listOffers(locationId, { limit, lean: true }),
+    loadIds: (locationId, ids) => store.listOffersByIds(locationId, ids, { lean: true }),
+    generation: offerWriteGeneration, writesSince: offerWritesSince,
+  });
   const fail = (res, err) => {
     const code = err.http || err.status || 500;
     // The log line is scrubbed: an error's text (GHL's carries the lookup it
@@ -2997,9 +3004,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     // The page asks for its rows and for its rows with the next step at
     // once: one read of the book serves both. The rows are shared, so
     // whoever adds a column to one copies it first.
+    // The lean book is kept in memory and patched as offers are written; the
+    // whole documents (not lean) are still read each time.
     const rows = contactId
       ? await store.listOffers(locationId, { contactId, limit, lean })
-      : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
+      : lean && limit <= LEAN_BOOK_LIMIT
+        ? (await leanBook.rows(locationId)).slice(0, limit)
+        : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
     let offers = annotateCurrent(rows);
     // How warm each agent is, and when each is next followed up: opt-in,
     // because only the history table wants them. One location-wide read
@@ -3027,8 +3038,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // is handed an answer instead of waiting 15 seconds on this read. GHL is
   // not read for it.
   const PAGE_BOOK = { limit: 2000, lean: true, wantActivity: false, wantNext: true };
-  router.warmOfferBook = ({ locationId }) =>
-    offersListCache.warm(offerListKey({ locationId, ...PAGE_BOOK }), () => readOfferList({ locationId, ...PAGE_BOOK }));
+  // The kept rows are read whole here each time: whatever the write log
+  // missed can't outlive the broker's next read.
+  router.warmOfferBook = async ({ locationId }) => {
+    await leanBook.reload(locationId);
+    return offersListCache.warm(offerListKey({ locationId, ...PAGE_BOOK }), () => readOfferList({ locationId, ...PAGE_BOOK }));
+  };
 
   router.get("/", async (req, res) => {
     try {

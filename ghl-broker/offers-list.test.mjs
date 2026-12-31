@@ -19,8 +19,8 @@ import path from "node:path";
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "offers-list-test-"));
 delete process.env.DATABASE_URL;
-const { store, draftActivityRow, draftActivityQuery, DRAFT_ACTIVITY_FIELDS, DRAFT_ACTIVITY_OUTBOUND, offerWriteGeneration } = await import("./store.js");
-const { attachOfferListColumns, createOffersListCache, createSharedRead, readOfferListDrafts, warmOfferBooks, OFFERS_BOOK_WARM_MS, OFFERS_LIST_STALE_MS } = await import("./offers-list.js");
+const { store, draftActivityRow, draftActivityQuery, DRAFT_ACTIVITY_FIELDS, DRAFT_ACTIVITY_OUTBOUND, offerWriteGeneration, offerWritesSince, OFFER_WRITE_LOG_MAX } = await import("./store.js");
+const { attachOfferListColumns, createOffersListCache, createSharedRead, readOfferListDrafts, warmOfferBooks, createLeanBook, OFFERS_BOOK_WARM_MS, OFFERS_LIST_STALE_MS, LEAN_BOOK_MAX_AGE_MS, LEAN_BOOK_PATCH_MAX } = await import("./offers-list.js");
 const { attachNextFollowUps } = await import("./next-follow-up.js");
 const { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } = await import("./shared/last-activity.js");
 const { floatSentIndex } = await import("./shared/paper-follows.js");
@@ -629,6 +629,195 @@ test("the answer the broker read for itself is the one the Offers page asks for"
     // Its rows, read beside it, are as they are now.
     assert.equal((await get("limit=2000&lean=1")).offers[0].status, "countered");
   } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+// 2026-12-31: the rows themselves took 1.7 to 4 seconds on the live broker,
+// all of it the lean query over the whole book, on every open.
+
+/** A stand-in store: rows by id, and counts of what was asked of it. */
+function fakeBook(rows) {
+  const by = new Map(rows.map((o) => [o.id, { ...o }]));
+  const asked = { whole: 0, ids: [] };
+  let gen = 0;
+  const log = [];
+  return {
+    asked, by,
+    write(id, row) { if (row) by.set(id, row); else by.delete(id); gen++; log.push({ gen, id }); },
+    deps: {
+      load: async (loc, limit) => { asked.whole++; return [...by.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit); },
+      loadIds: async (loc, ids) => { asked.ids.push([...ids].sort()); return ids.map((id) => by.get(id)).filter(Boolean); },
+      generation: () => gen,
+      writesSince: (g) => ({ ids: [...new Set(log.filter((w) => w.gen > g).map((w) => w.id))], complete: true }),
+    },
+  };
+}
+const row = (id, day, extra = {}) => ({ id, createdAt: `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`, status: "sent", ...extra });
+
+test("an offer written shows on the next read without the whole book being read again", async () => {
+  const f = fakeBook([row("a", 3), row("b", 2), row("c", 1)]);
+  const book = createLeanBook(f.deps);
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["a", "b", "c"]);
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["a", "b", "c"]);
+  assert.equal(f.asked.whole, 1, "the second open reads nothing");
+  assert.deepEqual(f.asked.ids, []);
+
+  f.write("b", row("b", 2, { status: "countered" }));
+  const after = await book.rows("loc");
+  assert.deepEqual(after.map((o) => [o.id, o.status]), [["a", "sent"], ["b", "countered"], ["c", "sent"]]);
+  assert.equal(f.asked.whole, 1, "the book is not read again");
+  assert.deepEqual(f.asked.ids, [["b"]], "only the offer written is");
+  await book.rows("loc");
+  assert.deepEqual(f.asked.ids, [["b"]], "and it is read once");
+});
+
+test("a new offer goes in newest first, and a deleted one leaves the kept book", async () => {
+  const f = fakeBook([row("a", 3), row("b", 2)]);
+  const book = createLeanBook({ ...f.deps, limit: 3 });
+  const first = await book.rows("loc");
+  f.write("n", row("n", 9));
+  f.write("a", null);
+  f.write("m", row("m", 1));
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["n", "b", "m"]);
+  assert.deepEqual(first.map((o) => o.id), ["a", "b"], "the rows already handed out are not changed under their reader");
+  // Never more than the newest `limit`: what the whole read would have given.
+  f.write("z", row("z", 8));
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["n", "z", "b"]);
+  assert.equal(f.asked.whole, 1);
+});
+
+test("an offer written for another location, or one the log names that is not there, changes nothing", async () => {
+  const f = fakeBook([row("a", 3)]);
+  const book = createLeanBook(f.deps);
+  const first = await book.rows("loc");
+  // The log names every offer written, whichever location's it is.
+  f.write("elsewhere", null);
+  assert.equal(await book.rows("loc"), first, "the same rows, not a copy");
+  assert.deepEqual(f.asked.ids, [["elsewhere"]]);
+  assert.equal(f.asked.whole, 1);
+});
+
+test("when the write log can't say what changed, or the book is old, the whole book is read", async () => {
+  let t = 0;
+  const f = fakeBook([row("a", 3)]);
+  let complete = true;
+  const since = f.deps.writesSince;
+  const book = createLeanBook({ ...f.deps, clock: () => t, writesSince: (g) => ({ ...since(g), complete }) });
+  await book.rows("loc");
+  // The log no longer reaches back to our read.
+  complete = false;
+  f.write("b", row("b", 5));
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["b", "a"]);
+  assert.equal(f.asked.whole, 2);
+  assert.deepEqual(f.asked.ids, []);
+  complete = true;
+  // More rows written than a patch is worth.
+  for (let i = 0; i <= LEAN_BOOK_PATCH_MAX; i++) f.write(`w${i}`, row(`w${i}`, 6));
+  await book.rows("loc");
+  assert.equal(f.asked.whole, 3);
+  // Nothing written, but the book is past its age.
+  t = LEAN_BOOK_MAX_AGE_MS;
+  await book.rows("loc");
+  assert.equal(f.asked.whole, 4);
+  // And the broker's own read is always whole.
+  await book.reload("loc");
+  assert.equal(f.asked.whole, 5);
+});
+
+test("an offer written while the changed rows are being read is read on the next open", async () => {
+  const f = fakeBook([row("a", 3), row("b", 2)]);
+  const loadIds = f.deps.loadIds;
+  let during = null;
+  const book = createLeanBook({ ...f.deps, loadIds: async (loc, ids) => { const got = await loadIds(loc, ids); during?.(); during = null; return got; } });
+  await book.rows("loc");
+  f.write("a", row("a", 3, { status: "countered" }));
+  during = () => f.write("b", row("b", 2, { status: "passed" }));
+  // Two opens at once: one after the other, never two patches of one book.
+  const [one, two] = await Promise.all([book.rows("loc"), book.rows("loc")]);
+  assert.equal(one.find((o) => o.id === "a").status, "countered");
+  assert.equal(two.find((o) => o.id === "b").status, "passed");
+  assert.equal(f.asked.whole, 1);
+});
+
+test("a read that fails is not kept, and the next one reads again", async () => {
+  const f = fakeBook([row("a", 3)]);
+  let fail = true;
+  const load = f.deps.load;
+  const book = createLeanBook({ ...f.deps, load: async (...a) => { if (fail) throw new Error("db down"); return load(...a); } });
+  await assert.rejects(book.rows("loc"), /db down/);
+  fail = false;
+  assert.deepEqual((await book.rows("loc")).map((o) => o.id), ["a"]);
+});
+
+test("the store says which offers were written since a read, a swapped review draft included", async () => {
+  const LOG_LOC = "loc-offers-write-log";
+  const start = offerWriteGeneration();
+  const a = await store.createOffer({ locationId: LOG_LOC, contactId: "c-log", address: "1 Log St, Testville, WA 98000", status: "draft" });
+  const b = await store.createOffer({ locationId: LOG_LOC, contactId: "c-log", address: "2 Log St, Testville, WA 98000", status: "sent" });
+  const mid = offerWriteGeneration();
+  assert.deepEqual(offerWritesSince(start), { ids: [b.id, a.id], complete: true });
+  await store.updateOffer(b.id, { ...b, status: "countered" });
+  await store.updateOffer(b.id, { ...b, status: "hot" });
+  const draft = await store.getOffer(a.id);
+  assert.equal(await store.replaceReviewDraft(draft, { ...draft, cashAmount: 123000 }), true);
+  assert.deepEqual(offerWritesSince(mid).ids.sort(), [a.id, b.id].sort(), "each offer once, however often it was written");
+  const last = offerWriteGeneration();
+  await store.deleteOffer(a.id);
+  assert.deepEqual(offerWritesSince(last), { ids: [a.id], complete: true });
+  assert.deepEqual(offerWritesSince(offerWriteGeneration()), { ids: [], complete: true });
+
+  // The rows it then asks for are the rows the whole read gives.
+  const whole = await store.listOffers(LOG_LOC, { limit: 2000, lean: true });
+  assert.deepEqual(await store.listOffersByIds(LOG_LOC, [b.id, a.id, "not-an-offer"], { lean: true }), whole.filter((o) => o.id === b.id));
+  assert.deepEqual(await store.listOffersByIds("another-location", [b.id], { lean: true }), []);
+
+  // Past what the log holds, it says so.
+  for (let i = 0; i <= OFFER_WRITE_LOG_MAX; i++) await store.updateOffer(b.id, { ...b, n: i });
+  assert.equal(offerWritesSince(last).complete, false);
+  assert.equal(offerWritesSince(offerWriteGeneration() - 5).complete, true);
+});
+
+test("the Offers rows are answered from the kept book, and still show every offer written, added or deleted", async () => {
+  const { default: express } = await import("express");
+  const { default: createOffersRouter } = await import("./routes/offers.js");
+  const ROUTE_LOC = "loc-offers-list-kept-rows";
+  const app = express();
+  app.use(express.json());
+  app.use("/api/offers", createOffersRouter({
+    resolveLocation: () => ({ locationId: ROUTE_LOC, client: { call: async () => { throw new Error("GHL is not read for this page"); } } }),
+    uploadDir: process.env.DATA_DIR,
+    publicBaseUrl: "http://127.0.0.1:1",
+  }));
+  const server = app.listen(0);
+  const whole = store.listOffers;
+  let wholeReads = 0;
+  store.listOffers = async function counted(loc, opts = {}) { if (loc === ROUTE_LOC && !opts.contactId) wholeReads++; return whole.call(this, loc, opts); };
+  try {
+    const B = `http://127.0.0.1:${server.address().port}`;
+    const rows = async (q = "lean=1&limit=2000") => (await (await fetch(`${B}/api/offers?${q}`)).json()).offers;
+    const one = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-kept", address: "1 Kept St, Testville, WA 98000", status: "sent", sends: [{ ts: new Date().toISOString() }] });
+    assert.deepEqual((await rows()).map((o) => o.id), [one.id]);
+    assert.equal(wholeReads, 1);
+
+    await store.updateOffer(one.id, { ...(await store.getOffer(one.id)), status: "countered" });
+    await new Promise((r) => setTimeout(r, 5));
+    const two = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-kept-2", address: "2 Kept St, Testville, WA 98000", status: "draft" });
+    assert.deepEqual((await rows()).map((o) => [o.id, o.status]), [[two.id, "draft"], [one.id, "countered"]]);
+    // A second offer on the same house: the older row is marked replaced, as a whole read marks it.
+    await new Promise((r) => setTimeout(r, 5));
+    const newer = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-kept", address: "1 Kept St, Testville, WA 98000", status: "sent", cashAmount: 250000, sends: [{ ts: new Date().toISOString() }] });
+    const marked = await rows();
+    assert.equal(marked.find((o) => o.id === one.id).supersededBy?.id, newer.id);
+    assert.deepEqual(marked, annotateCurrent(await whole.call(store, ROUTE_LOC, { limit: 2000, lean: true })), "the same answer as reading the whole book");
+    // A smaller ask is the newest of the same book.
+    assert.deepEqual((await rows("lean=1&limit=2")).map((o) => o.id), [newer.id, two.id]);
+
+    await store.deleteOffer(two.id);
+    assert.deepEqual((await rows()).map((o) => o.id), [newer.id, one.id]);
+    assert.equal(wholeReads, 1, "the whole book was read once, on the first open");
+  } finally {
+    store.listOffers = whole;
     await new Promise((r) => server.close(r));
   }
 });
