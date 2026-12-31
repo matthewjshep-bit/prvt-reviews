@@ -1,28 +1,32 @@
-// OffersHistory.jsx — the Offers page, where the day is worked: what needs a
-// person, then every other offer by how far along it is. One list under four
-// tabs, one search box over everything. Which tab a row is in, its status word
-// and its next step are decided in offer-place.js; OfferList.jsx draws them.
+// OffersHistory.jsx — the Offers page: a plain list of every offer (Matt,
+// 2026-12-30: "the only thing that helps is the ability to see/organize
+// offers in list view"). Tabs by status, a filter by type, one search box,
+// the rows. Which tab a row is in, its status word and its next step are
+// decided in offer-place.js; its type comes with the row from the broker
+// (shared/offer-type.js); OfferList.jsx draws them.
 //
-// Clicking an offer opens the split (2026-10-01, Matt: the offer and the
-// person were "2-3 separate pages"): the list shrinks to a rail of the rows
-// it was showing, and the offer is worked in the same pane everywhere: the
-// offer on the left, the conversation and a reply box on the right
-// (OfferPane.jsx). The row above them is the one way to move: Back to list
-// (Esc), and the arrows (K and J) through the rail's rows. Details opens the
-// full offer window. The open offer is kept in `?offer=<id>`.
+// Clicking a row opens the offer in its editor, over the list
+// (OfferEditorSheet.jsx): see it, change it, send it, record what happened.
+// Conversation, in the editor's header, opens the person's record with the
+// thread and a reply box. The open offer is kept in `?offer=<id>`, so a link
+// or a reload opens the same one. A deal's row goes to its deal.
 //
-// Luxury mounts it too: its sellers (LuxuryDirectory.jsx), with every luxury
-// offer as a plain searchable list behind "All luxury offers".
+// Nothing else is on the page. Until 2026-12-31 it also had a Needs you tab,
+// a "We took another look" list, a split view with a rail, and hint text over
+// every tab; what those were for is said on the row, or done by the app.
+//
+// Sellers (under More) mounts it too: its sellers (LuxuryDirectory.jsx), with
+// every luxury offer as a plain searchable list behind "All luxury offers".
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { annotateCurrent, houseKey } from "@shared/current-offer.js";
 import { effectiveStatus, toListOffer } from "@shared/offer-status.js";
+import { OFFER_TYPES, OFFER_TYPE_LABEL, offerTypeOf } from "@shared/offer-type.js";
 import {
   getLocationId, getOffer, getOfferBook, getSettings, ghlContactUrl, listOffers, promoteDeal, setOfferStatus, MAKE_CURRENT, requoteOffer,
 } from "./api.js";
 import SendModal from "./SendModal.jsx";
-import AnotherLook from "./AnotherLook.jsx";
 import { SellerDirectory } from "./LuxuryDirectory.jsx";
 import { useOpenContact } from "./ContactLink.jsx";
 import ContractModal from "./ContractModal.jsx";
@@ -31,80 +35,70 @@ import AssignmentModal from "./AssignmentModal.jsx";
 import NetSheetModal from "./NetSheetModal.jsx";
 import OfferPageModal from "./OfferPageModal.jsx";
 import OfferDetailModal from "./OfferDetailModal.jsx";
-import OfferRail from "./OfferRail.jsx";
-import OfferPane from "./OfferPane.jsx";
 import OfferEditorSheet from "./OfferEditorSheet.jsx";
-import { REPLY_BOX_ID } from "./ConversationPanel.jsx";
-import { runPaneKey } from "./PaneParts.jsx";
 import { offerKey, siblingsKey } from "./OfferPanel.jsx";
 import { forget, forgetPrefix } from "./work-data.js";
 import { onOfferChanged, onReplied, repliesHere } from "./offer-sync.js";
 import { MAX_CONTACT_REREADS, applyLean, openBook } from "./offers-refresh.js";
 import { bookIsQuiet, bookOpen, bookRead, keepBook, keptBook, lastOfferSave } from "./offers-book.js";
 import { useLightPoll } from "./light-poll.js";
-import { opensInSplit, railStep, readOfferParam, readTableParams, splitKey, writeOfferParam, writeTableParams } from "./offers-split.js";
-import { ALL, FRESH_DAYS, TABS, askOf, byNeed, isRecent, matches, needsYou, negotiating, orderOf, placeOf, statusWord } from "./offer-place.js";
-import { ListHead, OfferRow, PeopleFound, PersonRow } from "./OfferList.jsx";
+import { readOfferParam, readTableParams, writeOfferParam, writeTableParams } from "./offers-split.js";
+import { ALL, TABS, askOf, matches, needsYou, orderOf, placeOf, statusWord } from "./offer-place.js";
+import { ListHead, OfferRow, PeopleFound } from "./OfferList.jsx";
 import { starOf } from "./StarButton.jsx";
-import { BTN, BTN_PRIMARY, EmptyState, ErrorBar, SearchInput, SkeletonRows, compareBy, passNoteLine } from "./ui.jsx";
+import { BTN, BTN_PRIMARY, EmptyState, ErrorBar, FilterChips, SearchInput, SkeletonRows, compareBy, passNoteLine } from "./ui.jsx";
 import "./offers-list.css";
 
 const PAGE = 50;
 
 // What a click on each heading sorts by, and which way round it starts: money
 // on the biggest, names A to Z, the next step on the soonest.
-const STATUS_ORDER = ["needs_price", "check", "priced", "sent", "hot", "countered", "accepted", "deal", "no_response", "passed", "we_passed", "unavailable", "replaced"];
+const STATUS_ORDER = ["needs_price", "check", "priced", "sent", "hot", "countered", "yes", "accepted", "deal", "no_response", "passed", "we_passed", "unavailable", "replaced"];
 const SORTS = {
-  property: { natural: "asc", of: (l) => l.offer?.address || l.person?.name },
-  cash: { natural: "desc", of: (l) => Number(l.offer?.cashAmount) || null },
-  status: { natural: "asc", of: (l, ctx) => (l.offer ? STATUS_ORDER.indexOf(statusWord(l.offer, ctx).key) : null) },
-  next: { natural: "asc", of: (l) => l.ask?.since || Date.parse(l.offer?.nextFollowUp?.at || "") || null },
+  property: { natural: "asc", of: (l) => l.offer.address },
+  cash: { natural: "desc", of: (l) => Number(l.offer.cashAmount) || null },
+  status: { natural: "asc", of: (l, ctx) => STATUS_ORDER.indexOf(statusWord(l.offer, ctx).key) },
+  next: { natural: "asc", of: (l, ctx) => askOf(l.offer, ctx)?.since || Date.parse(l.offer.nextFollowUp?.at || "") || null },
 };
 
 const NOTHING = {
-  needs: ["Nothing needs you right now.", "active", "See active offers"],
-  negotiating: ["No offer is hot or countered right now.", "active", "See active offers"],
-  notsent: ["Every offer you've priced has gone out."],
-  active: ["No offer is out with an agent right now.", "notsent", "See what isn't sent yet"],
-  done: ["No offer has finished yet."],
-  all: ["No offers here yet."],
+  negotiating: "Nobody has said yes or countered, and nothing is hot.",
+  active: "No offer is out with anyone right now.",
+  notsent: "Every offer you've priced has gone out.",
+  done: "No offer has finished yet.",
+  all: "No offers here yet.",
 };
 
-// Search results: what's still open first, then finished, deals and replaced ones.
-const FOUND_ORDER = ["needs", "negotiating", "active", "notsent", "done"];
+// All, and search results: what's still open first, then finished, deals and replaced ones.
+const FOUND_ORDER = ["negotiating", "active", "notsent", "done"];
 const foundRank = (place, o) => (place ? FOUND_ORDER.indexOf(place) : o.deal ? 4 : 5);
+const byFound = (a, b) => foundRank(a.place, a.offer) - foundRank(b.place, b.offer) || String(b.offer.createdAt || "").localeCompare(String(a.offer.createdAt || ""));
 
 // A ★ (StarButton.jsx: a star is Hot) puts the offer at the top of its tab,
 // each tab's own order kept under it. A column you sort by wins over it.
-const starred = (l) => (l.offer && starOf(l.offer)?.on ? 1 : 0);
+const starred = (l) => (starOf(l.offer)?.on ? 1 : 0);
 const starredFirst = (cmp) => (a, b) => starred(b) - starred(a) || cmp(a, b);
 
+const NO_TYPE = "all";   // the type filter's "every type" chip
 const urlSlice = () => readTableParams(typeof window !== "undefined" ? window.location.search : "");
 const samePerson = (a, b) => (a.contactId ? a.contactId === b.contactId : !b.contactId && (a.contactName || "") === (b.contactName || ""));
 
 /**
  * <OffersHistory … />
- *   only          narrows the book to one lane (shared/asset-type.js isLuxuryLot)
- *   needs, heldReplies   who is waiting on a person (api.js getNeedsMatt; OfferApp reads it once)
- *   onBook(offers) the book as read, each time it changes: the header counts its
- *                 Offers chip from it the way Needs you does (offer-place.js
- *                 offersNeedCount), and keeps it after the page closes
- *   focusNeeds    opens Needs you once (the header's chip was pressed)
- *   sellerView, leads, owners, ownersMore, reloadSellers   the Luxury page's sellers
+ *   only          narrows the book (Sellers: shared/asset-type.js isLuxuryLot). Offers passes none
+ *   needs, heldReplies   GHL's Needs Matt list (api.js getNeedsMatt; OfferApp reads it once):
+ *                 only so a row can say in words what its agent is waiting for
+ *   sellerView, leads, owners, ownersMore, reloadSellers   the Sellers page
  *   initialOffers a book handed in (the tests' static render); the page loads its own
  */
 export default function OffersHistory({ sellerView = false, leads = [], owners = [], ownersMore = 0, reloadSellers = null, onNew = null, onDeal, settings: appSettings = null, only = null,
-  needs = [], heldReplies = [], onBook = null, focusNeeds = false, onNeedsFocused = null, initialOffers = null }) {
+  needs = [], heldReplies = [], initialOffers = null }) {
   const contacts = useOpenContact();
   const [allLuxury, setAllLuxury] = useState(false);
   // The book this page had the last time it was open, if any: shown at once (offers-book.js).
   const [offers, setOffers] = useState(() => initialOffers || keptBook(getLocationId()));
-  // The split: the offer open beside the rail, and the rail's rows: the
-  // list's order, frozen when it opened so recording an outcome doesn't
-  // renumber it under you.
-  const [openId, setOpenId] = useState(() => (typeof window !== "undefined" ? readOfferParam() : null));
-  const [railIds, setRailIds] = useState(null);
-  const [closedId, setClosedId] = useState(null);   // scroll back to it in the list
+  // The offer a link names (?offer=): opened in the editor once, when the book is here.
+  const [linkId, setLinkId] = useState(() => (typeof window !== "undefined" ? readOfferParam() : null));
   const [error, setError] = useState("");
   // A pass that left the agent's GHL card where it was: which house holds it.
   const [cardNote, setCardNote] = useState("");
@@ -116,17 +110,17 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   const [assigning, setAssigning] = useState(null);
   const [netSheeting, setNetSheeting] = useState(null);
   const [offerPaging, setOfferPaging] = useState(null);
-  // The full editor, over the list rather than in place of it: { offer } to
-  // edit one, { offer: null, contactId, address } to start one.
+  // The full editor, over the list rather than in place of it: { offer }.
   const [sheet, setSheet] = useState(null);
   const [ownSettings, setOwnSettings] = useState(null); // only when the app handed none in
   const settings = appSettings || ownSettings;
   const [slice] = useState(urlSlice);
   const [q, setQ] = useState(slice.q);
-  // null until you pick one: the page opens on Needs you, then Negotiating, then Active when
-  // nothing does. A tab in the URL wins, so a reload or Back keeps your place.
+  // null until you pick one: the page opens on Negotiating, or on the first tab
+  // with anything in it. A tab in the URL wins, so a reload or Back keeps your place.
   const [tab, setTab] = useState(slice.tab);
-  const [older, setOlder] = useState(slice.older);
+  // Agent, Direct to seller or Luxury; null is every type. Kept in ?type=.
+  const [type, setType] = useState(slice.type);
   const [sort, setSort] = useState(null);   // null: the tab's own order
   const [pageSize, setPageSize] = useState(PAGE);
   const [statusBusy, setStatusBusy] = useState(null);
@@ -137,130 +131,47 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
   /* ---------- the book, each row in its tab ---------- */
 
   const ctx = { now: Date.now(), settings };
-  // Every row told whether it is its house's current offer, and what a person
-  // owes on it. Derived, not stored, so a status patched into `offers` re-reads.
+  // Every row told whether it is its house's current offer, what its agent is
+  // waiting for, its tab and its type. Derived, not stored, so a status
+  // patched into `offers` re-reads.
   const book = useMemo(() => {
     if (!offers) return null;
     const scoped = annotateCurrent(typeof only === "function" ? offers.filter(only) : offers);
-    const { rows, people } = needsYou(scoped, needs, heldReplies, { replied: answered, now: ctx.now });
-    const lines = rows.map((offer) => ({ key: offer.id, offer, place: placeOf(offer, ctx), ask: askOf(offer, ctx) }));
-    const asks = people.map((person) => ({ key: `p:${person.contactId}`, person, place: "needs", ask: person.ask }));
+    const { rows } = needsYou(scoped, needs, heldReplies, { replied: answered, now: ctx.now });
+    // The type comes with the row; a row patched in before its next read is worked out here.
+    const lines = rows.map((offer) => ({ key: offer.id, offer, place: placeOf(offer, ctx), type: offer.type || offerTypeOf(offer) }));
     const of = (place) => lines.filter((l) => l.place === place).sort(starredFirst((a, b) => orderOf(place, ctx)(a.offer, b.offer)));
-    const drafts = of("notsent");
-    return {
-      rows, lines, asks,
-      needs: [...lines.filter((l) => l.place === "needs"), ...asks].sort(starredFirst((a, b) => byNeed(a.ask, b.ask))),
-      notsent: drafts.filter((l) => isRecent(l.offer, ctx)), older: drafts.filter((l) => !isRecent(l.offer, ctx)),
-      // Every hot or countered offer, the ones on Needs you too.
-      negotiating: lines.filter((l) => negotiating(l.offer)).sort(starredFirst((a, b) => orderOf("negotiating", ctx)(a.offer, b.offer))),
-      active: of("active"), done: of("done"),
-    };
+    return { rows, lines, negotiating: of("negotiating"), active: of("active"), notsent: of("notsent"), done: of("done"), all: lines.slice().sort(byFound) };
   }, [offers, needs, heldReplies, answered, only, settings]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const needsCount = book ? book.needs.length : null;
   useEffect(() => {
-    if (!offers) return;
-    onBook?.(offers);
-    if (!initialOffers) keepBook(getLocationId(), offers);
+    if (offers && !initialOffers) keepBook(getLocationId(), offers);
   }, [offers]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const needle = q.trim();
-  const view = sellerView ? ALL.key : tab || (needsCount !== 0 ? "needs" : book?.negotiating.length ? "negotiating" : "active");
-  const listed = useMemo(() => {
+  const typed = (lines) => (type ? lines.filter((l) => l.type === type) : lines);
+  const view = sellerView ? ALL.key : tab || (book && TABS.find((t) => typed(book[t.key]).length)?.key) || TABS[0].key;
+  // What the tab (or the search) holds before the type filter: the type chips count from it.
+  const inView = useMemo(() => {
     if (!book) return [];
-    let lines;
-    if (needle || view === ALL.key) {
-      const low = needle.toLowerCase();
-      const people = needle ? book.asks.filter(({ person: p }) => [p.name, p.address].some((v) => (v || "").toLowerCase().includes(low))) : [];
-      lines = [...people, ...book.lines.filter((l) => matches(l.offer, needle))
-        .sort((a, b) => foundRank(a.place, a.offer) - foundRank(b.place, b.offer) || String(b.offer.createdAt || "").localeCompare(String(a.offer.createdAt || "")))];
-    } else lines = view === "notsent" && older ? [...book.notsent, ...book.older] : book[view];
+    return needle ? book.lines.filter((l) => matches(l.offer, needle)).sort(byFound) : book[view];
+  }, [book, needle, view]);
+  const listed = useMemo(() => {
+    const lines = typed(inView);
     return sort ? lines.slice().sort(compareBy(sort.key, sort.dir, (l) => SORTS[sort.key].of(l, ctx))) : lines;
-  }, [book, needle, view, older, sort]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // The rail walks offers; a line about a person opens their record instead.
-  const listedIds = listed.filter((l) => l.offer).map((l) => l.key);
+  }, [inView, type, sort]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  function pickTab(key) { setQ(""); setTab(key); setOlder(false); setSort(null); }
+  function pickTab(key) { setQ(""); setTab(key); setSort(null); }
+  // A type chip narrows the tab you are looking at: it stays put, even when it
+  // was the one the page chose for you and the type has nothing on it.
+  function pickType(key) { if (!tab && !needle) setTab(view); setType(key === NO_TYPE ? null : key); }
   const onSort = (key) => setSort((s) => {
     const { natural } = SORTS[key];
     if (s?.key !== key) return { key, dir: natural };
     return s.dir === natural ? { key, dir: natural === "asc" ? "desc" : "asc" } : null;
   });
-  useEffect(() => { setPageSize(PAGE); }, [needle, view, sort]);
-  useEffect(() => { writeTableParams({ tab: sellerView ? null : tab, q }); }, [tab, q]);   // eslint-disable-line react-hooks/exhaustive-deps
-
-  // "Needs you · N" in the header: this page, on that tab.
-  useEffect(() => {
-    if (!focusNeeds) return;
-    pickTab("needs");
-    setOpenId(null); setRailIds(null); writeOfferParam(null);
-    onNeedsFocused?.();
-  }, [focusNeeds]);   // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* ---------- the split ---------- */
-
-  // Opened from a link (?offer=): once the book is here, show the tab that
-  // offer is in and freeze the rail. One that no longer exists is let go of.
-  useEffect(() => {
-    if (!openId || !book || railIds !== null) return;
-    const line = book.lines.find((l) => l.key === openId);
-    if (!line) { setOpenId(null); writeOfferParam(null); return; }
-    const key = line.place || ALL.key;
-    if (!listedIds.includes(openId) && !sellerView && (needle || view !== key || (key === "notsent" && !older))) {
-      setQ(""); setSort(null); setTab(key); setOlder(key === "notsent");
-      return;
-    }
-    setRailIds(listedIds);
-  }, [book, openId, railIds, listed]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // Who needs a person is read after the book, so a link opened before that
-  // knew only some of Needs you ("offer 2 of 10"). Once, when it arrives and
-  // you haven't moved: which tab, and the rail, again.
-  const linked = useRef(Boolean(openId));
-  useEffect(() => {
-    if (!linked.current || !(needs.length || heldReplies.length)) return;
-    linked.current = false;
-    setRailIds(null);
-  }, [needs, heldReplies]);
-  // Back in the list: the row you left from, in view.
-  useEffect(() => {
-    if (!closedId || openId) return;
-    try { document.querySelector(`[data-offer-row="${CSS.escape(closedId)}"]`)?.scrollIntoView({ block: "center" }); } catch { /* old browser */ }
-  }, [closedId, openId]);
-
-  // The split's keys (offers-split.js splitKey). Read through a ref: the rail
-  // and the open offer are worked out below the early returns.
-  const splitNav = useRef(null);
-  useEffect(() => {
-    function onKey(e) {
-      const nav = splitNav.current;
-      if (!nav) return;
-      const intent = splitKey(e, { blocked: nav.blocked });
-      if (!intent) return;
-      e.preventDefault();
-      if (intent === "next") nav.go(1);
-      else if (intent === "prev") nav.go(-1);
-      else if (intent === "close") nav.close();
-      else runPaneKey(intent);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // "Reply" on a row: the cursor lands in the box once the conversation has
-  // loaded, unless you've started on something else by then.
-  const [replyTo, setReplyTo] = useState(null);
-  useEffect(() => {
-    if (!replyTo) return undefined;
-    let tries = 0;
-    const timer = setInterval(() => {
-      const box = document.getElementById(REPLY_BOX_ID);
-      if (!box && ++tries < 60) return;
-      const idle = !document.activeElement || document.activeElement === document.body;
-      if (box && idle) box.focus();
-      setReplyTo(null);
-    }, 150);
-    return () => clearInterval(timer);
-  }, [replyTo]);
+  useEffect(() => { setPageSize(PAGE); }, [needle, view, type, sort]);
+  useEffect(() => { if (!sellerView) writeTableParams({ tab, type, q }); }, [tab, type, q]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- keeping the rows fresh ---------- */
 
@@ -331,23 +242,23 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
     const whose = msg.contactId || offersRef.current?.find((o) => o.id === msg.id)?.contactId;
     if (whose) refreshRef.current(whose);
   }), []);
-  // A reply sent or dismissed, here or in the window beside GHL: their line
-  // leaves Needs you now (offer-place.js needsYou), and their rows are re-read.
+  // A reply sent or dismissed, here or in the window beside GHL: their row
+  // stops saying it waits on one (offer-place.js needsYou), and is re-read.
   useEffect(() => onReplied((contactId) => { setAnswered(repliesHere()); refreshRef.current(contactId); }), []);
 
   // One patcher for every copy of an offer we're holding. The list keeps the
   // lean row it was loaded with; whatever is open keeps the whole document.
   function patchOffer(updated) {
     if (!updated) return;
-    // The split's pane reads its own copies (work-data.js): they're stale now.
+    // The person's record reads its own copies (work-data.js): they're stale now.
     forget(offerKey(updated.id), siblingsKey(updated.contactId));
     forgetPrefix(`timeline:${updated.contactId}:`);
     const patch = (o) => (o && o.id === updated.id ? updated : o);
-    // The per-request columns aren't on the document: keep the agent's last
-    // activity, and say the schedule is being updated rather than show one
-    // worked out for the old status.
+    // The per-request columns aren't on the document: keep the row's type and
+    // the agent's last activity, and say the schedule is being updated rather
+    // than show one worked out for the old status.
     setOffers((list) => (list || []).map((o) => (o.id === updated.id
-      ? { ...toListOffer(updated), lastActivity: o.lastActivity, floatedAt: o.floatedAt,
+      ? { ...toListOffer(updated), type: o.type, lastActivity: o.lastActivity, floatedAt: o.floatedAt,
           nextFollowUp: o.nextFollowUp && effectiveStatus(o) !== effectiveStatus(updated) ? { stale: true } : o.nextFollowUp }
       : o)));
     setSelected(patch);
@@ -374,7 +285,22 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
     setOpening(null);
   }
   const openDetail = (o) => openWith(o, setSelected);
-  const openEdit = (o) => openWith(o, (full) => setSheet({ offer: full }));
+  // The editor, over the list. The address names the offer while it is open.
+  const showSheet = (offer) => { setSheet({ offer }); writeOfferParam(offer?.id || null); };
+  const closeSheet = () => { setSheet(null); writeOfferParam(null); };
+  const openEdit = (o) => openWith(o, showSheet);
+
+  // A link that names an offer (?offer=, from a person's record, Automation or
+  // an old split-view link): its editor opens once the book is here. One that
+  // isn't in the book is read by id; one that no longer exists is let go of.
+  useEffect(() => {
+    if (!linkId || !book) return;
+    const id = linkId;
+    setLinkId(null);
+    const row = book.rows.find((o) => o.id === id);
+    if (row) openEdit(row);
+    else getOffer(id).then((full) => { if (full) showSheet(full); else writeOfferParam(null); }).catch(() => writeOfferParam(null));
+  }, [book, linkId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Promote an accepted offer into an active deal, then jump to Deals.
   async function promote(o) {
@@ -448,44 +374,19 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
 
   /* ---------- opening things ---------- */
 
-  const byId = new Map(book.rows.map((o) => [o.id, o]));
-  const openOffer = openId ? byId.get(openId) || null : null;
-  // Frozen at open: recording an outcome moves that offer to another tab, and
-  // a rail that re-read itself would renumber under you and skip the next one.
-  const openSplit = (o) => { setRailIds(listedIds.includes(o.id) ? listedIds : null); setOpenId(o.id); setClosedId(null); writeOfferParam(o.id); };
-  const railRows = (railIds || listedIds).map((id) => byId.get(id)).filter(Boolean);
-  const railIndex = openOffer ? railRows.findIndex((o) => o.id === openId) : -1;
-  const goTo = (id) => { if (id) { linked.current = false; setOpenId(id); writeOfferParam(id); } };
-  const closeSplit = () => { linked.current = false; setClosedId(openId); setOpenId(null); setRailIds(null); setReplyTo(null); writeOfferParam(null); };
-  splitNav.current = openOffer ? {
-    go: (dir) => goTo(railStep(railRows, openId, dir)),
-    close: closeSplit,
-    blocked: Boolean(selected || sending || psaing || contracting || assigning || netSheeting || offerPaging || sheet),
-  } : null;
-
-  const openRow = (o) => (opensInSplit(o) ? openSplit(o) : openEdit(o));
+  // A row opens its offer; a deal's row (All and search list them) goes to the deal.
+  const openRow = (o) => (o.deal && onDeal ? onDeal(o) : openEdit(o));
   const openPerson = (id, name, party = "agent") => {
     if (contacts?.open) contacts.open(id, { party, name });
     else window.open(ghlContactUrl(id), "_blank", "noreferrer");
   };
-  // The row's one button. It only opens things: the sending and the approving
-  // are inside, where you can see what goes.
-  function act(action, o) {
-    if (action === "price" || action === "edit") openEdit(o);
-    else if (action === "send") openWith(o, setSending);
-    else if (action === "deal-open") onDeal?.(o);
-    else {
-      openSplit(o);
-      if (action === "reply") setReplyTo(o.id);
-    }
-  }
   const startOffer = () => {
     const address = /^\d/.test(needle) ? needle : "";
     if (contacts?.newOffer) contacts.newOffer({ address });
     else onNew?.("");
   };
 
-  // The windows the list and the split share (Details, Send, the generators).
+  // The windows over the list (the editor, and Details with Send and the generators).
   const modals = (
     <>
       {selected && (
@@ -495,7 +396,7 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
           siblings={(sellerView ? book.rows : annotateCurrent(offers)).filter((o) => samePerson(o, selected))}
           onSelect={openDetail}
           onClose={() => setSelected(null)}
-          onEdit={(o) => { setSelected(null); setSheet({ offer: o }); }}
+          onEdit={(o) => { setSelected(null); showSheet(o); }}
           onSend={(o) => setSending(o)}
           onPsa={withSettings(setPsaing)}
           onContract={withSettings(setContracting)}
@@ -519,10 +420,11 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
         // Each save lands in the agent's rows as it's typed (the listener
         // above re-reads them), so closing only has to put the list back.
         <OfferEditorSheet offer={sheet.offer} settings={settings} contactId={sheet.offer?.contactId || sheet.contactId || null} address={sheet.address || ""}
-          onClose={() => setSheet(null)}
+          onClose={closeSheet}
           onSaved={() => {}}
-          onOpenOffer={(o) => setSheet({ offer: o })}
-          onDeal={() => { setSheet(null); onDeal?.(); }} />
+          onOpenOffer={showSheet}
+          onConversation={contacts?.open ? (id, name) => openPerson(id, name, null) : null}
+          onDeal={() => { closeSheet(); onDeal?.(); }} />
       )}
     </>
   );
@@ -532,41 +434,6 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
       {cardNote && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{cardNote}</div>}
     </>
   );
-
-  /* ---------- one offer open: the rail beside it ---------- */
-
-  const tabLabel = TABS.find((t) => t.key === view)?.label || (sellerView ? "All luxury offers" : ALL.label);
-  if (openOffer) {
-    const prevId = railIndex > 0 ? railStep(railRows, openId, -1) : null;
-    const nextId = railStep(railRows, openId, 1);
-    return (
-      <div className="sf-work">
-        <div className="sf-back">
-          <button type="button" onClick={closeSplit} title="Back to the list (Esc)"><ChevronLeft size={15} aria-hidden="true" /> Back to list</button>
-          <span aria-live="polite">{needle ? "Search results" : tabLabel}{railIndex >= 0 && ` · offer ${railIndex + 1} of ${railRows.length}`}</span>
-          {/* The one way to step through the list, at every width. */}
-          {railRows.length > 1 && (
-            <span className="sf-step">
-              <button type="button" aria-label="Previous offer" title="Previous offer (K)" disabled={!prevId} onClick={() => goTo(prevId)}><ChevronLeft size={16} aria-hidden="true" /></button>
-              <button type="button" aria-label="Next offer" title="Next offer (J)" disabled={!nextId} onClick={() => goTo(nextId)}><ChevronRight size={16} aria-hidden="true" /></button>
-            </span>
-          )}
-        </div>
-        {notes}
-        <div className="sf-both">
-          <div className="hidden w-80 shrink-0 lg:block">
-            <OfferRail rows={railRows} selectedId={openId} onSelect={goTo} ctx={ctx} />
-          </div>
-          <OfferPane key={openId} offer={openOffer}
-            onDeleted={closeSplit} onDetails={openDetail} onSend={(o) => setSending(o)}
-            onChanged={(o) => refreshContact(o?.contactId)}
-            onStatusChanged={(r) => { if (r?.offer) patchOffer(r.offer); if (r?.promoted) onDeal?.(r.offer, { fresh: true, warnings: r.warnings || [] }); }}
-            onDeal={onDeal} settings={settings} />
-        </div>
-        {modals}
-      </div>
-    );
-  }
 
   if (sellerView && !allLuxury) {
     return (
@@ -581,53 +448,54 @@ export default function OffersHistory({ sellerView = false, leads = [], owners =
 
   /* ---------- the list ---------- */
 
-  const limit = Math.max(pageSize, closedId ? listed.findIndex((l) => l.key === closedId) + 1 : 0);
-  const [nothing, elseTab, elseLabel] = NOTHING[view];
-  const tabbed = !needle && TABS.some((t) => t.key === view);
+  const tabbed = !needle;
+  const listLabel = needle ? "Offers found" : sellerView ? "All luxury offers" : [...TABS, ALL].find((t) => t.key === view).label;
+  const typeOptions = [
+    { key: NO_TYPE, label: "All", count: inView.length },
+    ...OFFER_TYPES.map((key) => ({ key, label: OFFER_TYPE_LABEL[key], count: inView.filter((l) => l.type === key).length })),
+  ];
   return (
     <>
       <div className="sf-bar">
         {sellerView
           ? <button type="button" className={BTN} onClick={() => { setAllLuxury(false); setQ(""); }}><ChevronLeft size={13} aria-hidden="true" /> Sellers</button>
           : (
-            <div className="sf-tabs" role="group" aria-label="Offers">
+            <div className="sf-tabs" role="group" aria-label="Status">
               {TABS.map((t) => (
-                <button type="button" key={t.key} aria-pressed={tabbed && view === t.key} onClick={() => pickTab(t.key)}>
-                  {t.label} <b>{book[t.key].length}</b>
+                <button type="button" key={t.key} aria-pressed={tabbed && view === t.key} title={t.hint} onClick={() => pickTab(t.key)}>
+                  {t.label} <b>{typed(book[t.key]).length}</b>
                 </button>
               ))}
+              <button type="button" aria-pressed={tabbed && view === ALL.key} title={ALL.hint} onClick={() => pickTab(ALL.key)}>{ALL.label}</button>
             </div>
           )}
         <SearchInput value={q} onChange={setQ} className="sf-search" placeholder="Search address or person" label="Search address or person" />
       </div>
+      {!sellerView && (
+        <div className="sf-types">
+          <span id="sf-type-label">Type</span>
+          <FilterChips value={type || NO_TYPE} onChange={pickType} options={typeOptions} label="Offer type" />
+        </div>
+      )}
       {notes}
-      {needle ? listed.length > 0 && <p className="sf-hint" role="status"><b>{listed.length} result{listed.length === 1 ? "" : "s"} for “{needle}”</b>, finished offers and deals included.</p>
-        : <p className="sf-hint">{tabbed ? TABS.find((t) => t.key === view).hint : <><b>{tabLabel} · {listed.length}</b> {ALL.hint}</>}</p>}
-      {tabbed && !sellerView && ["needs", "notsent"].includes(view) && <AnotherLook onPerson={openPerson} />}
+      {needle && listed.length > 0 && <p className="sf-hint" role="status"><b>{listed.length} result{listed.length === 1 ? "" : "s"} for “{needle}”</b>, finished offers and deals included.</p>}
 
       {listed.length > 0 ? (
-        <div className={`sf-list sf-offers ${tabbed && view === "needs" ? "sf-asks" : ""}`}>
+        <div className="sf-list sf-offers">
           <ListHead sort={sort} onSort={onSort} />
-          <ul aria-label={needle ? "Offers found" : tabLabel}>
-            {listed.slice(0, limit).map((l) => (l.offer ? (
-              <OfferRow key={l.key} offer={l.offer} ctx={ctx} busy={opening === l.key} onOpen={() => openRow(l.offer)} onAct={act}
+          <ul aria-label={listLabel}>
+            {listed.slice(0, pageSize).map((l) => (
+              <OfferRow key={l.key} offer={l.offer} type={sellerView ? null : l.type} ctx={ctx} busy={opening === l.key} onOpen={() => openRow(l.offer)}
                 onStar={changeStatus} starBusy={statusBusy === l.offer.id} />
-            ) : (
-              <PersonRow key={l.key} person={l.person} onOpen={() => openPerson(l.person.contactId, l.person.name)}
-                onAct={(p) => setSheet({ offer: null, contactId: p.contactId, address: p.address })} />
-            )))}
+            ))}
           </ul>
-          {listed.length > limit && <button type="button" className="sf-more" onClick={() => setPageSize(limit + PAGE)}>Show more · {limit} of {listed.length}</button>}
+          {listed.length > pageSize && <button type="button" className="sf-more" onClick={() => setPageSize(pageSize + PAGE)}>Show more · {pageSize} of {listed.length}</button>}
         </div>
-      ) : !needle && !(view === "notsent" && book.older.length) && (
-        <EmptyState action={elseTab && <button type="button" className={BTN} onClick={() => pickTab(elseTab)}>{elseLabel}</button>}>
-          <span className="text-slate-600">{offers.length ? nothing : "No offers yet. Press New offer to make the first one."}</span>
+      ) : !needle && (
+        <EmptyState action={type && inView.length > 0 && <button type="button" className={BTN} onClick={() => setType(null)}>Show every type</button>}>
+          <span className="text-slate-600">{!offers.length ? "No offers yet. Press New offer to make the first one."
+            : type ? `No ${OFFER_TYPE_LABEL[type]} offer here.` : NOTHING[view]}</span>
         </EmptyState>
-      )}
-      {!needle && view === "notsent" && book.older.length > 0 && (
-        <button type="button" className="sf-older" aria-expanded={older} onClick={() => setOlder(!older)}>
-          {older ? "Hide the older ones" : `Show ${book.older.length} older`} <span>Nothing has changed on them in {FRESH_DAYS} days</span>
-        </button>
       )}
 
       {needle && listed.length === 0 && (

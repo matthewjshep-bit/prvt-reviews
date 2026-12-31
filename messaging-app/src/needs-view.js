@@ -1,5 +1,5 @@
-// needs-view.js — GHL's "Needs Matt" list in the app's words: the header's two
-// counts, and what each item asks for.
+// needs-view.js — GHL's "Needs Matt" list in the app's words: the header's
+// Deals count, and what each item asks for.
 //
 // The list is GET /api/dashboard/needs-matt, one cursor read per load:
 // [{ contactId, kind: "yes"|"paper"|"price", reason, offerId, address, why, passAt, where, dealIds, name }],
@@ -34,13 +34,11 @@ export const keepsNeed = (n) => n?.kind === "yes" || (n?.kind === "paper" && (KE
 /**
  * shellNeedCounts(needs, { reported, heldBuyers, heldBuyerDeals, dealsWaiting }) → { offers, deals, byDeal }
  *
- * The header's two chips:
- *   offers   the number on Offers → Needs you (`reported.offers`: the shell
- *            counts it from the book Offers last read and the live lists,
- *            offer-place.js offersNeedCount). Until it has opened this
- *            session, what the list alone says: everyone with an item still
- *            on Needs you (keepsNeed), each person once. A held reply is
- *            not one (2026-12-17). Never a read of the whole book.
+ * The header's Deals chip, and the Offers number it used to show beside it:
+ *   offers   everyone with an item that still matters (keepsNeed), each
+ *            person once, from the list alone. Nothing draws it since
+ *            2026-12-31: Offers has no Needs you chip or tab, and says what
+ *            an agent is waiting for on their row. Never a read of the book.
  *   deals    while Deals is open, its own Needs you number (`reported.deals`),
  *            so a deal you just dealt with leaves the chip with its row.
  *            Otherwise live deals waiting on you, each once: one an item

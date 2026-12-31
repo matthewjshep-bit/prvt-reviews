@@ -1,7 +1,7 @@
-// MessagePreview.jsx — one button on Offers and Luxury: what the app is about
-// to send by itself. It opens a panel with the scheduled messages and, beside
-// them, the drafts it is holding. Replies a person has to read are on Offers →
-// Needs you, so there is no second count of them here.
+// MessagePreview.jsx — one button on Automation → Scheduled & sent: what the
+// app is about to send by itself. It opens a panel with the scheduled messages
+// and, beside them, the drafts it is holding, each with why. It was beside the
+// Offers and Luxury headings until 2026-12-31 (Matt: "idk what that is").
 import React, {useEffect,useRef,useState} from "react";
 import {Clock, RefreshCw, X} from "lucide-react";
 import {plainHold} from "@shared/lane-breaker.js";

@@ -1,11 +1,13 @@
 // OfferApp.jsx — the console's one shell: the header, and which page shows.
 //
 // The pages, their names and their old links are one list in app-nav.js:
-//   Offers    houses through listing agents. The landing page.
+//   Offers    every offer, by status and by type. The landing page.
 //   Deals     every deal under contract, both kinds.
-//   Luxury    lots: Sellers, Builders, and a quiet link to the Lot finder.
-//   More      Buyers, Automation (five tabs), Reports (two), Settings, and the
-//             side window to keep beside GoHighLevel.
+//   More      Buyers, Sellers, Builders, Lot finder, Automation (five tabs),
+//             Reports (two), Settings, and the side window to keep beside
+//             GoHighLevel.
+// The Luxury pill is gone (2026-12-31): its offers are on Offers under the
+// Luxury filter, and its pages are under More.
 // New offer is the header's button, not a tab.
 //
 // /autopilot, /reports, /agents, /dispo and /dashboard are old GHL menu
@@ -34,7 +36,7 @@ import AutopilotView from "./AutopilotView.jsx";
 import AgentsTab from "./AgentsTab.jsx";
 import GatekeepersTab from "./GatekeepersTab.jsx";
 import LotsTab from "./LotsTab.jsx";
-import { sellersChipTitle, useAnsweredOwners } from "./OwnersAnswered.jsx";
+import { useAnsweredOwners } from "./OwnersAnswered.jsx";
 import { isLuxuryLot } from "@shared/asset-type.js";
 import InvestorsTab from "./InvestorsTab.jsx";
 import ContactDrawer from "./ContactDrawer.jsx";
@@ -43,12 +45,10 @@ import { COMPANION_WINDOW } from "./companion.js";
 import { appHref, movedTo } from "./links.js";
 import { ContactDrawerContext } from "./ContactLink.jsx";
 import { getLocationId, getNeedsMatt, getOffer, getSettings } from "./api.js";
-import { COMPANION_LABEL, MORE, PILLS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, resolveView, routeOf, startOf } from "./app-nav.js";
+import { COMPANION_LABEL, MORE, PILLS, SELLERS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, resolveView, routeOf, startOf } from "./app-nav.js";
 import { useLightPoll } from "./light-poll.js";
 import { Menu, NeedsChip } from "./ui.jsx";
-import { dealsChipTitle, offersChipTitle, shellNeedCounts } from "./needs-view.js";
-import { offersNeedCount } from "./offer-place.js";
-import { onReplied, repliesHere } from "./offer-sync.js";
+import { dealsChipTitle, shellNeedCounts } from "./needs-view.js";
 
 // A page that moved (links.js movedTo): the GHL menu links still say
 // /autopilot, /reports, /agents, /dispo and /dashboard. A forced mode is its
@@ -216,14 +216,13 @@ export default function OfferApp() {
     return {
       open,
       close,
-      // Offers, with that offer open in the list's pane. A luxury lot opens in
-      // Luxury, whose book it is in; an id alone is read first to know.
-      openOffer: async (x) => {
-        const o = typeof x === "string" ? await getOffer(x).catch(() => null) : x;
-        const id = o?.id || (typeof x === "string" ? x : "");
+      // Offers, with that offer open in its editor over the list (?offer=).
+      // Every kind of offer is on Offers now, a luxury lot too.
+      openOffer: (x) => {
+        const id = typeof x === "string" ? x : x?.id || "";
         if (!id) return;
         close();
-        go({ lane: isLuxuryLot(o) ? "luxury" : "agents", view: "history", set: { offer: id } });
+        go({ lane: "agents", view: "history", set: { offer: id } });
         setOfferNonce((n) => n + 1);
       },
       // The form, for this person. A lot owner's is the lot form, and so is
@@ -243,32 +242,21 @@ export default function OfferApp() {
 
   // Who is on GHL's Needs Matt stage (needs-view.js): one cursor read on load
   // and a light re-read now and then while the tab shows. The pages put the
-  // reason on each row. The header's chips read the same on every page and
-  // move with every read (2026-12-16 review: the Offers chip froze at the
-  // number Offers last reported):
-  //   Offers  counted here the way Offers → Needs you counts, from the book
-  //           Offers last read (kept when it closes, patched by the editor's
-  //           saves) and the live lists and replies (offersNeedCount). Until
-  //           Offers has opened, from the lists alone.
-  //   Deals   the Deals page's own Needs you number while it is open; else
-  //           the list's. Leaving Deals after changing a deal re-reads the
-  //           list at once, so what you dealt with doesn't come back.
+  // reason on each row. The header has one chip, on Deals: the Deals page's
+  // own Needs you number while it is open, else the list's. Leaving Deals
+  // after changing a deal re-reads the list at once, so what you dealt with
+  // doesn't come back. Offers has no chip (Matt, 2026-12-30: "annoying and
+  // duplicative"): a yes is first on its Negotiating tab and posts to Slack.
   const shell = !LEGACY_NAV && !IS_COMPANION;
   const [needs, setNeeds] = useState([]);
   const [held, setHeld] = useState({ heldBuyers: 0, heldBuyerDeals: null, heldReplies: [], dealsWaiting: [] });
   const heldBuyers = held.heldBuyers;
   const [dealNeeds, setDealNeeds] = useState(null); // the open Deals page's count; null when it isn't open
-  const [offersBook, setOffersBook] = useState(null); // the agents' book as Offers last read it
-  const [replied, setReplied] = useState(repliesHere);
-  useEffect(() => onReplied(() => setReplied(repliesHere())), []);
-  const [needsFocus, setNeedsFocus] = useState(null); // "offers" | "deals": filter that page to them once
+  const [needsFocus, setNeedsFocus] = useState(null); // "deals": filter that page to them once
   const loadNeeds = ({ fresh = false } = {}) => getNeedsMatt({ fresh }).then((r) => { setNeeds(r.needs); setHeld({ heldBuyers: r.heldBuyers, heldBuyerDeals: r.heldBuyerDeals, heldReplies: r.heldReplies || [], dealsWaiting: r.dealsWaiting || [] }); }).catch(() => { /* the rows just carry no reason */ });
-  const offersNeeds = React.useMemo(() => offersNeedCount(offersBook, needs, held.heldReplies, { only: laneFilter("agents", isLuxuryLot), replied, settings }),
-    [offersBook, needs, held.heldReplies, replied, settings]);
-  const chips = shellNeedCounts(needs, { reported: { offers: offersNeeds, deals: view === "deals" ? dealNeeds : null }, ...held });
+  const chips = shellNeedCounts(needs, { reported: { deals: view === "deals" ? dealNeeds : null }, ...held });
   useEffect(() => { if (shell) loadNeeds(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useLightPoll(loadNeeds, { enabled: shell });
-  const reportBook = React.useCallback((book) => setOffersBook(book), []);
   const reportDealNeeds = React.useCallback((n) => setDealNeeds(n), []);
   const dealsChanged = React.useRef(false);
   const dealChanged = React.useCallback(() => { dealsChanged.current = true; }, []);
@@ -277,12 +265,10 @@ export default function OfferApp() {
     setDealNeeds(null);
     if (dealsChanged.current && shell) { dealsChanged.current = false; loadNeeds({ fresh: true }); }
   }, [view]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // The editor saved or sent one of the book's offers: the chip goes by it now.
-  const patchBook = (o) => setOffersBook((book) => (book && o?.id && book.some((r) => r.id === o.id) ? book.map((r) => (r.id === o.id ? { ...r, ...o } : r)) : book));
   const needsFocused = React.useCallback(() => setNeedsFocus(null), []);
-  // Owners who answered a lot text (OwnersAnswered.jsx): read here so the
-  // Luxury pill can count them; again each time Luxury opens.
-  const answered = useAnsweredOwners(shell, lane);
+  // Owners who answered a lot text (OwnersAnswered.jsx), for the Sellers
+  // page: read when the shell mounts, and again each time Sellers opens.
+  const answered = useAnsweredOwners(shell, view === SELLERS.view ? "luxury" : "");
 
   // The lane is the path (/, /luxury, /deals), the page is ?view=. The first
   // page's address is tidied in place (there's nothing to go back to yet); go()
@@ -355,14 +341,11 @@ export default function OfferApp() {
   const more = LEGACY_NAV ? null : moreItem(view);
   const openCompanion = () => window.open(appHref("/contact"), COMPANION_WINDOW, "popup,width=560,height=900");
   const moreItems = [
-    ...MORE.map((m) => ({ key: m.view, label: m.label, selected: more === m, onSelect: () => go({ lane: "agents", view: m.view }) })),
+    ...MORE.map((m) => ({ key: m.view, label: m.label, selected: more === m, onSelect: () => go({ lane: m.lane || "agents", view: m.view }) })),
     { key: "companion", label: COMPANION_LABEL, icon: <PanelRight size={13} aria-hidden="true" />,
       title: "Opens a window to keep beside GoHighLevel: it shows whoever you open there", onSelect: openCompanion },
   ];
-  const focusNeeds = (page) => {
-    setNeedsFocus(page);
-    go(page === "deals" ? { view: "deals" } : { lane: "agents", view: "history" });
-  };
+  const focusNeeds = (page) => { setNeedsFocus(page); go({ view: "deals" }); };
 
   // New Offer keeps a centered cap (the form reads better constrained); the
   // table-heavy views run full-bleed to use the GHL iframe's width. Header and
@@ -394,9 +377,7 @@ export default function OfferApp() {
                     aria-current={pill === p.key ? "page" : undefined} className={`${PILL} ${pillTone(pill === p.key)}`}>
                     {p.label}
                   </button>
-                  {p.key === "offers" && <NeedsChip count={chips.offers} page="Offers" title={offersChipTitle(chips)} onClick={() => focusNeeds("offers")} />}
                   {p.key === "deals" && <NeedsChip count={chips.deals} page="Deals" title={dealsChipTitle(chips, heldBuyers)} onClick={() => focusNeeds("deals")} />}
-                  {p.key === "luxury" && <NeedsChip count={answered.waiting} page="Luxury" title={sellersChipTitle(answered.waiting)} onClick={() => go({ lane: "luxury", view: p.view })} />}
                 </span>
               ))}
               <Menu label="More pages" align="left" items={moreItems}
@@ -409,8 +390,10 @@ export default function OfferApp() {
           {!LEGACY_NAV && (
             <button
               type="button"
-              // On a blank form already, pressing it keeps what's typed.
-              onClick={() => { if (view !== "new" || editing) blankForm({ lane: lane === "all" ? "agents" : lane }); }}
+              // On a blank form already, pressing it keeps what's typed. From a
+              // lot page (Sellers, Builders, the Lot finder), or from Offers
+              // filtered to Luxury, it starts a lot offer.
+              onClick={() => { if (view !== "new" || editing) blankForm({ lane: lane === "luxury" || (view === "history" && readParam("type") === "luxury") ? "luxury" : "agents" }); }}
               aria-current={view === "new" ? "page" : undefined}
               className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white"
             >
@@ -445,25 +428,28 @@ export default function OfferApp() {
             // A save in place keeps the same id, so the key doesn't change and
             // the form isn't remounted — this only re-points `restore` at the
             // saved row, which is what the Offer details popout reads.
-            onOfferSaved={(o) => { setEditing((cur) => (cur && cur.id === o.id ? o : cur)); patchBook(o); }}
+            onOfferSaved={(o) => setEditing((cur) => (cur && cur.id === o.id ? o : cur))}
             onDeal={openDeal}
-            // On the Luxury page a new offer starts as a luxury lot, priced by the lot.
+            // Started from a lot page, a new offer is a luxury lot, priced by the lot.
             startLane={lane === "luxury" ? "luxury" : ""}
           />
         )}
-        {/* Luxury → Builders: the book narrowed to builders and lot buyers, by
+        {/* Builders: the book narrowed to builders and lot buyers, by
             neighborhood, each with a disposition stage (BuilderDirectory.jsx);
             All tools opens the full book (Dispositions lane="luxury"). */}
         {view === "buyers" && lane === "luxury" && <Dispositions lane="luxury" />}
+        {/* Offers: every offer, a luxury lot too. Sellers is the same book
+            narrowed to lots, shown as its sellers (LuxuryDirectory.jsx). */}
         {view === "history" && (
-          <OffersHistory desk sellerView={lane==="luxury"} key={`${lane}-${offerNonce}`}
-            leads={lane === "luxury" ? answered.leads : []} owners={lane === "luxury" ? answered.owners : []}
-            ownersMore={lane === "luxury" ? answered.more : 0} reloadSellers={answered.reload}
+          <OffersHistory key={`offers-${offerNonce}`}
             onNew={(contactId, name = "") => blankForm({ contactId, name })}
-            onDeal={openDeal} settings={settings} only={only}
-            needs={lane === "agents" ? needs : []} heldReplies={lane === "agents" ? held.heldReplies : []}
-            onBook={lane === "agents" ? reportBook : null}
-            focusNeeds={lane === "agents" && needsFocus === "offers"} onNeedsFocused={needsFocused} />
+            onDeal={openDeal} settings={settings} needs={needs} heldReplies={held.heldReplies} />
+        )}
+        {view === SELLERS.view && (
+          <OffersHistory sellerView key="sellers"
+            leads={answered.leads} owners={answered.owners} ownersMore={answered.more} reloadSellers={answered.reload}
+            onNew={(contactId, name = "") => blankForm({ contactId, name, lane: "luxury" })}
+            onDeal={openDeal} settings={settings} only={only} />
         )}
         {view === "deals" && (
           <DealsView settings={settings} only={only} onEdit={editOffer}

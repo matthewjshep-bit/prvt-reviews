@@ -1,36 +1,37 @@
 // app-nav.js — one shell for the whole console, and one list of its pages.
 //
-// Three pills (Offers · Deals · Luxury), a More menu of five plain items, and
-// the tabs inside Luxury, Automation and Reports. Every name a page goes by
-// comes from here: the menu, the page's title and the browser tab, so they
-// can't drift apart again (2026-12-16: seven of the eight More pages changed
-// name on the way in).
+// Two pills (Offers · Deals), a More menu of plain items, and the tabs inside
+// Automation and Reports. Every name a page goes by comes from here: the
+// menu, the page's title and the browser tab, so they can't drift apart again
+// (2026-12-16: seven of the eight More pages changed name on the way in).
+//
+// The Luxury pill is gone (Matt, 2026-12-30: "going to phase out the luxury
+// tab and just use the filters in offers"). Luxury offers are on Offers, under
+// its Luxury type filter. The pages that were inside Luxury are under More,
+// unchanged: Sellers, Builders and the Lot finder.
 //
 // A "lane" is which book a page shows, and it is the path:
-//   agents  /        houses through listing agents; luxury lots left out
-//   luxury  /luxury  lots from owners, sold to builders
+//   agents  /        every offer; and every page under More but the three below
+//   luxury  /luxury  Sellers, Builders, the Lot finder, and a new lot offer
 //   all     /deals   every deal, both kinds
 //
 // View keys never change, only what they are called: GHL menu links, Slack
 // posts and bookmarks use them. A key that retired opens the page that took
-// its place (RENAMED), and an old path is sent here by links.js movedTo.
+// its place (RENAMED), and an old path is sent here by links.js movedTo:
+// /luxury with no page named was the Luxury pill's first page, and opens
+// Offers with the Luxury filter on.
 // Pure, so the routing is tested without a browser.
 
 export const PILLS = [
-  { key: "offers", label: "Offers", lane: "agents", view: "history", about: "Houses we buy through listing agents." },
+  { key: "offers", label: "Offers", lane: "agents", view: "history", about: "Every offer, by how far along it is. Filter by type; click one to open it." },
   { key: "deals", label: "Deals", lane: "all", view: "deals", about: "Houses under contract: find the buyer, then get to closing." },
-  { key: "luxury", label: "Luxury", lane: "luxury", view: "history", about: "Lots we buy from owners and sell to builders." },
 ];
 
-// Sellers first (Matt, 2026-12-14: "Let's just open up Luxury and default to
-// sellers… and then have a separate page for builders"). "history" is Sellers
-// and "buyers" is Builders, so old links still land.
-export const LUXURY_TABS = [
-  { view: "history", label: "Sellers" },
-  { view: "buyers", label: "Builders" },
-];
-// Settings, not daily work: a quiet link beside the tabs.
-export const LOT_FINDER = { view: "lots", label: "Lot finder" };
+// The pages that were the Luxury pill's. "buyers" is Builders (the buyer list
+// is "book"), so old links still land; "sellers" was "history" on /luxury.
+export const SELLERS = { view: "sellers", label: "Sellers", lane: "luxury", about: "Lot owners who answered, each with our offer and where it stands." };
+export const BUILDERS = { view: "buyers", label: "Builders", lane: "luxury", about: "Who builds or buys lots, by neighborhood." };
+export const LOT_FINDER = { view: "lots", label: "Lot finder", lane: "luxury", about: "Where the app looks for lots, and who it writes to." };
 
 export const AUTOMATION_TABS = [
   { view: "advanced", label: "On & off" },
@@ -47,10 +48,11 @@ export const REPORT_TABS = [
 // Agent texts links to it, and its old links still open it.
 export const GATEKEEPERS = { view: "gatekeepers", label: "Attorneys, title & escrow" };
 
-// The More menu. "buyers" is Luxury → Builders, so the buyer list is "book".
+// The More menu. "buyers" is Builders, so the buyer list is "book".
 export const MORE = [
   { view: "book", label: "Buyers", about: "Everyone who might buy our deals, and what they look for." },
-  { view: "advanced", label: "Automation", about: "What the app does by itself. Work for you is on Offers, Deals and Luxury.", tabs: AUTOMATION_TABS, also: [GATEKEEPERS] },
+  SELLERS, BUILDERS, LOT_FINDER,
+  { view: "advanced", label: "Automation", about: "What the app does by itself. Work for you is on Offers and Deals.", tabs: AUTOMATION_TABS, also: [GATEKEEPERS] },
   { view: "flow", label: "Reports", about: "What came in, what went out, and what we made.", tabs: REPORT_TABS },
   { view: "settings", label: "Settings", about: "Your company, pricing, contracts, alerts and connections." },
 ];
@@ -69,15 +71,14 @@ const RENAMED = {
 };
 
 const viewsOf = (m) => [m.view, ...(m.tabs || []), ...(m.also || [])].map((t) => t.view || t);
-// Which lane a page lives in. Offers and Sellers share "history", and the
-// offer form ("new") opens in the lane it was asked for in.
+// Which lane a page lives in. The offer form ("new") opens in the lane it was
+// asked for in: on /luxury it starts a lot offer.
 const LANE_OF = {
   deals: "all",
-  buyers: "luxury",
-  [LOT_FINDER.view]: "luxury",
-  ...Object.fromEntries(MORE.flatMap(viewsOf).map((v) => [v, "agents"])),
+  ...Object.fromEntries(MORE.flatMap((m) => viewsOf(m).map((v) => [v, m.lane || "agents"]))),
 };
-const FIRST = { agents: "history", luxury: LUXURY_TABS[0].view, all: "deals" };
+const FIRST = { agents: "history", all: "deals" };
+const FORM_LANES = ["agents", "luxury", "all"];
 
 export const laneOfPath = (pathname = "") =>
   /^\/luxury(\/|$)/.test(pathname) ? "luxury" : /^\/deals(\/|$)/.test(pathname) ? "all" : "agents";
@@ -87,13 +88,15 @@ export const pathForLane = (lane) => (lane === "luxury" ? "/luxury" : lane === "
 /**
  * resolveView(lane, view) → { lane, view } — a page that exists. A page that
  * lives in one lane opens there whatever lane asked; anything unknown opens
- * the lane's first page (Offers, Sellers, or Deals).
+ * Offers, or Deals on /deals. /luxury has no first page of its own any more:
+ * what was there is Offers with the Luxury filter (links.js movedTo sets it).
  */
 export function resolveView(lane = "agents", view = "") {
   const v = RENAMED[view] || view || "";
   if (LANE_OF[v]) return { lane: LANE_OF[v], view: v };
+  if (v === "new") return { lane: FORM_LANES.includes(lane) ? lane : "agents", view: v };
   const l = FIRST[lane] ? lane : "agents";
-  return { lane: l, view: v === "new" ? v : FIRST[l] };
+  return { lane: l, view: FIRST[l] };
 }
 
 /** routeOf(pathname, search) → { lane, view } for the page as loaded. */
@@ -137,9 +140,9 @@ export function urlFor({ lane, view }, search = "") {
 // rewrites it.
 export const isCompanionPath = (pathname = "") => /^\/contact(\/|$)/.test(pathname);
 
-// The Offers table's slice in the URL (offers-split.js): ?filter= and ?q=.
-// They belong to one lane's table.
-export const TABLE_PARAMS = ["filter", "q"];
+// The Offers table's slice in the URL (offers-split.js): ?filter= the tab,
+// ?q= the search, ?type= the offer type. They belong to one lane's table.
+export const TABLE_PARAMS = ["filter", "q", "type"];
 // What one page reads for itself. Carried to the next page they come back to
 // bite: a reload on Deals reopened the offer a GHL note had opened, and the
 // next deal opened on the last one's post-mortem.
@@ -165,8 +168,7 @@ export function historyUrl(route, { pathname = "/", search = "" } = {}, from = n
 }
 
 /** Which pill lights for a page; null for a More page. */
-export function activePill({ lane, view }) {
-  if (lane === "luxury") return "luxury";
+export function activePill({ view }) {
   if (view === "deals") return "deals";
   if (view === "history" || view === "new") return "offers";
   return null;
@@ -185,17 +187,11 @@ export function pageOf({ lane, view }, { editing = false } = {}) {
   if (view === GATEKEEPERS.view) return { title: GATEKEEPERS.label, about: "", tabs: AUTOMATION_TABS, under: "agents" };
   const pill = PILLS.find((x) => x.key === activePill({ lane, view }));
   const m = pill || moreItem(view) || PILLS[0];
-  return { title: m.label, about: m.about || "", tabs: m.key === "luxury" ? LUXURY_TABS : m.tabs || [] };
+  return { title: m.label, about: m.about || "", tabs: m.tabs || [] };
 }
 
 export const documentTitle = (route, opts) => `${pageOf(route, opts).title} · Shep Flips`;
 
-// What the pages' `only` filter is in each lane (shared/asset-type.js). The
-// same function every render, so a page can memo on it.
-const negations = new WeakMap();
-export function laneFilter(lane, isLuxuryLot) {
-  if (lane === "luxury") return isLuxuryLot;
-  if (lane !== "agents") return null;
-  if (!negations.has(isLuxuryLot)) negations.set(isLuxuryLot, (o) => !isLuxuryLot(o));
-  return negations.get(isLuxuryLot);
-}
+// What the pages' `only` filter is in each lane (shared/asset-type.js):
+// Sellers shows luxury lots only; Offers and Deals show every kind.
+export const laneFilter = (lane, isLuxuryLot) => (lane === "luxury" ? isLuxuryLot : null);

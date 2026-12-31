@@ -50,10 +50,12 @@ test("the card says when what it calls ready was counted over only a few days", 
 test("the replies waiting for you link to the page each one is on", () => {
   const links = (html) => [...html.matchAll(/<a href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map((m) => [m[2], m[1].split("?")[0]]);
   const html = renderToStaticMarkup(<StatusBar status={status({ replies: 18, repliesElsewhere: { deals: 2, luxury: 1 } })} />);
-  expect(links(html)).toEqual(expect.arrayContaining([["18 replies waiting for you", "/"], ["2 from buyers on Deals", "/deals"], ["1 from a lot owner on Luxury", "/luxury"]]));
+  expect(links(html)).toEqual(expect.arrayContaining([["18 replies waiting for you", "/"], ["2 from buyers on Deals", "/deals"], ["1 from a lot owner on Sellers", "/luxury"]]));
+  // The held replies are under Automation → Scheduled & sent now, not on Offers.
+  expect(html).toMatch(/href="\/\?[^"]*view=followup"[^>]*>18 replies waiting for you/);
   const none = renderToStaticMarkup(<StatusBar status={status({ replies: 18, repliesElsewhere: { deals: 0, luxury: 0 } })} />);
-  expect(none).not.toMatch(/on Deals|on Luxury/);
-  expect(renderToStaticMarkup(<StatusBar status={status({ replies: 1, repliesElsewhere: { deals: 1, luxury: 3 } })} />)).toMatch(/1 reply waiting for you.*1 from a buyer on Deals.*3 from lot owners on Luxury/s);
+  expect(none).not.toMatch(/on Deals|on Sellers/);
+  expect(renderToStaticMarkup(<StatusBar status={status({ replies: 1, repliesElsewhere: { deals: 1, luxury: 3 } })} />)).toMatch(/1 reply waiting for you.*1 from a buyer on Deals.*3 from lot owners on Sellers/s);
 });
 
 test("the bar says whether automatic texts are on, what is scheduled and waiting, and the day's limit", () => {

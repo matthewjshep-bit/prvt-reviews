@@ -1037,7 +1037,7 @@ separate GHL pipeline waits until Matt creates one there, as with gatekeepers.
 
 ## Step 3 — messaging-app (frontend)
 
-### One header: Offers · Deals · Luxury, the rest under More (2026-11-23, simplified 2026-12-16)
+### One header: Offers · Deals, the rest under More (2026-11-23, simplified 2026-12-16, Luxury pill removed 2026-12-31)
 
 The console is one shell (`OfferApp.jsx`), and `messaging-app/src/app-nav.js`
 is its one list of pages: the menu, each page's heading and the browser tab
@@ -1045,14 +1045,27 @@ all read a page's name from it.
 
 | Where | Page | `?view=` |
 |---|---|---|
-| Offers | houses through listing agents, luxury lots left out | `history` |
+| Offers | every offer, by status and by type; a luxury lot too | `history` |
 | Deals | every deal, both kinds (`/deals`) | `deals` |
-| Luxury | Sellers · Builders, and a quiet link to the Lot finder (`/luxury`) | `history` · `buyers` · `lots` |
 | More → Buyers | the buyer list, and Import buyers | `book` |
+| More → Sellers | lot owners who answered, each with our offer (`/luxury`) | `sellers` |
+| More → Builders | who builds or buys lots (`/luxury`) | `buyers` |
+| More → Lot finder | where the app looks for lots (`/luxury`) | `lots` |
 | More → Automation | On & off · Scheduled & sent · Agent texts · Buyer texts · Bot replies | `advanced` · `followup` · `agents` · `investors` · `bot` |
 | More → Reports | Activity · Results | `flow` · `line` |
 | More → Settings | | `settings` |
 | More → Side window for GoHighLevel | the companion window, below | `/contact` |
+
+**The Luxury pill is gone (2026-12-31).** Matt, 12-30: "going to phase out the
+luxury tab and just use the filters in offers". Luxury offers are on Offers
+under its Luxury type filter. Sellers, Builders and the Lot finder are the same
+pages as before, each its own item under More with a plain heading. An old
+Luxury link (`/luxury` with no page named, or `/luxury?view=history`) opens
+Offers with the Luxury filter on (`links.js movedTo` → `/?view=history&type=luxury`);
+one that names Builders, the Lot finder, a new offer or `?offer_id=` opens what
+it named. Sellers has a new key, `sellers`. New offer starts a lot offer when
+pressed on one of the three lot pages, or on Offers filtered to Luxury;
+anywhere else it starts an agent offer.
 
 **New offer** is the header's button (`?view=new`). Attorneys, title & escrow
 (`gatekeepers`) has no menu item: Agent texts links to it at the bottom.
@@ -1066,28 +1079,30 @@ all read a page's name from it.
 - **What a link opens** (`startOf`): `?contact=` or `?contact_id=` on its own
   (the app link saved on a GHL contact) opens that person's record;
   `?offer_id=` (the note on a GHL contact) opens that offer in the editor;
-  `?offer=` opens it in the Offers list. The editor keeps `?offer_id=` in its
+  `?offer=` opens it in the editor over the Offers list. The editor keeps `?offer_id=` in its
   address, so a reload or Back returns to the same offer. A page's own
   parameters stay behind when you leave it (`historyUrl`).
-- **One notice** at the top of Offers, Deals and Luxury (`Notice.jsx`), there
+- **One notice** at the top of Offers, Deals and the three lot pages (`Notice.jsx`), there
   only when something is wrong: red for anything that costs business on any
   page (a rejected key, a stopped revenue job), and one amber line when that
   page's own automatic texts stopped themselves, with a link to Automation,
   where **Let it send again** is. While homeowners' texts are paused Luxury
   says nothing about a stopped owner text, and Automation shows no button for it.
-- **Scheduled** on Offers and Luxury (`MessagePreview.jsx`) is the next
-  automatic messages; the drafts the app is holding are a tab inside it. It
-  counts its own page's lane ("Scheduled agent texts 13"; Automation counts
-  every lane together) and says why none go out in Automation's words:
-  **Paused** when automatic texts are paused, **Sending off** when sending is
-  switched off on the server (`CARD_SENDS_ENABLED`).
+- **Scheduled texts** (`MessagePreview.jsx`) is one button on Automation →
+  Scheduled & sent since 2026-12-31 (it was beside the Offers and Luxury
+  headings): the next automatic messages, every lane together, with the drafts
+  the app is holding as a tab inside it. It says why none go out in
+  Automation's words: **Paused** when automatic texts are paused, **Sending
+  off** when sending is switched off on the server (`CARD_SENDS_ENABLED`).
+  Automation → On & off's "N replies waiting for you" links there.
 - Older sections here say **Today** or **the Desk** for a row that needs a
-  person: that screen went on 2026-10-20, and such a row is on Offers → Needs
-  you, on its deal, or in GHL's Manual Actions ("No Today: who owns what").
+  person: that screen went on 2026-10-20. They also say **Offers → Needs you**,
+  which went on 2026-12-31. Such a row is on Offers in its own tab with the
+  reason on it, on its deal, or in GHL's Manual Actions ("No Today: who owns what").
 - They also say Conversation AI, Dispositions, Autopilot → Agents, Investors,
   Advanced and Lots, and Reports → Flow, Line and Follow-up. Those are
   Automation → Bot replies, Buyers, Automation → Agent texts,
-  Buyer texts and On & off, Luxury → Lot finder, Reports → Activity and
+  Buyer texts and On & off, More → Lot finder, Reports → Activity and
   Results, and Automation → Scheduled & sent.
 - Controls that went on 2026-12-16, which an older section may still name:
   the Offers table with its bulk bar and Full table, the Underwrites strip and
@@ -1095,22 +1110,18 @@ all read a page's name from it.
   scan, Light / Medium / Heavy), the Single family only toggle on Deals, and
   the Line page's cards. Where a section names one, it says what it did then.
 - **Bot replies** asks before a page change drops edits nobody saved.
-- The Luxury chip counts the sellers who need something from us today
-  (`sellersWaiting`, `shared/seller-leads.js`): talk to them, make an offer,
-  or a follow-up that is due. Owners whose answer nobody could place are in
-  the fold under Sellers, first, as "N worth a read".
+- Sellers has no chip in the header since 2026-12-31 (it was the Luxury
+  chip). The page still sorts the sellers who need something from us today
+  first (`sellersWaiting`, `shared/seller-leads.js`), and owners whose answer
+  nobody could place are in the fold under Sellers, first, as "N worth a read".
 - Needs Matt on the rows: the Offers and Deals pages read
   `GET /api/dashboard/needs-matt` once on load (a cursor read, no GHL call)
-  and put the reason on the row it is about. Since 2026-12-16 Offers opens on
-  that list ("The Offers page", below). It was kept off the front page when
-  Today was retired (2026-10-20) for refilling; it is a tab of rows that
-  already exist, and each leaves when its thing is done.
-- **One count for "what needs me" (2026-12-10, audit UX10-F1; 2026-12-16).**
-  **Offers · Needs you N** is the number on the Needs you tab, as that page
-  reported it. Until Offers has opened this session the header counts the two
-  lists alone: everyone on Needs Matt whose item isn't on a live deal, plus
-  everyone whose reply is held (`heldReplies`), each person once, so it can
-  read a few lower than the tab, which also has our own loose ends. **Deals ·
+  and put the reason on the row it is about. Offers has no tab for it since
+  2026-12-31 ("The Offers page", below): the row says it in words.
+- **One count in the header: Deals (2026-12-10, audit UX10-F1; Offers' chip
+  removed 2026-12-31).** Offers has no chip: Matt, 12-30, "the red needs you
+  is also annoying and duplicative". `shellNeedCounts` still works out an
+  Offers number from the lists; nothing draws it. **Deals ·
   N** counts live deals waiting on you, each deal once: one a Needs Matt item
   marks (`needs[].dealIds`), one a buyer's reply is held on
   (`heldBuyerDeals`), one whose next step is yours (`dealsWaiting`). The rule
@@ -3953,70 +3964,71 @@ Agent. It is a label for the filter and changes no price, lane, text or tag.
   `GET` and `PATCH /api/offers/:id/type` (`"agent" | "seller" | "luxury"`, or
   `"auto"` to take the mark off). A full save keeps the mark.
 
-**The Offers page (2026-12-16; the stages of 2026-10-13 underneath).** One
-list under four tabs. `messaging-app/src/offer-place.js` is the only place
-that decides a row's tab, status word and next step; `OfferList.jsx` draws it.
-Derived on read: no stored status, GHL card, follow-up or send changes.
+**The Offers page (2026-12-31: a plain list by status and type).** Matt,
+12-30: "we've overcomplicated the UI and need to be more minimalistic… the
+only thing that helps is the ability to see/organize offers in list view". The
+page is tabs, a type filter, search and the rows, and nothing else above them.
+`messaging-app/src/offer-place.js` is the only place that decides a row's tab,
+status word and next step; `OfferList.jsx` draws it. Derived on read: no
+stored status, GHL card, follow-up or send changes.
 
 | Tab | What's in it | Order |
 |---|---|---|
-| **Needs you** | everyone on Needs Matt, every agent's reply held for a person, a house an agent sent that the app wrote up bare for you to price (no price on it, last 14 days), and our own loose ends: accepted with no deal, hot with our number not out, a letter on hold or a send that failed, a live offer with nothing scheduled or a step over a day late | anyone who said yes, then a house that passes by itself within a day, then whoever has waited longest, then the loose ends (`byNeed`) |
-| **Not sent yet** | our number hasn't gone out, by letter or by text (`wasSent`) | newest first |
-| **Active** | they have our number and the next step is automatic, or yours on a later day | hot, countered, sent, then the soonest step |
+| **Negotiating** | they said yes (accepted with no deal yet, a price agreed, writing it up, or a yes on GHL's Needs Matt list, even on a house we passed on), countered, or hot | a yes first, then hot, then countered; the newest news first in each |
+| **Sent** (`active`) | they have our number and the next step is automatic, or yours on a later day | hot, countered, sent, then the soonest step |
+| **Not sent** (`notsent`) | our number hasn't gone out, by letter or by text (`wasSent`); and an offer that didn't reach them (a letter on hold, a send that failed on every channel) | newest first |
 | **Done** | They passed, We passed, No longer available, No reply | newest first |
+| **All** | every offer, replaced ones and deals too | open ones first, then newest |
 
-- Every current offer that isn't a deal is in exactly one tab
-  (`offer-place.test.jsx`). A deal is on Deals and a replaced offer is in no
-  tab; search finds both. The page opens on Needs you, or Active when that is
-  empty.
-- **Nothing waiting on a person is missing.** `needsYou` puts each item once:
-  on the house it names, else on the agent's only open offer, else on a line
-  of the person's own, whose button opens the conversation (or the form, when
-  we know the house). An item on a live deal is the Deals page's. Only a price
-  item goes on a house with no price yet: a yes, the terms or an answer that
-  didn't reach them is about a house we priced, so a new house they sent keeps
-  its own **Price it** (2026-12-16 walk). Nor does an item that names no house
-  go on one that waits on something of its own (a reply of theirs the bot is
-  holding, a yes, a letter that didn't go, a late follow-up): that house keeps
-  its own line, a counter shows there with **Reply**, and the item is a line of
-  the person's own. A price item on a house waiting for its price, a yes on a
-  yes, and an item that is the held reply itself still go on the house, one
-  line for both (2026-12-16 walk, N1).
-- **A row** is the house and the person, our number ("They want $655,000"
-  under it on a counter, "Agreed $322,000" once a price is agreed), one status word (Needs a price, Check the price,
-  Priced, Sent, Hot, Countered, or how it ended), and one next step: a button
-  when a person acts, "Automatic · follow-up text Thu" when it goes by itself.
-  "Check the price" is a number worked out automatically that nobody has stood
-  behind: `waitsForPerson` on an offer, and the same for a draft an automatic
-  run priced. The row, the open offer's button and its status all say it, and
-  no row says "Send terms" on one. A house to price also shows what the agent gave:
-  asking, ARV, repairs and their words. The buttons only open things; sending
-  and approving are inside.
-- **A held reply** shows their words, then why the bot's answer didn't go, in
-  plain words (`holdWords` in `needs-view.js`; the stored reason is the
-  hover and is never changed). Agents only: a buyer's is on its live deal, a lot
-  owner's is Luxury's.
-- **What you just did leaves Needs you at once**: a reply sent or dismissed
-  (`announceReply` in `offer-sync.js`), a number approved or sent, a house
-  closed. The lists still refresh every three minutes and win: an item still
-  on a list read after that (`needs[].readAt`) comes back. A text doesn't
-  settle a house they want a price on, or a number waiting for approval.
-- **Not sent yet shows the last 14 days** (2026-12-10: 60 of 88 drafts were
-  over 30 days old and sat on top): priced, re-priced, published, approved or
-  texted in that window, or with an automatic step still coming. The rest are
-  under **Show N older**; nothing is dropped.
+- Every current offer that isn't a deal is in exactly one of the first four
+  (`offer-place.test.jsx`). The page opens on Negotiating, or on the first tab
+  with anything in it.
+- **The type filter** is under the tabs: All, Agent, Direct to seller, Luxury
+  (the row's `type`, "An offer's type" above; a row with none yet is worked out
+  in the page from the offer alone). Each chip counts what the tab holds and
+  each tab counts within the type. Every row says its type.
+- **There is no Needs you tab, chip or count on Offers** (Matt: "annoying and
+  duplicative"). What only a person can do is still worked out (`askOf`) and
+  said on the row in words, under the house: "They accepted and it isn't a deal
+  yet", "They asked for proof of funds", "The offer didn't go out: the last
+  send failed". A yes also reads **Said yes** as its status word, sits first on
+  Negotiating, and posts to Slack as before. `needsYou` still puts each Needs
+  Matt item on the house it is about. An item about no single offer has no row
+  (there is no offer to open); it is in Slack and on the person's record.
+- **A click on a row opens the offer in its editor**, over the list
+  (`OfferEditorSheet.jsx`): see it, change it, set its type, send it, record
+  what happened. **Conversation** in the editor's header opens the person's
+  record with the thread and a reply box, over the editor. The open offer is
+  kept in `?offer=<id>`, so a link or a reload opens the same one. A deal's row
+  (All and search list them) goes to its deal. A row has no button of its own
+  but the ★ (a star is Hot, which moves it to Negotiating).
+- **A row** is the house and the person, its type, our number ("They want
+  $655,000" under it on a counter, "Agreed $322,000" once a price is agreed),
+  one status word (Needs a price, Check the price, Priced, Sent, Hot,
+  Countered, Said yes, or how it ended), and one next step in words: what you
+  do next ("Price it", "Send", with the day a house passes by itself), or
+  "Automatic · follow-up text Thu" when it goes by itself. A house to price
+  also shows what the agent gave: asking, ARV, repairs and their words.
 - **Search** covers every offer, whichever tab you were on, then people in
-  GoHighLevel who match, offer or not. The column headings sort; a third click
-  goes back to the tab's order.
-- The tab and search ride in the URL (`?filter=`, `?q=`; not `?tab=`, which is
-  the deal window's). The old `?filter=` keys open the tab their rows are in
-  now (`tabFromKey`). Another lane starts without them; Back brings them back.
+  GoHighLevel who match, offer or not; the type filter narrows it too. The
+  column headings sort; a third click goes back to the tab's order.
+- The tab, the type and the search ride in the URL (`?filter=`, `?type=`,
+  `?q=`; not `?tab=`, which is the deal window's). An old `?filter=` key opens
+  the tab its rows are in now (`tabFromKey`): `needs` and `needs-yes` open
+  Negotiating, `needs-price` and `letters` Not sent.
 - Changing a status shows "Updating…" rather than a schedule worked out for
   the old status.
-- Luxury → Sellers → **All luxury offers** is the same list with search and no
-  tabs.
-- Gone with the table: grouping by agent, ticking rows to mark several at
-  once, the Full table, the queue tiles, the numbers strip and the GHL stage
+- More → Sellers → **All luxury offers** is the same list with search and no
+  tabs or type filter.
+- **Taken off the page on 2026-12-31**, and where each went: the Needs you tab
+  and the red chip beside Offers (said on the row); the "Scheduled agent
+  texts" button (`MessagePreview.jsx`) and the "We took another look" list
+  (`AnotherLook.jsx`), both now on Automation → Scheduled & sent; the hint
+  line over each tab; the "Show N older" fold (old drafts are just listed,
+  50 rows at a time); the split view with its rail, arrows and J/K keys
+  (`OfferRail.jsx` deleted); the row's action button and Edit offer (the row
+  is the button). Gone before that, with the table: grouping by agent, ticking
+  rows, the Full table, the queue tiles, the numbers strip and the GHL stage
   strip. The reply rate is `offer-stats.js`, for Reports → Results.
 
 **Hot is not a yes (same day).** Four offers went hot when the agent said

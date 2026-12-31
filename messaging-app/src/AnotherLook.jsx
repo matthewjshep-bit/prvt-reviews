@@ -1,6 +1,7 @@
 // AnotherLook.jsx: houses we told an agent we're passing on that Grok Bot has since priced
 // (ghl-broker/another-look.js). You read the number and the text, change the words if you like,
-// and press Send. Nothing on it sends by itself.
+// and press Send. Nothing on it sends by itself. On Automation → Scheduled & sent (it was on the
+// Offers page until 2026-12-31).
 import React, { useCallback, useEffect, useState } from "react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import Fold from "./Fold.jsx";
