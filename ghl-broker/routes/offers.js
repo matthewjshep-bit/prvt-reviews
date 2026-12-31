@@ -88,6 +88,7 @@ import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, r
 import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
 import { noFitLine, stanceWaitingFor } from "../shared/number-stance.js";
 import { planRequote } from "../shared/requote.js";
+import { OFFER_TYPES, OFFER_TYPE_LABEL, normalizeOfferTypes, offerTypeOf, offerTypeWhy } from "../shared/offer-type.js";
 import { attachOfferListColumns, createLeanBook, createOffersListCache, createSharedRead, LEAN_BOOK_LIMIT } from "../offers-list.js";
 import { buildFeedbackPackage, renderFeedbackHtml } from "../shared/deal-feedback.js";
 import { startFeedbackScan, getScanJob, publicScanJob } from "../feedback-scan.js";
@@ -998,7 +999,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // Arrays replace; objects merge. Only these sections, never conversationAi.
   // keyHealth (2026-11-23): { enabled } for the daily key check (key-health.js).
   // autoPricing (2026-12): { enabled }, the Automatic pricing switch.
-  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne", "autoPricing", "grokOffers"];
+  // offerTypes (2026-12-31): { sellerTags }, the GHL tags that mark a homeowner (shared/offer-type.js).
+  const PATCHABLE = ["outreachAutopilot", "dispoAutopilot", "lotFinder", "keyHealth", "tierOne", "autoPricing", "grokOffers", "offerTypes"];
   // How the machine prices, which no page may put back by saving an old copy.
   const PRICING_KEYS = ["autoPricing", "grokOffers", "autoUnderwriteMode", "pricingV2", "brickedOnDrafts", "brickedSendsConfident", "brickedSendPct", "brickedSendMinConfidence", "brickedRepairsBySize"];
   const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -1038,6 +1040,8 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       for (const k of PATCHABLE) if (isPlain(body[k])) next[k] = mergeInto(current[k], body[k]);
       if (isPlain(body.autoPricing)) next.autoPricing = stampAutoPricing(next.autoPricing, current.autoPricing);
       if (isPlain(body.grokOffers)) next.grokOffers = stampGrokOffers(next.grokOffers, current.grokOffers);
+      // The tag list replaces the saved one (a list is one value), cleaned.
+      if (isPlain(body.offerTypes)) { next.offerTypes = normalizeOfferTypes(body.offerTypes); sellerIdsKept.delete(locationId); }
       const settings = effectiveSettings(next);
       await store.saveOfferSettings(locationId, settings);
       res.json({ ok: true, ...maskSecrets(settings) });
@@ -2999,6 +3003,26 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     } catch (err) { fail(res, err); }
   });
 
+  // Which contacts are homeowners, per location (store.listSellerContactIds):
+  // what makes an offer "Direct to seller" (shared/offer-type.js). Kept
+  // fifteen minutes and read again on the broker's own read. A read that
+  // fails leaves every offer an agent's or a luxury lot, never the table down.
+  const SELLER_IDS_MS = 15 * 60000;
+  const sellerIdsKept = new Map(); // locationId → { at, ids: Set }
+  async function sellerIdsFor(locationId, { fresh = false } = {}) {
+    const had = sellerIdsKept.get(locationId);
+    if (had && !fresh && Date.now() - had.at < SELLER_IDS_MS) return had.ids;
+    try {
+      const saved = (await store.getOfferSettings(locationId).catch(() => null)) || {};
+      const ids = new Set(await store.listSellerContactIds(locationId, { tagPatterns: normalizeOfferTypes(saved.offerTypes).sellerTags }));
+      sellerIdsKept.set(locationId, { at: Date.now(), ids });
+      return ids;
+    } catch (e) {
+      console.warn(`offers: who is a homeowner could not be read loc=${locationId}: ${scrubMessage(e).slice(0, 160)}`);
+      return had?.ids || new Set();
+    }
+  }
+
   // The list read behind GET / below: the rows, and the columns asked for.
   const readOfferList = async ({ locationId, client = null, contactId = null, limit, lean, wantActivity = false, wantNext = false }) => {
     // The page asks for its rows and for its rows with the next step at
@@ -3011,7 +3035,11 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       : lean && limit <= LEAN_BOOK_LIMIT
         ? (await leanBook.rows(locationId)).slice(0, limit)
         : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
-    let offers = annotateCurrent(rows);
+    // Each row's type (Agent, Direct to seller, Luxury), worked out here: it
+    // depends on who the contact is, which no offer stores. A copy of each
+    // row, so the kept ones stay as read.
+    const sellerIds = await sellerIdsFor(locationId);
+    let offers = annotateCurrent(rows).map((o) => (o && typeof o === "object" ? { ...o, type: offerTypeOf(o, { sellerIds }) } : o));
     // How warm each agent is, and when each is next followed up: opt-in,
     // because only the history table wants them. One location-wide read
     // of each kind, folded by contact — never a lookup per row. Attached
@@ -3042,6 +3070,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // missed can't outlive the broker's next read.
   router.warmOfferBook = async ({ locationId }) => {
     await leanBook.reload(locationId);
+    await sellerIdsFor(locationId, { fresh: true });
     return offersListCache.warm(offerListKey({ locationId, ...PAGE_BOOK }), () => readOfferList({ locationId, ...PAGE_BOOK }));
   };
 
@@ -4447,6 +4476,39 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
   // Off-market (shared/off-market.js): mark a house as one the agent brought
   // us off the market, or say it wasn't. Your mark always wins over the
   // machine's, and the machine never overwrites it. Body: { offMarket: boolean, note? }.
+  // An offer's type (shared/offer-type.js). GET says what it is and why;
+  // PATCH { type: "agent" | "seller" | "luxury" } sets it by hand, and
+  // { type: "auto" } takes the hand mark off so it is worked out again. A
+  // label for the Offers filter: no price, lane, text or GHL tag changes.
+  const typeAnswer = async (offer) => {
+    const sellerIds = await sellerIdsFor(offer.locationId);
+    const { offerType: _set, ...unset } = offer;
+    return { type: offerTypeOf(offer, { sellerIds }), why: offerTypeWhy(offer, { sellerIds }), set: offer.offerType || null,
+      auto: offerTypeOf(unset, { sellerIds }), types: OFFER_TYPES.map((value) => ({ value, label: OFFER_TYPE_LABEL[value] })) };
+  };
+  router.get("/:id/type", async (req, res) => {
+    try {
+      const ctx = await loadDealOffer(req, res, { requireDeal: false });
+      if (!ctx) return;
+      res.json({ ok: true, ...(await typeAnswer(ctx.offer)) });
+    } catch (err) { fail(res, err); }
+  });
+  router.patch("/:id/type", async (req, res) => {
+    try {
+      const ctx = await loadDealOffer(req, res, { requireDeal: false });
+      if (!ctx) return;
+      const { offer } = ctx;
+      const want = String(req.body?.type || "");
+      if (want !== "auto" && !OFFER_TYPES.includes(want)) return res.status(400).json({ error: `type must be one of ${OFFER_TYPES.join(", ")} or auto` });
+      const ts = new Date().toISOString();
+      if (want === "auto") delete offer.offerType;
+      else offer.offerType = { value: want, by: "you", at: ts };
+      offer.updatedAt = ts;
+      await store.updateOffer(offer.id, offer);
+      res.json({ ok: true, offer, ...(await typeAnswer(offer)) });
+    } catch (err) { fail(res, err); }
+  });
+
   router.patch("/:id/off-market", async (req, res) => {
     try {
       const ctx = await loadDealOffer(req, res, { requireDeal: false });

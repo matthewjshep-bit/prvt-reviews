@@ -914,6 +914,8 @@ export function investorStatus(s) {
 
 export const OFFER_LIST_FIELDS = [
   "grokOffer", // priced on Grok Bot's numbers and sent by itself (ghl-broker/grok-offers.js)
+  // The type set by hand ({value, by, at}, shared/offer-type.js): Agent, Direct to seller or Luxury.
+  "offerType",
   "id", "locationId", "contactId", "contactName", "address", "cashAmount",
   "status", "statusAt", "statusNote", "deal", "sends", "ghl", "warnings",
   // Why we passed ({code, at, by}, WE_PASS_REASONS): the bot says it, the pill shows it.

@@ -14,6 +14,7 @@ import { laneOfDraft } from "./shared/draft-lane.js";
 import { dbEnabled, query, migrate } from "./db.js";
 import { DEAL_SENT_TYPES as DEAL_SEND_EVENT_TYPES } from "./shared/buyer-score.js";
 import { OFFER_LIST_FIELDS, LEAN_CALC_SETTINGS, LEAN_CASH_FIELDS, LEAN_DEAL_DROPS, toListOffer, leanOfferDoc, effectiveStatus, OPEN_STATUSES } from "./shared/offer-status.js";
+import { SELLER_EVENT_TYPES, SELLER_PARTY, SELLER_TAGS_DEFAULT, sellerTagLikes, tagMatches } from "./shared/offer-type.js";
 
 // pg hands bigint back as a string and real as a float; the API speaks numbers.
 const videoRow = (r) => ({
@@ -228,6 +229,28 @@ export function offerListQuery({ locationId, contactId = null, ids = null, limit
     text: `select ${col} from offers
             where location_id = $1${where}
             order by created_at desc limit ${ph(limit)}`,
+    params,
+  };
+}
+
+// Every contact the app knows to be a homeowner (shared/offer-type.js: an
+// offer to one is "Direct to seller"): the lot finder's owners, anyone with
+// one of its events, a profile filed as an owner, and a profile whose stored
+// GHL tags fit the seller patterns. One read for the location, ids only,
+// never a GHL call. Stored tags are as last seen in GHL, so a contact tagged
+// there since its profile was last read is missed until it is read again.
+export function sellerContactIdsQuery({ locationId, tagPatterns = SELLER_TAGS_DEFAULT }) {
+  const params = [locationId];
+  const ph = (v) => `$${params.push(v)}`;
+  return {
+    text: `select contact_id as "contactId" from lot_owners where location_id = $1 and contact_id is not null
+           union
+           select contact_id from contact_events where location_id = $1 and type = any(${ph(SELLER_EVENT_TYPES)}::text[])
+           union
+           select contact_id from contact_profiles p
+            where location_id = $1 and (party = ${ph(SELLER_PARTY)} or exists (
+              select 1 from jsonb_array_elements_text(case when jsonb_typeof(p.tags) = 'array' then p.tags else '[]'::jsonb end) as t(tag)
+               where lower(t.tag) like any(${ph(sellerTagLikes(tagPatterns))}::text[])))`,
     params,
   };
 }
@@ -1643,6 +1666,12 @@ const pgStore = {
       [locationId]
     );
     return rows.map((r) => r.contactId);
+  },
+  // See sellerContactIdsQuery.
+  async listSellerContactIds(locationId, { tagPatterns = SELLER_TAGS_DEFAULT } = {}) {
+    const { text, params } = sellerContactIdsQuery({ locationId, tagPatterns });
+    const { rows } = await query(text, params);
+    return rows.map((r) => r.contactId).filter(Boolean);
   },
   async getLotOwner(locationId, ownerKey) {
     const { rows } = await query(
@@ -3333,6 +3362,17 @@ const fileStore = (() => {
     async listLotOwnerContactIds(locationId) {
       ensure();
       return [...new Set(Object.values(data.lotOwners).filter((o) => o.locationId === locationId && o.contactId).map((o) => o.contactId))];
+    },
+    async listSellerContactIds(locationId, { tagPatterns = SELLER_TAGS_DEFAULT } = {}) {
+      ensure();
+      const ids = new Set(Object.values(data.lotOwners).filter((o) => o.locationId === locationId && o.contactId).map((o) => o.contactId));
+      for (const [k, list] of Object.entries(data.contactEvents)) {
+        if (k.startsWith(`${locationId}|`) && (list || []).some((e) => SELLER_EVENT_TYPES.includes(e.type))) ids.add(k.slice(locationId.length + 1));
+      }
+      for (const p of Object.values(data.contactProfiles)) {
+        if (p.locationId === locationId && p.contactId && (p.party === SELLER_PARTY || (Array.isArray(p.tags) && p.tags.some((t) => tagMatches(t, tagPatterns))))) ids.add(p.contactId);
+      }
+      return [...ids];
     },
     async getLotOwner(locationId, ownerKey) {
       ensure();
