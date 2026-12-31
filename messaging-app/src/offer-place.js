@@ -1,32 +1,30 @@
 // offer-place.js — what the Offers page says about an offer: which tab it is
-// in, its one status word, its one next step, and who needs a person.
+// in, its one status word, and its one next step.
 //
-// The page had three overlapping filter systems and six different counts of
-// "what needs me" (2026-12-16 audit). It has five tabs now, and this module is
-// the only thing that decides:
+// The page is a plain list (Matt, 2026-12-30: "we've overcomplicated the UI"):
+// four tabs by how far along an offer is, and All. This module is the only
+// thing that decides which:
 //
-//   Needs you     only what truly needs Matt (2026-12-17): they said yes, our
-//                 offer didn't go out, or they need proof of funds or paper.
-//                 A reply the bot holds, a house waiting for its price and a
-//                 follow-up that's stuck sit in their own tabs
-//   Negotiating   hot or countered: the deals we're talking price on (Matt,
-//                 2026-12-17). One that also needs you is on Needs you too,
-//                 the only row on two tabs, so every hot deal is in one place
-//   Not sent yet  our number hasn't gone out
-//   Active        our number is out and the follow-up is automatic
+//   Negotiating   they said yes, countered, or it is hot. A yes reads first
+//   Sent          our number is out and the follow-up is automatic
+//   Not sent      our number hasn't gone out, or the offer didn't reach them
 //   Done          passed, gone, or nobody answered
 //
-// Every current offer that isn't a deal is in exactly one, Negotiating's
-// overlap with Needs you aside. A row a newer offer
-// on its house replaced is in none, and neither is a deal (it is on Deals);
-// search finds both. Read only: nothing here changes a status, a GHL card, a
-// follow-up or a send.
+// There is no Needs you tab any more. What only a person can do (askOf) is
+// still worked out, because the row says it in words: "They accepted and it
+// isn't a deal yet", "They asked for proof of funds". It just doesn't get a
+// tab, a count or a red chip.
+//
+// Every current offer that isn't a deal is in exactly one tab. A row a newer
+// offer on its house replaced is in none, and neither is a deal (it is on
+// Deals); All and search find both. Read only: nothing here changes a status,
+// a GHL card, a follow-up or a send.
 //
 // `ctx` is { now, settings }. Pure, so the rules are tested without the page.
 
 import { floatedAt, offerStage, offerStageAt, sendWorked, wasSent } from "@shared/offer-stage.js";
 import { agreedAboveOurNumber, effectiveStatus, isAiGenerated, isHot, isSkeleton, numberApproved, offerHeat, priceAgreed, startedByPerson, waitsForPerson, wePassReasonOf } from "@shared/offer-status.js";
-import { annotateCurrent, houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
+import { houseKey, paperHeldNow, pricedAt } from "@shared/current-offer.js";
 import { letterStatus } from "@shared/letter-status.js";
 import { keepsNeed, needLabel, needWhy, passesLine } from "./needs-view.js";
 
@@ -87,16 +85,6 @@ function draftedAt(o) {
   return t.length ? Math.max(...t) : null;
 }
 
-/** Not sent yet shows the last 14 days; the rest fold away (nothing is deleted). */
-export const FRESH_DAYS = 14;
-export function isRecent(o, { now = Date.now() } = {}) {
-  // One with an automatic step still coming is never folded out of sight.
-  const n = o.nextFollowUp;
-  if (n?.who === "machine" && !n.stale && ms(n.at) > now) return true;
-  const at = draftedAt(o);
-  return at != null && now - at <= FRESH_DAYS * DAY_MS;
-}
-
 // A number that hasn't gone out: look it over, or send it. The same button on
 // the row, in the rail and in the open offer (pane-model.js draftButton).
 function sendStep(o, ctx) {
@@ -122,7 +110,7 @@ export const passesBySelf = (o) => Boolean(o) && !o.deal && effectiveStatus(o) =
 /** passAtOf(need, o) → the item's pass time when this house can pass by itself, else null. */
 export const passAtOf = (n, o) => (n?.passAt && passesBySelf(o) ? n.passAt : null);
 
-const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // the order itself is byNeed, below
+const RANK = { yes: 0, passing: 1, waiting: 2, ours: 3 };   // a yes is in Negotiating, ours (the offer didn't go out) in Not sent
 
 // The house number a hold names, in words: "we texted 500K on 2026-11-24 after
 // this offer's $567,480.72 — re-quote it…" is the broker's own sentence.
@@ -164,7 +152,8 @@ function letterAsk(o) {
  * `action` is what the button opens: "price" the editor, "send" the Send
  * window, "reply" the conversation with the cursor in the box, "open" the
  * offer beside it, "deal" the under-contract step. None of them sends or
- * approves by itself. `rank` is where it reads in Needs you (byNeed).
+ * approves by itself. `rank` says which kind it is: placeOf puts a yes in
+ * Negotiating and an offer that didn't go out in Not sent.
  */
 export function askOf(o, ctx = {}) {
   if (o.needsMatt && keepsNeed(o.needsMatt)) return needAsk(o.needsMatt, o, ctx);
@@ -176,6 +165,8 @@ export function askOf(o, ctx = {}) {
 
 // They've said yes on this house: a price is agreed, or they're writing it up.
 const yesOn = (o) => !over(o) && ((Boolean(priceAgreed(o)) && !agreedAboveOurNumber(o)) || offerHeat(o)?.signal === "writing_up");
+/** saidYes(o, ctx) → whether they said yes on it: accepted, a price agreed, writing it up, or the list says so. */
+export const saidYes = (o, ctx = {}) => Boolean(o) && !o.deal && !o.supersededBy && (askOf(o, ctx)?.rank === RANK.yes || yesOn(o));
 
 const NEED_ACTION = { "Price it": "price", "Approve price": "open", "Send terms": "open" };
 const needAsk = (n, o = null, ctx = {}) => {
@@ -198,9 +189,9 @@ const needAsk = (n, o = null, ctx = {}) => {
 /* ---------- the tabs ---------- */
 
 /**
- * negotiating(o) → whether we're talking price on it: hot or countered (the
- * old page's Hot and Countered chips, its Negotiating view), our number out,
- * not a deal, not replaced, not over. Whether it also needs you doesn't matter here.
+ * negotiating(o) → whether we're talking price on it: hot or countered, our
+ * number out, not a deal, not replaced, not over. A yes is in the tab too
+ * (placeOf); this is the hot-or-countered half.
  */
 export function negotiating(o) {
   // Our number is in front of them: a starred house we haven't sent waits on
@@ -211,42 +202,45 @@ export function negotiating(o) {
 }
 
 export const TABS = [
-  { key: "needs", label: "Needs you", hint: "Only you can do these: they said yes, our offer didn't go out, or they need proof of funds or paper. Anyone who said yes is first." },
-  { key: "negotiating", label: "Negotiating", hint: "Hot or countered: the deals we're talking price on. Hot first, newest news first. One that needs you is on Needs you too, with the same button." },
-  { key: "notsent", label: "Not sent yet", hint: "Our number hasn't gone out. Newest first." },
-  { key: "active", label: "Active", hint: "They have our number. Follow-up goes by itself. A counter or a hot one moves to Negotiating, and anything that needs you moves to Needs you." },
+  { key: "negotiating", label: "Negotiating", hint: "They said yes, countered, or it is hot. A yes is first, then the newest news." },
+  { key: "active", label: "Sent", hint: "They have our number. Follow-up goes by itself." },
+  { key: "notsent", label: "Not sent", hint: "Our number hasn't gone out. Newest first." },
   { key: "done", label: "Done", hint: "Passed, gone, or no answer. Newest first." },
 ];
-/** Every offer, replaced ones and deals too: what search and old links read. Not a tab. */
-export const ALL = { key: "all", label: "All offers", hint: "Every offer on file, finished and replaced ones too." };
+/** Every offer, replaced ones and deals too. The last tab, and what search reads. */
+export const ALL = { key: "all", label: "All", hint: "Every offer on file, finished and replaced ones and deals too." };
 
 /**
- * placeOf(o, ctx) → "needs" | "negotiating" | "notsent" | "active" | "done" | null (a deal, or a replaced row)
- * The row's own tab. Negotiating also lists the ones placed on Needs you (negotiating()).
+ * placeOf(o, ctx) → "negotiating" | "active" | "notsent" | "done" | null (a deal, or a replaced row)
+ * The row's one tab:
+ *   a yes                      Negotiating, even on a house we passed on
+ *   over                       Done
+ *   the offer didn't go out    Not sent (a held letter, a send that reached nobody)
+ *   hot or countered           Negotiating
+ *   else                       Sent when they have our number, Not sent when they don't
  */
 export function placeOf(o, ctx = {}) {
   if (!o || o.supersededBy || o.deal) return null;
-  if (askOf(o, ctx)) return "needs";
+  const ask = askOf(o, ctx);
+  if (ask?.rank === RANK.yes || yesOn(o)) return "negotiating";
   if (over(o)) return "done";
+  if (ask?.rank === RANK.ours) return "notsent";
   if (negotiating(o)) return "negotiating";
   return numberOut(o) ? "active" : "notsent";
 }
 
-// The page's old ?filter= keys (2026-12-16: 20 of them). Links already sent
-// keep landing; `older` opens the fold the row is in.
+// The page's old ?filter= keys (2026-12-16: 20 of them, then Needs you until
+// 2026-12-31). Links already sent keep landing on the tab those rows are in now.
 const ALIASES = {
-  needs: ["needs-price", "needs-paper", "needs-yes", "focus", "nofollow", "letters"],
-  notsent: ["draft", "ai", "olddraft", "filed", "duplicates"],
-  negotiating: ["hot", "countered", "negotiating"],
-  active: ["sent", "automatic", "accepted"],
+  negotiating: ["needs", "needs-yes", "focus", "hot", "countered", "accepted"],
+  notsent: ["needs-price", "letters", "draft", "ai", "olddraft", "filed", "duplicates"],
+  active: ["needs-paper", "nofollow", "sent", "automatic"],
   done: ["responded", "passed", "offmarket"],
 };
-const OLDER_KEYS = new Set(["olddraft", "filed", "duplicates"]);
-/** tabFromKey(key) → { tab, older } for a ?filter= value, new or old; tab null when it's neither. */
+/** tabFromKey(key) → the tab a ?filter= value opens, new or old; null when it's neither. */
 export function tabFromKey(key) {
-  if (key === ALL.key || TABS.some((t) => t.key === key)) return { tab: key, older: false };
-  const tab = Object.keys(ALIASES).find((k) => ALIASES[k].includes(key)) || null;
-  return { tab, older: OLDER_KEYS.has(key) };
+  if (key === ALL.key || TABS.some((t) => t.key === key)) return key;
+  return Object.keys(ALIASES).find((k) => ALIASES[k].includes(key)) || null;
 }
 
 /* ---------- the status word ---------- */
@@ -262,6 +256,7 @@ export function statusWord(o, { settings = null } = {}) {
   const status = effectiveStatus(o);
   if (ENDED[status]) return is(status, ENDED[status], status === "we_passed" ? wePassReasonOf(o)?.label || "" : "");
   if (numberOut(o)) {
+    if (saidYes(o)) return is("yes", "Said yes", o.needsMatt && keepsNeed(o.needsMatt) ? needWhy(o.needsMatt) : offerHeat(o)?.reason || "");
     if (isHot(o)) return is("hot", "Hot", offerHeat(o)?.reason || "");
     return status === "countered" ? is("countered", "Countered") : is("sent", "Sent");
   }
@@ -317,18 +312,18 @@ const lower = (s) => s.replace(/^(Today|Tomorrow|Overdue)/, (w) => w.toLowerCase
  * nextStep(o, ctx) → { who: "you", label, action, why, title, passes }
  *                  | { who: "auto", text, title } | null
  *
- * One per row: a button when a person acts, words when it goes by itself,
- * nothing when it's over.
+ * One per row: what a person does next (the Offers list says it in words; the
+ * open offer has the button), words when it goes by itself, nothing when
+ * it's over.
  */
 export function nextStep(o, ctx = {}) {
   const now = clock(ctx);
   if (o.supersededBy) return null;
   if (o.deal) return { who: "you", label: "Open deal", action: "deal-open", why: "", title: "", passes: "" };
+  // What only a person can do comes first, whichever tab the row is in.
+  const ask = askOf(o, ctx);
+  if (ask) return { who: "you", title: "", ...ask, passes: passesLine(ask.passAt, now) };
   const place = placeOf(o, ctx);
-  if (place === "needs") {
-    const ask = askOf(o, ctx);
-    return { who: "you", title: "", ...ask, passes: passesLine(ask.passAt, now) };
-  }
   if (place === "done") return null;
   if (place === "active" || place === "negotiating") return { who: "auto", ...(automaticText(o, now) || { text: "", title: "" }) };
   const step = (label, action) => ({ who: "you", label, action, why: "", title: "", passes: "" });
@@ -348,37 +343,36 @@ export function nextStep(o, ctx = {}) {
   return step(label, action);
 }
 
-/* ---------- who needs you ---------- */
+/* ---------- what the lists say about a row ---------- */
 
 const LIVE_DEAL = new Set(["under_contract", "buyer_found", "assigned"]);
 
 /**
  * needsYou(rows, needs, heldReplies, { replied, now }) → { rows, people }
  *
- * Puts each thing waiting on a person in one place, once.
+ * Puts what GHL's Needs Matt list says on the offer it is about, so the row
+ * can say it in words. Nothing here is a tab or a count any more.
  *   rows         the book, annotated by current-offer.js
  *   needs        GHL's Needs Matt list (one item per agent). Only the items
- *                still on Needs you are placed (needs-view.js keepsNeed: they
+ *                that still matter are placed (needs-view.js keepsNeed: they
  *                said yes, our answer didn't go out, proof of funds or paper)
- *   heldReplies  agents' texts whose drafted answer is held for a person. Not
- *                placed since 2026-12-17 (Matt: "we don't need this"): the
- *                offer sits in its own tab, and the draft is in its
- *                conversation and under Automation → Bot replies
+ *   heldReplies  not placed since 2026-12-17: the draft is in its conversation
+ *                and under Automation
  *   replied      who you answered just now (offer-sync.js repliesHere): what
  *                that settled is left out at once (doneSince)
  *
  *   rows    → the same rows; the one an item is about carries `needsMatt`, and
  *             a house on the auto-pass clock carries its `passAt` (Not sent
- *             yet says when it passes by itself)
- *   people  → the items about no single offer, one line per person:
- *             { contactId, name, address, houses, ask }
+ *             says when it passes by itself)
+ *   people  → the items about no single offer, one per person:
+ *             { contactId, name, address, houses, ask }. The Offers page
+ *             doesn't list them (they have no offer to open)
  *
  * The house is the one the item names. With none named, it goes on the agent's
- * only open offer, and an agent with several gets a line of their own: guessing
- * a house would put their words on the wrong one. Nor does it go on a house
- * that waits on something of its own (a yes, a letter): that house keeps its
- * own line and the item gets a line of its own (2026-12-16 walk, N1). An item
- * on a live deal is the Deals page's.
+ * only open offer, and never on one of several: guessing a house would put
+ * their words on the wrong one. Nor does it go on a house that waits on
+ * something of its own (a yes, a letter). An item on a live deal is the Deals
+ * page's.
  */
 export function needsYou(rows = [], needs = [], heldReplies = [], { replied = new Map(), now = Date.now() } = {}) {
   const mine = new Map();
@@ -442,23 +436,6 @@ export function needsYou(rows = [], needs = [], heldReplies = [], { replied = ne
   return { rows: marks.size ? rows.map((o) => (marks.has(o.id) ? { ...o, ...marks.get(o.id) } : o)) : rows, people };
 }
 
-/**
- * offersNeedCount(offers, needs, heldReplies, { only, replied, now, settings }) → number | null
- *
- * How many lines Offers → Needs you has: the header's Offers chip. `offers` is
- * the book as the Offers page last read it (null until it has); the two lists
- * and `replied` are the shell's live ones, so the chip moves with every read
- * of them on any page, not just while Offers is open. `only` narrows the book
- * to the page's lane, as the page does.
- */
-export function offersNeedCount(offers, needs = [], heldReplies = [], { only = null, replied = new Map(), now = Date.now(), settings = null } = {}) {
-  if (!Array.isArray(offers)) return null;
-  const scoped = annotateCurrent(typeof only === "function" ? offers.filter(only) : offers);
-  const { rows, people } = needsYou(scoped, needs, heldReplies, { replied, now });
-  const ctx = { now, settings };
-  return rows.filter((o) => placeOf(o, ctx) === "needs").length + people.length;
-}
-
 /* ---------- what you just did ---------- */
 
 // The two lists lag what you press: the broker re-reads Needs Matt every 15
@@ -488,28 +465,19 @@ export function doneSince(n, o, reply = null, now = Date.now()) {
 /* ---------- the order ---------- */
 
 const asc = (a, b) => (a ?? Infinity) - (b ?? Infinity) || 0;
-/**
- * The order Needs you reads in:
- *   1. anyone who said yes: accepted, agreed our price, or writing it up
- *   2. a house that passes by itself within a day, soonest first
- *   3. everyone else waiting on us (proof of funds, paper, an answer that
- *      didn't reach them), whoever has waited longest first
- *   4. our own letter that didn't go
- * Within 1 and 4, longest waiting first too.
- */
-export const byNeed = (a, b) => a.rank - b.rank || (a.rank === RANK.passing ? asc(ms(a.passAt), ms(b.passAt)) : asc(a.since, b.since));
 
-const WORD_ORDER = { hot: 0, countered: 1, sent: 2 };
+const WORD_ORDER = { yes: 0, hot: 1, countered: 2, sent: 3 };
 /** orderOf(tab, ctx) → the comparator a tab's offers read in until a heading is clicked. */
 export function orderOf(tab, ctx = {}) {
-  if (tab === "needs") return (a, b) => byNeed(askOf(a, ctx), askOf(b, ctx));
   if (tab === "notsent") return (a, b) => (draftedAt(b) || 0) - (draftedAt(a) || 0);
   if (tab === "negotiating") {
-    const news = (o) => Math.max(ms(o.hot?.at) || 0, offerStageAt(o) || 0);
-    return (a, b) => (WORD_ORDER[statusWord(a, ctx).key] ?? 3) - (WORD_ORDER[statusWord(b, ctx).key] ?? 3) || news(b) - news(a);
+    // Anyone who said yes first, then hot, then countered; the newest news first in each.
+    const rank = (o) => (saidYes(o, ctx) ? 0 : WORD_ORDER[statusWord(o, ctx).key] ?? 4);
+    const news = (o) => Math.max(ms(o.hot?.at) || 0, offerStageAt(o) || 0, ms(o.needsMatt?.at) || 0);
+    return (a, b) => rank(a) - rank(b) || news(b) - news(a);
   }
   if (tab === "active") {
-    return (a, b) => (WORD_ORDER[statusWord(a, ctx).key] ?? 3) - (WORD_ORDER[statusWord(b, ctx).key] ?? 3)
+    return (a, b) => (WORD_ORDER[statusWord(a, ctx).key] ?? 4) - (WORD_ORDER[statusWord(b, ctx).key] ?? 4)
       || asc(ms(a.nextFollowUp?.at), ms(b.nextFollowUp?.at));
   }
   const ended = (o) => ms(o.statusAt) || ms(o.createdAt) || 0;

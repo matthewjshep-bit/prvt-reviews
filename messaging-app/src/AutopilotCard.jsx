@@ -70,10 +70,10 @@ export function StatusBar({ status, go, onDone }) {
           <h2 className="text-base font-bold text-slate-900">Automatic texts are {on ? "on" : "paused"}</h2>
           <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-sm text-slate-600">
             {scheduled != null && <><PageLink go={go} view="followup">{n(scheduled)} scheduled</PageLink><span aria-hidden="true">·</span></>}
-            {/* Each kind links to the page it is on: an agent's on Offers, a buyer's on its deal, a lot owner's on Luxury. */}
-            {replies != null && <><PageLink go={go} view="history">{n(replies)} {replies === 1 ? "reply" : "replies"} waiting for you</PageLink><span aria-hidden="true">·</span></>}
+            {/* Each kind links to the page it is on: an agent's held reply under Scheduled & sent, a buyer's on its deal, a lot owner's on Sellers. */}
+            {replies != null && <><PageLink go={go} view="followup">{n(replies)} {replies === 1 ? "reply" : "replies"} waiting for you</PageLink><span aria-hidden="true">·</span></>}
             {elsewhere?.deals > 0 && <><PageLink go={go} lane="all" view="deals">{n(elsewhere.deals)} from {elsewhere.deals === 1 ? "a buyer" : "buyers"} on Deals</PageLink><span aria-hidden="true">·</span></>}
-            {elsewhere?.luxury > 0 && <><PageLink go={go} lane="luxury" view="history">{n(elsewhere.luxury)} from {elsewhere.luxury === 1 ? "a lot owner" : "lot owners"} on Luxury</PageLink><span aria-hidden="true">·</span></>}
+            {elsewhere?.luxury > 0 && <><PageLink go={go} lane="luxury" view="sellers">{n(elsewhere.luxury)} from {elsewhere.luxury === 1 ? "a lot owner" : "lot owners"} on Sellers</PageLink><span aria-hidden="true">·</span></>}
             <span>{dailyMax ? `at most ${n(dailyMax)} automatic texts a day` : "no daily limit on automatic texts"}</span>
           </p>
         </div>

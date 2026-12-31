@@ -12,6 +12,7 @@ const WORD_CLS = {
   sent: "bg-sky-100 text-sky-800",
   countered: "bg-violet-100 text-violet-800",
   hot: "bg-orange-100 text-orange-800",
+  yes: "bg-emerald-100 text-emerald-800",
   deal: "bg-emerald-100 text-emerald-800",
   accepted: "bg-emerald-100 text-emerald-800",
   passed: "bg-rose-100 text-rose-800",
@@ -26,7 +27,7 @@ export function StatusWord({ word }) {
  * <NextStep step onAct subject /> — a button when a person acts (with the day
  * it passes by itself, if it will), plain words when it's automatic, nothing
  * when it's over.
- *   onAct    null draws the step as words (the rail, where the row is the button)
+ *   onAct    null draws the step as words (the Offers list, where the row is the button)
  *   subject  who or which house, for a screen reader: "Price it: 12 Elm St"
  */
 export default function NextStep({ step, onAct = null, subject = "", busy = false }) {

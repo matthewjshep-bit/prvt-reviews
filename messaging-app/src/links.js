@@ -28,6 +28,11 @@ const MOVED_PAGES = [
   [/^\/dispo(\/|$)/, () => ["/", "book"]],
   // Anything under the old dashboard that has no page now opens Offers.
   [/^\/dashboard(\/|$)/, (view) => ({ flow: ["/", "flow"], dashboard: ["/", "flow"], conversation: ["/", "bot"] })[view] || ["/", "history"]],
+  // The Luxury pill is gone (2026-12-31). Its first page, and its old
+  // "history" address, open Offers with the Luxury filter on. A link that
+  // names another page there (Sellers, Builders, the Lot finder, a new lot
+  // offer) or one offer to edit stays where it is.
+  [/^\/luxury(\/|$)/, (view, p) => ((view && view !== "history") || p.get("offer_id") ? null : ["/", "history", { type: "luxury" }])],
 ];
 
 /** movedTo(pathname, search) → the URL that page lives at now, or null. */
@@ -35,9 +40,10 @@ export function movedTo(pathname = "", search = "") {
   const p = new URLSearchParams(search);
   for (const [rx, to] of MOVED_PAGES) {
     if (!rx.test(pathname)) continue;
-    const dest = to(p.get("view"));
+    const dest = to(p.get("view"), p);
     if (!dest) return null;
     p.set("view", dest[1]);
+    for (const [k, v] of Object.entries(dest[2] || {})) p.set(k, v);
     return `${dest[0]}?${p}`;
   }
   return null;

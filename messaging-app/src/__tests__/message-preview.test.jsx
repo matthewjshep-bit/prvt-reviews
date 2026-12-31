@@ -1,5 +1,6 @@
 import React from "react";
 import {it,expect} from "vitest";
+import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
 import {Preview,when} from "../MessagePreview.jsx";
 import {Workspace} from "../Desk.jsx";
@@ -29,11 +30,12 @@ it("shows a pause or failed read instead of a false promise",()=>{
   expect(render({show:"scheduled",error:true})).toContain("Couldn&#x27;t read the messages");
   expect(render({error:true})).not.toContain("5:10 PM");
 });
-it("shows what is about to send on Offers and Luxury, and nowhere else",()=>{
-  for(const view of ["buyers","lots","history"]) expect(renderToStaticMarkup(<Workspace lane="luxury" view={view}/>)).toContain("sf-messages");
-  expect(renderToStaticMarkup(<Workspace lane="agents" view="history"/>)).toContain("sf-messages");
-  for(const view of ["book","advanced","flow","settings"]) expect(renderToStaticMarkup(<Workspace lane="agents" view={view}/>)).not.toContain("sf-messages");
-  expect(renderToStaticMarkup(<Workspace lane="all" view="deals"/>)).not.toContain("sf-messages");
+// 2026-12-30, Matt: "i dont need the scheduled texts section idk what that is".
+it("is on no page's heading: the button lives on Automation → Scheduled & sent",()=>{
+  for(const [lane,view] of [["agents","history"],["luxury","sellers"],["luxury","buyers"],["luxury","lots"],["agents","book"],["agents","advanced"],["agents","followup"],["agents","flow"],["agents","settings"],["all","deals"]])
+    expect(renderToStaticMarkup(<Workspace lane={lane} view={view}/>),view).not.toContain("sf-messages");
+  const page=readFileSync(new URL("../FollowUpView.jsx",import.meta.url),"utf8");
+  expect(page).toContain('<MessagePreview lane="all" />');
 });
 it("says owner texts are paused instead of promising a next send",()=>{
   const html=render({lane:"luxury",data:{...data,ownersPaused:true}});

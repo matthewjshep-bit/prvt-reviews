@@ -25,7 +25,16 @@ test("the Autopilot and Reports menu links still land", () => {
   expect(movedTo("/reports", "?location_id=L1")).toBe("/?location_id=L1&view=flow");
   // Lots lives under Luxury only.
   expect(movedTo("/autopilot", "?location_id=L1&view=lots")).toBe("/luxury?location_id=L1&view=lots");
-  // Luxury and the every-kind Deals page stay where they are.
+  // The Lot finder and the every-kind Deals page stay where they are.
   expect(movedTo("/luxury", "?location_id=L1&view=lots")).toBe(null);
   expect(movedTo("/deals", "?location_id=L1")).toBe(null);
+});
+
+// 2026-12-30, Matt: "going to phase out the luxury tab and just use the filters in offers".
+test("an old Luxury link opens Offers with the Luxury filter on; one that names a page there still opens it", () => {
+  expect(movedTo("/luxury", "?location_id=L1&key=k")).toBe("/?location_id=L1&key=k&view=history&type=luxury");
+  expect(movedTo("/luxury/", "?location_id=L1&view=history&q=elm")).toBe("/?location_id=L1&view=history&q=elm&type=luxury");
+  for (const view of ["sellers", "buyers", "lots", "new"]) expect(movedTo("/luxury", `?location_id=L1&view=${view}`), view).toBe(null);
+  // A link that names one offer to edit opens that offer, as it did.
+  expect(movedTo("/luxury", "?location_id=L1&offer_id=o1")).toBe(null);
 });

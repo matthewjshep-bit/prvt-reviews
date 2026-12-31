@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AUTOMATION_TABS, LUXURY_TABS, MORE, PILLS, REPORT_TABS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, pageOf, resolveView, routeOf, startOf, urlFor } from "../app-nav.js";
+import { AUTOMATION_TABS, MORE, PILLS, REPORT_TABS, TABLE_PARAMS, activePill, documentTitle, historyUrl, isCompanionPath, laneFilter, moreItem, pageOf, resolveView, routeOf, startOf, urlFor } from "../app-nav.js";
 import { movedTo } from "../links.js";
 import { dealUrl } from "../CompanionDeals.jsx";
 import { NeedsChip } from "../ui.jsx";
@@ -11,12 +11,12 @@ import { Workspace } from "../Desk.jsx";
 
 const labels = (list) => list.map((x) => x.label);
 
-test("the header has three pages and a More menu of four plain ones", () => {
-  expect(labels(PILLS)).toEqual(["Offers", "Deals", "Luxury"]);
-  expect(labels(MORE)).toEqual(["Buyers", "Automation", "Reports", "Settings"]);
+// 2026-12-30, Matt: the Luxury tab is phased out; its pages are under More.
+test("the header has two pages, and More has the three lot pages with the four plain ones", () => {
+  expect(labels(PILLS)).toEqual(["Offers", "Deals"]);
+  expect(labels(MORE)).toEqual(["Buyers", "Sellers", "Builders", "Lot finder", "Automation", "Reports", "Settings"]);
   expect(labels(AUTOMATION_TABS)).toEqual(["On & off", "Scheduled & sent", "Agent texts", "Buyer texts", "Bot replies"]);
   expect(labels(REPORT_TABS)).toEqual(["Activity", "Results"]);
-  expect(labels(LUXURY_TABS)).toEqual(["Sellers", "Builders"]);
 });
 
 // Where each ?view= key lands, under any name it has had. GHL's menu, Slack
@@ -25,7 +25,7 @@ const A = (view) => ({ lane: "agents", view });
 const LANDS = {
   history: A("history"), new: A("new"), settings: A("settings"),
   deals: { lane: "all", view: "deals" },
-  buyers: { lane: "luxury", view: "buyers" }, lots: { lane: "luxury", view: "lots" },
+  sellers: { lane: "luxury", view: "sellers" }, buyers: { lane: "luxury", view: "buyers" }, lots: { lane: "luxury", view: "lots" },
   book: A("book"), dispo: A("book"), import: A("book"),
   advanced: A("advanced"), controls: A("advanced"), followup: A("followup"),
   agents: A("agents"), overview: A("agents"), outreach: A("agents"), gatekeepers: A("gatekeepers"),
@@ -47,7 +47,11 @@ test.each(Object.entries(LANDS))("?view=%s still lands on its page", (view, want
 test.each([
   ["/", "", A("history")],
   ["/deals", "", { lane: "all", view: "deals" }],
-  ["/luxury", "", { lane: "luxury", view: "history" }],
+  ["/luxury", "", A("history")],
+  ["/luxury", "?view=history", A("history")],
+  ["/luxury", "?view=sellers", { lane: "luxury", view: "sellers" }],
+  ["/luxury", "?view=buyers", { lane: "luxury", view: "buyers" }],
+  ["/luxury", "?view=lots", { lane: "luxury", view: "lots" }],
   ["/autopilot", "", A("advanced")],
   ["/autopilot", "?view=investors", A("investors")],
   ["/autopilot", "?view=lots", { lane: "luxury", view: "lots" }],
@@ -72,9 +76,10 @@ test.each([
   expect(moved.searchParams.get("key")).toBe("k1");
 });
 
-test("an address with no page opens its lane's first page", () => {
+test("an address with no page opens Offers, or Deals on /deals; a new offer on /luxury is still a lot offer", () => {
   expect(routeOf("/", "?view=nonsense")).toEqual(A("history"));
-  expect(routeOf("/luxury", "?view=nonsense")).toEqual({ lane: "luxury", view: "history" });
+  expect(routeOf("/luxury", "?view=nonsense")).toEqual(A("history"));
+  expect(routeOf("/luxury", "")).toEqual(A("history"));
   expect(resolveView("all", "history")).toEqual({ lane: "all", view: "deals" });
   expect(routeOf("/luxury", "?view=new")).toEqual({ lane: "luxury", view: "new" });
 });
@@ -89,26 +94,36 @@ test("a link to a slice of the buyer list opens the buyer list", () => {
 
 test("a page is called the same on the menu, its heading and the browser tab", () => {
   for (const m of MORE) {
-    expect(pageOf(A(m.view)).title).toBe(m.label);
-    expect(documentTitle(A(m.view))).toBe(`${m.label} · Shep Flips`);
+    const at = resolveView("agents", m.view);
+    expect(at.lane).toBe(m.lane || "agents");
+    expect(pageOf(at).title).toBe(m.label);
+    expect(documentTitle(at)).toBe(`${m.label} · Shep Flips`);
     for (const t of m.tabs || []) { expect(moreItem(t.view)).toBe(m); expect(pageOf(A(t.view)).title).toBe(m.label); }
-    expect(renderToStaticMarkup(<Workspace {...A(m.view)} go={() => {}} />)).toContain(`<h1>${m.label.replace("&", "&amp;")}</h1>`);
+    expect(renderToStaticMarkup(<Workspace {...at} go={() => {}} />)).toContain(`<h1>${m.label.replace("&", "&amp;")}</h1>`);
   }
   expect(documentTitle(A("history"))).toBe("Offers · Shep Flips");
   expect(documentTitle({ lane: "all", view: "deals" })).toBe("Deals · Shep Flips");
-  expect(documentTitle({ lane: "luxury", view: "lots" })).toBe("Luxury · Shep Flips");
+  expect(documentTitle({ lane: "luxury", view: "lots" })).toBe("Lot finder · Shep Flips");
+  expect(documentTitle({ lane: "luxury", view: "sellers" })).toBe("Sellers · Shep Flips");
   expect(documentTitle(A("new"))).toBe("New offer · Shep Flips");
   expect(documentTitle(A("new"), { editing: true })).toBe("Edit offer · Shep Flips");
   expect(documentTitle(A("gatekeepers"))).toBe("Attorneys, title & escrow · Shep Flips");
 });
 
-test("the tab you are on is marked, and the Lot finder is a quiet link, not a tab", () => {
+test("the tab you are on is marked, and the lot pages have a plain heading with no tabs of their own", () => {
   const html = renderToStaticMarkup(<Workspace lane="agents" view="followup" go={() => {}} />);
   expect(html).toMatch(/aria-current="page"[^>]*>Scheduled &amp; sent/);
   expect(html.match(/aria-current/g)).toHaveLength(1);
-  const lux = renderToStaticMarkup(<Workspace lane="luxury" view="history" go={() => {}} />);
-  expect(lux.slice(lux.indexOf("<nav"), lux.indexOf("</nav>"))).not.toContain("Lot finder");
-  expect(lux).toContain("Lot finder");
+  const sellers = renderToStaticMarkup(<Workspace lane="luxury" view="sellers" go={() => {}} />);
+  expect(sellers).toContain("<h1>Sellers</h1>");
+  expect(sellers).not.toContain("<nav");
+});
+
+// 2026-12-30, Matt: Offers is tabs, a type filter, search and the list. Nothing else above the rows.
+test("the Offers heading is its name and one line, with no button beside it", () => {
+  const html = renderToStaticMarkup(<Workspace lane="agents" view="history" go={() => {}} />);
+  expect(html).toContain("<h1>Offers</h1>");
+  expect(html).not.toContain("<button");
 });
 
 test("the URL keeps the location and says which page shows", () => {
@@ -121,7 +136,10 @@ test("the right pill lights, and a More page lights none", () => {
   expect(activePill(A("history"))).toBe("offers");
   expect(activePill(A("new"))).toBe("offers");
   expect(activePill({ lane: "all", view: "deals" })).toBe("deals");
-  expect(activePill({ lane: "luxury", view: "lots" })).toBe("luxury");
+  expect(activePill({ lane: "luxury", view: "lots" })).toBe(null);
+  expect(activePill({ lane: "luxury", view: "new" })).toBe("offers");
+  expect(moreItem("sellers").label).toBe("Sellers");
+  expect(moreItem("lots").label).toBe("Lot finder");
   expect(activePill(A("flow"))).toBe(null);
   expect(moreItem("gatekeepers").label).toBe("Automation");
   expect(moreItem("history")).toBe(null);
@@ -156,11 +174,12 @@ test("the Deal link in the side window opens that deal on Deals, never the offer
   expect(at.searchParams.get("deal_id")).toBe("d1");
 });
 
-test("Offers leaves luxury lots out, Luxury shows only them, and /deals shows every kind", () => {
+test("Offers and Deals show every kind of offer, a luxury lot too; Sellers shows only lots", () => {
   const isLux = (o) => o.lux;
-  expect(laneFilter("agents", isLux)({ lux: true })).toBe(false);
-  expect(laneFilter("luxury", isLux)({ lux: true })).toBe(true);
+  expect(laneFilter("agents", isLux)).toBe(null);
   expect(laneFilter("all", isLux)).toBe(null);
+  expect(laneFilter("luxury", isLux)({ lux: true })).toBe(true);
+  expect(laneFilter("luxury", isLux)({ lux: false })).toBe(false);
 });
 
 test("the Needs you chip shows a count and nothing when nobody is waiting", () => {
@@ -188,7 +207,8 @@ test("the companion window keeps its own address", () => {
 // page being left, so Back from Luxury came back to a blank table.
 test("going to another lane leaves the table's slice behind, and Back still has it", () => {
   const offers = { pathname: "/", search: "?location_id=L1&view=history&filter=sent&q=elm" };
-  expect(historyUrl({ lane: "luxury", view: "history" }, offers, A("history"))).toBe("/luxury?location_id=L1&view=history");
+  expect(historyUrl({ lane: "luxury", view: "sellers" }, { ...offers, search: `${offers.search}&type=seller` }, A("history"))).toBe("/luxury?location_id=L1&view=sellers");
+  expect(TABLE_PARAMS).toEqual(["filter", "q", "type"]);
   // Within a lane (Offers → a More page and back) the slice rides along.
   expect(historyUrl(A("flow"), offers, A("history"))).toBe("/?location_id=L1&view=flow&filter=sent&q=elm");
   // The entry being left is never rewritten: only the new URL drops them.

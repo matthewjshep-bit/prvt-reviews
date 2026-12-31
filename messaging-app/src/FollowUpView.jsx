@@ -9,12 +9,15 @@
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { SWITCH_LABEL } from "@shared/graduation.js";
-import { getDashboardFollowUp, getDashboardFollowUpItems } from "./api.js";
+import { getDashboardFollowUp, getDashboardFollowUpItems, ghlContactUrl } from "./api.js";
 import { OfferLink } from "./AppLinks.jsx";
 import ContactLink from "./ContactLink.jsx";
 import { BTN, Card, ErrorBar, FilterChips, KpiRow } from "./ui.jsx";
 import { whenText } from "./NextFollowUp.jsx";
 import TextScoreboardCard from "./TextScoreboard.jsx";
+import MessagePreview from "./MessagePreview.jsx";
+import AnotherLook from "./AnotherLook.jsx";
+import { useOpenContact } from "./ContactLink.jsx";
 
 const TZ = "America/Los_Angeles";
 const n = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US"));
@@ -404,6 +407,8 @@ function periodFromUrl() {
 }
 
 export default function FollowUpView() {
+  const contacts = useOpenContact();
+  const openPerson = (id, name) => (contacts?.open ? contacts.open(id, { party: "agent", name }) : window.open(ghlContactUrl(id), "_blank", "noreferrer"));
   const [period, setPeriod] = useState(periodFromUrl);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -431,6 +436,8 @@ export default function FollowUpView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FilterChips value={period} onChange={setPeriod} options={PERIODS} label="Period" />
         <div className="flex items-center gap-3">
+          {/* What is scheduled and what the app is holding, every lane (it sat beside the Offers heading until 2026-12-31). */}
+          <MessagePreview lane="all" />
           <span className="text-xs text-slate-500">{data ? `As of ${new Date(data.now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : loading ? "Reading the follow-up…" : ""}</span>
           <button type="button" className={BTN} disabled={loading} onClick={() => load(true)}>
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} /> Refresh
@@ -438,6 +445,8 @@ export default function FollowUpView() {
         </div>
       </div>
       {error && <ErrorBar>{error}</ErrorBar>}
+      {/* Houses we passed on that Grok has since priced, each with its text to send. Off the Offers page since 2026-12-31. */}
+      <AnotherLook onPerson={openPerson} />
       <FollowUpBody data={data} pick={pick} onBucket={(key) => open("bucket", key)} onMechanism={(key) => open("mechanism", key)} onClose={() => setPick(null)} />
     </div>
   );
