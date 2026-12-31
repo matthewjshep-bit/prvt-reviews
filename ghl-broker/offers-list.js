@@ -26,6 +26,11 @@
 // itself, at start and every fifteen minutes (warmOfferBooks, broker.js), and
 // a kept answer may be shown for longer than two of those reads take to come
 // round. So the page finds one here whenever it opens.
+//
+// 2026-12-31: the rows themselves still took 1.7 to 4 seconds, all of it the
+// lean query (about 1.5 ms a row over 1,200 rows). The broker now keeps each
+// location's lean book in memory (createLeanBook) and, after an offer is
+// written, re-reads that offer's row and no other.
 
 import { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } from "./shared/last-activity.js";
 import { floatSentIndex } from "./shared/paper-follows.js";
@@ -232,6 +237,80 @@ export async function warmOfferBooks({ locationIds = [], warm, log = console.war
     out.push({ locationId, read, ms: Date.now() - began });
   }
   return out;
+}
+
+// The newest offers a location's kept book holds: the most the page asks for.
+export const LEAN_BOOK_LIMIT = 2000;
+// A kept book this old is read whole again whatever the write log says. The
+// broker's own read (warmOfferBooks) reloads it every fifteen minutes, so
+// this is only reached when that read has failed.
+export const LEAN_BOOK_MAX_AGE_MS = 20 * 60000;
+// More written rows than this and one whole read is cheaper than the patch.
+export const LEAN_BOOK_PATCH_MAX = 200;
+
+const newestFirst = (a, b) => String(b?.createdAt || "").localeCompare(String(a?.createdAt || ""));
+
+/**
+ * createLeanBook({ load, loadIds, generation, writesSince, clock, limit, maxAgeMs })
+ *   → { rows(locationId), reload(locationId), clear() }
+ *
+ * A location's lean offer rows, newest first, kept in memory and kept true:
+ *   load(locationId, limit)   → the whole book (store.listOffers lean)
+ *   loadIds(locationId, ids)  → those rows as they are now (store.listOffersByIds lean)
+ *   generation()              store.js offerWriteGeneration
+ *   writesSince(gen)          store.js offerWritesSince → { ids, complete }
+ * rows() reads the whole book the first time. After that an offer written
+ * costs a read of that offer alone: a row that comes back replaces the kept
+ * one (or goes in, newest first), one that doesn't was deleted. When the
+ * write log can't say what changed, or the book is old, it is read whole.
+ * reload() reads it whole now. One read at a time per location, in the order
+ * asked, so two callers never patch the same book at once.
+ *
+ * The arrays and rows handed out are shared: a caller that changes one
+ * copies it first. One broker runs, so between reloads this memory and the
+ * write log are the truth; every offer write goes through the store.
+ */
+export function createLeanBook({ load, loadIds, generation = () => 0, writesSince = () => ({ ids: [], complete: false }),
+  clock = () => Date.now(), limit = LEAN_BOOK_LIMIT, maxAgeMs = LEAN_BOOK_MAX_AGE_MS } = {}) {
+  const kept = new Map();  // locationId → { gen, at, rows }
+  const queue = new Map(); // locationId → the last read asked for
+  async function whole(locationId) {
+    const state = { gen: generation(), at: clock(), rows: null };
+    state.rows = (await load(locationId, limit)) || [];
+    kept.set(locationId, state);
+    return state.rows;
+  }
+  async function current(locationId) {
+    const had = kept.get(locationId);
+    if (!had || clock() - had.at >= maxAgeMs) return whole(locationId);
+    // Read before the rows are: a write that lands while they are being read
+    // is read again next time.
+    const gen = generation();
+    if (gen === had.gen) return had.rows;
+    const { ids, complete } = writesSince(had.gen);
+    if (!complete || ids.length > LEAN_BOOK_PATCH_MAX) return whole(locationId);
+    if (!ids.length) { had.gen = gen; return had.rows; }
+    const fresh = new Map(((await loadIds(locationId, ids)) || []).map((o) => [String(o.id), o]));
+    const written = new Set(ids.map(String));
+    // None of them is, or was, this location's: the same rows stand.
+    if (!fresh.size && !had.rows.some((o) => written.has(String(o.id)))) { had.gen = gen; return had.rows; }
+    let rows = had.rows.filter((o) => !written.has(String(o.id)) || fresh.has(String(o.id)))
+      .map((o) => { const now = fresh.get(String(o.id)); if (now) fresh.delete(String(o.id)); return now || o; });
+    if (fresh.size) rows = [...fresh.values(), ...rows].sort(newestFirst).slice(0, limit);
+    kept.set(locationId, { gen, at: had.at, rows });
+    return rows;
+  }
+  const next = (locationId, read) => {
+    const p = (queue.get(locationId) || Promise.resolve()).catch(() => {}).then(() => read(locationId));
+    queue.set(locationId, p);
+    p.catch(() => {}).finally(() => { if (queue.get(locationId) === p) queue.delete(locationId); });
+    return p;
+  };
+  return {
+    rows: (locationId) => next(locationId, current),
+    reload: (locationId) => next(locationId, whole),
+    clear() { kept.clear(); queue.clear(); },
+  };
 }
 
 /**

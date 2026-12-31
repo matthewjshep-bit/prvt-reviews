@@ -173,6 +173,10 @@ export function updateReplyDraftIfQuery({ id, from, doc, at }) {
 // what makes "load every offer for the location" affordable, which is the
 // difference between the history page showing your book and showing the newest
 // hundred rows of it.
+// An offer's id in Postgres. Anything else can't be a row there, and binding
+// it as a uuid would fail the whole query.
+const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // The lean projection itself, shared by every lean read. Its JS twin is
 // leanOfferDoc (shared/offer-status.js), which the file backend runs, so the
 // two backends trim alike — change one, change the other.
@@ -213,11 +217,13 @@ function leanDocSql(ph) {
            'draftInputs', doc #> '{draft,inputs}')) as doc`;
 }
 
-export function offerListQuery({ locationId, contactId = null, limit = 50, lean = false }) {
+export function offerListQuery({ locationId, contactId = null, ids = null, limit = 50, lean = false }) {
   const params = [locationId];
   const ph = (v) => `$${params.push(v)}`; // bind v, return its placeholder
   const col = lean ? leanDocSql(ph) : "doc";
-  const where = contactId ? ` and contact_id = ${ph(contactId)}` : "";
+  // `ids`: these offers only (listOffersByIds: the rows written since the
+  // Offers page's book was last read, ghl-broker/offers-list.js createLeanBook).
+  const where = (contactId ? ` and contact_id = ${ph(contactId)}` : "") + (ids ? ` and id = any(${ph(ids)}::uuid[])` : "");
   return {
     text: `select ${col} from offers
             where location_id = $1${where}
@@ -496,6 +502,15 @@ const pgStore = {
   // newest hundred rows of it.
   async listOffers(locationId, { contactId = null, limit = 50, lean = false } = {}) {
     const { text, params } = offerListQuery({ locationId, contactId, limit, lean });
+    const { rows } = await query(text, params);
+    return lean ? rows.map((r) => toListOffer(r.doc)) : rows.map((r) => r.doc);
+  },
+  // The same rows as listOffers, for these ids only: an id that isn't the
+  // location's, or is gone, is simply not in the answer.
+  async listOffersByIds(locationId, ids = [], { lean = false } = {}) {
+    const wanted = [...new Set(ids || [])].filter((id) => UUID_RX.test(String(id)));
+    if (!wanted.length) return [];
+    const { text, params } = offerListQuery({ locationId, ids: wanted, limit: wanted.length, lean });
     const { rows } = await query(text, params);
     return lean ? rows.map((r) => toListOffer(r.doc)) : rows.map((r) => r.doc);
   },
@@ -2304,6 +2319,12 @@ const fileStore = (() => {
       // the row production sees.
       return lean ? rows.map((o) => toListOffer(leanOfferDoc(o))) : rows;
     },
+    async listOffersByIds(locationId, ids = [], { lean = false } = {}) {
+      ensure();
+      const rows = [...new Set(ids || [])].map((id) => data.offers[id]).filter((o) => o && o.locationId === locationId)
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+      return lean ? rows.map((o) => toListOffer(leanOfferDoc(o))) : rows;
+    },
     async countPendingLetters(locationId) {
       return (await this.listPendingOfferSends(locationId,{limit:Number.MAX_SAFE_INTEGER})).length;
     },
@@ -3785,15 +3806,49 @@ const fileStore = (() => {
 // cache of something read off the offers (the Offers table's whole response,
 // ghl-broker/offers-list.js) is good only while it hasn't moved. Counted
 // after the write settles, so a read that began before it is already stale.
-export const OFFER_WRITE_METHODS = ["createOffer", "updateOffer", "deleteOffer"];
+//
+// replaceReviewDraft writes a doc too (a review draft swapped in place); it
+// was not counted until 2026-12-31, so a kept answer never heard of it.
+export const OFFER_WRITE_METHODS = ["createOffer", "updateOffer", "deleteOffer", "replaceReviewDraft"];
 let offerWrites = 0;
 export const offerWriteGeneration = () => offerWrites;
+// Which offer each of the last writes touched, so the Offers page's kept book
+// (offers-list.js createLeanBook) re-reads those rows and not the location's
+// whole book. `id` null: a write we couldn't name.
+export const OFFER_WRITE_LOG_MAX = 2000;
+const writeLog = []; // { gen, id }, oldest first; gen is the count once that write was in
+let writesForgotten = 0; // the newest gen dropped off the front of the log
+const writtenId = {
+  createOffer: (args, result) => result?.id || args[0]?.id || null,
+  updateOffer: (args) => args[0] || null,
+  deleteOffer: (args) => args[0] || null,
+  replaceReviewDraft: (args) => args[0]?.id || null,
+};
+/**
+ * offerWritesSince(gen) → { ids, complete }
+ * The offers written after the count stood at `gen`, each once. `complete`
+ * is false when the log no longer reaches back that far or holds a write it
+ * couldn't name: the caller reads everything again.
+ */
+export function offerWritesSince(gen = 0) {
+  const ids = new Set();
+  let complete = gen >= writesForgotten;
+  for (let i = writeLog.length - 1; i >= 0 && writeLog[i].gen > gen; i--) {
+    if (writeLog[i].id) ids.add(String(writeLog[i].id)); else complete = false;
+  }
+  return { ids: [...ids], complete };
+}
 function countOfferWrites(backend) {
   for (const name of OFFER_WRITE_METHODS) {
     const write = backend[name];
     if (typeof write !== "function") continue;
     backend[name] = async function countedOfferWrite(...args) {
-      try { return await write.apply(this, args); } finally { offerWrites++; }
+      let result;
+      try { result = await write.apply(this, args); return result; } finally {
+        offerWrites++;
+        writeLog.push({ gen: offerWrites, id: writtenId[name]?.(args, result) ?? null });
+        if (writeLog.length > OFFER_WRITE_LOG_MAX) writesForgotten = writeLog.shift().gen;
+      }
     };
   }
   return backend;

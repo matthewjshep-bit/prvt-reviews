@@ -23,6 +23,7 @@ test("every bound value gets a placeholder, and every placeholder a value", () =
     { locationId: "loc", lean: true },
     { locationId: "loc", contactId: "c1" },
     { locationId: "loc", contactId: "c1", lean: true, limit: 2000 },
+    { locationId: "loc", ids: ["3f0c1b1e-0000-4000-8000-000000000001"], lean: true, limit: 1 },
   ]) {
     const { text, params } = offerListQuery(opts);
     const seen = placeholders(text);
@@ -192,4 +193,13 @@ test("a deal's buyer feedback package and post-mortem stay off the list row", ()
   assert.ok(params.some((p) => p === LEAN_DEAL_DROPS), "the drop-list is bound");
   // An offer that is no deal (absent, null or false) is left as it was.
   for (const deal of [undefined, null, false]) assert.equal(toListOffer(leanOfferDoc({ id: "o12", locationId: "loc", status: "sent", deal })).deal, deal);
+});
+
+test("the rows written since a read are asked for by id, as uuids, in the location", () => {
+  const ids = ["3f0c1b1e-0000-4000-8000-000000000001", "3f0c1b1e-0000-4000-8000-000000000002"];
+  const { text, params } = offerListQuery({ locationId: "loc", ids, limit: 2, lean: true });
+  const at = params.indexOf(ids) + 1;
+  assert.ok(at > 1, "the ids are bound, never written into the statement");
+  assert.match(text, new RegExp(`where location_id = \\$1 and id = any\\(\\$${at}::uuid\\[\\]\\)`));
+  assert.doesNotMatch(offerListQuery({ locationId: "loc", lean: true }).text, /any\(\$\d+::uuid/);
 });
