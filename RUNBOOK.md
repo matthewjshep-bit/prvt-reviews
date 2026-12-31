@@ -3867,8 +3867,9 @@ and read it all again on every return to the tab. What changed:
   who asks. `floatedAt` is attached whenever the location's drafts were read,
   so the next-step read carries it too.
 - **`stale=ok`: the answer the broker has.** `createOffersListCache.latest`
-  (`offers-list.js`) answers at once from a kept answer under ten minutes old
-  (`OFFERS_LIST_STALE_MS`). Under a minute old it stands even with an offer
+  (`offers-list.js`) answers at once from a kept answer under 35 minutes old
+  (`OFFERS_LIST_STALE_MS`; ten minutes until the broker began reading one
+  for itself, below). Under a minute old it stands even with an offer
   written since; older, it is served while one newer read runs behind it. So
   a busy day costs one whole read a minute a location at most. The response
   says `stale: true` with `ageMs` when an offer may have been written since
@@ -3890,10 +3891,28 @@ and read it all again on every return to the tab. What changed:
   the lean SQL and in `toListOffer`) were 1.06 MB of the 4.3 MB list, 375 KB
   on one row. Deals, Lessons and the Line read the whole deal
   (`store.listDeals`), so nothing that shows them reads a row.
+- **The broker reads the answer for itself** (later the same day). Timed
+  live after the above shipped: rows in about 2 seconds every time, the kept
+  answer in 0.2 to 0.4s, but the first open after a deploy still waited 15.5s
+  for the next steps (a new process has nothing kept; the same read is 6.5
+  to 8s once the process is warm), and so did one after ten minutes with
+  nobody on the page. Now `broker.js` runs `warmOfferBooks`
+  (`offers-list.js`) as soon as the store is up and every fifteen minutes
+  after (`OFFERS_BOOK_WARM_MS`, its own timer, not the tick: a tick held up
+  by GHL would leave the page waiting). It calls the offers router's
+  `warmOfferBook`, which reads exactly what the page asks for into the same
+  kept answer (`createOffersListCache.warm`). It leaves an answer under a
+  minute old alone and never starts beside a read already out; the page
+  opened while it runs shares that read. Store reads only: no GHL, nothing
+  written. A read that fails is logged and the page waits as it did before.
+  The start logs `offers list read at start for <location> in <ms>ms`.
+  Cost: 96 of these reads a day per location with nobody on the page.
 - Check after a deploy: `curl -s -o /dev/null -w '%{time_total}\n'
   'https://offers.shepflips.com/api/offers?location_id=…&lean=1&limit=2000&next=1&stale=ok'`
-  twice. The second answers in well under a second whatever was written
-  between.
+  as soon as `GET /` shows the new commit. It answers in well under a second
+  once the start read has landed (up to ~20 seconds after the process
+  starts), and from then on whatever was written or however long nobody
+  looked.
 
 **The Offers page (2026-12-16; the stages of 2026-10-13 underneath).** One
 list under four tabs. `messaging-app/src/offer-place.js` is the only place

@@ -2992,6 +2992,44 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     } catch (err) { fail(res, err); }
   });
 
+  // The list read behind GET / below: the rows, and the columns asked for.
+  const readOfferList = async ({ locationId, client = null, contactId = null, limit, lean, wantActivity = false, wantNext = false }) => {
+    // The page asks for its rows and for its rows with the next step at
+    // once: one read of the book serves both. The rows are shared, so
+    // whoever adds a column to one copies it first.
+    const rows = contactId
+      ? await store.listOffers(locationId, { contactId, limit, lean })
+      : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
+    let offers = annotateCurrent(rows);
+    // How warm each agent is, and when each is next followed up: opt-in,
+    // because only the history table wants them. One location-wide read
+    // of each kind, folded by contact — never a lookup per row. Attached
+    // HERE rather than in the lean projection because they are derived
+    // per request, not fields on the stored document (toListOffer would
+    // strip them anyway). Reads that fail leave a column saying less,
+    // never the table down (ghl-broker/offers-list.js).
+    if (wantActivity || wantNext) {
+      offers = offers.map((o) => (o && typeof o === "object" ? { ...o } : o));
+      await attachOfferListColumns({
+        store, locationId, offers, activity: wantActivity, next: wantNext, contactId,
+        ghlLastMessages: () => ghlLastMessages(client, locationId),
+      });
+    }
+    // The activity flag is what lets that column tell "we didn't ask" (—)
+    // apart from "we asked and they've never spoken" (never).
+    return { offers, ...(wantActivity ? { activity: true } : {}), ...(wantNext ? { next: true } : {}) };
+  };
+  const offerListKey = ({ locationId, limit, lean, wantActivity }) => `${locationId}|${limit}|${lean ? 1 : 0}|${wantActivity ? 1 : 0}`;
+  // What the Offers page asks for when it opens (messaging-app/src/api.js
+  // getOfferBook): the whole lean book with each row's next step. The broker
+  // reads it for itself at start and every fifteen minutes (broker.js,
+  // offers-list.js warmOfferBooks), so the page's first open after a deploy
+  // is handed an answer instead of waiting 15 seconds on this read. GHL is
+  // not read for it.
+  const PAGE_BOOK = { limit: 2000, lean: true, wantActivity: false, wantNext: true };
+  router.warmOfferBook = ({ locationId }) =>
+    offersListCache.warm(offerListKey({ locationId, ...PAGE_BOOK }), () => readOfferList({ locationId, ...PAGE_BOOK }));
+
   router.get("/", async (req, res) => {
     try {
       const { locationId, client } = resolveLocation(req);
@@ -3008,39 +3046,14 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       // the rows it sees are still told the truth about each other.
       const wantActivity = req.query.activity === "1" || req.query.activity === "true";
       const wantNext = req.query.next === "1" || req.query.next === "true";
-      const read = async () => {
-        // The page asks for its rows and for its rows with the next step at
-        // once: one read of the book serves both. The rows are shared, so
-        // whoever adds a column to one copies it first.
-        const rows = contactId
-          ? await store.listOffers(locationId, { contactId, limit, lean })
-          : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
-        let offers = annotateCurrent(rows);
-        // How warm each agent is, and when each is next followed up: opt-in,
-        // because only the history table wants them. One location-wide read
-        // of each kind, folded by contact — never a lookup per row. Attached
-        // HERE rather than in the lean projection because they are derived
-        // per request, not fields on the stored document (toListOffer would
-        // strip them anyway). Reads that fail leave a column saying less,
-        // never the table down (ghl-broker/offers-list.js).
-        if (wantActivity || wantNext) {
-          offers = offers.map((o) => (o && typeof o === "object" ? { ...o } : o));
-          await attachOfferListColumns({
-            store, locationId, offers, activity: wantActivity, next: wantNext, contactId,
-            ghlLastMessages: () => ghlLastMessages(client, locationId),
-          });
-        }
-        // The activity flag is what lets that column tell "we didn't ask" (—)
-        // apart from "we asked and they've never spoken" (never).
-        return { offers, ...(wantActivity ? { activity: true } : {}), ...(wantNext ? { next: true } : {}) };
-      };
+      const read = () => readOfferList({ locationId, client, contactId, limit, lean, wantActivity, wantNext });
       // The Offers page's own load (the whole book with each row's next
       // step) is kept a minute per location, and dropped the moment any offer
       // is written: a reload doesn't repeat the location-wide reads on the
       // broker that also takes GHL's webhooks.
       const whole = wantNext && !contactId;
       if (!whole) return res.json(await read());
-      const key = `${locationId}|${limit}|${lean ? 1 : 0}|${wantActivity ? 1 : 0}`;
+      const key = offerListKey({ locationId, limit, lean, wantActivity });
       // &stale=ok (the page): the answer that is here, now, flagged when an
       // offer may have been written since (`stale`, with `ageMs`: how long
       // ago it was read. The page reads its rows beside this, and those are

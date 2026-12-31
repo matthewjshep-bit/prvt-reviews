@@ -12,6 +12,7 @@ import { makeResolveLocation } from "./location-access.js";
 import createPostMortemRouter from "./routes/post-mortem.js";
 import { maybeStartNightlySweep } from "./enrich-sweep.js";
 import createOffersRouter from "./routes/offers.js";
+import { warmOfferBooks, OFFERS_BOOK_WARM_MS } from "./offers-list.js";
 import createOutreachRouter from "./routes/outreach.js";
 import createGatekeepersRouter from "./routes/gatekeepers.js";
 import { maybeRunGatekeeperSweep } from "./gatekeeper-sweep.js";
@@ -219,8 +220,9 @@ app.use("/card", createContactCardPublicRouter({ store, locations: () => sweepLo
 // A failed migration is recorded under db:migrate as soon as it's known
 // (#machine hears it); once the store is up, this start goes on the
 // brokerBoot cursor, which says in #machine when it wasn't a deploy.
-store.init({ onSchema: (result) => reportSchema({ store, locationIds: sweepLocations(), result }) })
-  .catch((e) => console.error("store init failed:", e.message))
+const storeUp = store.init({ onSchema: (result) => reportSchema({ store, locationIds: sweepLocations(), result }) })
+  .catch((e) => console.error("store init failed:", e.message));
+storeUp
   .then(() => recordBoot({ store, locationIds: sweepLocations(), commit: COMMIT, now: BOOT_AT }))
   .then((rows) => { if ((rows || []).some((r) => r.restarted)) console.warn(`broker ${RESTART_LOG}`); })
   .catch((e) => console.error("boot record failed:", e.message));
@@ -571,6 +573,17 @@ const tickNow = () => runTick().catch((e) => console.error(`tick failed: ${e.mes
 const tickTimer = setInterval(tickNow, 15 * 60 * 1000).unref();
 const bootTickTimer = setTimeout(tickNow, BOOT_TICK_DELAY_MS).unref();
 
+// The Offers page's answer, read by the broker itself (offers-list.js
+// warmOfferBooks, 2026-12-30): as soon as the store is up, because a new
+// process has nothing kept and the first open after a deploy waited 15
+// seconds on this read; then every fifteen minutes, so one is here whenever
+// the page opens. It reads the store only: no GHL, nothing written or sent.
+const warmBooks = () => warmOfferBooks({ locationIds: sweepLocations(), warm: offersRouter.warmOfferBook });
+storeUp.then(warmBooks).then((rows) => {
+  for (const r of rows) if (r.read) console.log(`offers list read at start for ${r.locationId} in ${r.ms}ms`);
+}).catch((e) => console.error(`offers list read at start failed: ${e.message}`));
+const bookTimer = setInterval(() => { warmBooks().catch(() => {}); }, OFFERS_BOOK_WARM_MS).unref();
+
 // The broker's memory on its boot cursor every five minutes (boot.js), so a
 // restart nobody deployed can say what it was before it went down.
 const memoryTimer = setInterval(() => {
@@ -667,7 +680,7 @@ const server = app.listen(PORT, () => console.log(`offer broker on :${PORT}`));
 // to Matt as "auto-send was interrupted". What's still scheduled stays
 // scheduled for the broker that replaces this one.
 const shutdown = makeShutdown({
-  timers: () => [tickTimer, bootTickTimer, memoryTimer, bootPassTimer, slackTimer, sendTimer],
+  timers: () => [tickTimer, bootTickTimer, bookTimer, memoryTimer, bootPassTimer, slackTimer, sendTimer],
   idle: [() => sendLoop.idle(), () => untilIdle(inFlightSends)],
   server, timeoutMs: DRAIN_MS, log: console.log,
 });
