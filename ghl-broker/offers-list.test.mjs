@@ -20,7 +20,7 @@ import path from "node:path";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "offers-list-test-"));
 delete process.env.DATABASE_URL;
 const { store, draftActivityRow, draftActivityQuery, DRAFT_ACTIVITY_FIELDS, DRAFT_ACTIVITY_OUTBOUND, offerWriteGeneration } = await import("./store.js");
-const { attachOfferListColumns, createOffersListCache, readOfferListDrafts } = await import("./offers-list.js");
+const { attachOfferListColumns, createOffersListCache, createSharedRead, readOfferListDrafts } = await import("./offers-list.js");
 const { attachNextFollowUps } = await import("./next-follow-up.js");
 const { LAST_ACTIVITY_TYPES, lastActivityFromEvents, mergeDraftActivity, mergeGhlActivity } = await import("./shared/last-activity.js");
 const { floatSentIndex } = await import("./shared/paper-follows.js");
@@ -293,7 +293,7 @@ test("the Offers page's load is kept a minute, and an offer written shows on the
     await store.createReplyDraft({ locationId: ROUTE_LOC, contactId: "c-route", status: "scheduled",
       sendAt: new Date(Date.now() + DAY).toISOString(), outbound: { kind: "offer_nudge", offerId: made.id } });
     assert.deepEqual(await get(PAGE), first, "answered from memory");
-    // The work pane's one-person read and a page without both columns are never kept.
+    // The work pane's one-person read is never kept.
     assert.equal((await get("lean=1&limit=50&next=1&contact_id=c-route")).offers[0].nextFollowUp.kind, "queued");
     assert.equal((await get("lean=1&limit=2000&next=1")).offers[0].nextFollowUp.kind, "queued");
 
@@ -342,4 +342,183 @@ test("a priced offer nobody sent says its number text waits for you when it can'
   // Sending on, but our number isn't on the list: it waits for you.
   await store.saveOfferSettings(L, ai(["offer_nudge"]));
   assert.equal((await next(true)).waits, "drafts");
+});
+
+/* ---------- 2026-12-30: Offers took 10 to 15 seconds to open ---------- */
+
+// Timed on the live broker: 0.3s when the kept answer was current, 9.9s and
+// 15.5s when it wasn't, and it rarely was (any offer written dropped it, and
+// the machines write offers all day). 2 to 6 seconds of each read worked out
+// every agent's last activity, ten pages of GHL conversations included, for a
+// column the page stopped showing on 12-16.
+test("opening Offers no longer works out every agent's last activity, and still knows which numbers went out by text", async () => {
+  const ids = await seed();
+  const asked = { activity: 0, ghl: 0 };
+  const lastContactActivity = store.lastContactActivity;
+  store.lastContactActivity = async (...a) => { asked.activity++; return lastContactActivity.apply(store, a); };
+  let rows;
+  try {
+    rows = await attachOfferListColumns({ store, locationId: LOC, offers: await readBook(), next: true,
+      ghlLastMessages: async () => { asked.ghl++; return new Map(); }, now: NOW });
+  } finally {
+    store.lastContactActivity = lastContactActivity;
+  }
+  assert.deepEqual(asked, { activity: 0, ghl: 0 }, "neither the timeline nor GHL is read");
+  assert.ok(rows.every((o) => !("lastActivity" in o)));
+  // The next step is the one the page had with both columns asked for.
+  const both = await attachOfferListColumns({ store, locationId: LOC, offers: await readBook(), activity: true, next: true, now: NOW });
+  assert.deepEqual(rows.map((o) => o.nextFollowUp), both.map((o) => o.nextFollowUp));
+  // A float by text is a sent draft, not a field on the offer: the row's tab hangs on it.
+  assert.ok(rows.find((o) => o.id === ids.floated).floatedAt, "the float by text is still found");
+  assert.deepEqual(rows.map((o) => o.floatedAt), both.map((o) => o.floatedAt));
+});
+
+test("the page is handed the answer the broker has while a newer one is read behind it, once a minute at most", async () => {
+  let t = 0;
+  let gen = 0;
+  let reads = 0;
+  let release = null;
+  const cache = createOffersListCache({ ttlMs: 60000, maxStaleMs: 600000, generation: () => gen, clock: () => t });
+  const compute = async () => { const n = ++reads; if (release) await release; return { n }; };
+
+  // Nothing kept: the first load waits for its read.
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 1 }, stale: false, refreshing: false, at: 0 });
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 1 }, stale: false, refreshing: false, at: 0 });
+
+  // An offer written 30 seconds on: the same answer, said to be behind, and no new read.
+  gen++; t = 30000;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 1 }, stale: true, refreshing: false, at: 0 });
+  assert.equal(reads, 1, "a kept answer stands for its minute");
+
+  // Past the minute: the same answer at once, and one read behind it however many ask.
+  t = 61000;
+  let done;
+  release = new Promise((r) => { done = r; });
+  const [a, b] = await Promise.all([cache.latest("loc", compute), cache.latest("loc", compute)]);
+  assert.deepEqual(a, { value: { n: 1 }, stale: true, refreshing: true, at: 0 });
+  assert.deepEqual(b, a);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(reads, 2, "one read behind the page, not one per load");
+  // Another offer written while that read is out: still one read at a time.
+  gen++;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 1 }, stale: true, refreshing: true, at: 0 });
+  assert.equal(reads, 2);
+  done(); release = null;
+  await new Promise((r) => setTimeout(r, 5));
+
+  // The newer answer is here. It was read before the last write, so it says so, and stands for its minute.
+  t = 80000;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 2 }, stale: true, refreshing: false, at: 61000 }, "and says when it was read");
+  assert.equal(reads, 2);
+
+  // Ten minutes with nobody on the page: too old to show, so the load waits for a fresh one.
+  t = 61000 + 600000;
+  assert.deepEqual(await cache.latest("loc", compute), { value: { n: 3 }, stale: false, refreshing: false, at: 661000 });
+
+  // Anyone who didn't ask for the kept answer still gets a current one.
+  gen++;
+  assert.deepEqual(await cache.remember("loc", compute), { n: 4 });
+});
+
+test("a read behind the page that fails leaves the answer it had", async () => {
+  let t = 0;
+  const cache = createOffersListCache({ ttlMs: 60000, maxStaleMs: 600000, clock: () => t });
+  assert.equal((await cache.latest("loc", async () => "first")).value, "first");
+  t = 61000;
+  const warn = console.warn;
+  const warned = [];
+  console.warn = (...a) => warned.push(a.join(" "));
+  try {
+    assert.deepEqual(await cache.latest("loc", async () => { throw new Error("db down"); }), { value: "first", stale: true, refreshing: true, at: 0 });
+    await new Promise((r) => setTimeout(r, 5));
+  } finally { console.warn = warn; }
+  assert.equal(warned.length, 1);
+  assert.deepEqual(await cache.latest("loc", async () => "second"), { value: "first", stale: true, refreshing: true, at: 0 }, "the next load tries again");
+  await new Promise((r) => setTimeout(r, 5));
+  t = 62000;
+  assert.equal((await cache.latest("loc", async () => "third")).value, "second");
+});
+
+test("an older read that lands late never replaces a newer one", async () => {
+  let gen = 0;
+  const cache = createOffersListCache({ ttlMs: 60000, generation: () => gen });
+  let finishOld;
+  const old = cache.remember("loc", () => new Promise((r) => { finishOld = () => r("old"); }));
+  await new Promise((r) => setTimeout(r, 2));
+  gen++;
+  assert.equal(await cache.remember("loc", async () => "new"), "new");
+  finishOld();
+  assert.equal(await old, "old");
+  assert.equal(await cache.remember("loc", async () => "newer still"), "new");
+});
+
+test("the page's two reads of the book at once are one read, and a write between two reads is two", async () => {
+  let gen = 0;
+  let reads = 0;
+  const share = createSharedRead({ generation: () => gen });
+  const compute = async () => { reads++; await new Promise((r) => setTimeout(r, 5)); return [{ id: "o1" }]; };
+  const [a, b] = await Promise.all([share("loc", compute), share("loc", compute)]);
+  assert.equal(reads, 1);
+  assert.equal(a, b);
+  // Nothing is kept once it lands.
+  await share("loc", compute);
+  assert.equal(reads, 2);
+  // An offer written while a read is out: the next asker reads again.
+  const first = share("loc", compute);
+  gen++;
+  const second = share("loc", compute);
+  await Promise.all([first, second]);
+  assert.equal(reads, 4);
+  await assert.rejects(share("loc", async () => { throw new Error("db down"); }));
+  assert.deepEqual(await share("loc", async () => "ok"), "ok");
+});
+
+test("Offers opens on the answer the broker has; its rows, read beside it, show an offer written since", async () => {
+  const { default: express } = await import("express");
+  const { default: createOffersRouter } = await import("./routes/offers.js");
+  const ROUTE_LOC = "loc-offers-list-stale";
+  const app = express();
+  app.use(express.json());
+  app.use("/api/offers", createOffersRouter({
+    resolveLocation: () => ({ locationId: ROUTE_LOC, client: { call: async () => { throw new Error("GHL is not read for this page"); } } }),
+    uploadDir: process.env.DATA_DIR,
+    publicBaseUrl: "http://127.0.0.1:1",
+  }));
+  const server = app.listen(0);
+  try {
+    const B = `http://127.0.0.1:${server.address().port}`;
+    const get = async (q) => (await fetch(`${B}/api/offers?${q}`)).json();
+    const made = await store.createOffer({ locationId: ROUTE_LOC, contactId: "c-stale", address: "1 Stale St, Testville, WA 98000",
+      status: "sent", sends: [{ ts: new Date().toISOString() }] });
+    await store.createReplyDraft({ locationId: ROUTE_LOC, contactId: "c-stale", status: "scheduled",
+      sendAt: new Date(Date.now() + DAY).toISOString(), outbound: { kind: "offer_nudge", offerId: made.id } });
+    const PAGE = "lean=1&limit=2000&next=1&stale=ok";
+    const ROWS = "lean=1&limit=2000";
+
+    // The page's two reads, at once.
+    const [rows, first] = await Promise.all([get(ROWS), get(PAGE)]);
+    assert.equal(first.next, true);
+    assert.ok(!("activity" in first) && !("stale" in first));
+    assert.equal(first.offers[0].nextFollowUp.kind, "queued");
+    assert.ok(!("lastActivity" in first.offers[0]));
+    // The rows alone carry no column, though the two shared one read of the book.
+    assert.equal(rows.offers.length, 1);
+    assert.ok(!("nextFollowUp" in rows.offers[0]) && !("floatedAt" in rows.offers[0]));
+
+    // An offer written: the page is handed what the broker has, said to be behind...
+    await store.updateOffer(made.id, { ...(await store.getOffer(made.id)), status: "countered" });
+    const behind = await get(PAGE);
+    assert.equal(behind.stale, true);
+    assert.ok(behind.ageMs >= 0 && behind.ageMs < 60000, "and says how long ago it was read");
+    assert.ok(!("refreshing" in behind), "under a minute old: it stands, nothing is read behind it");
+    assert.deepEqual(behind.offers, first.offers);
+    // ...and its rows, never kept, are as they are now.
+    assert.equal((await get(ROWS)).offers[0].status, "countered");
+    // Anyone who doesn't ask for the kept answer waits for a current one.
+    const current = await get("lean=1&limit=2000&next=1");
+    assert.equal(current.offers[0].status, "countered");
+    assert.ok(!("stale" in current));
+  } finally {
+    server.close();
+  }
 });

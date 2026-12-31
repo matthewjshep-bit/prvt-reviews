@@ -88,7 +88,7 @@ import { currentOffers, houseRowFor, paperCheck, annotateCurrent, groupHouses, r
 import { paperAfterSilenceDue, paperAfterAnswerDue, paperWent, floatSentIndex, PAPER_FLOAT_MAX_DAYS, sendsItselfOnClear, isRoughNumber } from "../shared/paper-follows.js";
 import { noFitLine, stanceWaitingFor } from "../shared/number-stance.js";
 import { planRequote } from "../shared/requote.js";
-import { attachOfferListColumns, createOffersListCache } from "../offers-list.js";
+import { attachOfferListColumns, createOffersListCache, createSharedRead } from "../offers-list.js";
 import { buildFeedbackPackage, renderFeedbackHtml } from "../shared/deal-feedback.js";
 import { startFeedbackScan, getScanJob, publicScanJob } from "../feedback-scan.js";
 import {
@@ -468,9 +468,12 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
     res.json = (body) => json(scrubOfferSecrets(body));
     next();
   });
-  // GET /?activity=1&next=1, the Offers page's load: a minute per location,
-  // until any offer is written (ghl-broker/offers-list.js).
+  // GET /?next=1, the Offers page's load: a minute per location, until any
+  // offer is written; with &stale=ok, the answer that is here while a newer
+  // one is read behind it (ghl-broker/offers-list.js).
   const offersListCache = createOffersListCache({ generation: offerWriteGeneration });
+  // The location's whole book, read once for two requests that land together.
+  const sharedBookRead = createSharedRead({ generation: offerWriteGeneration });
   const fail = (res, err) => {
     const code = err.http || err.status || 500;
     // The log line is scrubbed: an error's text (GHL's carries the lookup it
@@ -3006,7 +3009,13 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
       const wantActivity = req.query.activity === "1" || req.query.activity === "true";
       const wantNext = req.query.next === "1" || req.query.next === "true";
       const read = async () => {
-        const offers = annotateCurrent(await store.listOffers(locationId, { contactId, limit, lean }));
+        // The page asks for its rows and for its rows with the next step at
+        // once: one read of the book serves both. The rows are shared, so
+        // whoever adds a column to one copies it first.
+        const rows = contactId
+          ? await store.listOffers(locationId, { contactId, limit, lean })
+          : await sharedBookRead(`${locationId}|${limit}|${lean ? 1 : 0}`, () => store.listOffers(locationId, { limit, lean }));
+        let offers = annotateCurrent(rows);
         // How warm each agent is, and when each is next followed up: opt-in,
         // because only the history table wants them. One location-wide read
         // of each kind, folded by contact — never a lookup per row. Attached
@@ -3015,6 +3024,7 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         // strip them anyway). Reads that fail leave a column saying less,
         // never the table down (ghl-broker/offers-list.js).
         if (wantActivity || wantNext) {
+          offers = offers.map((o) => (o && typeof o === "object" ? { ...o } : o));
           await attachOfferListColumns({
             store, locationId, offers, activity: wantActivity, next: wantNext, contactId,
             ghlLastMessages: () => ghlLastMessages(client, locationId),
@@ -3024,12 +3034,22 @@ export default function createOffersRouter({ resolveLocation, uploadDir, publicB
         // apart from "we asked and they've never spoken" (never).
         return { offers, ...(wantActivity ? { activity: true } : {}), ...(wantNext ? { next: true } : {}) };
       };
-      // The Offers page's own load (the whole book, both columns) is kept a
-      // minute per location, and dropped the moment any offer is written:
-      // a reload doesn't repeat the location-wide reads on the broker that
-      // also takes GHL's webhooks.
-      const whole = wantActivity && wantNext && !contactId;
-      res.json(whole ? await offersListCache.remember(`${locationId}|${limit}|${lean ? 1 : 0}`, read) : await read());
+      // The Offers page's own load (the whole book with each row's next
+      // step) is kept a minute per location, and dropped the moment any offer
+      // is written: a reload doesn't repeat the location-wide reads on the
+      // broker that also takes GHL's webhooks.
+      const whole = wantNext && !contactId;
+      if (!whole) return res.json(await read());
+      const key = `${locationId}|${limit}|${lean ? 1 : 0}|${wantActivity ? 1 : 0}`;
+      // &stale=ok (the page): the answer that is here, now, flagged when an
+      // offer may have been written since (`stale`, with `ageMs`: how long
+      // ago it was read. The page reads its rows beside this, and those are
+      // never kept) and when a newer one is being read behind it
+      // (`refreshing`: ask again shortly). Anyone else waits for a current
+      // one, as before.
+      if (req.query.stale !== "ok") return res.json(await offersListCache.remember(key, read));
+      const { value, stale, refreshing, at } = await offersListCache.latest(key, read);
+      res.json(stale ? { ...value, stale: true, ageMs: Math.max(0, Date.now() - at), ...(refreshing ? { refreshing: true } : {}) } : value);
     } catch (err) { fail(res, err); }
   });
 

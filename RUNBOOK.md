@@ -1126,7 +1126,7 @@ all read a page's name from it.
   rewrites it (the extension finds the companion tab by that path).
 - It re-reads itself every three minutes while the tab shows (and on coming
   back to the tab): only the light `GET /api/offers?lean=1`, never the
-  activity read, then What's next for at most five agents whose rows moved,
+  whole read, then What's next for at most five agents whose rows moved,
   one at a time (`offers-refresh.js`, `light-poll.js`).
 - Under their counter in the offer pane: **Hold ours** puts the hold words
   (`GET /api/offers/:id/hold`, never above what we sent) in the reply box;
@@ -3854,6 +3854,46 @@ context) on every load, on the one broker that also takes GHL's webhooks.
 - `offers-list.test.mjs` pins that the trimmed read gives the same Next
   follow-up, Last activity and Floated stamps as the whole one. Dropping any
   field the columns read fails it.
+
+**Opening the Offers page doesn't wait on the whole read (2026-12-30).** Timed
+on the live broker the page's load took 0.3s when the kept minute was current
+and 10 to 15 seconds when it wasn't, and it rarely was: any offer write drops
+it, and the machines write offers all day. The page showed nothing meanwhile,
+and read it all again on every return to the tab. What changed:
+- **The page asks for the next step alone.** Its load is now
+  `GET /api/offers?lean=1&limit=2000&next=1&stale=ok`. `activity=1` (every
+  agent's last activity: the timeline plus ten pages of GHL conversations)
+  fed a column the page stopped showing on 12-16; it still works for anyone
+  who asks. `floatedAt` is attached whenever the location's drafts were read,
+  so the next-step read carries it too.
+- **`stale=ok`: the answer the broker has.** `createOffersListCache.latest`
+  (`offers-list.js`) answers at once from a kept answer under ten minutes old
+  (`OFFERS_LIST_STALE_MS`). Under a minute old it stands even with an offer
+  written since; older, it is served while one newer read runs behind it. So
+  a busy day costs one whole read a minute a location at most. The response
+  says `stale: true` with `ageMs` when an offer may have been written since
+  it was read, and `refreshing: true` when a newer one is on its way. Without
+  `stale=ok` the route waits for a current answer, as before.
+- **Two reads at once, whichever lands first is shown.** The page reads the
+  rows on their own (`GET /api/offers?lean=1&limit=2000`, never kept, always
+  as they are now) beside the kept answer (`offers-refresh.js` `openBook`).
+  Rows that land first say "Updating…" for the next step until it arrives.
+  A kept answer that lands first is shown, and the rows fold in what was
+  written since. A stale answer read before this app last saved an offer is
+  never shown as rows (`bookUsable`): the page waits for the rows instead.
+  The broker reads the book once for the two (`createSharedRead`).
+- **The page keeps its book while the app is open** (`offers-book.js`).
+  Coming back to Offers shows it at once; within a minute of a read nothing
+  is read again. An offer saved while the page is closed drops it.
+- **A deal on a row leaves its heavy readings behind.** `feedbackPackage`
+  and `postMortem` (`LEAN_DEAL_DROPS` in `shared/offer-status.js`, dropped in
+  the lean SQL and in `toListOffer`) were 1.06 MB of the 4.3 MB list, 375 KB
+  on one row. Deals, Lessons and the Line read the whole deal
+  (`store.listDeals`), so nothing that shows them reads a row.
+- Check after a deploy: `curl -s -o /dev/null -w '%{time_total}\n'
+  'https://offers.shepflips.com/api/offers?location_id=…&lean=1&limit=2000&next=1&stale=ok'`
+  twice. The second answers in well under a second whatever was written
+  between.
 
 **The Offers page (2026-12-16; the stages of 2026-10-13 underneath).** One
 list under four tabs. `messaging-app/src/offer-place.js` is the only place
