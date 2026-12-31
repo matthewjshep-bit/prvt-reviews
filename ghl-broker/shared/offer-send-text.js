@@ -66,10 +66,14 @@ export function offerSendText(o = {}) {
     `${p.math ? ` ${p.math}` : ""}${ask(p, "Let me know what the seller thinks.")}`;
 }
 
-/** anotherLookText({ first, address, amount }) → the text for a house we'd said we were passing on, that we can now price (ghl-broker/another-look.js). */
+/**
+ * anotherLookText({ first, address, amount, askWriteUp }) → the text for a house we'd said we were passing on,
+ * that we can now price (ghl-broker/another-look.js). `askWriteUp` false is the machine's own send: nobody
+ * approved the number, so it asks what the seller thinks, as offerSendText does.
+ */
 export function anotherLookText(o = {}) {
   const p = parts(o);
-  return `${p.name ? `Hi ${p.name}, w` : "W"}e took another look at ${p.where} and can make an offer after all. Here's our letter of intent on it: ${p.k}, close on your timeline. Letter's attached.${ask(p, "")}`;
+  return `${p.name ? `Hi ${p.name}, w` : "W"}e took another look at ${p.where} and can make an offer after all. Here's our letter of intent on it: ${p.k}, close on your timeline. Letter's attached.${ask(p, "Let me know what the seller thinks.")}`;
 }
 
 /**

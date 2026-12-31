@@ -2,12 +2,15 @@
 //
 // Matt, 2026-12-29: "build the took another look list". The bot's pass note went out on about 45
 // houses that only sat too long. Grok Bot prices them (visual-underwrite.js), this reads each
-// thread, and the list shows the number and the text. Nothing here sends by itself: an offer
-// leaves only when a person presses Send on its row.
+// thread, and the list shows the number and the text. An offer leaves when a person presses Send
+// on its row, or by itself with settings.grokOffers.anotherLook on (Matt, 2026-12-30: "the
+// conversational ai should just send these"; sendAnotherLooks below). That switch ships off.
 import { toldWePass, closedForQuiet } from "./shared/held-underwrites.js";
 import { anotherLookText } from "./shared/offer-send-text.js";
 import { oneAgentsHouse } from "./shared/us-address.js";
-import { draftHold, grokNumber, threadHold } from "./grok-offers.js";
+import { anotherLookSendsOn } from "./shared/offer-calc.js";
+import { effectiveStatus } from "./shared/offer-status.js";
+import { alreadyMade, draftHold, grokNumber, stop, threadHold, SEND_TRIES_MS } from "./grok-offers.js";
 import { recordError } from "./app-errors.js";
 
 const READS_A_PASS = 8;
@@ -46,8 +49,10 @@ export async function readAnotherLooks({ store, locationId, saved = {}, deps, no
         store.listOffers(locationId, { contactId: o.contactId, limit: 500, lean: true }),
       ]);
       if (readStands(o, heardAt(drafts))) continue;
-      read++;
       const hold = threadHold({ drafts, events, book: book.filter((x) => !toldWePass(x) && !closedForQuiet(x)), offer: was, now, ourPassOk: true });
+      // A hold that lifts by itself (a reply on its way, our own question still open) isn't kept: the next tick looks again.
+      if (hold?.wait && heardAt(drafts)) continue;
+      read++;
       const why = (await deps.optedOut(o)) ? "they asked us to stop" : hold?.why || (await deps.turnedDown(was)) || "";
       const full = await store.getOffer(o.id);
       if (toldWePass(full)) await store.updateOffer(o.id, { ...full, anotherLook: { ...full.anotherLook, at: new Date(now).toISOString(), jobId: o.draft.grok.jobId, why } });
@@ -101,6 +106,98 @@ export async function sendAnotherLook({ store, locationId, saved = {}, id, amoun
     try { return await deps.send(made, String(message).trim()); }
     catch (e) { throw http(e.http || 502, `The offer is made but didn't send${e.detail ? ` (${e.detail})` : ""}. It's on Offers as not sent.`); }
   } finally { sending.delete(id); }
+}
+
+/**
+ * sendAnotherLooks({ store, locationId, saved, deps, now }) → { sent, rows }
+ *
+ * The same offer with nobody pressing Send. Off unless settings.grokOffers.anotherLook. Only a row
+ * the list calls ready, and checked again here: still closed, the same number, the thread read
+ * since they last wrote, nothing in it to hold. One house an agent a pass, in the sending hours.
+ * An offer that was made and didn't leave is tried again with the same words for a week, then
+ * stays "not sent" on Offers with the reason.
+ * deps.canSend(now) → why nothing may leave now, or ""; deps.blocked(offer) → { why, wait } when this
+ * person gets nothing by machine (an opt-out; `wait` for a stop of yours, which can be lifted) or null,
+ * throwing when the opt-out can't be read;
+ * deps.publish(offer, numbers) → the offer with its paper; deps.send(offer, message) → sendOfferDocs' answer.
+ */
+const going = new Set();
+export async function sendAnotherLooks({ store, locationId, saved = {}, deps, now = Date.now() }) {
+  if (!anotherLookSendsOn(saved)) return { sent: 0, rows: [], off: true };
+  if (going.has(locationId)) return { sent: 0, rows: [], busy: true };
+  const closed = await deps.canSend(now);
+  if (closed) return { sent: 0, rows: [], closed };
+  going.add(locationId);
+  try {
+    const rows = [], agents = new Set();
+    let sent = 0;
+    const threadOf = (contactId) => Promise.all([
+      store.listReplyDrafts(locationId, { contactId, limit: 40 }),
+      store.listContactEvents(locationId, contactId, { limit: 200 }),
+      store.listOffers(locationId, { contactId, limit: 500, lean: true }),
+    ]);
+    const holdOn = (offer, [drafts, events, book]) => threadHold({ drafts, events, book: book.filter((x) => !toldWePass(x) && !closedForQuiet(x)), offer, now, ourPassOk: true });
+    const failed = async (row, id, err) => { row.why = "it failed; see the error log"; await recordError(store, { locationId, area: "another-look", err, context: { offerId: id } }); };
+    const leave = async (offer, row) => {
+      agents.add(offer.contactId);
+      const r = await deps.send(offer, anotherLookText({ first: offer.contactName, address: offer.address, amount: offer.cashAmount, askWriteUp: false }));
+      if (r?.ok && !r.dryRun && !r.unchanged) {
+        const full = await store.getOffer(offer.id);
+        await store.updateOffer(full.id, { ...full, grokOffer: { ...full.grokOffer, sentAt: new Date(now).toISOString() } });
+        row.sent = r.channels; sent++;
+      } else {
+        row.why = r?.reason || (r?.dryRun ? "sends are off on the broker" : "already sent");
+        if (!r?.dryRun && !r?.unread && !r?.threadUnread) await stop(store, offer.id, row.why);
+      }
+    };
+
+    // Made on an earlier pass and never left (a thread nobody could read, a crash).
+    const unsent = (o) => o?.grokOffer?.anotherLook && !o.grokOffer.stopped && !o.grokOffer.sentAt && effectiveStatus(o) === "new" && !(o.sends || []).length;
+    for (const lean of (await store.listOffers(locationId, { limit: 5000, lean: true })).filter(unsent)) {
+      const row = { id: lean.id, address: lean.address, again: true };
+      rows.push(row);
+      try {
+        const offer = await store.getOffer(lean.id);
+        if (!unsent(offer)) { row.why = "it has moved"; continue; }
+        const thread = await threadOf(offer.contactId);
+        const hold = holdOn(offer, thread);
+        const why = alreadyMade(offer, saved).why
+          || (now - Date.parse(offer.grokOffer.at) > SEND_TRIES_MS ? "a week went by and it couldn't go" : "")
+          || (heardAt(thread[0]) > Date.parse(offer.grokOffer.at) ? "they wrote back before it could go" : "")
+          || hold?.why || "";
+        if (why) { row.why = why; if (!hold?.wait || why !== hold.why) await stop(store, offer.id, why); continue; }
+        if (agents.has(offer.contactId)) { row.why = "another house of theirs went first"; continue; }
+        const no = await deps.blocked(offer);
+        if (no) { row.why = no.why; if (!no.wait) await stop(store, offer.id, no.why); continue; }
+        await leave(offer, row);
+      } catch (err) { await failed(row, lean.id, err); }
+    }
+
+    for (const item of (await listAnotherLook({ store, locationId, saved })).ready) {
+      const row = { id: item.id, address: item.address };
+      rows.push(row);
+      try {
+        const o = await store.getOffer(item.id);
+        if (!toldWePass(o) || o.anotherLook?.dismissed) { row.why = "it has moved"; continue; }
+        const was = reopened(o), n = grokNumber(was, saved);
+        row.why = draftHold(was) || n.why || "";
+        if (row.why) continue;
+        const thread = await threadOf(o.contactId);
+        // They wrote since the read, or the read found a reason: readAnotherLooks has it next.
+        if (!readStands(o, heardAt(thread[0])) || o.anotherLook.why) { row.why = "the thread is read again first"; continue; }
+        if (agents.has(o.contactId)) { row.why = "another house of theirs went first"; continue; }
+        const no = holdOn(was, thread) || (await deps.blocked(o));
+        // One that won't lift by itself is kept on the row, so the list says why and this isn't asked every tick.
+        if (no) { row.why = no.why; if (!no.wait) await store.updateOffer(o.id, { ...o, anotherLook: { ...o.anotherLook, why: no.why } }); continue; }
+        agents.add(o.contactId);
+        const made = await deps.publish(was, n);
+        if (Math.round(Number(made.cashAmount)) !== n.amount) { row.why = "the offer came out at a different number"; await stop(store, made.id, row.why); continue; }
+        row.amount = n.amount;
+        await leave(made, row);
+      } catch (err) { await failed(row, item.id, err); }
+    }
+    return { sent, rows };
+  } finally { going.delete(locationId); }
 }
 
 /** leaveAnotherLook({ store, locationId, id }): off the list; the house stays closed. */

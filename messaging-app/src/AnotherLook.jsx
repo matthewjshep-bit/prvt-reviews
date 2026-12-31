@@ -13,6 +13,11 @@ const when = (at) => (at ? new Date(at).toLocaleDateString("en-US", { month: "sh
 const figures = (r) => [r.arv > 0 && `ARV ${fmtMoney(r.arv)}`, r.rehab != null && `Repairs ${fmtMoney(r.rehab)}${r.rehabFrom === "size" ? " (our guess from the size)" : ""}`].filter(Boolean).join(" · ");
 const CHANNEL = { sms: "text", email: "email" };
 
+/** lookNote(data) → the line under the heading. `auto`: the broker sends the ready ones itself (settings.grokOffers.anotherLook). */
+export const lookNote = (data) => `Houses we told the agent we're passing on, now priced from Grok's comps. ${data.auto
+  ? "The ready ones go by themselves, one an agent at a time, in the sending hours. Send sends one now."
+  : "Nothing sends until you press Send."}${data.waiting ? ` ${data.waiting} still being looked at.` : ""}`;
+
 /** sentLine(answer) → what went and what didn't, in words. */
 export function sentLine(r) {
   const all = Object.entries(r?.results || {});
@@ -96,8 +101,7 @@ export default function AnotherLook({ onPerson }) {
   const left = data.ready.filter((r) => !states[r.id]?.done).length;
   return (
     <div className="mb-3">
-      <Fold title={`We took another look · ${left} ready to send`}
-        note={`Houses we told the agent we're passing on, now priced from Grok's comps. Nothing sends until you press Send.${data.waiting ? ` ${data.waiting} still being looked at.` : ""}`}>
+      <Fold title={`We took another look · ${left} ready to send`} note={lookNote(data)}>
         <AnotherLookList data={data} states={states} onSend={send} onLeave={leave} onPerson={onPerson} />
       </Fold>
     </div>

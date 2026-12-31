@@ -227,6 +227,174 @@ test("an agent we told we're passing gets an offer only when a person presses Se
   assert.equal((await store.getOffer(bare.id)).status, "we_passed");
 });
 
+// Matt, 2026-12-30: "the conversational ai should just send these". settings.grokOffers.anotherLook.
+const LOOK = { ...ON, grokOffers: { ...ON.grokOffers, older: true, anotherLook: true } };
+const TOLD = { status: "we_passed", retired: { by: "held-sweep", reason: "held 14 days and nothing since", at: new Date(START - DAY).toISOString() },
+  passReason: { code: "quiet", by: "held-sweep" }, passNote: { status: "sent", sentAt: new Date(START - DAY).toISOString() } };
+const readLooks = () => router.readAnotherLooks({ client, locationId: LOC });
+const sendLooks = () => router.sendAnotherLooks({ client, locationId: LOC, now: Date.now() });
+const looks = async () => (await api("GET", "/automations/another-look")).body;
+
+test("another-look text is the one sent, and it is sent once", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  assert.equal((await sendLooks()).sent, 0, "not before its thread is read");
+  await readLooks();
+  const r = await sendLooks();
+  assert.equal(r.sent, 1, JSON.stringify(r));
+  assert.deepEqual([texts().length, emails().length], [1, 1]);
+  assert.equal(texts()[0].message, "Hi Dana, we took another look at 2210 Quarry Ave N and can make an offer after all. Here's our letter of intent on it: 300k, close on your timeline. Letter's attached. Let me know what the seller thinks.");
+  assert.match(emails()[0].html, /we took another look at 2210 Quarry Ave N/);
+  const o = await store.getOffer(d.id);
+  assert.deepEqual([o.status, o.cashAmount, o.passNote, o.retired], ["sent", 300000, undefined, undefined]);
+  assert.deepEqual(texts()[0].attachments, [o.imageUrl]);
+  assert.ok(emails()[0].attachments.includes(o.pdfUrl));
+  assert.equal(o.approved, undefined, "a machine's send isn't your approval");
+  assert.ok(o.grokOffer.anotherLook && o.grokOffer.sentAt);
+  await readLooks();
+  await sendLooks();
+  await go();
+  await router.retryPendingOfferSends({ client, locationId: LOC, now: Date.now() });
+  assert.equal(left.length, 2, "and not again");
+  assert.deepEqual([(await looks()).ready.length, (await looks()).auto], [0, true]);
+});
+
+test("with the switch off an agent we told we're passing still gets nothing by itself", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, older: true } });
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  await readLooks();
+  assert.deepEqual([(await looks()).ready.length, (await looks()).auto], [1, false]);
+  assert.equal((await sendLooks()).off, true);
+  assert.equal(left.length, 0);
+  assert.equal((await store.getOffer(d.id)).status, "we_passed");
+  // The switch is saved like the others, and "Older houses too" off turns it off with it.
+  await api("PATCH", "/settings", { grokOffers: { anotherLook: true } });
+  assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, older: true, anotherLook: true });
+  await api("PATCH", "/settings", { grokOffers: { older: false } });
+  assert.equal((await sendLooks()).off, true);
+  await api("PATCH", "/settings", { grokOffers: { older: true, anotherLook: false } });
+  assert.equal((await sendLooks()).off, true);
+  assert.equal(left.length, 0);
+});
+
+test("they wrote since the thread was read: nothing goes until it is read again", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  await readLooks();
+  mock.timers.tick(60000);
+  await said("2210 Quarry Ave N went pending yesterday", { createdAt: new Date().toISOString() });
+  const r = await sendLooks();
+  assert.deepEqual([r.sent, left.length], [0, 0], JSON.stringify(r));
+  assert.equal((await store.getOffer(d.id)).status, "we_passed");
+  modelReads = { turnedDown: true, by: "them", why: "it went pending" };
+  await readLooks();
+  assert.equal((await sendLooks()).sent, 0);
+  assert.equal((await looks()).held.length, 1);
+  assert.equal(left.length, 0, "their no keeps the close");
+});
+
+test("an offer that was made but didn't send is tried again with the another-look words, never the ordinary text", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  await readLooks();
+  const call = client.call;
+  client.call = async (p, o) => { if (p.startsWith("/conversations/search")) throw new Error("ghl is down"); return call(p, o); };
+  try {
+    assert.equal((await sendLooks()).sent, 0);
+    const made = await store.getOffer(d.id);
+    assert.deepEqual([made.status, made.cashAmount, made.grokOffer.stopped, left.length], ["new", 300000, undefined, 0]);
+    const g = await go();
+    assert.match(g.rows.find((x) => x.id === d.id).why, /another-look text/);
+    assert.equal((await sendLooks()).sent, 0, "still unread");
+    assert.equal((await store.getOffer(d.id)).grokOffer.stopped, undefined);
+  } finally { client.call = call; }
+  assert.equal((await go()).sent, 0);
+  assert.equal(left.length, 0, "the ordinary sender leaves it alone");
+  assert.equal((await sendLooks()).sent, 1);
+  assert.match(texts()[0].message, /^Hi Dana, we took another look at 2210 Quarry Ave N/);
+  await sendLooks();
+  assert.equal(left.length, 2);
+
+  // A week of that, and it stops trying: "not sent" on Offers, with the reason.
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const w = await drafted(TOLD);
+  await readLooks();
+  client.call = async (p, o) => { if (p.startsWith("/conversations/search")) throw new Error("ghl is down"); return call(p, o); };
+  try { await sendLooks(); } finally { client.call = call; }
+  mock.timers.setTime(START + 8 * DAY);
+  assert.equal((await sendLooks()).sent, 0);
+  assert.match((await store.getOffer(w.id)).grokOffer.stopped, /a week went by/);
+  assert.deepEqual((await sendLooks()).rows, []);
+  assert.equal(left.length, 0);
+});
+
+test("the house was closed twice for the same agent, and the second close gets no second offer", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const a = await drafted(TOLD);
+  mock.timers.tick(60000);
+  const b = await drafted({ ...TOLD, address: "2210 Quarry Ave N, Shoreline, WA", autoUnderwrite: { jobId: "g-twin", held: [], draftOnly: true, message: "2210 Quarry Ave N needs a roof", startedAt: new Date(START - HOUR).toISOString() } });
+  await readLooks();
+  assert.equal((await sendLooks()).sent, 1);
+  await readLooks();
+  assert.equal((await sendLooks()).sent, 0);
+  assert.equal(left.length, 2, "one text and one email");
+  const after = await Promise.all([a, b].map((x) => store.getOffer(x.id)));
+  assert.deepEqual(after.map((o) => o.status).sort(), ["sent", "we_passed"]);
+  assert.equal((await looks()).ready.length, 0);
+});
+
+test("someone who opted out, or who you stopped the bot on, keeps the close", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  await readLooks();
+  who = { tags: ["agent"], dnd: true };
+  assert.equal((await sendLooks()).sent, 0);
+  assert.equal((await store.getOffer(d.id)).status, "we_passed");
+  assert.match((await looks()).held[0].why, /asked us to stop/);
+
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const s = await drafted(TOLD);
+  await readLooks();
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "drive_stopped", at: new Date().toISOString(), source: "app" });
+  assert.match((await sendLooks()).rows[0].why, /stopped the bot/);
+  assert.equal((await store.getOffer(s.id)).status, "we_passed");
+  assert.equal(left.length, 0);
+  await recordEvent({ store, locationId: LOC, contactId: "a1", party: "agent", type: "drive_resumed", at: new Date(Date.now() + 1000).toISOString(), source: "app" });
+  mock.timers.tick(2000);
+  assert.equal((await sendLooks()).sent, 1, "Resume lets it go");
+});
+
+test("after hours an another-look offer waits for the morning", async () => {
+  await fresh(LOOK);
+  await said("2210 Quarry Ave N needs a roof");
+  const d = await drafted(TOLD);
+  await readLooks();
+  mock.timers.setTime(START + 13 * HOUR); // midnight
+  assert.match((await sendLooks()).closed, /hours/);
+  assert.equal((await store.getOffer(d.id)).status, "we_passed");
+  mock.timers.setTime(START + 24 * HOUR);
+  assert.equal((await sendLooks()).sent, 1);
+});
+
+test("a reply on its way held an another-look row for good; now it is looked at again once the reply has gone", async () => {
+  await fresh(LOOK);
+  const waiting = await said("2210 Quarry Ave N needs a roof", { status: "scheduled", sentAt: null });
+  await drafted(TOLD);
+  await readLooks();
+  assert.deepEqual([(await looks()).held.length, (await sendLooks()).sent], [0, 0]);
+  await store.updateReplyDraft(waiting.id, { ...waiting, status: "sent", sentAt: new Date().toISOString() });
+  await readLooks();
+  assert.equal((await sendLooks()).sent, 1);
+});
+
 test("a bot reply nobody sent held the offer for days; only one about to leave holds it now", async () => {
   await fresh(ON);
   await said("2210 Quarry Ave N needs a roof", { status: "scheduled", sentAt: null });

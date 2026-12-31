@@ -19,7 +19,7 @@ import { recordError } from "./app-errors.js";
 import { MOBILE_RX, MOBILE_WHY } from "./house-turned-down.js";
 
 const DAY = 86400000;
-const SEND_TRIES_MS = 7 * DAY;
+export const SEND_TRIES_MS = 7 * DAY;
 const num = (v) => Number(String(v ?? "").replace(/[^\d.]/g, "")) || 0;
 // A lot sale in their words. The formula prices a fix-up, never land.
 const LAND_RX = /\b(?:development (?:sites?|propert(?:y|ies)|opportunit(?:y|ies)|potential|parcels?|lots?)|developers?|redevelop\w*|builders?|buildable|vacant (?:lots?|land)|land value|lot value|tear[\s-]?downs?)\b/i;
@@ -55,7 +55,7 @@ export function grokNumber(o, settings = {}) {
 }
 
 // An offer already made goes at its own number or not at all.
-function alreadyMade(o, settings) {
+export function alreadyMade(o, settings) {
   const u = underAsking(o, o.snapshot?.grok, o.cashAmount, settings);
   return u.why ? u : u.capped ? { why: "our number is too close to their asking price" } : { amount: o.cashAmount };
 }
@@ -122,6 +122,8 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
       try {
         let offer = await store.getOffer(lean.id);
         if (!offer) { row.why = "gone"; continue; }
+        // Made for an agent we'd told we're passing: it goes with those words (another-look.js) or by hand, never with the ordinary text.
+        if (offer.grokOffer?.anotherLook) { row.why = "it goes with the another-look text, or by hand from Offers"; continue; }
         // Closed only for going quiet: read as the draft it was, and reopened by the offer itself.
         if (closedForQuiet(offer)) { const { retired: _r, statusNote: _n, passReason: _p, passNote: _t, ...was } = offer; offer = { ...was, status: "draft" }; }
         const published = Boolean(offer.grokOffer);
@@ -175,7 +177,7 @@ export async function sendGrokOffers({ store, locationId, saved = {}, deps = {},
 }
 
 // It stays "not sent" on Offers with the reason, for a person to send or drop.
-async function stop(store, id, why) {
+export async function stop(store, id, why) {
   const o = await store.getOffer(id);
   if (o?.grokOffer) await store.updateOffer(id, { ...o, grokOffer: { ...o.grokOffer, stopped: String(why).slice(0, 200) } });
 }
