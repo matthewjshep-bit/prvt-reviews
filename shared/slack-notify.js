@@ -19,6 +19,7 @@ import { DRAFT_ONLY_RX, wePassReasonOf } from "./offer-status.js";
 import { offerStage } from "./offer-stage.js";
 import { houseKey, resolveHouse } from "./current-offer.js";
 import { needsMattPassDue, needsMattPassAt } from "./needs-matt.js";
+import { STANDING_EVENT, STANDING_LINE_ABOUT } from "./standing-lines.js";
 
 export const SLACK_STREAMS = Object.freeze(["needsMatt", "acquisitions", "underwrites", "dispositions", "machine", "daily"]);
 export const SLACK_STREAM_LABEL = Object.freeze({
@@ -175,6 +176,9 @@ export function routeEvent(ev = {}) {
   // make is gone. One ping a person a Pacific day, however many texts they send.
   else if (t === "lot_owner_replied") out.push({ stream: "needsMatt", kind: "owner_answered", thread: null, ...base, claim: answeredClaim("owner_answered", ev) });
   else if (t === "gatekeeper_replied") out.push({ stream: "needsMatt", kind: "gatekeeper_answered", thread: null, ...base, claim: answeredClaim("gatekeeper_answered", ev) });
+  // Matt's standing answer went in place of the bot's draft (shared/standing-lines.js, 2026-12-31):
+  // the question is answered once, and what it asks for (the proof of funds, the yes) is still his.
+  else if (t === STANDING_EVENT) out.push({ stream: "needsMatt", kind: "standing_answer", thread: null, ...base });
   else if (t === "underwrite_started") uw("started");
   else if (t === "underwrite_done") { uw("done", { update: true }); acq("uw_done", { replyOnly: true }); }
   // A skeleton or draft-only run only made Matt a draft (Matt, 2026-10-25:
@@ -192,6 +196,7 @@ export const SLACK_EVENT_TYPES = Object.freeze([
   "note", "offer_accepted", ...Object.keys(DEAD), "deal_promoted", "deal_stage", "investor_committed", "investor_evaluating",
   "investor_passed", "dataroom_viewed", "call_booked", "underwrite_started", "underwrite_done", "underwrite_held",
   "underwrite_failed", "underwrite_dropped", "blast_sent", "call_wanted", "lot_owner_replied", "gatekeeper_replied",
+  STANDING_EVENT,
 ]);
 
 /**
@@ -356,6 +361,7 @@ export function renderEvent(route, ev = {}, ctx = {}) {
   if (kind === "tier1") return renderTier1(ev, ctx);
   if (kind === "call_wanted") return renderCallWanted(ev, ctx);
   if (kind === "owner_answered" || kind === "gatekeeper_answered") return renderAnswered(kind, ev, ctx);
+  if (kind === "standing_answer") return renderStanding(ev, ctx);
   const head = `${ICON[kind] || ":small_blue_diamond:"} ${headline(kind, ev, ctx)}`;
   const lines = [head];
   if (kind === "held" || kind === "uw_held") {
@@ -447,6 +453,22 @@ export function renderAnswered(kind, ev = {}, ctx = {}) {
   if (link) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: link }] });
   const plain = `${name || (owner ? "A lot owner" : "A gatekeeper")}${where ? ` (${where})` : ""} answered — call`;
   return { text: clip(plain, 150), blocks };
+}
+
+/**
+ * renderStanding(ev, ctx) → the Needs Matt ping when his standing answer went: their first name,
+ * what they asked about, the street, and @Matt. Never a phone, an email or what anyone wrote.
+ */
+export function renderStanding(ev = {}, ctx = {}) {
+  const at = ctx.mattUserId ? `<@${ctx.mattUserId}> ` : "";
+  const about = STANDING_LINE_ABOUT[ev?.data?.key] || "something that's yours";
+  const where = street(ev?.address || ctx.address || "");
+  const who = ctx.firstName ? esc(ctx.firstName) : "An agent";
+  const text = `:speech_balloon: ${at}${who} asked about ${about}${where ? ` on *${esc(where)}*` : ""}. Your standing answer went; the rest is yours.`;
+  const link = slackLinks({ appUrl: ctx.appUrl, appLink: ctx.appLink, locationId: ctx.locationId, contactId: ev?.contactId });
+  const blocks = [{ type: "section", text: { type: "mrkdwn", text } }];
+  if (link) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: link }] });
+  return { text: clip(`${ctx.firstName || "An agent"} asked about ${about}${where ? ` on ${where}` : ""}: your standing answer went`, 150), blocks };
 }
 
 // Where the one-line summary of what they said earns its place.

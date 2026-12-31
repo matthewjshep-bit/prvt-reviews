@@ -11126,3 +11126,136 @@ test("an owner who mentions a lawyer is never answered by the machine", async ()
   assert.equal(OWNER_LEGAL_HOLD.includes("attorney"), false, "the reason never carries their words");
   for (const fine of ["Not interested, thanks", "The issue is the roof", "Call me tomorrow", "We live on Maple Court", "Yes, what would you offer?"]) assert.equal(ownerLegalWords(fine), "", fine);
 });
+
+/* ---------- Matt's standing answers (2026-12-31) ---------- */
+
+// Matt, 2026-12-30: "i want the app and system to run by itself". What stays his whatever the bot
+// drafts (proof of funds, paper, a commission, a list-back, "do you wholesale", a yes on a house we
+// passed on) each waited for him to type much the same thing. A standing answer is that text,
+// written once by him: it goes in place of the bot's draft, once a person, and he is told.
+import { STANDING_EVENT, STANDING_LINE_DEFAULTS } from "./shared/standing-lines.js";
+const withStanding = (lines, base = STARTER_SAVED) => ({ ...base, conversationAi: { ...base.conversationAi,
+  standingLines: Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v === true ? { enabled: true, text: STANDING_LINE_DEFAULTS[k].text } : { enabled: true, text: v }])) } });
+const POF_ASK = "The seller wants to see proof of funds before we go further.";
+const pofDraft = { intent: "proof_of_funds", confidence: "high", needsHuman: true, humanReason: "they want proof of funds", reply: "Let me get that over to you today.", propertyAddress: "12 Elm St" };
+const standingRun = async ({ saved, message = POF_ASK, draft = pofDraft, tags = ["agent"], store = negotiationStore(NEGOTIATION_OFFER), sendsEnabled = true } = {}) => {
+  _resetJobs();
+  const { client, calls } = ghlStubFor(tags);
+  const { job } = await startReply({ client, locationId: "LOC", saved, store, contactId: "c1", sendsEnabled, message,
+    deps: { draft: async () => ({ ...DRAFT, ...draft }) } });
+  await settle(); await settle();
+  assert.equal(job.status, "done", job.error);
+  return { d: await store.getReplyDraft(job.draftId), store, client, calls, said: await store.listContactEvents("LOC", "c1", { types: [STANDING_EVENT] }) };
+};
+
+test("standing answers ship off, and an agent who asks for proof of funds still waits for Matt", async () => {
+  for (const line of Object.values(normalizeAi({}).standingLines)) assert.equal(line.enabled, false);
+  assert.equal(normalizeAi({ standingLines: { wholesale: { enabled: true, text: "  " } } }).standingLines.wholesale.enabled, false, "a line with no words is off");
+  const { d, said } = await standingRun({ saved: STARTER_SAVED });
+  assert.notEqual(d.status, "scheduled");
+  assert.equal(d.standingLine, undefined);
+  assert.equal(said.length, 0);
+});
+
+test("an agent who asks for proof of funds gets Matt's standing answer, in his words, once", async () => {
+  const saved = withStanding({ proofOfFunds: true });
+  const { d, said, store, client } = await standingRun({ saved });
+  assert.equal(d.status, "scheduled", d.autoSend?.reason);
+  assert.equal(d.reply, STANDING_LINE_DEFAULTS.proofOfFunds.text, "his words, not the bot's");
+  assert.equal(d.replyBeforeStanding, pofDraft.reply, "what the bot had drafted stays on the row");
+  assert.equal(d.standingLine, "proofOfFunds");
+  assert.match(d.autoSend.reason, /your standing answer on proof of funds/);
+  assert.deepEqual(said.map((e) => [e.type, e.data]), [[STANDING_EVENT, { key: "proofOfFunds" }]], "the record carries which answer went and nothing they wrote");
+
+  // The queued text passes the checks made at the send, and his words are what GHL is handed.
+  const posted = [];
+  const sending = { call: async (path, opts = {}) => { if (path === "/conversations/messages" && opts.method === "POST") posted.push(opts.body?.message); return client.call(path, opts); } };
+  const sent = await sendReplyDraft({ client: sending, store, locationId: "LOC", draftId: d.id, live: true, auto: true });
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  assert.equal(sent.held, undefined, JSON.stringify(sent));
+  assert.deepEqual(posted, [STANDING_LINE_DEFAULTS.proofOfFunds.text]);
+
+  // They ask again: it was said once, so this one is Matt's.
+  const again = await standingRun({ saved, store, message: "Any update on that proof of funds?" });
+  assert.notEqual(again.d.status, "scheduled", "the second ask waits for him");
+  assert.notEqual(again.d.reply, STANDING_LINE_DEFAULTS.proofOfFunds.text);
+  assert.equal(again.said.length, 1);
+});
+
+test("a standing answer already on the record never goes a second time, and a record that can't be read counts as said", async () => {
+  const saved = withStanding({ proofOfFunds: true });
+  const seeded = negotiationStore(NEGOTIATION_OFFER);
+  await seeded.appendContactEvents("LOC", "c1", [{ type: STANDING_EVENT, data: { key: "proofOfFunds" }, dedupeKey: "x" }]);
+  assert.notEqual((await standingRun({ saved, store: seeded })).d.status, "scheduled");
+
+  const other = negotiationStore(NEGOTIATION_OFFER);
+  await other.appendContactEvents("LOC", "c1", [{ type: STANDING_EVENT, data: { key: "commission" }, dedupeKey: "x" }]);
+  assert.equal((await standingRun({ saved, store: other })).d.status, "scheduled", "a different answer said earlier doesn't use this one up");
+
+  const broken = negotiationStore(NEGOTIATION_OFFER);
+  const read = broken.listContactEvents.bind(broken);
+  broken.listContactEvents = async (loc, id, opts = {}) => { if ((opts.types || []).includes(STANDING_EVENT)) throw new Error("db down"); return read(loc, id, opts); };
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const { job } = await startReply({ client, locationId: "LOC", saved, store: broken, contactId: "c1", sendsEnabled: true, message: POF_ASK, deps: { draft: async () => ({ ...DRAFT, ...pofDraft }) } });
+  await settle(); await settle();
+  assert.notEqual((await broken.getReplyDraft(job.draftId)).status, "scheduled");
+});
+
+test("a standing answer never goes when the text asks a second thing, when his words break a money rule, with sends off, on a counter, or to a homeowner", async () => {
+  const saved = withStanding({ proofOfFunds: true, commission: true });
+  const held = async (why, args) => {
+    const { d, said } = await standingRun({ saved, ...args });
+    assert.notEqual(d.status, "scheduled", why);
+    assert.equal(d.standingLine, undefined, why);
+    assert.equal(said.length, 0, why);
+  };
+  await held("two questions in one text", { message: "Can you send proof of funds? Also, would you be paying my buyer agent commission?" });
+  await held("a number that isn't ours", { saved: withStanding({ proofOfFunds: "Sure. We can go to $355,000 and proof of funds comes with it." }) });
+  await held("sends off", { sendsEnabled: false });
+  await held("a counter", { message: "Seller countered at 340k and wants to see proof of funds.", draft: { ...pofDraft, intent: "counter", counterAmount: 340000 } });
+  await held("a homeowner", { tags: ["lot-owner"], saved: { ...saved, lotFinder: { bot: "send" } } });
+  await held("an opt-out", { message: "Send proof of funds or stop texting me.", draft: { ...pofDraft, intent: "opt_out" } });
+});
+
+test("an agent who asks about a commission gets the commission answer, and one who asks if we wholesale gets nothing until Matt writes that line", async () => {
+  const fee = await standingRun({ saved: withStanding({ commission: true }), message: "Happy to be your buyer's agent. Would you be paying my buyer agent commission?",
+    draft: { intent: "question", confidence: "high", reply: "Good question, let me check on that.", propertyAddress: "12 Elm St" } });
+  assert.equal(fee.d.status, "scheduled", fee.d.autoSend?.reason);
+  assert.deepEqual([fee.d.reply, fee.d.standingLine], [STANDING_LINE_DEFAULTS.commission.text, "commission"]);
+
+  const ask = { message: "Just so you know, my seller won't work with wholesalers. Are you the end buyer on 12 Elm?",
+    draft: { intent: "question", confidence: "high", reply: "Good question, let me check on that.", propertyAddress: "12 Elm St" } };
+  const blank = await standingRun({ saved: withStanding({ wholesale: true }), ...ask });
+  assert.notEqual(blank.d.status, "scheduled", "the wholesale line ships with no words, so it is off");
+  const worded = await standingRun({ saved: withStanding({ wholesale: "We buy with our own funds and sometimes bring in a partner to close." }), ...ask });
+  assert.equal(worded.d.status, "scheduled", worded.d.autoSend?.reason);
+  assert.equal(worded.d.standingLine, "wholesale");
+});
+
+test("a yes on a house we passed on gets Matt's standing answer, never a goodbye", async () => {
+  _resetJobs();
+  const { client } = ghlStubFor(["agent"]);
+  const store = negotiationStore({ ...WALKED_OFFER });
+  const { job } = await startReply({ client, locationId: "LOC", saved: withStanding({ afterPass: true }, YES_SAVED), store, contactId: "c1", sendsEnabled: true,
+    message: "Good news, the seller is willing to accept your 261k, cash as-is",
+    deps: { draft: async () => ({ ...DRAFT, confidence: "high", propertyAddress: "12 Elm St", intent: "acceptance", reply: "We've actually moved on from this one for now. Anything else that needs work?" }) } });
+  await settle(); await settle();
+  assert.equal(job.status, "done", job.error);
+  const d = await store.getReplyDraft(job.draftId);
+  assert.equal(d.status, "scheduled", d.autoSend?.reason);
+  assert.equal(d.reply, STANDING_LINE_DEFAULTS.afterPass.text);
+  assert.equal(d.yesAfterPass?.offerId, "o1", "the row still says they said yes after we passed");
+  assert.doesNotMatch(d.reply, /moved on/i);
+});
+
+test("the first-draft answers for paper and a list-back pass the checks their own questions raise", async () => {
+  const plain = { intent: "question", confidence: "high", reply: "Good question, let me check on that.", propertyAddress: "12 Elm St" };
+  for (const [key, message] of [["paper", "I just emailed over the purchase and sale agreement for you to sign."], ["listBack", "If you buy it, would you list it back with me when you resell?"]]) {
+    const off = await standingRun({ saved: STARTER_SAVED, message, draft: plain });
+    assert.notEqual(off.d.status, "scheduled", `${key}: the premise, this waits for Matt today`);
+    const on = await standingRun({ saved: withStanding({ [key]: true }), message, draft: plain });
+    assert.equal(on.d.status, "scheduled", `${key}: ${on.d.autoSend?.reason}`);
+    assert.deepEqual([on.d.reply, on.d.standingLine], [STANDING_LINE_DEFAULTS[key].text, key]);
+  }
+});

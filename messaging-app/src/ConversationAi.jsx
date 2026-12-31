@@ -22,7 +22,7 @@ import SaveBar from "./SaveBar.jsx";
 import { applyEdits } from "./settings-changes.js";
 import { BTN, BTN_PRIMARY, ErrorBar, FilterChips, KpiRow, Pill, SkeletonRows, TableCard } from "./ui.jsx";
 import {
-  AnswersEditor, WriteUpTermsEditor, AutoSendCard, CounterBandCard, ExamplesEditor, FollowUpCard, INPUT_CLS, InvestorBandCard, MediaCard, ContactCardCard, OptOutCard, PartyPlaybooks,
+  AnswersEditor, WriteUpTermsEditor, AutoSendCard, StandingAnswersCard, CounterBandCard, ExamplesEditor, FollowUpCard, INPUT_CLS, InvestorBandCard, MediaCard, ContactCardCard, OptOutCard, PartyPlaybooks,
   CoachSettingsCard, LearnFromReviewsCard, GmailCard, DeliveryWatchCard, HeldToNeedsMattCard, LaneBreakerCard, BootPassCard, ReplyOutcomesCard, PersonaCard, ProfileCard, RequoteCard, RoutingCard, RulesEditor, Section, StyleCard, WHO,
 } from "./ConversationPlaybooks.jsx";
 import { IntentPill, PartyPill, ago, intentLabel } from "./ConversationOutbox.jsx";
@@ -278,6 +278,7 @@ export default function ConversationAi({ settings, onDirty = null }) {
         <PartyPlaybooks {...card} workflows={workflows} pricingOn={autoPricingOn(settings)} />
         <FollowUpCard {...card} />
         <AutoSendCard {...card} version={version} />
+        <StandingAnswersCard {...card} />
         <CounterBandCard {...card} example={bandExample} />
         <InvestorBandCard {...card} />
         <RequoteCard {...card} />

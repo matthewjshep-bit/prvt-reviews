@@ -8594,6 +8594,42 @@ ghl-broker/reply-agent.js), never by a text the machine starts.
   get my number", "stop texting", "leave me alone", "remove me". Held for Matt with `needsHuman`, so the audit never
   releases it. Two owners threatened to sue on 2026-12-10. Always on; it only adds a hold.
 
+**Matt's standing answers (2026-12-31).** Six questions stay his whatever the bot drafts, and each held reply
+waited for him to type much the same thing. `conversationAi.standingLines` (`shared/standing-lines.js`; Automation →
+Bot replies → What it may send → "Your standing answers") holds one answer of his for each, `{ enabled, text }`,
+**every one off by default**; a line with no words can't be on. The words that ship are a first draft for him to
+rewrite, and "do you wholesale" ships blank on purpose.
+
+| Key | Their text | Read from |
+|---|---|---|
+| `proofOfFunds` | asks for proof of funds, and no other paper | `theirPaperTopics` |
+| `paper` | sends or asks about paper to sign | `theirPaperTopics` |
+| `commission` | asks about a commission or a referral fee | `partnerTerms` kind `referral_fee` |
+| `listBack` | asks to list it back | `partnerTerms` kind `list_back` |
+| `wholesale` | asks if we wholesale or assign | `asksIfWholesaler` |
+| `afterPass` | says yes, or answers our own ask, on a house we passed on | `yesAfterPass` / `askedAfterPass` |
+
+When a line is on, `runReply` (ghl-broker/reply-agent.js, just before the booking verdict) sends his text **in place
+of the bot's draft**, at once, on the ordinary send path. All of these must hold, or the reply waits as before:
+
+- an agent's text, not a call, not a homeowner, not an investor; no opt-out, no price with a condition on it
+- exactly one of the six questions in their text (a second one, or an offer to work deals together, is his)
+- not a counter, a call ask, a time to meet, or a crossed-up thread; a yes only for `afterPass`
+- the reply could send at all: sends on, the bot on, no stop of his, nobody of ours on the thread, the channel allowed
+- his words pass every gate except the wording check, read as the reply: a number not in the book, our fee, a link
+  and the rest still hold. Only the question's own hold is dropped, and "is a person's call"
+- that answer has not gone to this person before (`standing_line_sent` on the contact record; a record that can't be
+  read counts as said)
+
+The bot's own draft is kept on the row as `replyBeforeStanding`, the row carries `standingLine`, and the
+`standing_line_sent` event (the key only, never anyone's words) posts once to Slack Needs Matt: first name, what they
+asked about, the street. The row keeps `needsHuman`, because what comes next is still his: a second ask from the same
+person is held.
+
+A counter above our number has no line. The machine already answers it with our number (`counterHold`); what still
+reaches Matt is a counter within `callWithinPct` (kept for a call), one on a number that never went out, or one where
+he typed a different number. The counter-band ceiling is untouched.
+
 **The float gate (2026-11-23 audit, neg-5).** `shared/float-hold.js`, asked
 by `startProactive` before a price float and by the clean-underwrite send
 (and its retry): no machine number on a house whose agent's latest word on

@@ -11,6 +11,7 @@ import {
 } from "@shared/conversation-ai.js";
 import { isIsoDate, normalizeOffDays } from "@shared/conversation-ai.js";
 import { FOLLOW_UP_KINDS, kindsFor } from "@shared/follow-up.js";
+import { STANDING_LINES, STANDING_LINE_LABEL, STANDING_LINE_MAX, normalizeStandingLines } from "@shared/standing-lines.js";
 import { BTN } from "./ui.jsx";
 import { isVcard } from "@shared/contact-card.js";
 import { contactCardUrl, sampleComposedCheckIns, getCheckInReport } from "./api.js";
@@ -704,6 +705,40 @@ export function AutoSendCard({ config, patch, version }) {
           <Toggle checked={a.channels.includes("sms")} onChange={toggleChannel("sms")}>Texts may send themselves</Toggle>
           <Toggle checked={a.channels.includes("email")} onChange={toggleChannel("email")}>Emails may send themselves</Toggle>
         </div>
+      </div>
+    </Section>
+  );
+}
+
+/* ---------- Matt's standing answers ---------- */
+
+// conversationAi.standingLines (shared/standing-lines.js). Six questions that are always his:
+// each gets one answer in his words, sent once a person in place of the bot's draft, and then
+// he is told. Every line is off until he ticks it; one with no words can't be ticked.
+export function StandingAnswersCard({ config, patch }) {
+  const lines = normalizeStandingLines(config.standingLines);
+  // The box keeps what he typed, spaces and all; the save trims it.
+  const typed = (key) => (typeof config.standingLines?.[key]?.text === "string" ? config.standingLines[key].text : lines[key].text);
+  const set = (key, part) => patch({ standingLines: { ...lines, ...(config.standingLines || {}), [key]: { enabled: lines[key].enabled, text: typed(key), ...part } } });
+  return (
+    <Section title="Your standing answers"
+      intro="Six things the bot never answers for you. Write your answer once and tick it: when that question is the only thing holding a reply to an agent, your words go in place of the bot's draft, once a person, and Slack tells you. Anything more they ask after that waits for you. It never goes to a homeowner, on a counter, with a second question in the same text, or when your words name a number that isn't ours.">
+      <div className="space-y-3">
+        {STANDING_LINES.map((key) => {
+          const text = typed(key);
+          const blank = !text.trim();
+          return (
+            <div key={key} className="rounded-lg border border-slate-200 px-3 py-2">
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                <input type="checkbox" checked={lines[key].enabled && !blank} disabled={blank} onChange={(e) => set(key, { enabled: e.target.checked })} />
+                {STANDING_LINE_LABEL[key]}
+              </label>
+              <textarea className={`${INPUT_CLS} mt-2 resize-y`} rows={2} maxLength={STANDING_LINE_MAX} value={text} aria-label={`Your answer: ${STANDING_LINE_LABEL[key]}`}
+                placeholder="Your answer, in your words" onChange={(e) => set(key, { text: e.target.value, ...(e.target.value.trim() ? {} : { enabled: false }) })} />
+              {blank && <p className={HINT}>No answer written, so this one stays yours.</p>}
+            </div>
+          );
+        })}
       </div>
     </Section>
   );

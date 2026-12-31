@@ -17,6 +17,7 @@ import { CONTACT_CARD_DEFAULTS, normalizeContactCard } from "./contact-card.js";
 import { OUR_BOX_WORDS, RURAL_LOT_ACRES, normalizeFocusKinds } from "./asset-type.js";
 import { DEFAULT_HOMES, homesFrom } from "./outreach-opener.js";
 import { LANE_BREAKER_DEFAULTS, normalizeLaneBreaker } from "./lane-breaker.js";
+import { normalizeStandingLines } from "./standing-lines.js";
 
 // The re-quote guard's defaults. They live here rather than in requote.js
 // because requote.js reaches offer-calc, and offer-calc reaches back here to
@@ -1218,6 +1219,10 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   //   turnDowns  the bot's own no to land, a lot, a teardown or a multi-unit, and its brush-off of a
   //              house they handed us (shared/lane-holds.js), go. The house files as passed.
   release: { wording: false, turnDowns: false },
+  // Matt's own answer to a question that stays his (shared/standing-lines.js): proof of funds, paper,
+  // a commission, a list-back, "do you wholesale", a yes on a house we passed on. Each is
+  // { enabled, text }, every one off, and the words are a first draft for him to edit.
+  standingLines: normalizeStandingLines(null),
   // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
   // 2026-12-10): once a night, each sent draft judged by what came of it in
   // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
@@ -1810,6 +1815,7 @@ export function normalizeConversationAi(doc, seed = {}) {
       stranded: bool(d.heldToNeedsMatt?.stranded, D.heldToNeedsMatt.stranded),
     },
     release: { wording: bool(d.release?.wording, D.release.wording), turnDowns: bool(d.release?.turnDowns, D.release.turnDowns) },
+    standingLines: normalizeStandingLines(d.standingLines),
     outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
     learnFromReviews: { enabled: bool(d.learnFromReviews?.enabled, D.learnFromReviews.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),

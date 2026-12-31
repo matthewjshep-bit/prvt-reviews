@@ -154,7 +154,8 @@ import { sellerOwnNumber, workAfterPricing } from "./shared/number-stance.js";
 import { repriceStaleRow } from "./price-v2.js";
 import { numberTimeFlags, workingOnItFlags, callPromiseFlags, inventedPeopleFlags, contactClaimFlags, sentOfferFlags, claimGateInputs, CALL_OWED_FLAG, CLAIMS_EMAIL_RX, numberWentOut as offerNumberOut } from "./shared/reply-claims.js";
 import { laneHoldFlags, closeOutFlags, LANE_HOLD_RX, CLOSE_OUT_RX } from "./shared/lane-holds.js";
-import { paperHoldFlags, PAPER_HOLD_RX } from "./shared/paper-topics.js";
+import { paperHoldFlags, theirPaperTopics, PAPER_HOLD_RX } from "./shared/paper-topics.js";
+import { standingKeysFor, standingLineFor, answeredBy, STANDING_EVENT, STANDING_LINE_ABOUT } from "./shared/standing-lines.js";
 import { commitFlags, errandFlags, needAddressFlags, OUR_WORD_HOLD_RX } from "./shared/our-word.js";
 import { askedAlreadyFlags, agentAnswerCue } from "./shared/asked-already.js";
 import { floatHold } from "./shared/float-hold.js";
@@ -6521,7 +6522,7 @@ async function runReply(job, ctx) {
     ? { inbound: theirLatestWords(a.transcript, job.originalMessage || job.message), prior: voicePrior(a.transcript), mattSent: a.mattSentLink || null, now }
     : null;
   const threadGate = threadGateFor({ party, isCall, lane: a.lane, transcript: a.transcript, message: job.originalMessage || job.message, claims: context.claims, iceHouse, now });
-  const gateStrict = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
+  const gateStrict = (d, over = {}) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
     draft: d, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [],
     hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: inboundText, channel: job.channel, style: config.style,
     theirLatest: isCall ? "" : theirLatestWords(a.transcript, job.originalMessage || job.message),
@@ -6541,6 +6542,7 @@ async function runReply(job, ctx) {
     voice: replyVoice,
     buyer: buyerGate ? { ...buyerGate, deal: dealRowFor(context?.deals, d.propertyAddress) } : null,
     thread: threadGate,
+    ...over,
   });
   // The holds Matt released (conversationAi.release, letHeldKindsGo). The first read stays strict,
   // so a reply the wording check caught still gets its one rewrite; what the rewrite leaves goes.
@@ -6684,6 +6686,34 @@ async function runReply(job, ctx) {
   if (tentative && !optOutHold && !a.hold?.held) {
     auto = { send:false, code:"needs_you", reason:conditionalReason };
     gate = {...gate,ok:false,flags:[...(gate.flags||[]),conditionalReason]};
+  }
+  // A standing answer of Matt's (conversationAi.standingLines, shared/standing-lines.js, 2026-12-31):
+  // his own words in place of the bot's draft, when that one question is all that holds the reply.
+  // Once a person. Never on a call, to a homeowner, on a counter or a call ask, past an opt-out, a
+  // stop of his, a person on the thread or sends off, or with a second question in the same text.
+  // His words are read by every gate but the wording check, and only the question's own hold is dropped.
+  let standing = null;
+  if (!auto.send && party === "agent" && !isCall && !a.lotOwner && !optOutHold && !tentative && !missedCallHouse
+      && !draft.unsentCounter && !draft.callCounter && !draft.counterHold && !draft.botAsked && !draft.showingOffered) {
+    const theirWords = theirLatestWords(a.transcript, job.originalMessage || job.message);
+    const keys = standingKeysFor({ draft, afterPass: Boolean(yesAfterPass || askedAfterPass), paperTopics: theirPaperTopics(inboundText, theirWords) });
+    const line = keys.length === 1 ? standingLineFor(config.standingLines, keys[0]) : null;
+    const bigger = ["opt_out", "counter", "wants_call", "scheduling", ...(line?.key === "afterPass" ? [] : ["acceptance"])].includes(draft.intent);
+    if (line && !bigger && !soundsCrossedUp(theirWords)) {
+      const setup = decideAutoSend({ gate: { ok: true, flags: [] }, party, intent: "question", channel: job.channel, config, sendsEnabled, humanActive: a.humanActive, hold: a.hold, lane: a.lane, laneBot: a.laneBot });
+      const g = gateStrict({ ...draft, reply: line.text, needsHuman: false }, { voice: null });
+      const left = (g.flags || []).filter((f) => f !== g.locked && !answeredBy(line.key, f));
+      // A failed read counts as "already said": the line never goes twice.
+      const said = setup.send && !left.length
+        ? await store.listContactEvents(locationId, job.contactId, { limit: 20, types: [STANDING_EVENT] }).then((evs) => (evs || []).some((e) => e?.type === STANDING_EVENT && e.data?.key === line.key), () => true)
+        : true;
+      if (!said) standing = line;
+    }
+  }
+  if (standing) {
+    draft = { ...draft, replyBeforeStanding: draft.reply, reply: standing.text, standingLine: standing.key };
+    gate = { ...gate, ok: true, flags: [], locked: null, clean: true, letGo: [...(gate.letGo || []), ...(gate.flags || [])] };
+    auto = { send: true, code: "", reason: `your standing answer on ${STANDING_LINE_ABOUT[standing.key]}: said once, the rest is yours`, standingLine: standing.key };
   }
   const bookingVerdict = guard?.kind === "booking" ? guard : null;
   const autoWithVerdict = bookingVerdict && !auto.exception ? { ...auto, exception: bookingVerdict } : auto;
@@ -7341,6 +7371,8 @@ async function runReply(job, ctx) {
     flags: gate.flags,
     // What a released hold would have caught (conversationAi.release), kept for the record.
     ...(gate.letGo?.length ? { letGo: gate.letGo } : {}),
+    // Matt's standing answer went in place of the bot's draft (shared/standing-lines.js).
+    ...(draft.standingLine ? { standingLine: draft.standingLine, replyBeforeStanding: draft.replyBeforeStanding || "" } : {}),
     party,
     partySource: a.partySource,
     matchedTags: a.matchedTags,
@@ -7393,6 +7425,13 @@ async function runReply(job, ctx) {
   if (auto.counterHold && draft.counterHold && typeof deps.markCounterHold === "function") {
     await deps.markCounterHold({ offerId: draft.counterHold.offerId, ours: draft.counterHold.ours, theirs: draft.counterHold.theirs, again: draft.counterHold.again, draftId: record.id })
       .catch((e) => warnings.push(`hold: ${String(e?.message || e).slice(0, 120)}`));
+  }
+
+  // His standing answer is going: written down so it is said once a person, and Slack tells him
+  // the rest is his (shared/slack-notify.js standing_answer). The key, never the words.
+  if (auto.standingLine) {
+    await recordEvent({ store, locationId, contactId: job.contactId, party: "agent", type: STANDING_EVENT, at: new Date(now).toISOString(),
+      address: draft.propertyAddress || "", source: "conversation", ref: record.id, dedupeKey: `${STANDING_EVENT}:${job.id}`, data: { key: auto.standingLine } }).catch(() => {});
   }
 
   /* --- 4a. the call itself, on the timeline --- */
