@@ -11013,3 +11013,116 @@ test("would consider our number never tags a seller accepted or queues paper",as
   assert.equal(agreed.length,0);
   assert.ok(!d.actions.some(a=>a.tags?.includes("seller-accepted")||a.type==="send_offer_docs"));
 });
+
+/* ---------- holds Matt released (2026-12-30, conversationAi.release) ---------- */
+
+// "the conversational ai should just send these and i dont want to have to think about it".
+// 27 held replies on 12-30 were held by the wording check alone, and 6 by the bot's own no to a
+// house. Each release is its own switch, off until he turns it on.
+import { letHeldKindsGo, personsCall as personsCallLine } from "./reply-agent.js";
+import { OWNER_LEGAL_HOLD, ownerLegalWords } from "./shared/lot-finder.js";
+const withRelease = (release, over = {}) => ({ ...STARTER_SAVED, ...over, conversationAi: { ...STARTER_SAVED.conversationAi, release } });
+const STOCK = "Happy to take a look. What's the address?";
+
+test("the release switches ship off, and only a saved true turns one on", () => {
+  assert.deepEqual(normalizeAi({}).release, { wording: false, turnDowns: false });
+  assert.deepEqual(normalizeAi({ release: { wording: true } }).release, { wording: true, turnDowns: false });
+  assert.deepEqual(normalizeAi({ release: { wording: "yes", turnDowns: 2, owners: true } }).release, { wording: false, turnDowns: false });
+});
+
+test("a reply the wording check caught waited for Matt; with the switch on it is rewritten once, then goes", async () => {
+  const run = async (saved, rewrite) => {
+    _resetJobs();
+    const { client } = ghlStubFor(["agent"]);
+    const store = fakeStore();
+    const fixes = [];
+    const { job } = await startReply({ client, locationId: "LOC", saved, store, contactId: "c1", sendsEnabled: true, message: "I might have one for you in Kent",
+      deps: { draft: async ({ fix } = {}) => { if (fix) fixes.push(fix); return { ...DRAFT, intent: "question", propertyAddress: "", reply: fix ? rewrite : STOCK }; } } });
+    await settle(); await settle();
+    assert.equal(job.status, "done", job.error);
+    return { d: await store.getReplyDraft(job.draftId), fixes };
+  };
+  const held = await run(STARTER_SAVED, STOCK);
+  assert.notEqual(held.d.status, "scheduled");
+  assert.match(held.d.flags.join(" | "), /reads like a machine/);
+
+  const went = await run(withRelease({ wording: true }), STOCK);
+  assert.equal(went.d.status, "scheduled", went.d.autoSend?.reason);
+  assert.equal(went.fixes.length, 1, "one rewrite, no more");
+  assert.match(went.d.letGo.join(" | "), /reads like a machine/, "what it would have been held for stays on the row");
+  assert.deepEqual(went.d.flags, []);
+
+  const clean = await run(withRelease({ wording: true }), "Sure, what's the address?");
+  assert.deepEqual([clean.d.status, clean.d.reply, clean.d.letGo], ["scheduled", "Sure, what's the address?", undefined], "a clean rewrite is the one that goes");
+});
+
+test("the wording switch lets nothing else through: a made-up number, a blank, our own text again, a person's call", () => {
+  const voice = "reads like a machine: happy to";
+  const number = "the draft names $500,000, which is not in the offer book";
+  const on = { wording: true, turnDowns: true };
+  const g = (flags, locked = null) => ({ ok: false, flags, locked, clean: flags.filter((f) => f !== locked).length === 0, overOffer: [] });
+  const both = letHeldKindsGo(g([voice, number]), on);
+  assert.deepEqual([both.ok, both.flags, both.letGo], [false, [number], [voice]]);
+  for (const kept of ["reads like a machine: a blank nobody filled", "reads like a machine: repeats us: the same text we already sent them", "reads like a machine: happy to, a blank nobody filled"]) {
+    const same = g([kept]);
+    assert.equal(letHeldKindsGo(same, on), same, kept);
+  }
+  const lock = personsCallLine("counter");
+  const counter = letHeldKindsGo(g([lock, voice], lock), on);
+  assert.deepEqual([counter.ok, counter.clean, counter.locked, counter.flags], [false, true, lock, [lock]], "a counter is still a person's call");
+  const off = g([voice]);
+  assert.equal(letHeldKindsGo(off, { wording: false, turnDowns: false }), off);
+  assert.equal(letHeldKindsGo(off, null), off);
+  assert.equal(letHeldKindsGo(g([LANE_HOLD_FLAG]), { wording: true }).ok, false, "each switch opens only its own kind");
+  assert.equal(letHeldKindsGo(g([LANE_HOLD_FLAG]), { turnDowns: true }).ok, true);
+});
+
+test("with the turn-downs switch on the bot's no to a lot, and its brush-off of a house, go by themselves", async () => {
+  const run = async (message, draft, release = { turnDowns: true }) => {
+    _resetJobs();
+    const { client } = ghlStubFor(["agent"]);
+    const store = fakeStore();
+    const started = [];
+    const { job } = await startReply({ client, locationId: "LOC", saved: withRelease(release), store, contactId: "c1", sendsEnabled: true, message,
+      deps: { draft: async () => draft, startUnderwrite: async (x) => { started.push(x); return { job: { id: "uw1", dryRun: true } }; }, retireUnsentOffers: async () => ({ retired: 0 }) } });
+    await settle(); await settle();
+    assert.equal(job.status, "done", job.error);
+    return { ...(await store.getReplyDraft(job.draftId)), started };
+  };
+  const lot = await run("I have a buildable lot on 14 Hazel Way in Bellevue, owner wants a quiet sale. Interested?",
+    { ...DRAFT, intent: "new_property", propertyAddress: "14 Hazel Way, Bellevue, WA 98004", reply: "Appreciate you thinking of me. That's outside our lane, we're not land development. Got anything that needs work?" });
+  assert.equal(lot.status, "scheduled", lot.autoSend?.reason);
+  assert.deepEqual(lot.letGo, [LANE_HOLD_FLAG]);
+  assert.equal(lot.intent, "investor_open", "the bot's no is our pass: the house files as passed, not as a new property");
+  assert.deepEqual(lot.started.map((x) => Boolean(x.logOnly)), [true], "nothing is priced behind a reply that said no; the lot still gets its row for you to look at");
+  // "Keep me in mind" is also one of the wording check's own tells: that hold is the other switch's.
+  const brushOff = ["Roof is shot and the foundation has settled on 12 Elm.", { ...DRAFT, intent: "deal_available", propertyAddress: "12 Elm St", reply: "Appreciate it. Keep me in mind if anything rougher comes up." }];
+  const half = await run(...brushOff);
+  assert.deepEqual([half.status, half.autoSend.reason], ["draft", "needs a person: reads like a machine: keep me in mind"]);
+  const brush = await run(...brushOff, { turnDowns: true, wording: true });
+  assert.equal(brush.status, "scheduled", brush.autoSend?.reason);
+  assert.match(brush.letGo.join(" | "), /brushes off a house they handed us/);
+});
+
+test("an owner who mentions a lawyer is never answered by the machine", async () => {
+  const run = async (message, reply) => {
+    _resetJobs();
+    const { client, calls } = ghlStubFor(["lot-owner"]);
+    const store = fakeStore();
+    const { job } = await startReply({ client, locationId: "LOC", saved: withRelease({ wording: true, turnDowns: true }, { lotFinder: { bot: "send" } }), store, contactId: "c1", sendsEnabled: true, channel: "sms", message,
+      deps: { draft: async () => ({ ...DRAFT, intent: "question", propertyAddress: "", reply }) } });
+    await settle(); await settle();
+    assert.equal(job.status, "done", job.error);
+    return { d: await store.getReplyDraft(job.draftId), calls };
+  };
+  const plain = await run("Maybe, depends on the number", "Fair enough. What would you need to see?");
+  assert.equal(plain.d.status, "scheduled", `an ordinary owner reply goes when Lots lets the bot send: ${plain.d.autoSend?.reason}`);
+  for (const message of ["How did you get my number? My attorney will hear about this.", "This is harassment", "Is this a scam", "I'm going to report you"]) {
+    const { d, calls } = await run(message, "Public records. Sorry to bother you.");
+    assert.equal(d.status, "draft", message);
+    assert.deepEqual([d.needsHuman, d.autoSend.reason, d.flags.includes(OWNER_LEGAL_HOLD)], [true, OWNER_LEGAL_HOLD, true], message);
+    assert.ok(!calls.some(([m, p]) => m === "POST" && p === "/conversations/messages"), "nothing went to them");
+  }
+  assert.equal(OWNER_LEGAL_HOLD.includes("attorney"), false, "the reason never carries their words");
+  for (const fine of ["Not interested, thanks", "The issue is the roof", "Call me tomorrow", "We live on Maple Court", "Yes, what would you offer?"]) assert.equal(ownerLegalWords(fine), "", fine);
+});

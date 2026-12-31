@@ -8570,6 +8570,30 @@ Matt's answers the same day kept it shorter:
   <street> and the bot's canned pass is held". A text that calls the house
   turnkey, cosmetic, not a flip or in great shape still gets the pass.
 
+**Holds Matt released (2026-12-31).** Matt, 12-30: "the conversational ai should just send these and i dont want to
+have to think about it". Two switches under `conversationAi.release`, **both off by default** (Automation → Bot
+replies → the auto-send settings). They are read only by a reply to someone's text (`letHeldKindsGo`,
+ghl-broker/reply-agent.js), never by a text the machine starts.
+
+- `wording` ("A reply the wording check caught"): a reply held only by the wording check (`shared/voice.js`, "reads
+  like a machine: …") still gets its one rewrite. A clean rewrite goes. One the check catches again goes as first
+  written. Two things wait whatever the switch says: a blank nobody filled, and the same text we already sent, word
+  for word.
+- `turnDowns` ("The bot's own no to a house"): the two holds above stop holding. The reply goes, the house files as
+  passed (`investor_open`, a number we never sent on it closes), nothing is priced behind it, and a house they named
+  with a full address still gets its logged row on Offers. **This is the hold that kept a ~$4M land deal alive.**
+- Only those flags are dropped. A number not in the book, our fee or contract price, paper, partner terms, a counter,
+  an opt-out, a stop of yours and every other flag hold exactly as before. What was dropped is kept on the draft as
+  `letGo`.
+- The other two kinds Matt released needed no new switch. A reply the bot couldn't place already goes at once
+  (`autoSend.otherNow`, on in production); the ones still held came back empty or the model asked for a person.
+  A homeowner's reply goes when `lotFinder.bot` is `"send"` (Autopilot → Lots; `"draft"` in production on 12-31).
+  First texts to owners are a separate switch (`lotFinder.focus`) and stay paused.
+- **A homeowner who mentions a lawyer is never answered by the machine** (`ownerLegalWords`, shared/lot-finder.js),
+  whatever `lotFinder.bot` says: lawyer, attorney, sue, harassment, "report you", a scam, soliciting, "how did you
+  get my number", "stop texting", "leave me alone", "remove me". Held for Matt with `needsHuman`, so the audit never
+  releases it. Two owners threatened to sue on 2026-12-10. Always on; it only adds a hold.
+
 **The float gate (2026-11-23 audit, neg-5).** `shared/float-hold.js`, asked
 by `startProactive` before a price float and by the clean-underwrite send
 (and its retry): no machine number on a house whose agent's latest word on
