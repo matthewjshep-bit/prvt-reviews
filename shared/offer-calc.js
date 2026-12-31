@@ -382,10 +382,13 @@ export function stampAutoPricing(next, prev, now = Date.now()) {
  * `redoBefore`: houses Grok looked at before this time and that haven't gone out get one more look.
  * `anotherLook`: a house we told the agent we're passing on gets its offer by itself too, once Grok
  * has priced it and the thread has been read (Matt, 2026-12-30: "the conversational ai should just
- * send these"). Off unless saved; needs `older`, which is what has Grok price those houses at all.
+ * send these"). Off unless saved. Its own switch since 2026-12-31: it needed `older`, which also sends
+ * every draft from before `since`, so those houses could not go without the rest coming along.
+ * Either box has Grok price those houses and the thread read (anotherLookOn); only this one sends them.
  */
 export const grokOffersOn = (saved) => saved?.grokOffers?.enabled === true;
-export const anotherLookSendsOn = (saved) => grokOffersOn(saved) && saved.grokOffers.older === true && saved.grokOffers.anotherLook === true;
+export const anotherLookSendsOn = (saved) => grokOffersOn(saved) && saved.grokOffers.anotherLook === true;
+export const anotherLookOn = (saved) => grokOffersOn(saved) && (saved.grokOffers.older === true || saved.grokOffers.anotherLook === true);
 export function normalizeGrokOffers(v) {
   return { ...normalizeAutoPricing(v), ...(v?.older === true ? { older: true } : {}),
     ...(v?.anotherLook === true ? { anotherLook: true } : {}),

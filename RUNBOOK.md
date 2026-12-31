@@ -1956,12 +1956,13 @@ default; separate from `autoPricing`. Matt: price from the visual ARVs and send 
   `older: true`, Grok looks at them too and they go through the same checks. They stay closed until an offer goes; the offer reopens
   the row. An agent we told we're passing isn't offered on by this job (see the next bullet); every other close stays closed too.
 - **"We took another look"** (`ghl-broker/another-look.js`, Offers → Needs you and Not sent yet): the same quiet closes where our "we're passing" note
-  did go out (`toldWePass`). With `older: true` Grok prices them, the tick reads each thread (their no, sold, a stop, repairs Grok missed) and
+  did go out (`toldWePass`). With `older: true` or `anotherLook: true` (`anotherLookOn`) Grok prices them, the tick reads each thread (their no, sold, a stop, repairs Grok missed) and
   keeps the answer on the row as `anotherLook`, and the list shows the number and the text. Send makes the offer
   and texts and emails it with the image, only at the number shown; that press approves the number. "Leave it closed" takes it off the list.
   A hold that lifts by itself (a reply on its way, our own condition question still open) isn't kept on the row; the next tick looks again.
 - **Another-look offers that send themselves** (2026-12-31; Matt, 12-30: "the conversational ai should just send these").
-  `grokOffers.anotherLook`, Settings → "Houses we said we were passing on, too". **Off by default**, and it needs `older`. With it on,
+  `grokOffers.anotherLook`, Settings → "Houses we said we were passing on, too". **Off by default.** Its own switch since 2026-12-31: it used to need
+  `older`, which also sends every draft from before the Grok switch (91 that day), so these could not go without those. With it on,
   the same tick job (`sendAnotherLooks`) takes each ready row and checks it again just before it goes: still closed, the same number, the
   thread read since they last wrote, nothing in it to hold, no stop of yours, no opt-out. Then it makes the offer (`grokOffer.anotherLook`)
   and sends it through `sendOfferDocs({ by: "grok", message })`: email and text, image and PDF, in the sending hours, one house an agent

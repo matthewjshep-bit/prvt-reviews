@@ -269,14 +269,40 @@ test("with the switch off an agent we told we're passing still gets nothing by i
   assert.equal((await sendLooks()).off, true);
   assert.equal(left.length, 0);
   assert.equal((await store.getOffer(d.id)).status, "we_passed");
-  // The switch is saved like the others, and "Older houses too" off turns it off with it.
+  // The switch is saved like the others.
   await api("PATCH", "/settings", { grokOffers: { anotherLook: true } });
   assert.deepEqual((await saved()).grokOffers, { ...ON.grokOffers, older: true, anotherLook: true });
-  await api("PATCH", "/settings", { grokOffers: { older: false } });
-  assert.equal((await sendLooks()).off, true);
   await api("PATCH", "/settings", { grokOffers: { older: true, anotherLook: false } });
   assert.equal((await sendLooks()).off, true);
   assert.equal(left.length, 0);
+});
+
+// 2026-12-31: the box only worked with "Older houses too" ticked, and that one also sends every
+// draft from before the switch (91 that day, a builder's permitted site among them). So the 3
+// another-look offers that were ready could not go without the other 91 coming along.
+test("another-look offers go with only their own box ticked, and an older draft and a house that went quiet stay where they are", async () => {
+  await fresh({ ...ON, grokOffers: { ...ON.grokOffers, anotherLook: true } });
+  await said("2210 Quarry Ave N needs a roof");
+  mock.timers.setTime(START - 20 * DAY);
+  const old = await drafted({ address: "856 Quarry Ave N, Shoreline, WA 98133", draft: grok() });
+  mock.timers.setTime(START);
+  const quiet = await drafted({ status: "we_passed", address: "10 Quarry Ave N, Shoreline, WA 98133", retired: TOLD.retired, passReason: TOLD.passReason, passNote: { status: "off" } });
+  const d = await drafted(TOLD);
+  await readLooks();
+  assert.deepEqual([(await looks()).ready.length, (await looks()).auto], [1, true]);
+  const r = await sendLooks();
+  assert.equal(r.sent, 1, JSON.stringify(r));
+  assert.match(texts()[0].message, /we took another look at 2210 Quarry Ave N/);
+  assert.equal((await store.getOffer(d.id)).status, "sent");
+  // The ordinary pass, which is what "Older houses too" widens: neither house is even looked at.
+  const pass = await go();
+  assert.equal(pass.sent, 0, JSON.stringify(pass));
+  for (const x of [old, quiet]) assert.ok(!pass.rows.some((row) => row.id === x.id), "not in line");
+  assert.deepEqual([(await store.getOffer(old.id)).status, (await store.getOffer(quiet.id)).status], ["draft", "we_passed"]);
+  assert.deepEqual([texts().length, emails().length], [1, 1]);
+  // Unticked again, nothing more goes by itself.
+  await api("PATCH", "/settings", { grokOffers: { anotherLook: false } });
+  assert.equal((await sendLooks()).off, true);
 });
 
 test("they wrote since the thread was read: nothing goes until it is read again", async () => {

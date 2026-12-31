@@ -105,3 +105,13 @@ test("texting setup is on Automation, not on Settings, and the keys are all unde
   const keys = html.slice(html.indexOf('id="settings-connections"'), html.indexOf('id="settings-advanced"'));
   for (const k of ["Anthropic", "Apify", "RentCast", "RealEstateAPI", "Bricked", "Google Drive", "GitHub"]) expect(keys).toMatch(new RegExp(`>${k}<`));
 });
+
+// 2026-12-31: the another-look box only showed once "Older houses too" was ticked, and only worked with it.
+test("the another-look box is there whenever Grok offers are on, ticked or not by itself", () => {
+  const box = (grokOffers) => page({ ...saved, grokOffers }).match(/<input type="checkbox"[^>]*\/><span><b>Houses we said we were passing on, too\.<\/b>/)?.[0] || "";
+  expect(box({ enabled: false })).toBe("");
+  expect(box({ enabled: true })).toContain("checkbox");
+  expect(box({ enabled: true })).not.toContain("checked");
+  expect(box({ enabled: true, anotherLook: true })).toContain('checked=""');
+  expect(page({ ...saved, grokOffers: { enabled: true } })).toContain("Works without &quot;Older houses too&quot;.");
+});

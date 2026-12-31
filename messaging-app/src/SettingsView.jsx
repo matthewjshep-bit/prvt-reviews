@@ -1185,10 +1185,10 @@ export default function SettingsView({ settings, onSaved, mode = "offers" }) {
               <input type="checkbox" className="mt-1" checked={form.grokOffers?.older === true} onChange={(e) => set("grokOffers")({ ...form.grokOffers, older: e.target.checked })} />
               <span><b>Older houses too.</b> Drafts from before you turned it on go as Grok finishes them, with the same checks.</span>
             </label>}
-            {grokOn && form.grokOffers?.older === true && <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
+            {grokOn && <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
               <input type="checkbox" className="mt-1" checked={form.grokOffers?.anotherLook === true} onChange={(e) => set("grokOffers")({ ...form.grokOffers, anotherLook: e.target.checked })} />
               <span><b>Houses we said we were passing on, too.</b> When Grok can price one, the "we took another look" offer goes by itself once the agent's thread
-                has been read, with the same checks. Off, each one waits for you to press Send on the "We took another look" list.</span>
+                has been read, with the same checks. Off, each one waits for you to press Send on the "We took another look" list. Works without "Older houses too".</span>
             </label>}
             {grokOn && <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
               <b>Raise Grok's repairs by</b>

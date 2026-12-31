@@ -441,6 +441,20 @@ test("a house we told the agent we're passing on is priced too, and stays closed
   assert.deepEqual([now.status, now.draft.grok.arv, now.passNote.status], ["we_passed", 500000, "sent"]);
 });
 
+// 2026-12-31: Grok only priced these with "Older houses too" on. The another-look box prices them by itself.
+test("with only the another-look box ticked, Grok prices a house we told the agent we're passing on and leaves one that just went quiet", async (t) => {
+  await serve(t);
+  const L = loc();
+  const told = { status: "we_passed", retired: { by: "needs-matt", reason: "no price three working days after it landed in Needs Matt" }, passReason: { code: "quiet", by: "needs-matt" }, passNote: { status: "sent" } };
+  await uwDraft(L, "10 Birch St, Kent, WA 98031", told);
+  await uwDraft(L, "11 Birch St, Kent, WA 98031", { ...told, passNote: { status: "off" } });
+  await store.saveOfferSettings(L, { ...FORMULA, grokOffers: { enabled: true } });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 0, "neither box ticked");
+  await store.saveOfferSettings(L, { ...FORMULA, grokOffers: { enabled: true, anotherLook: true } });
+  assert.equal((await startMissingVisuals({ store, locationId: L, deps })).started, 1);
+  assert.deepEqual((await store.listVisualJobs(L, {})).map((j) => j.address.split(" ")[0]), ["10"], "the quiet one waits for Older houses too");
+});
+
 test("an old price the app made kept Grok's number off the house; a person's still does", async (t) => {
   const s = await serve(t);
   const l = loc();

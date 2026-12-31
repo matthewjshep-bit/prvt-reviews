@@ -72,6 +72,7 @@ import { maybeRunShowingSweep } from "./showing-sweep.js";
 import { maybeSweepHandReplies } from "./hand-reply-sweep.js";
 import { startAiSpendMeter } from "./ai-spend.js";
 import { openerVariant } from "./shared/outreach-opener.js";
+import { anotherLookOn, anotherLookSendsOn } from "./shared/offer-calc.js";
 import { createContactCardPublicRouter } from "./contact-card.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -436,12 +437,13 @@ const TICK_JOBS = [
     const r = await offersRouter.sendGrokOffers({ client, locationId });
     if (r.sent) console.log(`${r.sent} offer${r.sent === 1 ? "" : "s"} on Grok's numbers sent for ${locationId}`);
   } },
-  // Reads the threads of houses we told an agent we're passing on, once Grok has a number. Their
-  // offers leave by themselves only with settings.grokOffers.anotherLook on, which ships off.
+  // Reads the threads of houses we told an agent we're passing on, once Grok has a number: with
+  // "Older houses too" or the another-look box on. Their offers leave by themselves only with
+  // settings.grokOffers.anotherLook on, which ships off and no longer needs the other box.
   { area: "another-look", run: async ({ client, locationId, saved }) => {
-    if (saved?.grokOffers?.enabled !== true || saved.grokOffers.older !== true) return;
+    if (!anotherLookOn(saved)) return;
     await offersRouter.readAnotherLooks({ client, locationId });
-    if (saved.grokOffers.anotherLook !== true) return;
+    if (!anotherLookSendsOn(saved)) return;
     const r = await offersRouter.sendAnotherLooks({ client, locationId });
     if (r.sent) console.log(`${r.sent} another-look offer${r.sent === 1 ? "" : "s"} sent for ${locationId}`);
   } },

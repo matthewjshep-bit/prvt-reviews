@@ -344,12 +344,19 @@ test("the moment it was turned on is the server's to write, never the browser's"
   assert.deepEqual(stampAutoPricing({ enabled: true }, { enabled: false }, now), { enabled: true, since: at });
 });
 
-test("another-look offers send themselves only with all three switches saved on, and the switch survives a save that doesn't name it", async () => {
-  const { anotherLookSendsOn, normalizeGrokOffers, stampGrokOffers } = await import("./offer-calc.js");
+// 2026-12-31: the box needed "Older houses too", which also puts every older draft in line to send
+// (91 of them that day, a builder's permitted site among them). It is its own switch now.
+test("another-look offers send themselves on their own box, whatever Older houses too says, and the switch survives a save that doesn't name it", async () => {
+  const { anotherLookSendsOn, anotherLookOn, normalizeGrokOffers, stampGrokOffers } = await import("./offer-calc.js");
   const on = { enabled: true, older: true, anotherLook: true };
   assert.equal(anotherLookSendsOn({ grokOffers: on }), true);
-  for (const off of [{}, { grokOffers: { ...on, anotherLook: "yes" } }, { grokOffers: { ...on, older: false } }, { grokOffers: { ...on, enabled: false } }, { grokOffers: { enabled: true, older: true } }])
+  assert.equal(anotherLookSendsOn({ grokOffers: { enabled: true, anotherLook: true } }), true, "without Older houses too");
+  assert.equal(anotherLookSendsOn({ grokOffers: { ...on, older: false } }), true);
+  for (const off of [{}, { grokOffers: { ...on, anotherLook: "yes" } }, { grokOffers: { ...on, enabled: false } }, { grokOffers: { enabled: true, older: true } }])
     assert.equal(anotherLookSendsOn(off), false, JSON.stringify(off));
+  // Those houses are priced and their threads read with either box ticked: the list is for a person too.
+  for (const g of [on, { enabled: true, older: true }, { enabled: true, anotherLook: true }]) assert.equal(anotherLookOn({ grokOffers: g }), true, JSON.stringify(g));
+  for (const g of [null, { enabled: true }, { enabled: false, older: true, anotherLook: true }, { enabled: true, anotherLook: "yes" }]) assert.equal(anotherLookOn({ grokOffers: g }), false, JSON.stringify(g));
   assert.equal(normalizeGrokOffers({ enabled: true }).anotherLook, undefined, "off unless saved");
   const was = stampGrokOffers(on, null, 1000);
   assert.equal(stampGrokOffers({ enabled: true, rehabPlus: 10 }, was, 2000).anotherLook, true);

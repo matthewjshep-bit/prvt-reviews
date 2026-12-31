@@ -16,7 +16,7 @@ import { bigBarrierLines } from "./shared/same-side.js";
 import { addressKey, oneAgentsHouse, parseUsAddress } from "./shared/us-address.js";
 import { startedByPerson, effectiveStatus } from "./shared/offer-status.js";
 import { closedForQuiet, toldWePass } from "./shared/held-underwrites.js";
-import { grokOffersOn } from "./shared/offer-calc.js";
+import { grokOffersOn, anotherLookOn } from "./shared/offer-calc.js";
 import { MOBILE_RX } from "./house-turned-down.js";
 import { hasHouseNumber } from "./shared/mentioned-houses.js";
 import { checkVisualComp, latestComps, normalizeSubject, visualOffer, visualVerdict, withSizeRehab, liftRehab } from "./shared/visual-underwrite.js";
@@ -152,7 +152,8 @@ export async function feedOffer({ store, job }) {
  * comes up again on a new draft gets a fresh look, and the last one's numbers
  * until it's back. deps.completeHouse finishes an address with no town.
  * With grokOffers.older on, a house closed only for going quiet gets one too, and stays closed.
- * So does one whose agent we told we're passing: its number goes on another-look.js's list, for a person to send.
+ * So does one whose agent we told we're passing, with that box or grokOffers.anotherLook on: its number
+ * goes on another-look.js's list, for a person to send or, with anotherLook on, to go by itself.
  * grokOffers.redoBefore (Matt, 2026-12-29, after Grok's repair rules changed): a look finished before it
  * doesn't count, so each unsent house gets one more. Not a luxury lot or a mobile home.
  * Open drafts first, then closed houses, luxury lots last.
@@ -172,13 +173,14 @@ async function startMissing({ store, locationId, deps = {} }) {
   let open = jobs.filter((j) => LIVE.has(j.status)).length;
   const saved = await store.getOfferSettings(locationId);
   const older = grokOffersOn(saved) && saved.grokOffers.older === true;
+  const looks = anotherLookOn(saved); // either box: a house we told the agent we're passing on
   const book = await store.listOffers(locationId, { limit: 2000, lean: true });
   // A closed house with an offer or an outcome on another row can't send, so it isn't looked at.
   const settled = (o) => effectiveStatus(o) !== "draft" && book.some((x) => x.id !== o.id && x.contactId === o.contactId && x.address
     && effectiveStatus(x) !== "draft" && !closedForQuiet(x) && !(toldWePass(x) && toldWePass(o)) && oneAgentsHouse(x.address, o.address));
   const turn = (o) => (o.asset?.lane === "luxury" ? 2 : effectiveStatus(o) === "draft" ? 0 : 1);
   const rows = book
-    .filter((o) => (effectiveStatus(o) === "draft" || (older && (closedForQuiet(o) || toldWePass(o)) && !o.anotherLook?.dismissed && (parseUsAddress(o.address).city || parseUsAddress(o.address).zip))) && !o.deal && !o.underwriteModel
+    .filter((o) => (effectiveStatus(o) === "draft" || ((toldWePass(o) ? looks : older && closedForQuiet(o)) && !o.anotherLook?.dismissed && (parseUsAddress(o.address).city || parseUsAddress(o.address).zip))) && !o.deal && !o.underwriteModel
       && hasHouseNumber(o.address) && now - (Date.parse(o.createdAt || "") || 0) < LOOK_BACK_MS && !settled(o))
     .sort((a, b) => turn(a) - turn(b) || String(b.createdAt).localeCompare(String(a.createdAt)));
   const seen = new Set();
