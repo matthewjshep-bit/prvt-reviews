@@ -1213,6 +1213,14 @@ export const CONVERSATION_AI_DEFAULTS = Object.freeze({
   // about (shared/stranded-asks.js) lands too. Its own switch, off; the dry
   // run's `stranded` counts what it would add.
   heldToNeedsMatt: { enabled: false, sentFlagged: false, stranded: false },
+  // Holds Matt released (2026-12-30: "the conversational ai should just send these and i dont want to
+  // have to think about it"). Each ships off and is read only by a reply to their text (reply-agent.js
+  // letHeldKindsGo); every money check, opt-out, stop and person's-call lock holds as before.
+  //   wording    a reply held only by the wording check (shared/voice.js) gets its one rewrite, then goes.
+  //              Kept: a blank nobody filled, and the same text we already sent, word for word.
+  //   turnDowns  the bot's own no to land, a lot, a teardown or a multi-unit, and its brush-off of a
+  //              house they handed us (shared/lane-holds.js), go. The house files as passed.
+  release: { wording: false, turnDowns: false },
   // What happened next (shared/reply-outcomes.js, ghl-broker/reply-outcomes.js,
   // 2026-12-10): once a night, each sent draft judged by what came of it in
   // 72 hours (a useful answer, a STOP, you stepping in, nothing), per intent,
@@ -1804,6 +1812,7 @@ export function normalizeConversationAi(doc, seed = {}) {
       sentFlagged: bool(d.heldToNeedsMatt?.sentFlagged, D.heldToNeedsMatt.sentFlagged),
       stranded: bool(d.heldToNeedsMatt?.stranded, D.heldToNeedsMatt.stranded),
     },
+    release: { wording: bool(d.release?.wording, D.release.wording), turnDowns: bool(d.release?.turnDowns, D.release.turnDowns) },
     outcomes: { enabled: bool(d.outcomes?.enabled, D.outcomes.enabled) },
     learnFromReviews: { enabled: bool(d.learnFromReviews?.enabled, D.learnFromReviews.enabled) },
     laneBreaker: normalizeLaneBreaker(d.laneBreaker),

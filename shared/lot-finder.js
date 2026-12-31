@@ -32,6 +32,20 @@
 import { isLuxuryLot } from "./asset-type.js";
 import { effectiveStatus } from "./offer-status.js";
 
+// A homeowner who mentions a lawyer, a lawsuit, a complaint, a scam or being left alone. Two owners
+// threatened to sue on 2026-12-10 and owner texts were paused that day. Matt answers these; the
+// machine never does, whatever lotFinder.bot says. Only adds a hold.
+const OWNER_LEGAL_RX = new RegExp(String.raw`\b(?:lawyers?|attorneys?|legal action|lawsuits?|sue|sued|suing|take you to court|tcpa|harass(?:ing|ment|ed)?|` +
+  String.raw`report(?:ing|ed)? (?:you|u|this|your)|(?:do not|don'?t|dont|stop|quit) (?:ever )?(?:contact|text|call|messag|bother)(?:e|ing)?|leave (?:me|us) alone|` +
+  String.raw`(?:take|remove) (?:me|us|my number|this number) (?:off|from)|how did you get (?:my|this) (?:number|info(?:rmation)?|name)|do not call (?:list|registry)|` +
+  String.raw`police|attorney general|fcc|ftc|scam(?:s|mer|mers|ming)?|solicit(?:ing|ation|ations|or|ors)?)\b`, "i");
+export const OWNER_LEGAL_HOLD = "an owner's text mentions a lawyer, a complaint or being left alone: yours to answer, never the machine's";
+/** ownerLegalWords(text) → the words that hold it ("my attorney", "stop texting"), or "". */
+export function ownerLegalWords(text = "") {
+  const m = OWNER_LEGAL_RX.exec(String(text || "").replace(/\s+/g, " "));
+  return m ? m[0].toLowerCase() : "";
+}
+
 export const LOT_OWNER_TAG = "lot-owner";
 export const LOT_OWNER_TAG_PATTERNS = ["lot-owner", "lot-pocket-*"];
 export const LOT_OWNER_PARTY = "owner";

@@ -101,7 +101,7 @@ import { matchTagPatterns } from "./conversation-party.js";
 import { GATEKEEPER_TAG_PATTERNS } from "./shared/gatekeeper.js";
 import { GATEKEEPER_OUT_KINDS } from "./shared/gatekeeper-sequence.js";
 import { readSellerReply } from "./shared/seller-leads.js";
-import { LOT_OWNER_TAG_PATTERNS, LOT_OWNER_OUT_KINDS, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, normalizeLotFinder } from "./shared/lot-finder.js";
+import { LOT_OWNER_TAG_PATTERNS, LOT_OWNER_OUT_KINDS, LOT_OWNER_EVENTS, LOT_OWNER_PARTY, normalizeLotFinder, ownerLegalWords, OWNER_LEGAL_HOLD } from "./shared/lot-finder.js";
 import { anthropicErrorToHttp } from "./rehab-scan.js";
 import { expandListingLinks } from "./listing-links.js";
 import { inboundPhotoUrls, readPhotoAddresses, expandPhotoAddresses, bodyImageUrls } from "./photo-addresses.js";
@@ -1364,6 +1364,28 @@ export function evaluateReplyGates({
   // calendar could never release anything — the lock tripped "gates" first.
   const locked = flags.find((f) => / is a person's call$/.test(f)) || null;
   return { ok: flags.length === 0, flags, locked, clean: flags.filter((f) => f !== locked).length === 0, overOffer };
+}
+
+// The wording check keeps two whatever the switch says: a template blank nobody filled, and the same
+// text we already sent them, word for word. Both are a broken draft, not a turn of phrase.
+const WORDING_KEPT_RX = /a blank nobody filled|the same text we already sent them/;
+
+/**
+ * letHeldKindsGo(gate, release) → gate
+ *
+ * Matt, 2026-12-30 (conversationAi.release, both off until he switches them on): a reply held by
+ * the wording check, or by the bot's own no to a house, goes. Only those flags are dropped; a
+ * number not in the book, our fee, paper, a person's-call lock and every other flag stand, and a
+ * draft that trips one of them is held exactly as before. `letGo` says what was dropped, for the row.
+ */
+export function letHeldKindsGo(gate, release = null) {
+  if (!gate || gate.ok || !(release?.wording || release?.turnDowns)) return gate;
+  const goes = (f) => (release.wording === true && VOICE_LINE_RX.test(f) && !WORDING_KEPT_RX.test(f))
+    || (release.turnDowns === true && (LANE_HOLD_RX.test(f) || CLOSE_OUT_RX.test(f)));
+  const letGo = (gate.flags || []).filter(goes);
+  if (!letGo.length) return gate;
+  const flags = gate.flags.filter((f) => !goes(f));
+  return { ...gate, ok: flags.length === 0, flags, clean: flags.filter((f) => f !== gate.locked).length === 0, letGo: [...(gate.letGo || []), ...letGo] };
 }
 
 // Why a held draft waits, in words: "a counter is a person's call". The
@@ -6499,7 +6521,7 @@ async function runReply(job, ctx) {
     ? { inbound: theirLatestWords(a.transcript, job.originalMessage || job.message), prior: voicePrior(a.transcript), mattSent: a.mattSentLink || null, now }
     : null;
   const threadGate = threadGateFor({ party, isCall, lane: a.lane, transcript: a.transcript, message: job.originalMessage || job.message, claims: context.claims, iceHouse, now });
-  const gateFor = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
+  const gateStrict = (d) => evaluateReplyGates({ minConfidence: config.autoSend?.minConfidence, holdOnNeedsHuman: config.autoSend?.holdOnNeedsHuman,
     draft: d, party, allowedAmounts: context.amounts, forbiddenAmounts: context.forbiddenAmounts, staleAmounts: context.staleAmounts || [],
     hiddenAmounts: context.hiddenAmounts || [], ranges: context.ranges || [], inboundMessage: inboundText, channel: job.channel, style: config.style,
     theirLatest: isCall ? "" : theirLatestWords(a.transcript, job.originalMessage || job.message),
@@ -6520,7 +6542,10 @@ async function runReply(job, ctx) {
     buyer: buyerGate ? { ...buyerGate, deal: dealRowFor(context?.deals, d.propertyAddress) } : null,
     thread: threadGate,
   });
-  let gate = gateFor(draft);
+  // The holds Matt released (conversationAi.release, letHeldKindsGo). The first read stays strict,
+  // so a reply the wording check caught still gets its one rewrite; what the rewrite leaves goes.
+  const gateFor = (d) => letHeldKindsGo(gateStrict(d), config.release);
+  let gate = gateStrict(draft);
   // A draft a content gate caught — a number not in the book, "cash close",
   // "assignment", too long — is written once more, told exactly what held
   // it. The same gates judge the rewrite: clean, it carries on as any clean
@@ -6529,6 +6554,7 @@ async function runReply(job, ctx) {
     const r = await redraftOnGate({ draft, gate, gateFor, config, redraft: async (fix) => unstock(await deps.draft({ ...replyArgs, fix }), config) });
     draft = r.draft; gate = r.gate;
   }
+  gate = letHeldKindsGo(gate, config.release);
   // Our reply passes on the house (Matt, 2026-10-14). "Sounds mostly
   // cosmetic, probably not enough meat for us" went out tagged
   // deal_available, and the intent alone ran Tier 1 — tag, TIER 1 workflow,
@@ -6541,8 +6567,11 @@ async function runReply(job, ctx) {
   // A pass the gates hold for Matt (land we'd have turned down, a canned
   // close-out on a house they handed us) closes nothing: he looks first.
   const passHeldForMatt = (gate.flags || []).some((f) => LANE_HOLD_RX.test(f) || CLOSE_OUT_RX.test(f));
+  // A no the release let go (conversationAi.release.turnDowns) is our pass on the house, whatever
+  // words it used: it files as passed and no underwrite starts behind a reply that said no.
+  const noLetGo = (gate.letGo || []).some((f) => LANE_HOLD_RX.test(f) || CLOSE_OUT_RX.test(f));
   const replyPassed = (bankSalePass && !yesAfterPass && !passHeldForMatt) || (party === "agent" && !qualifyHeld && !numberFirst && !notOurKind && !yesAfterPass && !passHeldForMatt
-    && ["deal_available", "new_property"].includes(draft.intent) && (photosPass || ourReplyPasses(draft.reply))
+    && ["deal_available", "new_property"].includes(draft.intent) && (photosPass || ourReplyPasses(draft.reply) || noLetGo)
     && !saysYes(job.originalMessage || job.message) && !askedAfterPass);
   if (replyPassed) {
     draft = {
@@ -6643,6 +6672,14 @@ async function runReply(job, ctx) {
     draft = optOutAsk
       ? { ...draft, needsHuman: true, humanReason: MAYBE_OPT_OUT_REASON, optOutMaybe: true }
       : { ...draft, needsHuman: true, humanReason: draft.humanReason || optOutHold };
+  }
+  // A homeowner who mentions a lawyer, a complaint or being left alone (shared/lot-finder.js
+  // ownerLegalWords): yours, whatever Autopilot → Lots lets the bot send. Not released later
+  // by the audit (needsHuman).
+  if (a.lotOwner && !optOutHold && ownerLegalWords([...(job.burst || []), job.originalMessage || job.message].filter(Boolean).join("\n"))) {
+    auto = { ...auto, send: false, code: "needs_you", reason: OWNER_LEGAL_HOLD };
+    gate = { ...gate, ok: false, flags: [...(gate.flags || []), OWNER_LEGAL_HOLD] };
+    draft = { ...draft, needsHuman: true, humanReason: draft.humanReason || OWNER_LEGAL_HOLD };
   }
   if (tentative && !optOutHold && !a.hold?.held) {
     auto = { send:false, code:"needs_you", reason:conditionalReason };
@@ -7302,6 +7339,8 @@ async function runReply(job, ctx) {
     // audit reads to release a held holding-reply (releaseForAudit).
     gateClean: Boolean(gate.ok || (gate.locked && gate.clean)),
     flags: gate.flags,
+    // What a released hold would have caught (conversationAi.release), kept for the record.
+    ...(gate.letGo?.length ? { letGo: gate.letGo } : {}),
     party,
     partySource: a.partySource,
     matchedTags: a.matchedTags,

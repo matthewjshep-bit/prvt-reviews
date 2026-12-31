@@ -678,6 +678,12 @@ export function AutoSendCard({ config, patch, version }) {
         <Field label="Agent replies the bot couldn't place" hint="An agent's text that fits nothing on the list — pitching their own buyer, a side question. With every check clean (no number, no link, the bot sure enough, nothing for a person), the reply goes at once like any other. Otherwise it waits for the daytime pass or for you. Buyers' never do.">
           <Select value={a.otherNow ? "now" : "wait"} onChange={(v) => set("otherNow")(v === "now")} options={[["wait", "hold for the daytime pass or a person"], ["now", "send right away when every check passes"]]} />
         </Field>
+        <Field label="A reply the wording check caught" hint="The check that a reply reads like a machine: a stock opener, 'happy to', a sentence we already sent. It is rewritten once either way. Two things always wait for you: a blank nobody filled in, and the same text we already sent, word for word. Every money check still holds it.">
+          <Select value={config.release?.wording ? "send" : "hold"} onChange={(v) => patch({ release: { ...(config.release || {}), wording: v === "send" } })} options={[["hold", "hold for a person if the rewrite is caught too"], ["send", "rewrite once, then send"]]} />
+        </Field>
+        <Field label="The bot's own no to a house" hint="A reply that turns down land, a lot, a teardown or a multi-unit, or brushes off a house they handed us ('keep me in mind'). Held, you decide and the house stays open. Sent, the agent hears no from the bot and the house files as passed.">
+          <Select value={config.release?.turnDowns ? "send" : "hold"} onChange={(v) => patch({ release: { ...(config.release || {}), turnDowns: v === "send" } })} options={[["hold", "hold for a person"], ["send", "send it"]]} />
+        </Field>
         <Field label="Stand down after you reply (minutes)" hint="If you replied to them this recently, the bot writes nothing at all. The thread is yours. Never less than 30: once you've jumped in, the bot stays out for at least half an hour.">
           <Text type="number" value={a.humanActiveMin} onChange={(v) => set("humanActiveMin")(Number(v))} />
         </Field>
