@@ -1,7 +1,7 @@
 // OfferList.jsx — the Offers page's list: one row per offer. A row says the
-// house and the person, its type, our number, one status word and one next
-// step (offer-place.js), and under them what its agent is waiting for, when
-// they are. A click anywhere on the row opens the offer (it bubbles from the
+// house and the person, its type, the day it went out (or was made), our
+// number, one status word and one next step (offer-place.js), and under them
+// what its agent is waiting for, when they are. A click anywhere on the row opens the offer (it bubbles from the
 // name, which is the button a keyboard reaches). The ★ is the row's only
 // other control. Nothing here sends anything.
 
@@ -9,7 +9,7 @@ import React, { useEffect, useState } from "react";
 import { fmtMoney } from "@shared/offer-calc.js";
 import { shortMoney } from "@shared/deal-pulse.js";
 import { OFFER_TYPE_LABEL } from "@shared/offer-type.js";
-import { agreedNumber, nextStep, statusWord, theirNumber } from "./offer-place.js";
+import { agreedNumber, nextStep, offerDates, statusWord, theirNumber } from "./offer-place.js";
 import NextStep, { StatusWord } from "./NextFollowUp.jsx";
 import { searchContacts } from "./api.js";
 import StarButton from "./StarButton.jsx";
@@ -43,6 +43,8 @@ export function OfferRow({ offer: o, type = null, ctx, onOpen, onStar = null, bu
   const theirs = theirNumber(o);
   const agreed = agreedNumber(o);
   const pricing = step?.action === "price" && !(Number(o.cashAmount) > 0);
+  const dates = offerDates(o);
+  const made = day(dates.made), sent = day(dates.sent);
   return (
     <li className="sf-row" onClick={onOpen}>
       {/* The ★ beside the house; the spot is kept on a row that can't take one, so the streets line up. */}
@@ -51,10 +53,15 @@ export function OfferRow({ offer: o, type = null, ctx, onOpen, onStar = null, bu
         <button type="button" className="sf-open" data-offer-row={o.id} aria-busy={busy || undefined}>
           <strong>{street}</strong> <span className="sf-locality">{city.join(",").trim()}</span>
           <small>
-            {[o.contactName || "No contact", day(o.createdAt)].filter(Boolean).join(" · ")}
+            {o.contactName || "No contact"}
             {OFFER_TYPE_LABEL[type] && <span className="sf-type" data-type={type}>{OFFER_TYPE_LABEL[type]}</span>}
           </small>
         </button>
+      </span>
+      {/* The day it went out, in bold, with the day it was made; or the day it was made while it hasn't gone. */}
+      <span className="sf-date">
+        <strong>{sent || made || "—"}</strong>
+        <small>{sent ? (made && made !== sent ? `Sent · made ${made}` : "Sent") : "Made, not sent"}</small>
       </span>
       <span className="sf-money">
         <strong>{Number(o.cashAmount) > 0 ? fmtMoney(Math.round(o.cashAmount)) : "—"}</strong>
@@ -74,17 +81,28 @@ export function OfferRow({ offer: o, type = null, ctx, onOpen, onStar = null, bu
   );
 }
 
-const HEADINGS = [["property", "Property"], ["cash", "Our offer"], ["status", "Status"], ["next", "Next step"]];
+// Each column, and what its two ways round are called.
+const HEADINGS = [
+  ["property", "Property", "A to Z", "Z to A"], ["date", "Date", "oldest first", "newest first"], ["cash", "Our offer", "smallest first", "biggest first"],
+  ["status", "Status", "earliest stage first", "furthest along first"], ["next", "Next step", "soonest first", "latest first"],
+];
 
-/** The column names; a press sorts by one, and a third press goes back to the tab's own order. */
+/**
+ * The column names. Each one sorts: a press sorts by it, a second turns it round, a third goes
+ * back to the tab's own order. The arrow on every name says so; the one in use points the way.
+ */
 export function ListHead({ sort, onSort }) {
   return (
     <div className="sf-row sf-head">
-      {HEADINGS.map(([key, label]) => (
-        <button type="button" key={key} onClick={() => onSort(key)} title={`Sort by ${label.toLowerCase()}`}>
-          {label}{sort?.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
-        </button>
-      ))}
+      {HEADINGS.map(([key, label, up, down]) => {
+        const on = sort?.key === key;
+        return (
+          <button type="button" key={key} onClick={() => onSort(key)} aria-pressed={on}
+            title={on ? `Sorted by ${label.toLowerCase()}, ${sort.dir === "asc" ? up : down}` : `Sort by ${label.toLowerCase()}`}>
+            {label}<span className={`sf-sort${on ? " sf-sort-on" : ""}`} aria-hidden="true">{on ? (sort.dir === "asc" ? "↑" : "↓") : "↕"}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

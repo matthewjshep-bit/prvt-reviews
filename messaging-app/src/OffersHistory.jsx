@@ -43,7 +43,7 @@ import { MAX_CONTACT_REREADS, applyLean, openBook } from "./offers-refresh.js";
 import { bookIsQuiet, bookOpen, bookRead, keepBook, keptBook, lastOfferSave } from "./offers-book.js";
 import { useLightPoll } from "./light-poll.js";
 import { readOfferParam, readTableParams, writeOfferParam, writeTableParams } from "./offers-split.js";
-import { ALL, TABS, askOf, matches, needsYou, orderOf, placeOf, statusWord } from "./offer-place.js";
+import { ALL, TABS, askOf, matches, needsYou, offerDates, orderOf, placeOf, statusWord } from "./offer-place.js";
 import { ListHead, OfferRow, PeopleFound } from "./OfferList.jsx";
 import { starOf } from "./StarButton.jsx";
 import { BTN, BTN_PRIMARY, EmptyState, ErrorBar, FilterChips, SearchInput, SkeletonRows, compareBy, passNoteLine } from "./ui.jsx";
@@ -52,10 +52,13 @@ import "./offers-list.css";
 const PAGE = 50;
 
 // What a click on each heading sorts by, and which way round it starts: money
-// on the biggest, names A to Z, the next step on the soonest.
+// on the biggest, names A to Z, the newest date, the next step on the soonest.
+// The date is the one the row shows in bold: sent when it went, made when it hasn't.
 const STATUS_ORDER = ["needs_price", "check", "priced", "sent", "hot", "countered", "yes", "accepted", "deal", "no_response", "passed", "we_passed", "unavailable", "replaced"];
-const SORTS = {
+const dateOf = (o) => { const d = offerDates(o); return Date.parse(d.sent || d.made || "") || null; };
+export const SORTS = {
   property: { natural: "asc", of: (l) => l.offer.address },
+  date: { natural: "desc", of: (l) => dateOf(l.offer) },
   cash: { natural: "desc", of: (l) => Number(l.offer.cashAmount) || null },
   status: { natural: "asc", of: (l, ctx) => STATUS_ORDER.indexOf(statusWord(l.offer, ctx).key) },
   next: { natural: "asc", of: (l, ctx) => askOf(l.offer, ctx)?.since || Date.parse(l.offer.nextFollowUp?.at || "") || null },

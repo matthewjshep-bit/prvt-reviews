@@ -7,6 +7,9 @@
 //           a week before anyone saw it.
 //   amber   this page's own automatic texts stopped themselves (the lane
 //           breaker), with the way to Automation, where they are started again.
+//           Not on Offers (Matt, 2026-12-31: Offers is for looking at offers;
+//           the follow-ups are the machine's to handle). A stopped agent text
+//           is said in Slack (Needs Matt) and on Automation.
 //
 // Warnings that stop nothing, the week's job table and "Let it send again"
 // are on Automation. Reads two light cursors on open and every ten minutes.
@@ -40,10 +43,13 @@ const Line = ({ children }) => (
   </p>
 );
 
+// Pages that never carry the amber line.
+const QUIET = new Set(["offers"]);
+
 /** The notice from its reads (exported for the test). */
 export function NoticeLines({ page, trouble = null, breaker = null, onAutomation }) {
   const red = troubleLines(trouble).filter((l) => l.level !== "warn");
-  const stopped = stoppedLine(page, breaker);
+  const stopped = QUIET.has(page) ? "" : stoppedLine(page, breaker);
   return (
     <>
       {red.length > 0 && (
@@ -71,7 +77,7 @@ export default function Notice({ page, go }) {
     let live = true;
     const read = () => {
       getMachineTrouble().then((r) => { if (live) setTrouble(r); }).catch(() => {});
-      getLaneBreaker().then((r) => { if (live) setBreaker(r); }).catch(() => {});
+      if (!QUIET.has(page)) getLaneBreaker().then((r) => { if (live) setBreaker(r); }).catch(() => {});
     };
     read();
     const t = setInterval(read, TROUBLE_POLL_MS);

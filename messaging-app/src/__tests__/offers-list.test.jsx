@@ -4,7 +4,9 @@ import { test, expect } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import OffersHistory from "../OffersHistory.jsx";
-import { OfferRow, PeopleFound } from "../OfferList.jsx";
+import { ListHead, OfferRow, PeopleFound } from "../OfferList.jsx";
+import { SORTS } from "../OffersHistory.jsx";
+import { offerDates } from "../offer-place.js";
 import { SheetHeader } from "../OfferEditorSheet.jsx";
 
 const ago = (d) => new Date(Date.now() - d * 86400000).toISOString();
@@ -254,4 +256,46 @@ test("starring a priced offer that hasn't gone out puts it at the top of Not sen
   const html = at("?filter=notsent", () => render({ initialOffers: priced }));
   expect(shown(html)).toEqual(["p1", "p0"]);
   expect(html).toContain('<span class="sf-yours">Send</span>');
+});
+
+// Matt, 2026-12-31: "a column for date so that we know when our offer was created and went out",
+// and "press the column header and have it sort". The headings already sorted, but nothing said so.
+const shortDay = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+const dateCell = (html, id) => new RegExp(`data-offer-row="${id}".*?<span class="sf-date">(.*?)</span>`, "s").exec(html)?.[1] || "";
+
+test("each row has a Date: the day the offer went out with the day it was made under it, or the day it was made and that it hasn't gone", () => {
+  const html = at("?filter=all", () => render());
+  expect(html).toMatch(/<div class="sf-row sf-head">.*?Property.*?Date.*?Our offer.*?Status.*?Next step/s);
+  // Sent five days ago, made six days ago.
+  expect(dateCell(html, "elm")).toBe(`<strong>${shortDay(ago(5))}</strong><small>Sent · made ${shortDay(ago(6))}</small>`);
+  // A draft: the day it was made.
+  expect(dateCell(html, "birch")).toBe(`<strong>${shortDay(ago(1))}</strong><small>Made, not sent</small>`);
+  // The day is in its own column now, not after the person's name.
+  expect(html).not.toContain("Dana Rowe · ");
+  // Made and sent the same day says Sent once.
+  const same = { ...book[0], id: "same", createdAt: ago(5) };
+  expect(dateCell(at("?filter=all", () => render({ initialOffers: [same] })), "same")).toBe(`<strong>${shortDay(ago(5))}</strong><small>Sent</small>`);
+});
+
+test("when an offer went out is its first send that worked, a float that left, or the day it was marked sent", () => {
+  const made = ago(9);
+  expect(offerDates({ createdAt: made })).toEqual({ made, sent: null });
+  expect(offerDates({ createdAt: made, sends: [{ ts: ago(4), results: { sms: { ok: false } } }] }).sent).toBe(null);   // it never reached them
+  expect(offerDates({ createdAt: made, sends: [{ ts: ago(2), results: { sms: { ok: true } } }, { ts: ago(6), results: { email: { ok: true }, sms: { ok: false } } }] }).sent).toBe(ago(6));
+  expect(offerDates({ createdAt: made, floatSentAt: ago(3) }).sent).toBe(ago(3));
+  expect(offerDates({ createdAt: made, statusHistory: [{ status: "new", ts: ago(8) }, { status: "sent", ts: ago(7) }] }).sent).toBe(ago(7));
+});
+
+test("the column names show they sort: an arrow on each, the one in use pointing the way, and Date starts on the newest", () => {
+  const plain = renderToStaticMarkup(<ListHead sort={null} onSort={() => {}} />);
+  expect(plain.match(/<button/g)).toHaveLength(5);
+  expect(plain.match(/class="sf-sort"/g)).toHaveLength(5);
+  expect(plain).not.toContain("sf-sort-on");
+  const byDate = renderToStaticMarkup(<ListHead sort={{ key: "date", dir: "desc" }} onSort={() => {}} />);
+  expect(byDate).toMatch(/aria-pressed="true" title="Sorted by date, newest first">Date<span class="sf-sort sf-sort-on"[^>]*>↓<\/span>/);
+  expect(byDate.match(/sf-sort-on/g)).toHaveLength(1);
+  expect(SORTS.date.natural).toBe("desc");
+  // The date a row sorts by is the one in bold: sent when it went, made when it hasn't.
+  expect(SORTS.date.of({ offer: book[0] })).toBe(Date.parse(went[0].ts));
+  expect(SORTS.date.of({ offer: book[2] })).toBe(Date.parse(book[2].createdAt));
 });

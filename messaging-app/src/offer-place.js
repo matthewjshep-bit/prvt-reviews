@@ -66,6 +66,20 @@ const over = (o) => offerStage(o).sub === "passed";
 /** Our number is in front of them (a letter, a text, or they countered it). */
 export const numberOut = (o) => !over(o) && o.status !== "draft" && (wasSent(o) || effectiveStatus(o) === "countered");
 const hasNumber = (o) => Number(o?.cashAmount) > 0;
+
+/**
+ * offerDates(o) → { made, sent }: when the row was made, and when its number first reached
+ * them: the first send that worked, a float that left, or the day it was marked sent. `sent`
+ * is null while it hasn't gone.
+ */
+export function offerDates(o = {}) {
+  const times = [
+    ...(o.sends || []).filter(sendWorked).map((s) => s.ts),
+    floatedAt(o),
+    ...(o.statusHistory || []).filter((h) => h?.status === "sent" && h.ts).map((h) => h.ts),
+  ].filter((t) => Number.isFinite(Date.parse(t || "")));
+  return { made: o.createdAt || null, sent: times.length ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null };
+}
 // Written paper to send: a draft has none yet, so Send has nothing to attach.
 const hasPaper = (o) => o.status !== "draft" && Boolean(o.pdfUrl || o.imageUrl);
 

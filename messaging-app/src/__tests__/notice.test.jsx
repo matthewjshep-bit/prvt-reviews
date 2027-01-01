@@ -22,9 +22,21 @@ test("a stopped kind of text shows on the page whose work it holds up, with the 
   expect(stoppedLine("offers", breaker)).not.toContain("more kind");
   expect(stoppedLine("luxury", breaker)).toContain("lot owner first texts");
   expect(stoppedLine("deals", breaker)).toContain("3 were blocked by the carrier");
-  const html = render({ breaker });
+  const html = render({ page: "deals", breaker });
   expect(html).toContain("Open Automation");
   expect(html).not.toContain("Let it send again");
+});
+
+// Matt, 2026-12-31: "what is this flag … The main focus of the offers should be to easily go through,
+// visualize, and view all the offers. All of this follow-up set of things should just be handled …
+// in the background." A stopped agent text is Slack's (Needs Matt) and Automation's to say.
+test("Offers says nothing about automatic texts that stopped themselves; a rejected key still shows there", () => {
+  expect(render({ breaker: { trips: [agents, owners, buyers] } })).toBe("");
+  const trouble = { trouble: [{ id: "key:apify", text: "Zillow comps key (Apify) rejected since Tue." }] };
+  const html = render({ trouble, breaker: { trips: [agents] } });
+  expect(html).toContain("rejected since Tue");
+  expect(html).not.toContain("stopped themselves");
+  expect(html).not.toContain("Open Automation");
 });
 
 test("two stopped kinds on a page are one line that counts the second", () => {
@@ -41,7 +53,7 @@ test("Luxury says nothing about a stopped owner text while homeowners are paused
 test("a rejected key is red on every page and never hides a stopped text; a warning that stops nothing is left to Automation", () => {
   const trouble = { trouble: [{ id: "key:apify", text: "Zillow comps key (Apify) rejected since Tue." }, { id: "w", level: "warn", text: "Bricked refused 3 underwrites." }] };
   for (const page of ["offers", "deals", "luxury"]) expect(render({ page, trouble })).toContain("rejected since Tue");
-  const both = render({ trouble, breaker: { trips: [agents] } });
+  const both = render({ page: "deals", trouble, breaker: { trips: [buyers] } });
   expect(both).toContain('role="alert"');
   expect(both).toContain("stopped themselves");
   expect(both).not.toContain("Bricked");
