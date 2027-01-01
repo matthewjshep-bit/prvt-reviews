@@ -1088,6 +1088,9 @@ anywhere else it starts an agent offer.
   page's own automatic texts stopped themselves, with a link to Automation,
   where **Let it send again** is. While homeowners' texts are paused Luxury
   says nothing about a stopped owner text, and Automation shows no button for it.
+  **Offers carries no amber line** (Matt, 2026-12-31: Offers is for looking at
+  offers, the follow-ups are the machine's to handle): a stopped agent text is
+  said in Slack (Needs Matt) and on Automation. The red line still shows there.
 - **Scheduled texts** (`MessagePreview.jsx`) is one button on Automation →
   Scheduled & sent since 2026-12-31 (it was beside the Offers and Luxury
   headings): the next automatic messages, every lane together, with the drafts
@@ -3995,6 +3998,16 @@ stored status, GHL card, follow-up or send changes.
 - Every current offer that isn't a deal is in exactly one of the first four
   (`offer-place.test.jsx`). The page opens on Negotiating, or on the first tab
   with anything in it.
+- **Every row has a Date** (2026-12-31): the day our number went out, in bold
+  (`offerDates`: the first send that worked, a float that left, or the day it
+  was marked sent), with "Sent · made Dec 21" under it; an offer that hasn't
+  gone shows the day it was made and "Made, not sent".
+- **Every column name sorts** (`ListHead`, `SORTS` in `OffersHistory.jsx`): a
+  press sorts by it, a second turns it round, a third goes back to the tab's own
+  order. Each name carries a faint arrow; the one in use is green and points
+  the way. Property A to Z, Date newest first (the bold date), Our offer
+  biggest first, Status by how far along, Next step soonest first. A sort wins
+  over the ★. Picking another tab goes back to that tab's order.
 - **The type filter** is under the tabs: All, Agent, Direct to seller, Luxury
   (the row's `type`, "An offer's type" above; a row with none yet is worked out
   in the page from the offer alone). Each chip counts what the tab holds and
