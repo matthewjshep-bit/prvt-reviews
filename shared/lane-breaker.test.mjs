@@ -199,3 +199,75 @@ test("a hold written before the pages were renamed still reads right, and what i
     "held: agent nudges stopped themselves — 4 of the last 50. Nothing sent; let them send again on the Automation page");
   assert.equal(plainHold("you replied to them 24 minutes ago"), "you replied to them 24 minutes ago");
 });
+
+/* ---------- a stopped lane that restarts itself (2026-12-31) ---------- */
+
+// Matt, 2026-12-31: "what is this flag … I really want you to take care of all of these in the
+// background". Follow-ups to new agents had stopped on 12-01 and sat ten days with 469 texts held
+// before anyone cleared them. A lane that stopped on STOPs may rest three days and go again by
+// itself, once; one that stops again within two weeks of being let back on is a person's.
+import { selfResumePlan, slackResumeLine, SELF_RESUME_REST_MS, SELF_RESUME_AGAIN_MS, SELF_RESUME_KINDS } from "./lane-breaker.js";
+
+test("the self-restart ships off, and only a saved true turns it on", () => {
+  assert.equal(LANE_BREAKER_DEFAULTS.selfResume, false);
+  assert.equal(normalizeLaneBreaker({}).selfResume, false);
+  assert.equal(normalizeLaneBreaker({ selfResume: "yes" }).selfResume, false);
+  assert.equal(normalizeLaneBreaker({ selfResume: true }).selfResume, true);
+  assert.equal(normalizeConversationAi({}).laneBreaker.selfResume, false);
+  assert.equal(normalizeConversationAi({ laneBreaker: { selfResume: true } }).laneBreaker.selfResume, true);
+  assert.equal(normalizeLaneBreaker({ selfResume: true, enabled: false }).selfResume, true, "it is kept while the breaker is off, and does nothing then");
+});
+
+test("a lane that stopped on STOPs rests three days, then is due to go again by itself", () => {
+  const at = new Date(NOW).toISOString();
+  const doc = { trips: { outreach_nudge: { at, rule: "rolling_stops" } } };
+  const on = { selfResume: true };
+  assert.deepEqual(selfResumePlan(doc, {}, NOW + SELF_RESUME_REST_MS), {}, "off: nothing restarts itself");
+  assert.deepEqual(selfResumePlan(doc, { ...on, enabled: false }, NOW + SELF_RESUME_REST_MS), {}, "nor while the breaker is off");
+  const resumesAt = new Date(NOW + SELF_RESUME_REST_MS).toISOString();
+  assert.deepEqual(selfResumePlan(doc, on, NOW + 3600000), { outreach_nudge: { resumesAt, due: false, stays: "" } });
+  assert.deepEqual(selfResumePlan(doc, on, NOW + SELF_RESUME_REST_MS), { outreach_nudge: { resumesAt, due: true, stays: "" } });
+  assert.equal(SELF_RESUME_REST_MS, 72 * 3600000, "as long as a STOP is counted against a text");
+  assert.deepEqual(selfResumePlan({ trips: { outreach_nudge: { at, rule: "early_stops" } } }, on, NOW + SELF_RESUME_REST_MS).outreach_nudge.due, true);
+});
+
+test("what never restarts itself: a carrier block, a homeowner or gatekeeper lane, and a lane that stopped again within two weeks of being let back on", () => {
+  const at = new Date(NOW).toISOString();
+  const on = { selfResume: true };
+  const later = NOW + 30 * 86400000;
+  const plan = (trips, extra = {}) => selfResumePlan({ trips, ...extra }, on, later);
+  for (const rule of ["rolling_blocked", "early_blocked", ""]) {
+    const p = plan({ agent_pulse: { at, rule } }).agent_pulse;
+    assert.deepEqual([p.resumesAt, p.due], [null, false], rule);
+    assert.match(p.stays, /carrier/, rule);
+  }
+  for (const kind of ["lot_owner_open", "lot_owner_follow", "gatekeeper_text"]) {
+    assert.equal(SELF_RESUME_KINDS.includes(kind), false, kind);
+    const p = plan({ [kind]: { at, rule: "rolling_stops" } })[kind];
+    assert.deepEqual([p.resumesAt, p.due], [null, false], kind);
+    assert.ok(p.stays, kind);
+  }
+  for (const kind of ["outreach_open", "outreach_nudge", "agent_pulse", "buyer_pulse", "blast_open", "blast_nudge"]) assert.ok(SELF_RESUME_KINDS.includes(kind), kind);
+  // Let back on (by a person or by itself) eight hours before it stopped again: 2026-12-30's own case.
+  const again = plan({ outreach_nudge: { at, rule: "rolling_stops" } }, { cleared: { outreach_nudge: { at: new Date(NOW - 8 * 3600000).toISOString() } } }).outreach_nudge;
+  assert.deepEqual([again.resumesAt, again.due], [null, false]);
+  assert.match(again.stays, /stopped again within two weeks of being let back on/);
+  // Let back on longer ago than that: it has earned another rest.
+  const old = plan({ outreach_nudge: { at, rule: "rolling_stops" } }, { cleared: { outreach_nudge: { at: new Date(NOW - SELF_RESUME_AGAIN_MS - 60000).toISOString() } } }).outreach_nudge;
+  assert.equal(old.due, true);
+});
+
+test("Slack is told a lane will restart itself without calling Matt, and is told when it has", () => {
+  const resumesAt = "2026-11-27T19:00:00.000Z"; // a Friday, Pacific
+  const line = slackTripLine({ kind: "outreach_nudge", why: "4 of the last 50 got a STOP back", held: 12, mattUserId: "U0MATT123", resumesAt });
+  assert.doesNotMatch(line, /<@/, "nothing for him to do");
+  assert.match(line, /follow-ups to new agents/);
+  assert.match(line, /They start again by themselves on Fri, Nov 27/);
+  assert.match(line, /stop again within two weeks/);
+  assert.match(slackTripLine({ kind: "outreach_nudge", why: "x", held: 1, mattUserId: "U0MATT123" }), /^<@U0MATT123> /, "one that stays stopped still calls him");
+  const back = slackResumeLine({ kind: "outreach_nudge", rescheduled: 12, released: 14 });
+  assert.match(back, /follow-ups to new agents are sending again after a three-day rest/i);
+  assert.match(back, /12 held texts are back on the schedule/);
+  assert.match(back, /2 older ones stay drafts/);
+  assert.doesNotMatch(back, /<@/);
+});

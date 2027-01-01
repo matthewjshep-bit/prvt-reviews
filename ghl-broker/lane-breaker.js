@@ -29,6 +29,13 @@
 // until Matt clears it (routes/lane-breaker.js). Nothing is deleted and
 // nothing is ever sent from here.
 //
+// With conversationAi.laneBreaker.selfResume on (2026-12-31, off unless
+// saved), a lane that stopped on STOPs is let back on by the run itself
+// after a three-day rest, the way Matt's "Let it send again" does it, and
+// judged afresh. Not a carrier block, a homeowner's or gatekeeper's lane, or
+// one that stopped again within two weeks of being let back on
+// (shared/lane-breaker.js selfResumePlan): those wait for him as before.
+//
 // On by default (conversationAi.laneBreaker.enabled): it only stops sends.
 // Off, nothing is read from GHL and nothing new is held; the tick only marks
 // the cursor (`offAt`) so that, switched back on, it starts watching afresh.
@@ -49,7 +56,7 @@ import { spreadAcrossDay, machineHours } from "./conversation-scheduler.js";
 import {
   LANE_BREAKER_CURSOR, LANE_MAX_READS, LANE_MIN_AGE_MS, LANE_MAX_AGE_MS,
   laneVerdict, laneSince, laneRunGate, stoppedSends, sendRead, heldKinds, heldDraft, releasedDraft, slackTripLine, laneLabel,
-  baselineDoc, goesBackOnClock, backOnClockDraft,
+  baselineDoc, goesBackOnClock, backOnClockDraft, selfResumePlan, slackResumeLine,
 } from "./shared/lane-breaker.js";
 
 export const CURSOR_NAME = LANE_BREAKER_CURSOR;
@@ -169,7 +176,7 @@ async function readYoung({ client, store, locationId, lanes, now, read, pace, ou
  */
 export async function runLaneBreaker({ client, locationId, saved = {}, store = defaultStore, now = Date.now(), deps = {}, pace = PACE_MS } = {}) {
   const cfg = breakerConfig(saved);
-  const out = { kinds: {}, reads: 0, readErrors: 0, tripped: [], held: {}, posted: 0, finishedAt: null };
+  const out = { kinds: {}, reads: 0, readErrors: 0, tripped: [], held: {}, posted: 0, resumed: [], finishedAt: null };
   if (!cfg.enabled) return { ...out, off: true, finishedAt: iso(Date.now()) };
   const read = deps.getMessage || defaultGetMessage;
   // 0. What it watches starts from when it started watching: the first run
@@ -179,6 +186,18 @@ export async function runLaneBreaker({ client, locationId, saved = {}, store = d
   if (baselineDoc(start, cfg.kinds, now)) {
     start = await patchDoc(store, locationId, (d) => baselineDoc(d, cfg.kinds, now) || d, now);
     out.baselined = true;
+  }
+  // 0b. A lane whose rest is over goes again by itself (selfResume, off unless
+  // saved): let back on exactly as Matt's click does it, its held texts back
+  // on their clock, and judged afresh from now. Nothing is sent from here.
+  for (const [kind, plan] of Object.entries(selfResumePlan(start, cfg, now))) {
+    if (!plan.due) continue;
+    const r = await clearLane({ store, locationId, kind, now, backOnClock: true, saved, by: "self" });
+    if (r.cleared) out.resumed.push({ kind, released: r.released, rescheduled: r.rescheduled });
+  }
+  if (out.resumed.length) {
+    start = await readDoc(store, locationId);
+    await postResumes({ store, locationId, saved, resumed: out.resumed, deps });
   }
 
   // 1. Each kind's sends: today's first, the last ones, and the last ones a
@@ -253,11 +272,15 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
   if (!slackOn(cfg, token)) return 0;
   const stream = streamOn(cfg, "needsMatt") ? "needsMatt" : streamOn(cfg, "machine") ? "machine" : "";
   if (!stream) return 0;
+  // A stop that mends itself isn't put in front of Matt: #machine when it is on, and no mention.
+  const quiet = streamOn(cfg, "machine") ? "machine" : stream;
+  const plan = selfResumePlan(doc, breakerConfig(saved), now);
   const post = deps.slackApi || slackApi;
   let posted = 0;
   for (const { kind } of tripped) {
     const trip = doc.trips?.[kind];
     if (!trip) continue;
+    const resumesAt = plan[kind]?.resumesAt || "";
     const key = `${kind}:${trip.at}`;
     let mine = false;
     await patchDoc(store, locationId, (d) => {
@@ -271,7 +294,7 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
     }, now);
     if (!mine) continue;
     try {
-      await post(token, "chat.postMessage", { channel: cfg.channels[stream], text: slackTripLine({ kind, why: trip.why, held: Number(trip.held) || 0, mattUserId: cfg.mattUserId }), unfurl_links: false, unfurl_media: false });
+      await post(token, "chat.postMessage", { channel: cfg.channels[resumesAt ? quiet : stream], text: slackTripLine({ kind, why: trip.why, held: Number(trip.held) || 0, mattUserId: cfg.mattUserId, resumesAt }), unfurl_links: false, unfurl_media: false });
       posted++;
     } catch (e) {
       await recordError(store, { locationId, area: "lane-breaker", err: e, context: { kind, stage: "slack" } });
@@ -280,8 +303,27 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
   return posted;
 }
 
+// One Slack line when a lane went again by itself: #machine (or #needs-matt
+// when that is the only stream on), never a mention. The lane is already
+// cleared on the cursor, so this posts once.
+async function postResumes({ store, locationId, saved, resumed, deps }) {
+  const cfg = normalizeSlack(saved?.slack);
+  const token = String(saved?.slackBotToken || "").trim();
+  if (!slackOn(cfg, token)) return;
+  const stream = streamOn(cfg, "machine") ? "machine" : streamOn(cfg, "needsMatt") ? "needsMatt" : "";
+  if (!stream) return;
+  const post = deps.slackApi || slackApi;
+  for (const r of resumed) {
+    try {
+      await post(token, "chat.postMessage", { channel: cfg.channels[stream], text: slackResumeLine(r), unfurl_links: false, unfurl_media: false });
+    } catch (e) {
+      await recordError(store, { locationId, area: "lane-breaker", err: e, context: { kind: r.kind, stage: "slack-resume" } });
+    }
+  }
+}
+
 /**
- * clearLane({ store, locationId, kind, now, backOnClock, includeStale, saved, random }) → { cleared, kind, released, rescheduled }
+ * clearLane({ store, locationId, kind, now, backOnClock, includeStale, saved, random, by }) → { cleared, kind, released, rescheduled }
  *
  * Matt's click: the kind may send by itself again, and it is judged afresh
  * from now (the sends that tripped it no longer count). The drafts it held
@@ -294,19 +336,25 @@ async function postTrips({ store, locationId, saved, doc, tripped, now, deps }) 
  * ones, and every one without `backOnClock` (the strip's "keep them as drafts"), stay drafts. A
  * lane that redrafts its own unsent texts (the lot finder's first text)
  * picks a draft up on its next run. Nothing is sent from here.
+ * `by: "self"` is the run letting a rested lane back on (selfResume); it is
+ * kept on the cursor so the strip and the record say who did it.
  */
-export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, includeStale = false, saved = null, random = Math.random }) {
+export async function clearLane({ store = defaultStore, locationId, kind, now = Date.now(), backOnClock = false, includeStale = false, saved = null, random = Math.random, by = "" }) {
   let was = null;
   await patchDoc(store, locationId, (d) => {
     const trips = { ...(d.trips || {}) };
     was = trips[kind] || null;
     delete trips[kind];
-    const history = was ? [{ kind, ...was, clearedAt: iso(now) }, ...(d.history || [])].slice(0, HISTORY_KEEP) : d.history || [];
-    return { ...d, trips, cleared: { ...(d.cleared || {}), [kind]: { at: iso(now) } }, history };
+    // A rested lane somebody already cleared is left as they left it.
+    if (by === "self" && !was) return d;
+    const who = by ? { clearedBy: by } : {};
+    const history = was ? [{ kind, ...was, clearedAt: iso(now), ...who }, ...(d.history || [])].slice(0, HISTORY_KEEP) : d.history || [];
+    return { ...d, trips, cleared: { ...(d.cleared || {}), [kind]: { at: iso(now), ...(by ? { by } : {}) } }, history };
   }, now);
   let released = 0;
   let rescheduled = 0;
   let a = null;
+  if (by === "self" && !was) return { cleared: false, kind, released, rescheduled };
   if (backOnClock) {
     const s = saved || (await store.getOfferSettings?.(locationId).catch(() => null)) || {};
     a = normalizeConversationAi(s?.conversationAi).autoSend || {};
@@ -340,10 +388,13 @@ export async function clearLane({ store = defaultStore, locationId, kind, now = 
 export async function laneBreakerStatus({ store = defaultStore, locationId, saved = {} }) {
   const cfg = breakerConfig(saved);
   const doc = await readDoc(store, locationId);
+  const plan = selfResumePlan(doc, cfg, Date.now());
   const trips = Object.entries(doc.trips || {}).filter(([, t]) => t?.at)
-    .map(([kind, t]) => ({ kind, label: laneLabel(kind), at: t.at, rule: t.rule || "", why: t.why || "", held: Number(t.held) || 0, counts: t.counts || null }))
+    .map(([kind, t]) => ({ kind, label: laneLabel(kind), at: t.at, rule: t.rule || "", why: t.why || "", held: Number(t.held) || 0, counts: t.counts || null,
+      // When it goes again by itself, or why it waits for a person instead (selfResume).
+      resumesAt: plan[kind]?.resumesAt || null, stays: plan[kind]?.stays || "" }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  return { enabled: cfg.enabled, ownersPaused: ownersPaused(saved?.lotFinder), trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
+  return { enabled: cfg.enabled, selfResume: cfg.enabled && cfg.selfResume, ownersPaused: ownersPaused(saved?.lotFinder), trips, standing: trips.length, last: doc.last || null, history: (doc.history || []).slice(0, 5) };
 }
 
 /* ---------- the tick ---------- */
@@ -354,7 +405,7 @@ export function _resetLaneBreaker() { running.clear(); }
 // What a run did, for the cursor: counts and kinds only.
 export const summarizeLaneBreaker = (r) => ({
   finishedAt: r?.finishedAt || null, reads: r?.reads ?? 0, readErrors: r?.readErrors ?? 0,
-  tripped: (r?.tripped || []).map((t) => t.kind), held: r?.held || {}, posted: r?.posted ?? 0,
+  tripped: (r?.tripped || []).map((t) => t.kind), held: r?.held || {}, posted: r?.posted ?? 0, resumed: (r?.resumed || []).map((t) => t.kind),
   kinds: Object.fromEntries(Object.entries(r?.kinds || {}).map(([k, v]) => [k, { early: v.early, rolling: v.rolling, trip: v.trip }])),
 });
 
@@ -386,6 +437,7 @@ export async function maybeRunLaneBreaker({ client, locationId, saved = {}, stor
   const done = runLaneBreaker({ client, locationId, saved, store, now, deps, pace })
     .then(async (r) => {
       await patchDoc(store, locationId, (d) => ({ ...d, run: null, failed: false, last: summarizeLaneBreaker(r) }));
+      if (r.resumed?.length) console.log(`lane breaker ${locationId}: went again after a rest: ${r.resumed.map((t) => `${t.kind} (${t.rescheduled} back on their clock)`).join(", ")}`);
       if (r.tripped.length) console.log(`lane breaker ${locationId}: stopped ${r.tripped.map((t) => `${t.kind} (${t.rule})`).join(", ")}; held ${JSON.stringify(r.held)}`);
       return r;
     })

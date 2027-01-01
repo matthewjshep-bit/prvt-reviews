@@ -984,13 +984,21 @@ export function HeldToNeedsMattCard({ config, patch }) {
 }
 
 // The lane breaker (ghl-broker/lane-breaker.js, 2026-11-23). On by default:
-// it only ever stops sends. A stopped lane shows on the Offers page.
+// it only ever stops sends. A stopped lane shows on Automation. The second
+// switch (selfResume, 2026-12-31, off unless saved) lets a lane that stopped
+// on STOPs start again by itself after three days.
 export function LaneBreakerCard({ config, patch }) {
   const b = config.laneBreaker || { enabled: true };
   return (
     <Section title="Stop texts that get blocked"
       intro="Every 15 minutes it reads how each kind of automatic text went: lot owner texts, agent first texts and nudges, agent and buyer check-ins, deal texts, gatekeeper texts. It counts only texts sent since it started watching. If 4 of the first 20 of a kind today come back blocked by the carrier (30007) or get a STOP, or 10% of the last 50 are blocked, or 8% of the last 50 sent at least 3 hours ago get a STOP within 3 days, that kind stops. Its queued texts go back to drafts, you get one Slack line, and it stays stopped until you clear it on Automation. Let it send again puts texts held in the last 4 days back on their clock, and Keep them as drafts leaves them for you. It never sends anything by itself. Answers to people's own texts are never held. Switched off, a kind it already stopped still shows on Automation for you to clear.">
       <Toggle checked={b.enabled !== false} onChange={(v) => patch({ laneBreaker: { ...b, enabled: v } })}>Stop a kind of text that gets blocked or STOPped</Toggle>
+      {b.enabled !== false && (
+        <div className="mt-3 border-t border-slate-100 pt-3">
+          <Toggle checked={b.selfResume === true} onChange={(v) => patch({ laneBreaker: { ...b, selfResume: v } })}>Start again by itself after three days</Toggle>
+          <p className="mt-1 text-xs text-slate-500">Only for texts to agents and investors that stopped because of STOPs. After three days its held texts go back on their clock and it is counted afresh; you get one Slack line in the machine channel and no @. It still waits for you when the carrier blocked the texts, when it is a homeowner or gatekeeper text, or when it stops again within two weeks of being let back on. Off, every stopped kind waits for your click.</p>
+        </div>
+      )}
     </Section>
   );
 }

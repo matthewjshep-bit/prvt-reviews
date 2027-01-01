@@ -512,3 +512,108 @@ test("the Offers strip lists a stopped lane and Matt's click clears it without s
     assert.equal(ghl.sends().length, 0);
   } finally { server.close(); }
 });
+
+/* ---------- a stopped lane that restarts itself (2026-12-31) ---------- */
+
+// Matt, 2026-12-31: "I really want you to take care of all of these in the background". Follow-ups
+// to new agents stopped on 12-01 and sat ten days, 469 texts held, until someone cleared them.
+// conversationAi.laneBreaker.selfResume, off unless saved.
+const SELF = { conversationAi: { laneBreaker: { selfResume: true } } };
+const HOURS = 3600000;
+// Twenty texts of one kind in the three hours before `at`, four of them answered STOP.
+async function stopTrip(L, kind, at = NOW, tag = "") {
+  const ago = (m) => new Date(at - m * 60000).toISOString();
+  const statuses = {};
+  for (let i = 0; i < 20; i++) {
+    await sentText(L, `${tag}n${i}`, kind, { contactId: `${L}-${tag}a${i}`, party: "agent", sentAt: ago(180 - i * 5), ghlMessageId: `${L}-${tag}mn${i}` });
+    statuses[`${L}-${tag}mn${i}`] = OK;
+  }
+  for (const i of [1, 4, 7, 12]) {
+    await recordEvent({ store, locationId: L, contactId: `${L}-${tag}a${i}`, party: "agent", type: "unsubscribed", at: ago(30), address: "", source: "conversation", dedupeKey: `unsubscribed:${L}-${tag}a${i}`, data: { via: "sms_keyword", channel: "sms" } });
+  }
+  return statuses;
+}
+const slackStub = () => { const posts = []; return { posts, slackApi: async (_token, _method, body) => { posts.push(body); return { ok: true }; } }; };
+const MACHINE = { ...SLACK, slack: { ...SLACK.slack, streams: { needsMatt: true, machine: true }, channels: { needsMatt: "C0NEEDSMAT", machine: "C0MACHINE" } } };
+
+test("off, which is how it ships, a lane that stopped on STOPs waits for Matt however long", async () => {
+  const L = "loc-self-off";
+  await goLive(L);
+  const ghl = ghlStub(await stopTrip(L, "outreach_nudge"));
+  const q = await queued(L, 1, "outreach_nudge", { party: "agent" });
+  const r = await runLaneBreaker({ client: ghl, locationId: L, saved: {}, store, now: NOW, pace: 0 });
+  assert.deepEqual(r.tripped.map((t) => t.kind), ["outreach_nudge"]);
+  const later = await runLaneBreaker({ client: ghl, locationId: L, saved: {}, store, now: NOW + 10 * 24 * HOURS, pace: 0 });
+  assert.deepEqual(later.resumed, []);
+  assert.equal((await store.getReplyDraft(q.id)).status, "draft");
+  const st = await laneBreakerStatus({ store, locationId: L, saved: {} });
+  assert.deepEqual([st.selfResume, st.trips[0].kind, st.trips[0].resumesAt, st.trips[0].stays], [false, "outreach_nudge", null, ""]);
+});
+
+test("switched on, a lane that stopped on STOPs rests three days, then its held texts go back on the schedule and it is judged afresh; nothing is sent from here", async () => {
+  const L = "loc-self-on";
+  await goLive(L);
+  const saved = { ...MACHINE, ...SELF };
+  const slack = slackStub();
+  const ghl = ghlStub(await stopTrip(L, "outreach_nudge"));
+  const q = await queued(L, 1, "outreach_nudge", { party: "agent" });
+  const r = await runLaneBreaker({ client: ghl, locationId: L, saved, store, now: NOW, pace: 0, deps: slack });
+  assert.deepEqual(r.tripped.map((t) => t.kind), ["outreach_nudge"]);
+  assert.equal((await store.getReplyDraft(q.id)).status, "draft", "it still stops, and holds what was queued");
+  assert.equal(slack.posts.length, 1);
+  assert.equal(slack.posts[0].channel, "C0MACHINE", "a stop that mends itself isn't put in front of Matt");
+  assert.doesNotMatch(slack.posts[0].text, /<@/);
+  assert.match(slack.posts[0].text, /start again by themselves on Fri, Nov 27/);
+
+  // An hour on, and the day before it is due: still stopped, and the strip says when.
+  for (const t of [NOW + HOURS, NOW + 71 * HOURS]) assert.deepEqual((await runLaneBreaker({ client: ghl, locationId: L, saved, store, now: t, pace: 0, deps: slack })).resumed, []);
+  const st = await laneBreakerStatus({ store, locationId: L, saved });
+  assert.deepEqual([st.selfResume, st.trips[0].resumesAt, st.trips[0].stays], [true, new Date(NOW + 72 * HOURS).toISOString(), ""]);
+  assert.equal((await laneHoldsFor({ store, locationId: L, saved })).size, 1);
+
+  const T1 = NOW + 72 * HOURS + 60000;
+  const back = await runLaneBreaker({ client: ghl, locationId: L, saved, store, now: T1, pace: 0, deps: slack });
+  assert.deepEqual(back.resumed, [{ kind: "outreach_nudge", released: 1, rescheduled: 1 }]);
+  assert.deepEqual(back.tripped, [], "the sends that stopped it no longer count");
+  const d = await store.getReplyDraft(q.id);
+  assert.equal(d.status, "scheduled");
+  assert.ok(Date.parse(d.sendAt) > T1, "on the schedule, ahead of now");
+  assert.equal(d.laneHold, undefined);
+  assert.equal((await laneHoldsFor({ store, locationId: L, saved })).size, 0);
+  assert.equal(ghl.sends().length, 0, "the send loop sends it, with its own checks; nothing goes from here");
+  const doc = (await store.getJobCursor(L, CURSOR_NAME)).doc;
+  assert.deepEqual([doc.history[0].kind, doc.history[0].clearedBy, doc.cleared.outreach_nudge.by], ["outreach_nudge", "self", "self"]);
+  assert.equal(slack.posts.length, 2);
+  assert.equal(slack.posts[1].channel, "C0MACHINE");
+  assert.match(slack.posts[1].text, /Follow-ups to new agents are sending again after a three-day rest\. 1 held text is back on the schedule\./);
+  assert.doesNotMatch(slack.posts[1].text, /<@/);
+
+  // It stops again five hours after coming back: twice running is a person's, and he is called.
+  const T2 = T1 + 5 * HOURS;
+  const again = ghlStub(await stopTrip(L, "outreach_nudge", T2, "b"));
+  const r2 = await runLaneBreaker({ client: again, locationId: L, saved, store, now: T2, pace: 0, deps: slack });
+  assert.deepEqual(r2.tripped.map((t) => t.kind), ["outreach_nudge"], JSON.stringify(r2.kinds.outreach_nudge));
+  assert.equal(slack.posts.length, 3);
+  assert.deepEqual([slack.posts[2].channel, /^<@U0MATT123> /.test(slack.posts[2].text)], ["C0NEEDSMAT", true]);
+  const r3 = await runLaneBreaker({ client: again, locationId: L, saved, store, now: T2 + 30 * 24 * HOURS, pace: 0, deps: slack });
+  assert.deepEqual(r3.resumed, [], "it waits for him however long");
+  const st2 = await laneBreakerStatus({ store, locationId: L, saved });
+  assert.equal(st2.trips[0].resumesAt, null);
+  assert.match(st2.trips[0].stays, /stopped again within two weeks of being let back on/);
+});
+
+test("a carrier-blocked lane and a homeowner's lane never restart themselves, whatever the switch says", async () => {
+  const L = "loc-self-never";
+  await goLive(L);
+  for (let i = 0; i < 5; i++) await sentText(L, i, "agent_pulse", { party: "agent", sentAt: minsAgo(50 + i) });
+  const statuses = { ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${L}-m${i}`, BLOCKED])), ...(await stopTrip(L, "lot_owner_follow")) };
+  const ghl = ghlStub(statuses);
+  const r = await runLaneBreaker({ client: ghl, locationId: L, saved: SELF, store, now: NOW, pace: 0 });
+  assert.deepEqual(r.tripped.map((t) => [t.kind, t.rule]).sort(), [["agent_pulse", "early_blocked"], ["lot_owner_follow", "early_stops"]]);
+  const later = await runLaneBreaker({ client: ghl, locationId: L, saved: SELF, store, now: NOW + 30 * 24 * HOURS, pace: 0 });
+  assert.deepEqual(later.resumed, []);
+  const st = await laneBreakerStatus({ store, locationId: L, saved: SELF });
+  assert.deepEqual(st.trips.map((t) => [t.kind, t.resumesAt]).sort(), [["agent_pulse", null], ["lot_owner_follow", null]]);
+  assert.match(st.trips.find((t) => t.kind === "agent_pulse").stays, /carrier/);
+  assert.ok(st.trips.find((t) => t.kind === "lot_owner_follow").stays);
+});

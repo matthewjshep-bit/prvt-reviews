@@ -103,6 +103,8 @@ export const LANE_BREAKER_DEFAULTS = Object.freeze({
   stopSettleHours: 3,
   // How far back the rolling window reaches.
   rollingDays: 14,
+  // A lane that stopped on STOPs goes again by itself after a rest (selfResumePlan). Ships off.
+  selfResume: false,
 });
 
 const int = (v, def, lo, hi) => {
@@ -112,7 +114,7 @@ const int = (v, def, lo, hi) => {
 
 /**
  * normalizeLaneBreaker(v) → { enabled, kinds, earlySends, earlyBlocked, earlyStops,
- *   rollingSends, rollingMin, rollingBlockedPct, rollingStopPct, minCount, stopHours, stopSettleHours, rollingDays }
+ *   rollingSends, rollingMin, rollingBlockedPct, rollingStopPct, minCount, stopHours, stopSettleHours, rollingDays, selfResume }
  *
  * On unless it says `enabled: false`. A threshold can be made stricter or
  * looser by a save, but never off: each has a floor.
@@ -139,6 +141,7 @@ export function normalizeLaneBreaker(v = {}) {
     stopHours: int(o.stopHours, D.stopHours, 1, 24 * 14),
     stopSettleHours: int(o.stopSettleHours, D.stopSettleHours, 0, 72),
     rollingDays: int(o.rollingDays, D.rollingDays, 1, 60),
+    selfResume: o.selfResume === true,
   };
 }
 
@@ -335,10 +338,70 @@ export function heldKinds(doc = {}, cfg = LANE_BREAKER_DEFAULTS) {
   return out;
 }
 
-/** slackTripLine({ kind, why, held, mattUserId }) → the one #needs-matt line. Counts, never a person. */
-export function slackTripLine({ kind, why = "", held = 0, mattUserId = "" } = {}) {
-  const at = mattUserId ? `<@${mattUserId}> ` : "";
+/* ---------- a stopped lane that goes again by itself (2026-12-31) ---------- */
+//
+// Matt, 2026-12-31: "I really want you to take care of all of these in the background". On 12-01
+// follow-ups to new agents stopped and sat ten days with 469 texts held before anyone cleared them.
+// With `selfResume` on, a lane that stopped on STOPs rests SELF_RESUME_REST_MS and is then let back
+// on the way Matt's "Let it send again" does it (the runner: ghl-broker/lane-breaker.js), judged
+// afresh from then. What never goes again by itself:
+//   - a carrier block (30007): the carrier is filtering those words, and the same words are blocked again;
+//   - a homeowner's lane or a gatekeeper's (Matt paused owners by hand after 2026-12-10);
+//   - a lane that stopped again within SELF_RESUME_AGAIN_MS of being let back on, by a person or
+//     by itself: twice running is the text or who gets it, and that is a person's to change.
+// Off, which is how it ships, every stopped lane waits for Matt as before.
+export const SELF_RESUME_REST_MS = 72 * HOUR_MS;
+export const SELF_RESUME_AGAIN_MS = 14 * DAY_MS;
+export const SELF_RESUME_KINDS = Object.freeze(["outreach_open", "outreach_nudge", "agent_pulse", "buyer_pulse", "blast_open", "blast_nudge"]);
+const STOP_RULES = new Set(["early_stops", "rolling_stops"]);
+
+/**
+ * selfResumePlan(doc, cfg, now) → { <kind>: { resumesAt, due, stays } } for each stopped kind.
+ *
+ * `resumesAt` is when it goes again by itself (null when it won't), `due` that the time has come,
+ * `stays` why it waits for a person instead, in plain words. Empty while the breaker or the
+ * switch is off. Pure.
+ */
+export function selfResumePlan(doc = {}, cfg = LANE_BREAKER_DEFAULTS, now = Date.now()) {
+  const c = normalizeLaneBreaker(cfg);
+  const out = {};
+  if (!c.enabled || !c.selfResume) return out;
+  for (const [kind, t] of Object.entries(doc?.trips || {})) {
+    const at = parseMs(t?.at);
+    if (at == null) continue;
+    const letBackOn = parseMs(doc?.cleared?.[kind]?.at);
+    const stays = !SELF_RESUME_KINDS.includes(kind) ? "this kind of text only starts again on your say-so"
+      : !STOP_RULES.has(t.rule) ? "the phone carrier blocked these, so the wording has to change before they go again"
+      : letBackOn != null && at - letBackOn < SELF_RESUME_AGAIN_MS ? "it stopped again within two weeks of being let back on, so the text or who gets it needs a look"
+      : "";
+    out[kind] = stays ? { resumesAt: null, due: false, stays }
+      : { resumesAt: new Date(at + SELF_RESUME_REST_MS).toISOString(), due: now >= at + SELF_RESUME_REST_MS, stays: "" };
+  }
+  return out;
+}
+function parseMs(v) { const t = Date.parse(v || ""); return Number.isFinite(t) ? t : null; }
+
+const PT_WHEN = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric" });
+/** pacificWhen(iso) → "Fri, Nov 27", Pacific. */
+export const pacificWhen = (v) => (parseMs(v) == null ? "" : PT_WHEN.format(new Date(parseMs(v))));
+
+/** slackResumeLine({ kind, released, rescheduled }) → the line that says a lane went again by itself. Counts, never a person, never @Matt. */
+export function slackResumeLine({ kind, released = 0, rescheduled = 0 } = {}) {
+  const name = laneLabel(kind);
+  const back = Math.min(Number(rescheduled) || 0, Number(released) || 0);
+  const older = (Number(released) || 0) - back;
+  const texts = [back ? `${back} held text${back === 1 ? " is" : "s are"} back on the schedule` : "", older ? `${older} older one${older === 1 ? " stays a draft" : "s stay drafts"}` : ""].filter(Boolean).join("; ");
+  return `${name[0].toUpperCase()}${name.slice(1)} are sending again after a three-day rest.${texts ? ` ${texts}.` : ""} Nothing was sent just now. If they stop again within two weeks they stay stopped until you look.`;
+}
+
+/**
+ * slackTripLine({ kind, why, held, mattUserId, resumesAt }) → the one line a stop posts. Counts, never a person.
+ * With `resumesAt` (the lane goes again by itself) it says when and doesn't call Matt.
+ */
+export function slackTripLine({ kind, why = "", held = 0, mattUserId = "", resumesAt = "" } = {}) {
   const queued = held === 1 ? "1 queued text went" : `${held} queued texts went`;
+  if (resumesAt) return `Automatic texts stopped themselves: ${laneLabel(kind)}. ${why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ""}${queued} back to drafts. Nothing was sent. They start again by themselves on ${pacificWhen(resumesAt)}; if they stop again within two weeks they stay stopped until you look.`;
+  const at = mattUserId ? `<@${mattUserId}> ` : "";
   return `${at}Automatic texts stopped themselves: ${laneLabel(kind)}. ${why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ""}${queued} back to drafts and nothing more of that kind sends by itself. Nothing was sent. Press "Let it send again" on the Automation page when you want them back.`;
 }
 
