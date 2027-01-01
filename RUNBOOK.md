@@ -7888,6 +7888,36 @@ on that number at risk, agents' answers included.
   run also rewrites an unsent owner first text in the current words and
   schedules it by itself.
   The cleared trip is kept on the cursor (`history`, last 20).
+- **Starting again by itself (2026-12-31, OFF unless saved).**
+  `conversationAi.laneBreaker.selfResume`, ticked under Automation → Bot
+  replies → Stop texts that get blocked ("Start again by itself after three
+  days"). Matt asked for a stopped kind to be handled in the background
+  instead of waiting on him. With it on, the breaker's own run lets a kind
+  back on exactly as the button does (`clearLane` with `backOnClock: true`
+  and `by: "self"`), 72 hours after it stopped (`SELF_RESUME_REST_MS`): texts
+  it held in the last 4 days go back on their clock, the kind is judged
+  afresh, and the run itself sends nothing. `selfResumePlan`
+  (`shared/lane-breaker.js`) decides, and a kind **still waits for Matt**
+  when any of these is true:
+  - it is not a text to agents or investors (`SELF_RESUME_KINDS`: first texts
+    and follow-ups to new agents, agent and buyer check-ins, deal texts and
+    their follow-ups). Homeowner and gatekeeper texts never restart
+    themselves;
+  - it stopped on a carrier block (30007), not on STOPs. A blocked text is
+    blocked again until the wording changes;
+  - it stopped again within 14 days of being let back on, by him or by
+    itself (`SELF_RESUME_AGAIN_MS`). Two stops that close mean the text or
+    who gets it needs a look, and a rest won't fix that.
+  Slack: a stop that will mend itself posts to #machine with no @ and says
+  the day ("They start again by themselves on Fri, Nov 27"); the restart
+  posts one #machine line with how many held texts went back on the schedule.
+  A stop that waits for Matt posts to #needs-matt with the @ as before. The
+  strip on Automation says per kind "Starts again by itself on <day>" or
+  "Waits for you: <why>", and keeps the button. `GET /api/lane-breaker` gives
+  `selfResume` and each trip's `resumesAt` and `stays`; the cursor's
+  `cleared[kind].by` and the history entry's `clearedBy` are `"self"` for a
+  restart the run made. Off (how it ships), nothing above happens and every
+  stopped kind waits for the click.
 - **Held machine texts on the strip (2026-12-10 audit UX10-F2, ARC-04).** The
   same strip reads `GET /automations/conversation?counts=1` (counts, no rows;
   `store.heldDraftGroups` on both backends). Ten or more drafts the machine

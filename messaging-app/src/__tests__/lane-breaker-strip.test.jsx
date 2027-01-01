@@ -73,3 +73,29 @@ test("a stopped homeowner lane has no button while their texts are paused", () =
   expect(renderToStaticMarkup(<StoppedLane trip={trip} onClear={() => {}} />)).toContain("Let it send again");
   expect(renderToStaticMarkup(<StoppedLane trip={{ kind: "outreach_nudge" }} ownersPaused onClear={() => {}} />)).toContain("Let it send again");
 });
+
+// 2026-12-31: Matt didn't know what a stopped lane was asking of him. With
+// the switch on (it ships off), a lane that stopped on STOPs starts again by
+// itself after three days, and the strip says which ones will and which won't.
+test("a stopped lane that will start again by itself says the day, and one that won't says why it waits for Matt", () => {
+  const goes = renderToStaticMarkup(<StoppedLane trip={{ kind: "outreach_nudge", rule: "rolling_stops", why: "4 of the last 50 got a STOP back", at: "2026-11-24T18:00:00.000Z", resumesAt: "2026-11-27T18:00:00.000Z", stays: "" }} onClear={() => {}} />);
+  expect(goes).toContain("Starts again by itself on Fri, Nov 27.");
+  expect(goes).toContain("Let it send again");
+  const waits = renderToStaticMarkup(<StoppedLane trip={{ kind: "outreach_nudge", rule: "rolling_stops", why: "4 of the last 50 got a STOP back", at: "2026-11-24T18:00:00.000Z", resumesAt: null, stays: "it stopped again within two weeks of being let back on, so the text or who gets it needs a look" }} onClear={() => {}} />);
+  expect(waits).toContain("Waits for you: it stopped again within two weeks of being let back on, so the text or who gets it needs a look.");
+  expect(waits).not.toContain("Starts again by itself");
+  // The switch off: neither is said, as before.
+  const plain = renderToStaticMarkup(<StoppedLane trip={{ kind: "outreach_nudge", why: "4 of the last 50 got a STOP back", at: "2026-11-24T18:00:00.000Z" }} onClear={() => {}} />);
+  expect(plain).not.toContain("Starts again by itself");
+  expect(plain).not.toContain("Waits for you");
+});
+
+test("the settings card offers starting again by itself, off until Matt ticks it, and hides it while the breaker is off", () => {
+  const off = renderToStaticMarkup(<LaneBreakerCard config={{ laneBreaker: { enabled: true } }} patch={() => {}} />);
+  expect(off).toContain("Start again by itself after three days");
+  expect(off.match(/checked=""/g)).toHaveLength(1);
+  const on = renderToStaticMarkup(<LaneBreakerCard config={{ laneBreaker: { enabled: true, selfResume: true } }} patch={() => {}} />);
+  expect(on.match(/checked=""/g)).toHaveLength(2);
+  const none = renderToStaticMarkup(<LaneBreakerCard config={{ laneBreaker: { enabled: false, selfResume: true } }} patch={() => {}} />);
+  expect(none).not.toContain("Start again by itself after three days");
+});

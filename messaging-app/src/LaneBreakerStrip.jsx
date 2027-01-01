@@ -7,6 +7,12 @@
 // ones stay drafts for a hand Send). The click itself sends nothing. The page
 // a stop holds up says so in one line and links here (Notice.jsx).
 //
+// With "Start again by itself after three days" ticked (Bot replies, off
+// unless saved; 2026-12-31) a lane that stopped on STOPs goes again without
+// the click, and each stopped lane says the day it will, or why it waits for
+// Matt instead (carrier block, a homeowner's lane, stopped again within two
+// weeks). The button stays either way.
+//
 // A homeowner's texts are paused by hand (lotFinder.focus), and this isn't
 // where that is undone: a stopped owner kind shows no button meanwhile.
 //
@@ -17,7 +23,13 @@
 import React, { useEffect, useState } from "react";
 import { getLaneBreaker, clearLaneBreaker, getHeldDrafts } from "./api.js";
 import { BTN, ago } from "./ui.jsx";
-import { heldLines, heldLine, heldStaleNote, laneLabel, lanePage, tripReason } from "@shared/lane-breaker.js";
+import { heldLines, heldLine, heldStaleNote, laneLabel, lanePage, pacificWhen, tripReason } from "@shared/lane-breaker.js";
+
+/** selfLine(trip) → when a stopped lane goes again by itself, or why it waits for Matt; "" with the switch off. */
+export function selfLine(t = {}) {
+  if (t.resumesAt) return ` Starts again by itself on ${pacificWhen(t.resumesAt)}.`;
+  return t.stays ? ` Waits for you: ${t.stays}.` : "";
+}
 
 /** tripLine(trip) → the strip's words for one stopped lane. Counts only. */
 export function tripLine(t = {}) {
@@ -64,7 +76,7 @@ export function StoppedLane({ trip: t, held = null, ownersPaused = false, busy =
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="min-w-0 flex-1 basis-64">
         {tripLine(t)} {laneStaleNote(held, t.kind)}{t.at ? ` Stopped ${ago(t.at)}.` : ""}
-        {paused && " Texts to homeowners are paused, so this stays stopped."}
+        {paused ? " Texts to homeowners are paused, so this stays stopped." : selfLine(t)}
       </span>
       {!paused && (
         <button type="button" className={BTN} disabled={busy} onClick={() => onClear(t.kind)}>
